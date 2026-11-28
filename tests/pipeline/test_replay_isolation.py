@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import socket
@@ -9,6 +10,7 @@ import sqlite3
 import sys
 import threading
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -67,7 +69,18 @@ def proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Proxy]:
 
 
 def _operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Source:
-    """An operator layout seeded through the real CLI, quiet the way a store between runs is."""
+    """An operator layout seeded through the real CLI, quiet the way a store between runs is.
+
+    HOME is a fresh directory, because the subprocess run sees none of this suite's pins: a run
+    flag the harness failed to pass falls back to a default under HOME (`~/boardwatch-queue`,
+    `~/boardwatch-applications`, the platform config and data dirs). With the real HOME, a
+    mutant that dropped `--queue-root` synced the developer's own queue against this one-posting
+    fixture and moved every drained folder back into the apply queue (2026-11-28, T375).
+    The operator's Tectonic cache is pinned by path first, since its default is under HOME.
+    """
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(replay.tectonic_cache_source(os.environ)))
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     data, config, queue = tmp_path / "live-data", tmp_path / "live-config", tmp_path / "live-queue"
     monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(config))
     _ready(data)
@@ -76,7 +89,11 @@ def _operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Source:
     toml.write_text(f'data_dir = "{data}"\n' + (toml.read_text() if toml.exists() else ""))
     queue.mkdir()
     get_engine(data).dispose()
-    with sqlite3.connect(data / "boardwatch.db") as db:
+    # The seeding CLI calls leave engines whose pooled connections close only when the cyclic
+    # collector reaches them, and closing a WAL store's last connection deletes its `-wal` and
+    # `-shm`. Left to chance, that lands inside the test and reads as a write to the source.
+    gc.collect()
+    with closing(sqlite3.connect(data / "boardwatch.db")) as db:
         db.execute("pragma wal_checkpoint(TRUNCATE)")
     return Source(data, config, queue)
 
@@ -110,6 +127,8 @@ def test_a_real_offline_replay_writes_only_inside_its_arm(
     ).fetchone()[0]
     assert arm_runs == live_runs + 1
     assert _fingerprint(*source.dirs()) == before, "the replay wrote to the source"
+    leaked = sorted(str(p) for p in (tmp_path / "home").rglob("*") if "boardwatch" in p.name)
+    assert leaked == [], "the replay wrote to a default under HOME"
     assert proxy.connections == 0, "the replay opened a connection through the proxy"
     if tectonic.is_dir():
         assert _fingerprint(tectonic) == tectonic_before, "the replay wrote the operator's cache"
