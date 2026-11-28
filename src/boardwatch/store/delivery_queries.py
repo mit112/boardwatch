@@ -76,7 +76,8 @@ from boardwatch.rank.title_band import TitleBandReader, profile_target_band, tit
 from boardwatch.store.application_destinations import effective_apply_url, verified_application_url
 from boardwatch.store.applications import APPLIED_STATUSES, STATE_EVENTS, applied_job_ids
 from boardwatch.store.ledger_queries import live_dispositions
-from boardwatch.store.quarantine_queries import is_quarantined
+from boardwatch.store.param_chunks import id_chunks
+from boardwatch.store.quarantine_queries import held_version_ids, is_quarantined
 from boardwatch.store.queries import (
     CurrentVersion,
     current_posting_versions,
@@ -85,7 +86,7 @@ from boardwatch.store.queries import (
     latest_revision_at,
 )
 from boardwatch.store.queue_state import manual_job_ids, reported_job_ids, skipped_job_ids
-from boardwatch.store.run_funnel_queries import TAILORED_KIND, lead_provenance
+from boardwatch.store.run_funnel_queries import TAILORED_KIND, Provenance, lead_provenance
 from boardwatch.store.tables import (
     application_events,
     applications,
@@ -1978,21 +1979,62 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
             ),
             internship_preference=None if facts is None else facts.internship_preference,
         ),
-        jd_body=None if version is None or quarantined else version.body_text,
-        jd_absent_reason=(
-            JD_ABSENT_NO_CURRENT_VERSION
-            if version is None
-            else JD_ABSENT_QUARANTINED
-            if quarantined
-            else None
-        ),
+        jd_body=_jd_body(version, quarantined=quarantined),
+        jd_absent_reason=_jd_absent_reason(version, quarantined=quarantined),
         requirements=[] if audit is None else list(audit.requirements),
-        board_target=(
-            None
-            if provenance is None
-            else f"{provenance.provider}:{provenance.board_slug}"
-        ),
+        board_target=_board_target(provenance),
     )
+
+
+def _jd_body(version: CurrentVersion | None, *, quarantined: bool) -> str | None:
+    return None if version is None or quarantined else version.body_text
+
+
+def _jd_absent_reason(version: CurrentVersion | None, *, quarantined: bool) -> str | None:
+    if version is None:
+        return JD_ABSENT_NO_CURRENT_VERSION
+    return JD_ABSENT_QUARANTINED if quarantined else None
+
+
+def _board_target(provenance: Provenance | None) -> str | None:
+    return None if provenance is None else f"{provenance.provider}:{provenance.board_slug}"
+
+
+@dataclass(frozen=True)
+class QueueFolderSource:
+    """What a queue folder writes from the store beyond its list row: `QueueDetail`'s fields of
+    the same names, through the same helpers, so the folder and the pane cannot disagree."""
+
+    jd_body: str | None
+    jd_absent_reason: str | None
+    board_target: str | None
+
+
+def queue_folder_sources(
+    conn: Connection, posting_ids: Sequence[int]
+) -> dict[int, QueueFolderSource]:
+    """posting_id -> its `QueueFolderSource`, for every id given, in a few chunked statements.
+
+    The queue sync's read. It used to call `queue_detail` once per folder, which loads the
+    catalog and reads the verdicts, the gate, the audit and the title band of each lead to keep
+    three fields: 130 of the sync's 139 s over 4,018 folders on a clone of the 2026-11-28 store.
+    """
+    ids = list(dict.fromkeys(posting_ids))
+    versions = current_posting_versions(conn, ids)
+    held = held_version_ids(conn, [version.posting_version_id for version in versions.values()])
+    provenance: dict[int, Provenance] = {}
+    for chunk in id_chunks(ids):
+        provenance |= lead_provenance(conn, chunk)
+    sources: dict[int, QueueFolderSource] = {}
+    for posting_id in ids:
+        version = versions.get(posting_id)
+        quarantined = version is not None and version.posting_version_id in held
+        sources[posting_id] = QueueFolderSource(
+            jd_body=_jd_body(version, quarantined=quarantined),
+            jd_absent_reason=_jd_absent_reason(version, quarantined=quarantined),
+            board_target=_board_target(provenance.get(posting_id)),
+        )
+    return sources
 
 
 __all__ = [
@@ -2002,6 +2044,7 @@ __all__ = [
     "TARGET_TAG",
     "AppliedRow",
     "QueueDetail",
+    "QueueFolderSource",
     "QueueRow",
     "RequirementView",
     "applied_rows",
@@ -2010,6 +2053,7 @@ __all__ = [
     "ineligible_job_ids",
     "lane_decision",
     "queue_detail",
+    "queue_folder_sources",
     "standing_lead_job_ids",
     "standing_slate_keys",
 ]

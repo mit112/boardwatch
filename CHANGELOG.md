@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The delivery queue's sync reads each folder's job description and board in one batch: 104 s to 4.5 s (T374).**
+  It called the web pane's full detail read once per folder, which parsed the rules catalog and read the verdicts,
+  the gate and the audit of every lead to keep three fields. A replay of the 2026-11-28 store syncs the same 4,018
+  folders to byte-identical output. Every run and intraday pass is about 100 s shorter. Nothing a user sees changes.
 - **`last_hosts` in `apply-routes.toml` ranks a listed board's leads after every other lead in their tier (D-716).**
   The ranker and the queue page both apply it, after the direct share, so a board whose own form the owner fills one
   job at a time no longer takes slate places from the boards the fill tool handles in batches. It reorders within

@@ -155,6 +155,26 @@ def is_quarantined(conn: Connection, posting_version_id: int) -> bool:
     )
 
 
+def held_version_ids(conn: Connection, posting_version_ids: Sequence[int]) -> set[int]:
+    """Which of these versions are currently withheld: `is_quarantined` for many, by id.
+
+    For a caller that needs the answer for every delivered folder at once (the queue sync), so
+    it asks about those versions only, not the whole bucket `live_quarantine` reads.
+    """
+    held: set[int] = set()
+    for chunk in id_chunks(list(posting_version_ids)):
+        held.update(
+            int(version_id)
+            for version_id in conn.execute(
+                select(quarantined_bodies.c.posting_version_id).where(
+                    quarantined_bodies.c.posting_version_id.in_(chunk),
+                    quarantined_bodies.c.reopened_at.is_(None),
+                )
+            ).scalars()
+        )
+    return held
+
+
 def drain_quarantine(conn: Connection, *, now: datetime) -> int:
     """Release every held body that may re-enter. Returns the number released.
 

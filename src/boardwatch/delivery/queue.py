@@ -81,15 +81,15 @@ from boardwatch.delivery.review_gate import (
 )
 from boardwatch.store.applications import applied_job_ids
 from boardwatch.store.delivery_queries import (
-    JD_ABSENT_NO_CURRENT_VERSION,
     JD_ABSENT_REASONS,
+    QueueFolderSource,
     QueueRow,
     closed_job_ids,
     delivered_unapplied,
     ineligible_job_ids,
     lane_copy_posting_ids,
     lane_decision,
-    queue_detail,
+    queue_folder_sources,
     requisition_copy_posting_ids,
     review_job_ids,
 )
@@ -613,6 +613,9 @@ def _sync_locked(
     manual_rows = _manual_rows(conn)
     manual_planned, manual_failures = _plan(manual_rows, root=root, owner_name=owner_name)
     failures.extend(manual_failures)
+    sources = queue_folder_sources(
+        conn, [row.posting_id for row in rows] + [row.posting_id for row in manual_rows]
+    )
 
     created = updated = unchanged = repaired = 0
     staging = root / f"{STAGING_PREFIX}{token_hex(8)}"
@@ -633,8 +636,8 @@ def _sync_locked(
                         f"{row.posting_id}"
                     )
                 payload = _payload(
-                    conn,
                     row,
+                    source=sources[row.posting_id],
                     names=names,
                     artifact_ids=artifact_ids,
                     review_reason=decision_of[row.posting_id].reason,
@@ -666,8 +669,8 @@ def _sync_locked(
                 continue
             try:
                 payload = _payload(
-                    conn,
                     row,
+                    source=sources[row.posting_id],
                     names=replace(names, folder=entry.path.name),
                     artifact_ids=artifact_ids,
                     review_reason=lane_decision(row).reason,
@@ -831,9 +834,9 @@ def _identity_hash(row: QueueRow) -> str:
 
 
 def _payload(
-    conn: Connection,
     row: QueueRow,
     *,
+    source: QueueFolderSource,
     names: LeadNames,
     artifact_ids: dict[str, int],
     review_reason: ReviewReason | None,
@@ -842,14 +845,12 @@ def _payload(
 
     `review_reason` arrives from the caller's own :func:`classify` call rather than being computed
     here, so the reason written into `details.json` is the same decision that chose the folder.
+    `source` is this lead's entry from the caller's one `queue_folder_sources` read.
     """
-    detail = queue_detail(conn, row.posting_id)
-    jd = None if detail is None else detail.jd_body
+    jd = source.jd_body
     # Out-of-catalog is a failure, never a new bucket: a reason this module does not know is a
     # reason `details.json` would publish unexplained.
-    jd_absent_reason = (
-        JD_ABSENT_NO_CURRENT_VERSION if detail is None else detail.jd_absent_reason
-    )
+    jd_absent_reason = source.jd_absent_reason
     if jd is None and jd_absent_reason not in JD_ABSENT_REASONS:
         raise ValueError(f"unknown job-description absence reason: {jd_absent_reason!r}")
     if jd is not None and jd_absent_reason is not None:
@@ -858,7 +859,7 @@ def _payload(
     # in the caller, never a new bucket to publish under.
     if review_reason is not None and review_reason not in REVIEW_REASONS:
         raise ValueError(f"unknown review reason: {review_reason!r}")
-    board_target = None if detail is None else detail.board_target
+    board_target = source.board_target
     link = None if row.apply_url is None else _apply_link(row.apply_url, PLATFORM)
     pdf_source, pdf_sha256, pdf_absent = _pdf_source(row.pdf_uri)
 
