@@ -594,7 +594,7 @@ caveat (D-294) is what makes 0.00% a structural reading rather than a clean one.
   night's. The judge is off unless `--with-llm` (about a nightly's 14 batches an arm). Tailor seconds vary 25%
   between serial null arms: not an A/B metric without repeats. Arms run at the same time are not independent
   timings either (one concurrent pair matched to the millisecond); compare seconds from arms run one after the
-  other. A replay shares the operator's Tectonic cache, as the nightly does (T373).
+  other. Each arm renders from its own copy of the operator's Tectonic cache (T373).
 
 - **A 5 s `busy_timeout` can be STARVED by a competitor that commits in a tight loop (D-501, measured
   2026-09-12 on windows-latest).** SQLite's busy handler is sleep-and-retry on a fixed back-off; it does not

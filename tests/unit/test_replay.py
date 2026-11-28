@@ -306,7 +306,8 @@ def test_the_run_environment_carries_no_boardwatch_variable_but_the_arm_config(
     )
     dead = dict.fromkeys(replay.PROXY_VARS, replay.DEAD_PROXY)
     assert env == {"PATH": "/bin", "BOARDWATCH_CONFIG_DIR": str(tmp_path / "config"),
-                   "TMPDIR": str(tmp_path / "tmp"), **dead}
+                   "TMPDIR": str(tmp_path / "tmp"),
+                   "TECTONIC_CACHE_DIR": str(tmp_path / "tectonic-cache"), **dead}
 
 
 def test_offline_drops_no_proxy_and_with_llm_keeps_the_network(tmp_path: Path) -> None:
@@ -565,3 +566,30 @@ def test_a_wal_that_vanishes_mid_check_is_sampled_again(
 
     monkeypatch.setattr(replay, "_copy", writer_closes_first)
     assert replay.source_has_run(live, 7, "2026-11-28T10:00:00", tmp_path / "check")
+
+
+def test_clone_gives_each_arm_a_warm_copy_of_the_operators_tectonic_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run writes into a cold Tectonic cache, so the arm renders from its own copy, and the
+    run's `TECTONIC_CACHE_DIR` names it even when the operator had set one."""
+    cache = tmp_path / "operator-cache"
+    (cache / "formats").mkdir(parents=True)
+    (cache / "formats" / "latex.fmt").write_bytes(b"fmt")
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(cache))
+    before = _fingerprint(cache)
+
+    (arm,) = replay.clone(_source(tmp_path), tmp_path / "scratch", ["base"])
+
+    assert (arm / "tectonic-cache" / "formats" / "latex.fmt").read_bytes() == b"fmt"
+    assert replay.run_env(arm, os.environ)["TECTONIC_CACHE_DIR"] == str(arm / "tectonic-cache")
+    assert json.loads((arm / "replay.json").read_text())["tectonic_cache_source"] == str(cache)
+    assert _fingerprint(cache) == before
+
+
+def test_without_an_operator_cache_the_arm_gets_an_empty_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TECTONIC_CACHE_DIR", str(tmp_path / "absent"))
+    (arm,) = replay.clone(_source(tmp_path), tmp_path / "scratch", ["base"])
+    assert (arm / "tectonic-cache").is_dir() and not any((arm / "tectonic-cache").iterdir())

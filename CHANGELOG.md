@@ -149,7 +149,8 @@ All notable changes to this project are documented here. The format follows
   dir is pointed at the arm's copy, a link to any other file becomes a copy, and a link to any other directory is
   removed and named; links are repaired before anything writes into the arm. `run` adds `--no-scan
   --no-check-liveness` and the arm's queue and output roots, drops every `BOARDWATCH_*` variable, puts `TMPDIR` in the
-  arm and every proxy variable on a closed port (unless `--with-llm`), and fails if the source store holds the arm's
+  arm and every proxy variable on a closed port (unless `--with-llm`), gives each arm its own copy of the operator's
+  Tectonic cache (T373), and fails if the source store holds the arm's
   run row, read without opening the live store in a mode that writes its sidecars. `diff` refuses an arm that did
   not finish cleanly, compares two funnels with clocks, run ids and arm paths left out and lists of plain ids
   compared as sets, compares the queue folders the runs left, and exits 1 on any difference. On the maintainer's store two arms of the same bytes matched
