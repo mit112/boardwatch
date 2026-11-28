@@ -37040,9 +37040,11 @@ change told apart.
   leaked run's un-checkpointed rows as absent, which a mutation of the end-to-end test showed.
 - **A code change runs from a worktree's venv** (`--boardwatch`), so the primary checkout, which is the nightly's
   code, never changes branch.
-- **Offline by construction, not only by switches.** The run gets `TMPDIR` in the arm and every proxy variable
-  pointed at a closed port (unless `--with-llm`), so a request nothing switched off, such as a cold Tectonic cache's
-  download, fails in the arm's log instead of going out. **One write outside the arm remains, stated:** the run
+- **Offline by the switches, with a backstop for other clients.** Boardwatch's own requests are kept off by the
+  config switches and `--no-check-liveness` alone: its `Fetcher` builds its client with `trust_env=False` (so a proxy
+  cannot bypass its deadline transport), and no proxy variable reaches it. The run also gets `TMPDIR` in the arm and
+  every proxy variable pointed at a closed port (unless `--with-llm`), so a client that honours them, Tectonic on a
+  cold cache, fails in the arm's log instead of downloading. **One write outside the arm remains, stated:** the run
   shares the operator's Tectonic cache, as every nightly does; a warm cache is only read, and a cold one gets its
   index files written before the proxy refuses the download. A cache pinned inside the arm would be cold on every
   replay and fail every render, so isolating it means cloning it (T373).

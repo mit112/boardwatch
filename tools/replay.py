@@ -23,11 +23,12 @@ CLI does.
 
 `run` appends `--no-scan --no-check-liveness --queue-root --out` pointed into the arm, removes every
 `BOARDWATCH_*` variable from the environment (so no heartbeat or alert is sent), puts `TMPDIR` in
-the arm, points every proxy variable at a closed port unless `--with-llm` (so a request nothing
-switched off fails in the log instead of going out), and afterwards checks, without opening the
-live store in a mode that writes its sidecars, that the source holds no row of the arm's run. A
-code change runs from a worktree with its own venv (`--boardwatch`), so the primary checkout never
-changes branch.
+the arm, points every proxy variable at a closed port unless `--with-llm` (Tectonic, which honours
+them, then fails in the log instead of downloading; boardwatch's own `Fetcher` does not read proxy
+variables, `trust_env=False`, so its requests are kept off by the switches above), and afterwards
+checks, without opening the live store in a mode that writes its sidecars, that the source holds no
+row of the arm's run. A code change runs from a worktree with its own venv (`--boardwatch`), so the
+primary checkout never changes branch.
 
 `diff` refuses an arm whose run did not exit 0 with isolation ok, then compares the two funnels
 and the queue folders the runs left, with clocks, run ids and arm paths left out, every list of
@@ -341,8 +342,9 @@ def run_command(arm: Path, run_args: Sequence[str], boardwatch: Path) -> list[st
     ]
 
 
-#: Every proxy variable httpx and Tectonic read, pointed at a closed local port: a request the
-#: rewrite did not switch off (a cold Tectonic cache, say) fails in the log instead of going out.
+#: Every proxy variable, pointed at a closed local port, so a client that honours them (Tectonic on
+#: a cold cache) fails in the log instead of going out. NOT boardwatch's own `Fetcher`: it builds
+#: its client with `trust_env=False`, so its requests are kept off by the config switches alone.
 PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
 DEAD_PROXY = "http://127.0.0.1:9"
 
