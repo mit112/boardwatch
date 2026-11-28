@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import socket
@@ -9,6 +10,7 @@ import sqlite3
 import sys
 import threading
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -87,7 +89,11 @@ def _operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Source:
     toml.write_text(f'data_dir = "{data}"\n' + (toml.read_text() if toml.exists() else ""))
     queue.mkdir()
     get_engine(data).dispose()
-    with sqlite3.connect(data / "boardwatch.db") as db:
+    # The seeding CLI calls leave engines whose pooled connections close only when the cyclic
+    # collector reaches them, and closing a WAL store's last connection deletes its `-wal` and
+    # `-shm`. Left to chance, that lands inside the test and reads as a write to the source.
+    gc.collect()
+    with closing(sqlite3.connect(data / "boardwatch.db")) as db:
         db.execute("pragma wal_checkpoint(TRUNCATE)")
     return Source(data, config, queue)
 
