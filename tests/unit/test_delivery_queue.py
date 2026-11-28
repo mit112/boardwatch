@@ -35,9 +35,9 @@ import os
 import plistlib
 import shutil
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path, PurePath
 from types import SimpleNamespace
@@ -95,9 +95,12 @@ from boardwatch.store.applications import (
 from boardwatch.store.db import ensure_schema, get_engine, get_readonly_engine
 from boardwatch.store.delivery_queries import (
     QueueDetail,
+    QueueFolderSource,
     QueueRow,
     delivered_unapplied,
     lane_decision,
+    queue_detail,
+    queue_folder_sources,
 )
 from boardwatch.store.form_question_queries import cached_form_questions
 from boardwatch.store.posting_blobs import insert_posting
@@ -1037,11 +1040,24 @@ def test_a_posting_with_no_url_writes_no_link_file_at_all(
     assert details["apply_url"] is None
 
 
+def _detail_agreeing_with_folder_sources(conn: Connection, posting_id: int) -> QueueDetail | None:
+    """`queue_detail`, after asserting that the queue's batched read gives its three fields."""
+    detail = queue_detail(conn, posting_id)
+    source = queue_folder_sources(conn, [posting_id])[posting_id]
+    expected = (
+        (None, "no_current_version", None)
+        if detail is None
+        else (detail.jd_body, detail.jd_absent_reason, detail.board_target)
+    )
+    assert (source.jd_body, source.jd_absent_reason, source.board_target) == expected
+    return detail
+
+
 def test_a_posting_with_no_jd_body_writes_no_description_file(
     engine: Engine, root: Path, apps: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`queue_detail` documents `jd_body is None` — never `""` — for a posting with no current
-    version, and this asserts the queue honours that distinction.
+    """`queue_folder_sources` documents `jd_body is None` — never `""` — for a posting with no
+    current version, and this asserts the queue honours that distinction.
 
     Reached by patching the read this module binds rather than by seeding it, because the schema
     makes the state unreachable end to end: `posting_versions.body_text` is NOT NULL and
@@ -1051,20 +1067,15 @@ def test_a_posting_with_no_jd_body_writes_no_description_file(
     """
     with engine.begin() as conn:
         _deliver(conn, apps, "one")
-    real = queue.queue_detail
+    real = queue.queue_folder_sources
 
-    def bodyless(conn: Connection, posting_id: int) -> QueueDetail | None:
-        detail = real(conn, posting_id)
-        assert detail is not None
-        return QueueDetail(
-            row=detail.row,
-            jd_body=None,
-            jd_absent_reason="no_current_version",
-            requirements=detail.requirements,
-            board_target=detail.board_target,
-        )
+    def bodyless(conn: Connection, posting_ids: Sequence[int]) -> dict[int, QueueFolderSource]:
+        return {
+            posting_id: replace(source, jd_body=None, jd_absent_reason="no_current_version")
+            for posting_id, source in real(conn, posting_ids).items()
+        }
 
-    monkeypatch.setattr(queue, "queue_detail", bodyless)
+    monkeypatch.setattr(queue, "queue_folder_sources", bodyless)
     with engine.connect() as conn:
         report = sync_queue(conn, root=root, owner_name=OWNER)
     monkeypatch.undo()
@@ -1126,7 +1137,7 @@ def test_a_reopened_quarantine_delivers_the_body_normally(
         _quarantine_version(conn, posting_id, reopened_at=NOW + timedelta(minutes=1))
 
     with engine.connect() as conn:
-        detail = queue.queue_detail(conn, posting_id)
+        detail = _detail_agreeing_with_folder_sources(conn, posting_id)
 
     assert detail is not None
     assert detail.jd_body == JD
@@ -1169,7 +1180,7 @@ def test_a_quarantine_on_an_older_version_does_not_suppress_the_current_body(
         _quarantine_version(conn, posting_id, version_id=old_version_id)
 
     with engine.connect() as conn:
-        detail = queue.queue_detail(conn, posting_id)
+        detail = _detail_agreeing_with_folder_sources(conn, posting_id)
 
     assert detail is not None
     assert detail.jd_body == current_body
@@ -1187,7 +1198,7 @@ def test_a_missing_current_version_keeps_the_no_current_version_reason(
         lambda *args, **kwargs: {},
     )
     with engine.connect() as conn:
-        detail = queue.queue_detail(conn, posting_id)
+        detail = _detail_agreeing_with_folder_sources(conn, posting_id)
 
     assert detail is not None
     assert detail.jd_body is None
@@ -1199,20 +1210,17 @@ def test_an_unknown_job_description_absence_reason_fails_the_lead(
 ) -> None:
     with engine.begin() as conn:
         posting_id, _job = _deliver(conn, apps, "unknown-reason")
-    real = queue.queue_detail
+    real = queue.queue_folder_sources
 
-    def invalid_detail(conn: Connection, posting_id: int) -> object:
-        detail = real(conn, posting_id)
-        assert detail is not None
-        return SimpleNamespace(
-            row=detail.row,
-            jd_body=None,
-            jd_absent_reason="invented_reason",
-            requirements=detail.requirements,
-            board_target=detail.board_target,
-        )
+    def invalid_sources(
+        conn: Connection, posting_ids: Sequence[int]
+    ) -> dict[int, QueueFolderSource]:
+        return {
+            posting_id: replace(source, jd_body=None, jd_absent_reason="invented_reason")
+            for posting_id, source in real(conn, posting_ids).items()
+        }
 
-    monkeypatch.setattr(queue, "queue_detail", invalid_detail)
+    monkeypatch.setattr(queue, "queue_folder_sources", invalid_sources)
     with engine.connect() as conn:
         report = sync_queue(conn, root=root, owner_name=OWNER)
 
@@ -5256,6 +5264,38 @@ def test_refresh_reads_the_store_only_after_the_lock_is_held(
     assert order.count("lock") == 1, "reconcile and sync must share ONE lock hold"
     assert order[0] == "lock" and "sql" in order
     assert _folders(root) != []
+
+
+def test_the_sync_issues_the_same_statements_for_one_lead_as_for_five(tmp_path: Path) -> None:
+    """The sync reads the store in a fixed number of statements, not once per folder.
+
+    It called the pane's `queue_detail` for every lead, about 26 statements and a catalog parse
+    each: 130 of the sync's 139 s over 4,018 folders on a clone of the 2026-11-28 store.
+    """
+
+    def statements(leads: int) -> int:
+        base = tmp_path / f"leads-{leads}"
+        eng = get_engine(base / "data")
+        ensure_schema(eng)
+        with eng.begin() as conn:
+            for index in range(leads):
+                _deliver(conn, base / "applications", f"lead-{index}", title=f"Engineer {index}")
+        count = 0
+
+        def statement(*args: object) -> None:
+            nonlocal count
+            count += 1
+
+        event.listen(eng, "before_cursor_execute", statement)
+        try:
+            with eng.connect() as conn:
+                report = sync_queue(conn, root=base / "queue", owner_name=OWNER)
+        finally:
+            event.remove(eng, "before_cursor_execute", statement)
+        assert (report.created, report.failed) == (leads, 0)
+        return count
+
+    assert statements(5) == statements(1)
 
 
 def test_a_closed_lead_widened_beside_its_drained_twin_is_left_where_it_is(
