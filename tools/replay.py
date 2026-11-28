@@ -22,13 +22,17 @@ The rewrite is then checked by loading the arm's `Settings` through `load_settin
 CLI does.
 
 `run` appends `--no-scan --no-check-liveness --queue-root --out` pointed into the arm, removes every
-`BOARDWATCH_*` variable from the environment (so no heartbeat or alert is sent), and afterwards
-checks that the source store holds no row of the arm's run. A code change runs from a worktree
-with its own venv (`--boardwatch`), so the primary checkout never changes branch.
+`BOARDWATCH_*` variable from the environment (so no heartbeat or alert is sent), puts `TMPDIR` in
+the arm, points every proxy variable at a closed port unless `--with-llm` (so a request nothing
+switched off fails in the log instead of going out), and afterwards checks, without opening the
+live store in a mode that writes its sidecars, that the source holds no row of the arm's run. A
+code change runs from a worktree with its own venv (`--boardwatch`), so the primary checkout never
+changes branch.
 
-`diff` compares two arms' funnels with clocks, run ids and arm paths left out, every list of plain
-values compared as a set (two replays of the same bytes order tied ids differently), and the
-leads compared in order. It prints the stage seconds side by side and exits 1 on any difference.
+`diff` refuses an arm whose run did not exit 0 with isolation ok, then compares the two funnels
+and the queue folders the runs left, with clocks, run ids and arm paths left out, every list of
+plain values compared as a set (two replays of the same bytes order tied ids differently), and
+the leads compared in order. It prints the stage seconds side by side and exits 1 on any difference.
 
 What a replay is: a preview of the NEXT slate from the standing pool, minus the postings the next
 scan would bring. Scan, lanes, liveness and the death probe stay network work for the nightly.
@@ -155,8 +159,10 @@ def _is_within(path: Path, parent: Path) -> bool:
 def relink(arm: Path, source: Source) -> list[str]:
     """Keep every symlink in the arm inside it. `cp -R` copies a link as a link, so a link the
     operator keeps in a config dir (the maintainer's `tailored -> <data_dir>/tailored`) would
-    reach the live path. A link into a source dir is pointed at the arm's copy of that path;
-    any other is removed, and returned so the manifest names it."""
+    reach the live path. A link into a source dir is pointed at the arm's copy of that path. Any
+    other link to a FILE is replaced by a copy of the file (a `config.toml` kept in a dotfiles
+    repository must not vanish from the arm); any other link to a directory is removed, and
+    returned so the manifest names it."""
     copies = ((source.data_dir, arm / "data"), (source.config_dir, arm / "config"),
               (source.queue_root, arm / "queue"))
     removed = []
@@ -166,6 +172,8 @@ def relink(arm: Path, source: Source) -> list[str]:
         link.unlink()
         if inside is not None:
             link.symlink_to(inside[1] / target.relative_to(inside[0]))
+        elif target.is_file():
+            shutil.copy2(target, link)
         else:
             removed.append(f"{link.relative_to(arm)} -> {target}")
     return removed
@@ -289,10 +297,12 @@ def clone(
         if after != before:
             raise Refused(f"the source store changed while it was copied ({before} -> {after})")
         for arm in paths:
+            # Links first: an overlay or the config rewrite must never write through a copied link.
+            removed = relink(arm, source)
             if overlay := overlays.get(arm.name):
                 shutil.copytree(overlay, arm / "config", dirs_exist_ok=True)
             isolate_config(arm, with_llm=with_llm)
-            removed = relink(arm, source)
+            removed += relink(arm, source)  # the staging copy the rewrite makes
             if links := escaping_links(arm):
                 raise Refused(f"arm {arm.name} holds links out of the arm: {links[:3]}")
             verify_isolation(arm, source, with_llm=with_llm)
@@ -331,9 +341,22 @@ def run_command(arm: Path, run_args: Sequence[str], boardwatch: Path) -> list[st
     ]
 
 
-def run_env(arm: Path, environ: Mapping[str, str]) -> dict[str, str]:
+#: Every proxy variable httpx and Tectonic read, pointed at a closed local port: a request the
+#: rewrite did not switch off (a cold Tectonic cache, say) fails in the log instead of going out.
+PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+DEAD_PROXY = "http://127.0.0.1:9"
+
+
+def run_env(arm: Path, environ: Mapping[str, str], *, offline: bool = True) -> dict[str, str]:
+    """No `BOARDWATCH_*` variable but the arm's config dir; temp files in the arm; and, unless the
+    judge is kept (`--with-llm` needs the network), no route out."""
     env = {k: v for k, v in environ.items() if not k.startswith("BOARDWATCH_")}
     env["BOARDWATCH_CONFIG_DIR"] = str(arm / "config")
+    env["TMPDIR"] = str(arm / "tmp")
+    if offline:
+        for key in ("NO_PROXY", "no_proxy"):
+            env.pop(key, None)
+        env.update(dict.fromkeys(PROXY_VARS, DEAD_PROXY))
     return env
 
 
@@ -344,28 +367,51 @@ def funnel_path(arm: Path) -> Path:
     return Path(paths[0])
 
 
-def read_only(db: Path) -> sqlite3.Connection:
-    """Read a store without writing it, INCLUDING what still sits in its WAL.
-
-    `immutable=1` ignores the WAL, so a leaked run's rows would read as absent; `mode=ro` reads
-    them, but fails where it cannot create the `-shm` it needs, and a store with no `-shm` has no
-    open writer and no WAL to miss.
-    """
+def _run_row(uri: str, run_id: int) -> tuple[Any, ...] | None:
+    conn = sqlite3.connect(uri, uri=True)
     try:
-        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-        conn.execute("select 1 from sqlite_master limit 1")
-    except sqlite3.OperationalError:
-        conn = sqlite3.connect(f"file:{db}?immutable=1", uri=True)
-    return conn
-
-
-def source_has_run(data_dir: Path, run_id: int, started_at: str) -> bool:
-    db = read_only(data_dir / DB_NAME)
-    try:
-        row = db.execute("select started_at from runs where id = ?", (run_id,)).fetchone()
+        row: tuple[Any, ...] | None = conn.execute(
+            "select started_at from runs where id = ?", (run_id,)
+        ).fetchone()
     finally:
-        db.close()
+        conn.close()
+    return row
+
+
+def _same_run(row: tuple[Any, ...] | None, started_at: str) -> bool:
     return row is not None and str(row[0]).replace(" ", "T") == started_at.replace(" ", "T")
+
+
+def source_has_run(data_dir: Path, run_id: int, started_at: str, scratch: Path) -> bool:
+    """Whether the SOURCE store holds this run row, read without writing anything beside it.
+
+    `mode=ro` is not read-only on disk: on a WAL store it maps, and where they are absent
+    creates, the `-shm` and `-wal` sidecars in the live directory. So with an empty or absent WAL
+    the store is read `immutable=1`, which is exact there and opens nothing else; with WAL content
+    (which `immutable=1` would skip, reading a leaked run's rows as absent) the main file and the
+    WAL are copied into `scratch` from one unchanged state and the copy is read.
+    """
+    db, wal = data_dir / DB_NAME, data_dir / f"{DB_NAME}-wal"
+    for _ in range(3):
+        before = store_state(data_dir)
+        if before.wal_size:
+            scratch.mkdir(parents=True, exist_ok=True)
+            try:
+                try:
+                    _copy(db, scratch / DB_NAME)
+                    _copy(wal, scratch / f"{DB_NAME}-wal")
+                except (OSError, subprocess.CalledProcessError):
+                    continue  # the last writer closed and took its WAL with it: sample again
+                if store_state(data_dir) == before:  # the pair is one committed state
+                    row = _run_row(f"file:{scratch / DB_NAME}", run_id)
+                    return _same_run(row, started_at)
+            finally:
+                shutil.rmtree(scratch)
+        else:
+            row = _run_row(f"file:{db}?immutable=1", run_id)
+            if store_state(data_dir) == before:  # nothing wrote while it was read
+                return _same_run(row, started_at)
+    raise Refused("the source store kept changing; its run rows could not be read from one state")
 
 
 def run_arm(
@@ -380,22 +426,29 @@ def run_arm(
     if (arm / "result.json").exists():
         raise Refused(f"{arm} has already run; clone a fresh arm")
     argv = run_command(arm, run_args, boardwatch)
+    (arm / "tmp").mkdir(exist_ok=True)
+    env = run_env(arm, os.environ, offline=not manifest["with_llm"])
     start = time.monotonic()
     with (arm / "run.log").open("wb") as log:
-        code = runner(argv, env=run_env(arm, os.environ), stdout=log, stderr=subprocess.STDOUT,
-                      check=False).returncode
+        code = runner(argv, env=env, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
     result: dict[str, Any] = {
         "argv": argv, "exit": code, "wall_seconds": round(time.monotonic() - start, 1)
     }
     if code == 0:
         funnel = json.loads(funnel_path(arm).read_text())
         result["run_id"] = funnel["run_id"]
-        if source_has_run(Path(manifest["source"]["data_dir"]), funnel["run_id"],
-                           funnel["started_at"]):
-            result["isolation"] = "BROKEN: the source store holds this arm's run row"
-            code = 3
+        try:
+            leaked = source_has_run(Path(manifest["source"]["data_dir"]), funnel["run_id"],
+                                    funnel["started_at"], arm / "isolation-check")
+        except Refused as exc:
+            result["isolation"] = f"unverified: {exc}"
+            code = 4
         else:
-            result["isolation"] = "ok: the source store holds no row of this run"
+            if leaked:
+                result["isolation"] = "BROKEN: the source store holds this arm's run row"
+                code = 3
+            else:
+                result["isolation"] = "ok: the source store holds no row of this run"
     (arm / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     return code
 
@@ -434,12 +487,41 @@ def differences(a: Any, b: Any, path: str = "") -> list[str]:
     return [] if a == b else [f"{path}: {str(a)[:80]} != {str(b)[:80]}"]
 
 
+def queue_folders(arm: Path) -> set[str]:
+    """The delivery queue's folders after the run (bucket/folder), the queue sync's outcome."""
+    root = arm / "queue"
+    return {str(p.relative_to(root)) for p in root.glob("*/*") if p.is_dir()} | {
+        p.name for p in root.iterdir() if p.is_dir()
+    }
+
+
+def finished_cleanly(arm: Path) -> str | None:
+    """Why the arm cannot be compared, or None. The funnel is written BEFORE queue sync and the
+    morning report, so a funnel alone does not show that the run finished."""
+    path = arm / "result.json"
+    if not path.is_file():
+        return "it has no result.json (not run through `tools.replay run`)"
+    result = json.loads(path.read_text())
+    if result.get("exit") != 0:
+        return f"its run exited {result.get('exit')}"
+    if not str(result.get("isolation", "")).startswith("ok"):
+        return f"its isolation reads {result.get('isolation')!r}"
+    return None
+
+
 def diff_arms(a: Path, b: Path, *, limit: int = 40) -> int:
+    for arm in (a, b):
+        if why := finished_cleanly(arm):
+            raise Refused(f"{arm.name} cannot be compared: {why}")
     fa = json.loads(funnel_path(a).read_text())
     fb = json.loads(funnel_path(b).read_text())
     slate_a = [lead["posting_id"] for lead in fa["leads"]]
     slate_b = [lead["posting_id"] for lead in fb["leads"]]
     found = differences(normalise(fa, a), normalise(fb, b))
+    qa, qb = queue_folders(a), queue_folders(b)
+    if qa != qb:
+        found.append(f"queue folders: {len(qa - qb)} only in A, {len(qb - qa)} only in B "
+                     f"(e.g. {sorted(qa ^ qb)[:3]})")
     print(f"slate: A {len(slate_a)} leads, B {len(slate_b)}; same leads in the same order: "
           f"{slate_a == slate_b}")
     print(f"{len(found)} differing paths (clocks, run ids and arm paths left out; "

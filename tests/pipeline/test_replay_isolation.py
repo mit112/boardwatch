@@ -56,7 +56,7 @@ def test_a_real_offline_replay_writes_only_inside_its_arm(
     arm_runs = sqlite3.connect(arm / "data" / "boardwatch.db").execute(
         "select count(*) from runs"
     ).fetchone()[0]
-    live_runs = replay.read_only(data / "boardwatch.db").execute(
+    live_runs = sqlite3.connect(f"file:{data / 'boardwatch.db'}?immutable=1", uri=True).execute(
         "select count(*) from runs"
     ).fetchone()[0]
     assert arm_runs == live_runs + 1

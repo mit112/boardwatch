@@ -146,10 +146,13 @@ All notable changes to this project are documented here. The format follows
   the store or its WAL changed during the copy. Each arm's `config.toml` is rewritten so the run stays in the arm and
   off the network (`data_dir`, `jobapps_queue_dir`, `lanes_enabled = []`, `form_question_fetch_budget = 0`, the
   judge and `[llm]` tiers off unless `--with-llm`), then checked through `load_settings`; a symlink into a source
-  dir is pointed at the arm's copy and any other is removed and named. `run` adds `--no-scan --no-check-liveness`
-  and the arm's queue and output roots, drops every `BOARDWATCH_*` variable, and fails if the source store holds the
-  arm's run row. `diff` compares two funnels with clocks, run ids and arm paths left out and lists of plain ids
-  compared as sets, and exits 1 on any difference. On the maintainer's store two arms of the same bytes matched
+  dir is pointed at the arm's copy, a link to any other file becomes a copy, and a link to any other directory is
+  removed and named; links are repaired before anything writes into the arm. `run` adds `--no-scan
+  --no-check-liveness` and the arm's queue and output roots, drops every `BOARDWATCH_*` variable, puts `TMPDIR` in the
+  arm and every proxy variable on a closed port (unless `--with-llm`), and fails if the source store holds the arm's
+  run row, read without opening the live store in a mode that writes its sidecars. `diff` refuses an arm that did
+  not finish cleanly, compares two funnels with clocks, run ids and arm paths left out and lists of plain ids
+  compared as sets, compares the queue folders the runs left, and exits 1 on any difference. On the maintainer's store two arms of the same bytes matched
   exactly (98 leads in the same order, 0 differing paths) and an arm without the `last_hosts` entry was told apart
   (apply lane 63 → 62, the slate's order from its first lead). POSIX only.
 - **Each gated run records every post-gate survivor as the slate cut saw it, so the cut's order can be replayed (T368,

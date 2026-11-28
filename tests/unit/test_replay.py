@@ -304,7 +304,17 @@ def test_the_run_environment_carries_no_boardwatch_variable_but_the_arm_config(
         {"PATH": "/bin", "BOARDWATCH_HEARTBEAT_URL": "https://hc", "BOARDWATCH_ALERT_URL": "x",
          "BOARDWATCH_DATA_DIR": "/live", "BOARDWATCH_CONFIG_DIR": "/live-config"},
     )
-    assert env == {"PATH": "/bin", "BOARDWATCH_CONFIG_DIR": str(tmp_path / "config")}
+    dead = dict.fromkeys(replay.PROXY_VARS, replay.DEAD_PROXY)
+    assert env == {"PATH": "/bin", "BOARDWATCH_CONFIG_DIR": str(tmp_path / "config"),
+                   "TMPDIR": str(tmp_path / "tmp"), **dead}
+
+
+def test_offline_drops_no_proxy_and_with_llm_keeps_the_network(tmp_path: Path) -> None:
+    environ = {"NO_PROXY": "*", "HTTPS_PROXY": "http://corp:8080"}
+    offline = replay.run_env(tmp_path, environ)
+    assert "NO_PROXY" not in offline and offline["HTTPS_PROXY"] == replay.DEAD_PROXY
+    online = replay.run_env(tmp_path, environ, offline=False)
+    assert online["NO_PROXY"] == "*" and online["HTTPS_PROXY"] == "http://corp:8080"
 
 
 def _funnel(leads: list[int], dropped: list[int], *, seconds: float = 1.0) -> dict[str, Any]:
@@ -316,9 +326,18 @@ def _funnel(leads: list[int], dropped: list[int], *, seconds: float = 1.0) -> di
     }
 
 
-def _arm_with(tmp_path: Path, name: str, funnel: dict[str, Any]) -> Path:
+def _arm_with(
+    tmp_path: Path, name: str, funnel: dict[str, Any], *, exit_code: int = 0,
+    isolation: str = "ok: the source store holds no row of this run",
+    folders: tuple[str, ...] = ("Acme_Engineer", "_closed/Old_Role"),
+) -> Path:
     arm = tmp_path / name
     (arm / "out" / "2026-11-28").mkdir(parents=True)
+    for folder in folders:
+        (arm / "queue" / folder).mkdir(parents=True)
+    (arm / "result.json").write_text(
+        json.dumps({"exit": exit_code, "isolation": isolation, "wall_seconds": 700.0})
+    )
     text = json.dumps(funnel).replace("/scratch/arm", str(arm))
     (arm / "out" / "2026-11-28" / f"funnel-{funnel['run_id']}.json").write_text(text)
     return arm
@@ -357,10 +376,11 @@ def test_diff_reports_a_changed_slate_or_a_changed_membership(
 
 
 def test_the_post_run_check_sees_a_leaked_run_that_is_still_in_the_wal(tmp_path: Path) -> None:
-    """The check that a replay left no row in the source must read the WAL: a leaked run's rows
-    sit there until a checkpoint, and `immutable=1` reads them as absent."""
-    db_path = tmp_path / "boardwatch.db"
-    writer = sqlite3.connect(db_path)
+    """A leaked run's rows sit in the WAL until a checkpoint, and `immutable=1` reads them as
+    absent, so with WAL content the check reads a copy of the main file and the WAL."""
+    live = tmp_path / "live"
+    live.mkdir()
+    writer = sqlite3.connect(live / "boardwatch.db")
     writer.execute("pragma journal_mode=wal")
     writer.execute("pragma wal_autocheckpoint=0")
     writer.execute("create table runs (id integer primary key, started_at text)")
@@ -368,33 +388,32 @@ def test_the_post_run_check_sees_a_leaked_run_that_is_still_in_the_wal(tmp_path:
     writer.execute("pragma wal_checkpoint(TRUNCATE)")
     writer.execute("insert into runs values (2923, '2026-11-28 19:54:08.898837')")
     writer.commit()
-    assert (tmp_path / "boardwatch.db-wal").stat().st_size > 0, "the row never reached the WAL"
+    assert (live / "boardwatch.db-wal").stat().st_size > 0, "the row never reached the WAL"
+    listing = sorted(p.name for p in live.iterdir())
     try:
-        assert replay.source_has_run(tmp_path, 2923, "2026-11-28T19:54:08.898837")
-        assert not replay.source_has_run(tmp_path, 2923, "2026-11-28T20:00:00.000000")
+        scratch = tmp_path / "arm" / "isolation-check"
+        assert replay.source_has_run(live, 2923, "2026-11-28T19:54:08.898837", scratch)
+        assert not replay.source_has_run(live, 2923, "2026-11-28T20:00:00.000000", scratch)
+        assert not scratch.exists()
+        assert sorted(p.name for p in live.iterdir()) == listing
     finally:
         writer.close()
 
 
-def test_a_wal_store_whose_last_connection_closed_is_still_readable(tmp_path: Path) -> None:
-    """The live store between runs: WAL mode, no `-wal` or `-shm` left, so `mode=ro` cannot open."""
+def test_the_post_run_check_creates_no_sidecar_beside_a_quiet_live_store(tmp_path: Path) -> None:
+    """The live store between runs: WAL mode, its last connection closed, no `-wal` or `-shm`.
+    `mode=ro` would create both in the live directory; the check must leave it as it was."""
     db = sqlite3.connect(tmp_path / "boardwatch.db")
     db.execute("pragma journal_mode=wal")
     db.execute("create table runs (id integer primary key, started_at text)")
     db.execute("insert into runs values (1, '2026-11-28 10:00:00')")
     db.commit()
     db.close()
-    assert not (tmp_path / "boardwatch.db-shm").exists(), "the sidecars outlived the connection"
-    # Where `mode=ro` cannot create the `-shm` it needs (the live store refused it on 2026-11-28).
-    tmp_path.chmod(0o555)
-    try:
-        with pytest.raises(sqlite3.OperationalError):
-            sqlite3.connect(f"file:{tmp_path / 'boardwatch.db'}?mode=ro", uri=True).execute(
-                "select 1 from sqlite_master"
-            )
-        assert replay.source_has_run(tmp_path, 1, "2026-11-28T10:00:00")
-    finally:
-        tmp_path.chmod(0o755)
+    before = sorted(p.name for p in tmp_path.iterdir())
+    assert before == ["boardwatch.db"], before
+
+    assert replay.source_has_run(tmp_path, 1, "2026-11-28T10:00:00", tmp_path / "scratch")
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
 
 
 @pytest.mark.parametrize(
@@ -423,3 +442,126 @@ def test_run_arm_fails_when_the_source_store_holds_the_arms_run_row(
 
     assert code == expect_code
     assert json.loads((arm / "result.json").read_text())["isolation"].startswith(expect)
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "isolation", "why"),
+    [(1, "ok", "exited 1"), (0, "BROKEN: the source store holds this arm's run row", "BROKEN"),
+     (0, "unverified: the source store kept changing", "unverified")],
+)
+def test_diff_refuses_an_arm_that_did_not_finish_cleanly(
+    tmp_path: Path, exit_code: int, isolation: str, why: str
+) -> None:
+    """The funnel is written before queue sync and the morning report, so two identical funnels
+    do not show that both runs finished."""
+    a = _arm_with(tmp_path, "a", _funnel([1, 2], [5]))
+    b = _arm_with(tmp_path, "b", _funnel([1, 2], [5]), exit_code=exit_code, isolation=isolation)
+    with pytest.raises(Refused, match=why):
+        replay.diff_arms(a, b)
+
+
+def test_diff_reports_a_different_queue_outcome_behind_identical_funnels(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a = _arm_with(tmp_path, "a", _funnel([1, 2], [5]))
+    b = _arm_with(tmp_path, "b", _funnel([1, 2], [5]), folders=("_closed/Acme_Engineer",))
+    assert replay.diff_arms(a, b) == 1
+    assert "queue folders" in capsys.readouterr().out
+
+
+def test_a_symlinked_config_file_becomes_a_copy_and_its_target_is_never_written(
+    tmp_path: Path,
+) -> None:
+    """A `config.toml` kept in a dotfiles repository is a link out of the config dir. The rewrite
+    and an overlay must change the arm's copy, never the file the link names."""
+    source = _source(tmp_path)
+    dotfiles = tmp_path / "dotfiles"
+    dotfiles.mkdir()
+    real_config = dotfiles / "config.toml"
+    (source.config_dir / "config.toml").rename(real_config)
+    (source.config_dir / "config.toml").symlink_to(real_config)
+    real_routes = dotfiles / "apply-routes.toml"
+    real_routes.write_text('last_hosts = ["indeed.com"]\n')
+    (source.config_dir / "apply-routes.toml").symlink_to(real_routes)
+    overlay = tmp_path / "overlay"
+    overlay.mkdir()
+    (overlay / "apply-routes.toml").write_text("last_hosts = []\n")
+    before = {p: p.read_bytes() for p in (real_config, real_routes)}
+
+    (arm,) = replay.clone(source, tmp_path / "scratch", ["change"], overlays={"change": overlay})
+
+    assert {p: p.read_bytes() for p in (real_config, real_routes)} == before
+    assert not (arm / "config" / "config.toml").is_symlink()
+    kept = tomllib.loads((arm / "config" / "config.toml").read_text())
+    assert kept["gate"]["model"] == "sonnet", "the arm lost the operator's own config"
+    assert (arm / "config" / "apply-routes.toml").read_text() == "last_hosts = []\n"
+    assert replay.verify_isolation(arm, source, with_llm=False).data_dir == arm / "data"
+
+
+def test_the_post_run_check_never_reads_a_copy_taken_while_the_store_moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = tmp_path / "live"
+    live.mkdir()
+    writer = sqlite3.connect(live / "boardwatch.db")
+    writer.execute("pragma journal_mode=wal")
+    writer.execute("pragma wal_autocheckpoint=0")
+    writer.execute("create table runs (id integer primary key, started_at text)")
+    writer.commit()
+    real_copy = replay._copy
+
+    def copy_while_writing(src: Path, dst: Path) -> None:
+        real_copy(src, dst)
+        writer.execute("insert into runs (started_at) values ('peer')")
+        writer.commit()
+
+    monkeypatch.setattr(replay, "_copy", copy_while_writing)
+    try:
+        with pytest.raises(Refused, match="kept changing"):
+            replay.source_has_run(live, 1, "2026-11-28T10:00:00", tmp_path / "check")
+    finally:
+        writer.close()
+
+
+def test_run_arm_reports_an_unverifiable_isolation_as_its_own_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _source(tmp_path)
+    (arm,) = replay.clone(source, tmp_path / "scratch", ["base"])
+
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        (arm / "out" / "d").mkdir(parents=True)
+        (arm / "out" / "d" / "funnel-9.json").write_text(
+            json.dumps({"run_id": 9, "started_at": "2026-11-28T10:00:00", "leads": []})
+        )
+        return subprocess.CompletedProcess(argv, 0)
+
+    def moving(*args: Any) -> bool:
+        raise Refused("the source store kept changing")
+
+    monkeypatch.setattr(replay, "source_has_run", moving)
+    assert replay.run_arm(arm, [], boardwatch=BOARDWATCH, runner=fake_run) == 4
+    assert json.loads((arm / "result.json").read_text())["isolation"].startswith("unverified")
+
+
+def test_a_wal_that_vanishes_mid_check_is_sampled_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last writer can close between the sample and the copy and take its WAL with it."""
+    live = tmp_path / "live"
+    live.mkdir()
+    writer = sqlite3.connect(live / "boardwatch.db")
+    writer.execute("pragma journal_mode=wal")
+    writer.execute("pragma wal_autocheckpoint=0")
+    writer.execute("create table runs (id integer primary key, started_at text)")
+    writer.execute("insert into runs values (7, '2026-11-28 10:00:00')")
+    writer.commit()
+    real_copy = replay._copy
+
+    def writer_closes_first(src: Path, dst: Path) -> None:
+        if src.name.endswith("-wal"):
+            writer.close()  # checkpoints and deletes the WAL
+        real_copy(src, dst)
+
+    monkeypatch.setattr(replay, "_copy", writer_closes_first)
+    assert replay.source_has_run(live, 7, "2026-11-28T10:00:00", tmp_path / "check")

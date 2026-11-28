@@ -37036,11 +37036,25 @@ change told apart.
 - **Links stay in the arm.** `cp -R` copies a symlink as a link, and the maintainer's config keeps `tailored` and
   `projected` as links into the data dir and 750 job-apps staging links into another repository. A link into a
   source dir is pointed at the arm's copy; any other is removed and named in `replay.json`.
-- **Isolation is checked after the run as well**, through a read that sees the WAL (`mode=ro`, falling back to
-  `immutable=1` only where `mode=ro` cannot create its `-shm`): `immutable=1` alone reads a leaked run's
-  un-checkpointed rows as absent, which a mutation of the end-to-end test showed.
+- **Isolation is checked after the run as well**, through a read that sees the WAL: `immutable=1` alone reads a
+  leaked run's un-checkpointed rows as absent, which a mutation of the end-to-end test showed.
 - **A code change runs from a worktree's venv** (`--boardwatch`), so the primary checkout, which is the nightly's
   code, never changes branch.
+- **Offline by construction, not only by switches.** The run gets `TMPDIR` in the arm and every proxy variable
+  pointed at a closed port (unless `--with-llm`), so a request nothing switched off, such as a cold Tectonic cache's
+  download, fails in the arm's log instead of going out. **One write outside the arm remains, stated:** the run
+  shares the operator's Tectonic cache, as every nightly does; a warm cache is only read, and a cold one gets its
+  index files written before the proxy refuses the download. A cache pinned inside the arm would be cold on every
+  replay and fail every render, so isolating it means cloning it (T373).
+- **Never open the live store in a mode that writes beside it.** `mode=ro` maps, and can create, the `-wal` and
+  `-shm` sidecars; the first acceptance runs' checks did touch the live `-shm` (15:05:46 on 2026-11-28, harmless). The
+  post-run check reads `immutable=1` when the WAL is empty and otherwise a copy of the main file and the WAL taken
+  from one unchanged state.
+- **Links are repaired before anything writes into the arm**, and a link out of the source dirs to a FILE becomes a
+  copy, so neither the config rewrite nor an overlay can write through a link, and a `config.toml` kept in a
+  dotfiles repository is kept.
+- **`diff` compares finished runs only.** The funnel is written before queue sync and the morning report, so `diff`
+  refuses an arm without exit 0 and isolation `ok`, and compares the queue folders the runs left as well.
 
 **What it is not.** A replay previews the NEXT slate from the standing pool minus the next scan's postings; it is
 not a re-run of last night, and its net-new count is not B1. The scan, lanes, liveness and the death probe stay the
