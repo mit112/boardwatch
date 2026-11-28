@@ -22,12 +22,13 @@ The rewrite is then checked by loading the arm's `Settings` through `load_settin
 CLI does.
 
 `run` appends `--no-scan --no-check-liveness --queue-root --out` pointed into the arm, removes every
-`BOARDWATCH_*` variable from the environment (so no heartbeat or alert is sent), puts `TMPDIR` in
-the arm, points every proxy variable at a closed port unless `--with-llm` (Tectonic, which honours
-them, then fails in the log instead of downloading; boardwatch's own `Fetcher` does not read proxy
-variables, `trust_env=False`, so its requests are kept off by the switches above), and afterwards
-checks, without opening the live store in a mode that writes its sidecars, that the source holds no
-row of the arm's run. A code change runs from a worktree with its own venv (`--boardwatch`), so the
+`BOARDWATCH_*` variable from the environment (so no heartbeat or alert is sent), puts `TMPDIR` and
+`TECTONIC_CACHE_DIR` in the arm (`clone` copies the operator's Tectonic cache there, warm), points
+every proxy variable at a closed port unless `--with-llm` (Tectonic, which honours them, then fails
+in the log instead of downloading; boardwatch's own `Fetcher` does not read proxy variables,
+`trust_env=False`, so its requests are kept off by the switches above), and afterwards checks,
+without opening the live store in a mode that writes its sidecars, that the source holds no row of
+the arm's run. A code change runs from a worktree with its own venv (`--boardwatch`), so the
 primary checkout never changes branch.
 
 `diff` refuses an arm whose run did not exit 0 with isolation ok, then compares the two funnels
@@ -151,6 +152,16 @@ def _copy(src: Path, dst: Path) -> None:
         shutil.copytree(src, dst, symlinks=True)
     else:
         shutil.copy2(src, dst)
+
+
+def tectonic_cache_source(environ: Mapping[str, str]) -> Path:
+    """Where the operator's Tectonic keeps its bundle cache: `TECTONIC_CACHE_DIR`, else the
+    platform cache dir Tectonic 0.17 uses (`TectonicProject.Tectonic` on macOS)."""
+    if configured := environ.get("TECTONIC_CACHE_DIR"):
+        return Path(configured)
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "TectonicProject.Tectonic"
+    return Path(environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "Tectonic"
 
 
 def _is_within(path: Path, parent: Path) -> bool:
@@ -278,6 +289,7 @@ def clone(
         raise Refused(f"already exists: {', '.join(map(str, existing))}")
 
     before = check_quiet(source.data_dir)
+    tectonic = tectonic_cache_source(os.environ)
     root.mkdir(parents=True, exist_ok=True)
     made: list[Path] = []
     try:
@@ -294,6 +306,12 @@ def clone(
             else:
                 (arm / "queue").mkdir()
             (arm / "out").mkdir()
+            # A warm private cache: a run writes into a cold one, and a cache pinned empty in the
+            # arm would need a download behind the dead proxy on every render (T373).
+            if tectonic.is_dir():
+                shutil.copytree(tectonic, arm / "tectonic-cache", symlinks=True)
+            else:
+                (arm / "tectonic-cache").mkdir()
         after = store_state(source.data_dir)
         if after != before:
             raise Refused(f"the source store changed while it was copied ({before} -> {after})")
@@ -313,6 +331,7 @@ def clone(
                 "overlay": str(overlays[arm.name]) if arm.name in overlays else None,
                 "with_llm": with_llm,
                 "links_removed": removed,
+                "tectonic_cache_source": str(tectonic) if tectonic.is_dir() else None,
                 "cloned_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             }
             (arm / "replay.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -355,6 +374,7 @@ def run_env(arm: Path, environ: Mapping[str, str], *, offline: bool = True) -> d
     env = {k: v for k, v in environ.items() if not k.startswith("BOARDWATCH_")}
     env["BOARDWATCH_CONFIG_DIR"] = str(arm / "config")
     env["TMPDIR"] = str(arm / "tmp")
+    env["TECTONIC_CACHE_DIR"] = str(arm / "tectonic-cache")
     if offline:
         for key in ("NO_PROXY", "no_proxy"):
             env.pop(key, None)
