@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Every read of the delivered leads spends less time mapping versions to postings (T379).** Above 5,000 ids the
+  map scanned all 1.56M posting versions and filtered them in Python; the filter now runs inside SQLite. On clones of
+  the 2026-11-29 store the funnel's apply-lane read fell from 13–21 s to 8.5–10 s with identical placements. The queue
+  sync and the web viewer's apply and skip use the same read. Nothing a user sees changes.
 - **The run's funnel spends about 30 s less recounting the lanes' first captures (T378).** The test "this company was
   never scanned before" scanned the whole scan history once per lane row (6,235 rows over 811,819 scans on run 2927).
   It now reads each company's first run once. On clones of the 2026-11-29 store the recount fell from 30 s to 0.4 s
