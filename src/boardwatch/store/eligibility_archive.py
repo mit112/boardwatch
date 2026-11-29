@@ -9,7 +9,7 @@ version carried 4.45 entries there on average, one of them current, so the cold 
 of a 913 MB index.
 
 **What moves.** A superseded input moves, with its evaluations, requirements and support rows,
-only when all four hold:
+only when all six hold:
 
 1. its identity is neither the current one nor one of the `keep` most recent superseded ones
    (recency is the identity's newest input id);
@@ -17,27 +17,33 @@ only when all four hold:
 3. no LLM evaluation references it (the gate's re-key recovery and the funnel read LLM rows under
    any key);
 4. the current identity holds a deterministic evaluation of the same version whose id is HIGHER
-   than every evaluation of it.
+   than every evaluation of it;
+5. every evaluation of it names a run (the funnel counts the store's run-less evaluations);
+6. every evaluation of it was written by a run older than `run_floor`, the oldest run the
+   delivery-drought detector reads (`notify.delivery_drought.window_run_ids`).
 
 Rule 4 keeps every reader's answer unchanged without teaching any reader about the archive. A
 reader scoped to the current identity never reads a superseded row. `load_audit`'s fallback, the
 newest evaluation of ANY identity for a posting (what `show`, the runner and the viewer get for a
 closed posting), is answered by a row at least as new as that current-identity row, and that row
-stays. Closed postings and older versions keep every row, because their newest row can be a
-superseded one.
+stays; so is the runner's newest-evaluation-per-posting read. Closed postings and older versions
+keep every row, because their newest row can be a superseded one. Rules 5 and 6 cover the two
+readers that count evaluations by run rather than by posting.
 
-**How it moves: copy, verify, delete.** SQLite in WAL mode does not commit across attached files
+**How it moves: copy, then delete.** SQLite in WAL mode does not commit across attached files
 atomically, so one transaction cannot both write the archive and delete from the store safely.
-The copy is one transaction on the archive (ids unchanged). The verify compares every archived row
-that is still live with its original, column by column and storage class by storage class. The
-delete is one transaction on the store: exactly the archived ids, children first, with foreign
-keys on, and the four no-delete triggers dropped and re-created inside it. An interruption after
-the copy leaves rows in both files, which the next call verifies and finishes. No step can leave a
-row in neither.
+The copy is one transaction on the archive: the rows that are movable now, ids unchanged. The
+delete is one transaction on the store, under its write lock. It re-reads the current identity
+and refuses if it moved (`ArchiveIdentityChanged`: a `policy set` does not take the scan lease),
+recomputes the movable rows, keeps only those already in the archive, proves each equal to its
+archived copy column by column and storage class by storage class, and deletes them children
+first, foreign keys on, with the four no-delete triggers dropped and re-created inside it. A row
+copied by an interrupted call and no longer movable stays in both files; no step can leave a row
+in neither.
 
 **ids.** SQLite gives a new row one more than its table's largest rowid, so a moved id at or above
-the largest id that stays live could be handed out again. That is refused (`ArchiveIdReuse`)
-before the copy commits.
+the largest id that stays live could be handed out again. That is refused (`ArchiveIdReuse`) in
+both phases.
 
 The archive only grows: its tables carry the same no-update and no-delete triggers, and their
 columns are the store's at the first move (a later column fails the copy loudly). Nothing reads
@@ -48,7 +54,7 @@ which this module never runs.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from itertools import zip_longest
@@ -73,6 +79,8 @@ _PARENT_KEY = {
     "eligibility_requirements": "evaluation_id",
     "eligibility_support": "requirement_id",
 }
+#: `run_floor=None` (no delivery run yet): no run is old enough to matter, so every run is.
+_NO_FLOOR = 2**63 - 1
 
 Identity = tuple[str, str]
 
@@ -83,17 +91,30 @@ class ArchiveIdReuse(RuntimeError):
     def __init__(self, table: str, moved_max: int, live_max: int | None) -> None:
         super().__init__(
             f"{table}: moving id {moved_max} would let SQLite hand it out again (largest id "
-            f"staying live: {live_max}); nothing was archived"
+            f"staying live: {live_max}); nothing was moved"
         )
         self.table = table
 
 
 class ArchiveMismatch(RuntimeError):
-    """An archived row differs from its live original, so the live row must not be deleted."""
+    """A live row to delete differs from its archived copy, or has none."""
 
-    def __init__(self, table: str, detail: str) -> None:
-        super().__init__(f"{table}: {detail}; nothing was deleted")
+    def __init__(self, table: str, row_id: object) -> None:
+        super().__init__(
+            f"{table}: row {row_id} differs from its archived copy; nothing was deleted"
+        )
         self.table = table
+        self.row_id = row_id
+
+
+class ArchiveIdentityChanged(RuntimeError):
+    """The current identity moved while rows were moving, so the rows to delete may be current."""
+
+    def __init__(self, was: Identity, now: Identity | None) -> None:
+        super().__init__(
+            f"the current eligibility identity changed during the move ({was} -> {now}); "
+            "nothing was deleted"
+        )
 
 
 class ArchiveTriggerMissing(RuntimeError):
@@ -139,10 +160,17 @@ def _split(
     return tuple(superseded[:keep]), tuple(superseded[keep:])
 
 
-def _movable_inputs(kept: Sequence[Identity]) -> str:
-    """The movable input ids (rules 1-4). Binds the current and kept identities, then current."""
+@dataclass(frozen=True)
+class _Movable:
+    """The movable-input SELECT (rules 1-6) and its parameters."""
+
+    sql: str
+    params: tuple[object, ...]
+
+
+def _movable(current: Identity, kept: Sequence[Identity], run_floor: int | None) -> _Movable:
     values = ", ".join("(?, ?)" for _ in range(len(kept) + 1))
-    return f"""
+    sql = f"""
         SELECT i.id FROM main.eligibility_inputs i
         WHERE i.posting_version_id IN (
             SELECT pv.id FROM main.postings p
@@ -155,7 +183,8 @@ def _movable_inputs(kept: Sequence[Identity]) -> str:
         AND (i.profile_hash, i.rules_hash) NOT IN (VALUES {values})
         AND NOT EXISTS (
             SELECT 1 FROM main.eligibility_evaluations e
-            WHERE e.input_id = i.id AND e.engine_kind = 'llm')
+            WHERE e.input_id = i.id
+            AND (e.engine_kind = 'llm' OR e.run_id IS NULL OR e.run_id >= ?))
         AND EXISTS (
             SELECT 1 FROM main.eligibility_inputs ci
             JOIN main.eligibility_evaluations ce ON ce.input_id = ci.id
@@ -166,44 +195,68 @@ def _movable_inputs(kept: Sequence[Identity]) -> str:
                 SELECT coalesce(max(e2.id), 0) FROM main.eligibility_evaluations e2
                 WHERE e2.input_id = i.id))
     """
-
-
-def _movable_params(current: Identity, kept: Sequence[Identity]) -> tuple[str, ...]:
     flat = [h for identity in (current, *kept) for h in identity]
-    return (*flat, *current)
+    floor = _NO_FLOOR if run_floor is None else run_floor
+    return _Movable(sql, (*flat, floor, *current))
 
 
-def plan_archive(engine: Engine, current: Identity, keep: int) -> ArchivePlan:
+def plan_archive(
+    engine: Engine, current: Identity, keep: int, run_floor: int | None
+) -> ArchivePlan:
     """Count what `archive_superseded` would move, reading only (pass the read-only engine)."""
     raw = engine.raw_connection()
     try:
-        return _plan(_driver(raw).cursor(), current, keep)
+        cur = _driver(raw).cursor()
+        kept, superseded = _split(_identities_newest_first(cur), current, keep)
+        movable = _movable(current, kept, run_floor)
+        row = cur.execute(
+            f"""
+            WITH mi AS ({movable.sql}),
+            me AS (
+                SELECT id FROM main.eligibility_evaluations
+                WHERE input_id IN (SELECT id FROM mi)),
+            mr AS (
+                SELECT id FROM main.eligibility_requirements
+                WHERE evaluation_id IN (SELECT id FROM me))
+            SELECT (SELECT count(*) FROM mi), (SELECT count(*) FROM me),
+                (SELECT count(*) FROM mr),
+                (SELECT count(*) FROM main.eligibility_support
+                 WHERE requirement_id IN (SELECT id FROM mr))
+            """,
+            movable.params,
+        ).fetchone()
     finally:
         raw.close()
-
-
-def _plan(cur: sqlite3.Cursor, current: Identity, keep: int) -> ArchivePlan:
-    kept, superseded = _split(_identities_newest_first(cur), current, keep)
-    row = cur.execute(
-        f"""
-        WITH mi AS ({_movable_inputs(kept)}),
-        me AS (
-            SELECT id FROM main.eligibility_evaluations WHERE input_id IN (SELECT id FROM mi)),
-        mr AS (
-            SELECT id FROM main.eligibility_requirements
-            WHERE evaluation_id IN (SELECT id FROM me))
-        SELECT (SELECT count(*) FROM mi), (SELECT count(*) FROM me), (SELECT count(*) FROM mr),
-            (SELECT count(*) FROM main.eligibility_support
-             WHERE requirement_id IN (SELECT id FROM mr))
-        """,
-        _movable_params(current, kept),
-    ).fetchone()
     return ArchivePlan(
         current=current,
         kept=kept,
         superseded=superseded,
         rows=dict(zip(TABLES, map(int, row), strict=True)),
     )
+
+
+def _target(table: str) -> str:
+    return f"temp.move_{table}"
+
+
+def _select_targets(cur: sqlite3.Cursor, movable: _Movable, *, archived_only: bool) -> None:
+    """One temp table of ids per table: the movable inputs (only those already archived when
+    `archived_only`) and every live row under them."""
+    for table in TABLES:
+        cur.execute(f"DROP TABLE IF EXISTS {_target(table)}")
+    in_archive = (
+        f"WHERE id IN (SELECT id FROM {_SCHEMA}.eligibility_inputs)" if archived_only else ""
+    )
+    cur.execute(
+        f"CREATE TEMP TABLE move_eligibility_inputs AS "
+        f"SELECT id FROM ({movable.sql}) {in_archive}",
+        movable.params,
+    )
+    for parent, child in zip(TABLES, TABLES[1:], strict=False):
+        cur.execute(
+            f"CREATE TEMP TABLE move_{child} AS SELECT id FROM main.{child} "
+            f"WHERE {_PARENT_KEY[child]} IN (SELECT id FROM {_target(parent)})"
+        )
 
 
 def _ensure_archive_tables(cur: sqlite3.Cursor) -> None:
@@ -222,34 +275,29 @@ def _ensure_archive_tables(cur: sqlite3.Cursor) -> None:
 
 def _check_id_reuse(cur: sqlite3.Cursor) -> None:
     for table in TABLES:
-        moved_max = cur.execute(f"SELECT max(id) FROM {_SCHEMA}.{table}").fetchone()[0]
+        moved_max = cur.execute(f"SELECT max(id) FROM {_target(table)}").fetchone()[0]
         if moved_max is None:
             continue
         live_max = cur.execute(
             f"SELECT max(id) FROM main.{table} "
-            f"WHERE id NOT IN (SELECT id FROM {_SCHEMA}.{table})"
+            f"WHERE id NOT IN (SELECT id FROM {_target(table)})"
         ).fetchone()[0]
         if live_max is None or moved_max >= live_max:
             raise ArchiveIdReuse(table, int(moved_max), None if live_max is None else int(live_max))
 
 
-def _copy(cur: sqlite3.Cursor, current: Identity, kept: Sequence[Identity]) -> None:
+def _copy(cur: sqlite3.Cursor, movable: _Movable) -> None:
     cur.execute("BEGIN")
     try:
         _ensure_archive_tables(cur)
-        cur.execute(
-            f"INSERT INTO {_SCHEMA}.eligibility_inputs SELECT * FROM main.eligibility_inputs "
-            f"WHERE id IN ({_movable_inputs(kept)}) "
-            f"AND id NOT IN (SELECT id FROM {_SCHEMA}.eligibility_inputs)",
-            _movable_params(current, kept),
-        )
-        for parent, child in zip(TABLES, TABLES[1:], strict=False):
-            cur.execute(
-                f"INSERT INTO {_SCHEMA}.{child} SELECT * FROM main.{child} "
-                f"WHERE {_PARENT_KEY[child]} IN (SELECT id FROM {_SCHEMA}.{parent}) "
-                f"AND id NOT IN (SELECT id FROM {_SCHEMA}.{child})"
-            )
+        _select_targets(cur, movable, archived_only=False)
         _check_id_reuse(cur)
+        for table in TABLES:
+            cur.execute(
+                f"INSERT INTO {_SCHEMA}.{table} SELECT * FROM main.{table} "
+                f"WHERE id IN (SELECT id FROM {_target(table)}) "
+                f"AND id NOT IN (SELECT id FROM {_SCHEMA}.{table})"
+            )
     except BaseException:
         cur.execute("ROLLBACK")
         raise
@@ -262,33 +310,39 @@ def _typed(row: Sequence[Any] | None) -> tuple[tuple[type, Any], ...] | None:
 
 
 def _verify(conn: sqlite3.Connection) -> None:
-    """Prove every archived row that is still live equal to its original, in one snapshot."""
-    conn.execute("BEGIN")
-    try:
-        for table in TABLES:
-            # Closed on every exit: a half-read statement keeps the archive locked, and the
-            # DETACH that follows a mismatch would then raise in place of the mismatch.
-            with closing(conn.cursor()) as live, closing(conn.cursor()) as moved:
-                live.execute(
-                    f"SELECT * FROM main.{table} "
-                    f"WHERE id IN (SELECT id FROM {_SCHEMA}.{table}) ORDER BY id"
-                )
-                moved.execute(
-                    f"SELECT * FROM {_SCHEMA}.{table} "
-                    f"WHERE id IN (SELECT id FROM main.{table}) ORDER BY id"
-                )
-                for a, b in zip_longest(live, moved):
-                    if _typed(a) != _typed(b):
-                        raise ArchiveMismatch(
-                            table, f"archived row {(a or b)[0]} differs from the live row"
-                        )
-    finally:
-        conn.execute("COMMIT")
+    """Prove every live row about to be deleted equal to its archived copy."""
+    for table in TABLES:
+        # Closed on every exit: a half-read statement keeps the archive locked, and the DETACH
+        # that follows a mismatch would then raise in place of the mismatch.
+        with closing(conn.cursor()) as live, closing(conn.cursor()) as moved:
+            live.execute(
+                f"SELECT * FROM main.{table} "
+                f"WHERE id IN (SELECT id FROM {_target(table)}) ORDER BY id"
+            )
+            moved.execute(
+                f"SELECT * FROM {_SCHEMA}.{table} "
+                f"WHERE id IN (SELECT id FROM {_target(table)}) ORDER BY id"
+            )
+            for a, b in zip_longest(live, moved):
+                if _typed(a) != _typed(b):
+                    raise ArchiveMismatch(table, (a or b)[0])
 
 
-def _delete(cur: sqlite3.Cursor) -> dict[str, int]:
+def _delete(
+    conn: sqlite3.Connection,
+    movable: _Movable,
+    current: Identity,
+    identity_now: Callable[[], Identity | None],
+) -> dict[str, int]:
+    cur = conn.cursor()
     cur.execute("BEGIN IMMEDIATE")
     try:
+        # Under the write lock no other writer can commit a profile change, so a read on another
+        # connection now sees the identity that holds for the rest of this transaction.
+        if (now := identity_now()) != current:
+            raise ArchiveIdentityChanged(current, now)
+        _select_targets(cur, movable, archived_only=True)
+        _verify(conn)
         _check_id_reuse(cur)
         triggers: list[str] = []
         for table in TABLES:
@@ -302,7 +356,7 @@ def _delete(cur: sqlite3.Cursor) -> dict[str, int]:
             cur.execute(f"DROP TRIGGER main.{name}")
         deleted: dict[str, int] = {}
         for table in reversed(TABLES):
-            cur.execute(f"DELETE FROM main.{table} WHERE id IN (SELECT id FROM {_SCHEMA}.{table})")
+            cur.execute(f"DELETE FROM main.{table} WHERE id IN (SELECT id FROM {_target(table)})")
             deleted[table] = cur.rowcount
         for sql in triggers:
             cur.execute(sql)
@@ -313,11 +367,19 @@ def _delete(cur: sqlite3.Cursor) -> dict[str, int]:
     return {table: deleted[table] for table in TABLES}
 
 
-def archive_superseded(engine: Engine, data_dir: Path, current: Identity, keep: int) -> ArchivePlan:
-    """Move what `plan_archive` counts into the archive, then delete it from the store.
+def archive_superseded(
+    engine: Engine,
+    data_dir: Path,
+    current: Identity,
+    keep: int,
+    run_floor: int | None,
+    identity_now: Callable[[], Identity | None],
+) -> ArchivePlan:
+    """Copy what `plan_archive` counts into the archive, then delete it from the store.
 
-    `rows` in the result is what left the store, per table, including rows an interrupted earlier
-    call had already copied. The caller holds the scan lease, so no run writes while rows move.
+    `identity_now` reads the current identity on a connection of its own. `rows` in the result
+    is what left the store, per table, including rows an interrupted earlier call copied. The
+    caller holds the scan lease, so no run writes while rows move.
     """
     target = archive_path(data_dir)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -332,11 +394,13 @@ def archive_superseded(engine: Engine, data_dir: Path, current: Identity, keep: 
         cur.execute(f"ATTACH DATABASE ? AS {_SCHEMA}", (str(target),))
         try:
             kept, superseded = _split(_identities_newest_first(cur), current, keep)
-            _copy(cur, current, kept)
-            _verify(conn)
-            moved = _delete(cur)
+            movable = _movable(current, kept, run_floor)
+            _copy(cur, movable)
+            moved = _delete(conn, movable, current, identity_now)
             return ArchivePlan(current=current, kept=kept, superseded=superseded, rows=moved)
         finally:
+            for table in TABLES:
+                cur.execute(f"DROP TABLE IF EXISTS {_target(table)}")
             cur.execute(f"DETACH DATABASE {_SCHEMA}")
     finally:
         raw.close()
