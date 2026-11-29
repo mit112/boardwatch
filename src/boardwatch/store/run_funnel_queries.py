@@ -465,11 +465,16 @@ def count_lane_captures(
     stricter than either alone. Slugs compare case-folded, as `stored_slug` resolves a lane's
     spelling to the stored row.
     """
-    prior = board_scans.alias("prior")
-    earlier = (
-        select(prior.c.id)
-        .where(prior.c.company_id == companies.c.id, prior.c.run_id < run_id)
-        .exists()
+    # "No row in an earlier run" as each company's first run, grouped once. As a correlated
+    # NOT EXISTS it scanned the whole table per lane row, since no index leads on `company_id`:
+    # 47-63 s for run 2927's 6,235 lane rows over 811,819 scans, against 0.3 s grouped.
+    first_run = (
+        select(
+            board_scans.c.company_id.label("company_id"),
+            func.min(board_scans.c.run_id).label("run_id"),
+        )
+        .group_by(board_scans.c.company_id)
+        .subquery("first_run")
     )
     new_posting = (
         select(posting_events.c.id)
@@ -484,10 +489,11 @@ def count_lane_captures(
     captured_rows = conn.execute(
         select(companies.c.provider, companies.c.slug, board_scans.c.lane)
         .join(board_scans, board_scans.c.company_id == companies.c.id)
+        .join(first_run, first_run.c.company_id == companies.c.id)
         .where(
             board_scans.c.run_id == run_id,
             board_scans.c.scan_kind == "lane",
-            ~earlier,
+            first_run.c.run_id >= run_id,
             new_posting,
         )
         .distinct()
