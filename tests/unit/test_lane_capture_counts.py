@@ -236,9 +236,12 @@ def test_the_earlier_scan_test_never_scans_board_scans_once_per_lane_row(engine:
                 return True
         return False
 
+    # Only `board_scans` (as itself or the old alias): the unchanged posting-event check may
+    # plan differently across SQLite versions, and it is not what this test is about.
     scans = [
         str(row[3])
         for row in plan
-        if str(row[3]).startswith("SCAN") and under_correlated(int(row[0]))
+        if str(row[3]).split()[:2] in (["SCAN", "board_scans"], ["SCAN", "prior"])
+        and under_correlated(int(row[0]))
     ]
     assert scans == [], [str(row[3]) for row in plan]
