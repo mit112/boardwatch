@@ -19,8 +19,9 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, event, insert, select
 
 from boardwatch.core.settings import Settings
 from boardwatch.eligibility.facts import Facts, Policy, facts_payload
@@ -442,3 +443,37 @@ def test_notify_agrees_with_top_on_zero_signal_hiding(tmp_path: Path) -> None:
     assert zero_id not in notify_ids
     assert ordinary_id in top_ids
     assert ordinary_id in notify_ids
+
+
+def test_the_new_posting_read_seeks_each_id_by_primary_key(tmp_path: Path) -> None:
+    """Each id chunk of the new-posting read seeks `postings` by primary key.
+
+    A bare `status = 'open'` beside `id IN (...)` lets SQLite (no ANALYZE statistics, as on the
+    live store) walk every open posting once per chunk instead: 2.6 s against 0.07 s for
+    37,438 ids on the 2026-11-29 store. Ten postings, because with two ids the planner picks
+    the primary key even for the bare term.
+    """
+    settings = _settings(tmp_path)
+    engine = _engine(settings)
+    _seed_profile(engine)
+    for i in range(10):
+        _seed_posting(engine, title="Backend Engineer", slug=f"p{i}")
+    seen: list[tuple[str, Any]] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _grab(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        if "FROM postings JOIN companies" in statement and "postings.id IN" in statement:
+            seen.append((statement, parameters))
+
+    with engine.connect() as conn:
+        profile = profile_view_from_row(get_profile(conn))
+        assert len(select_new_matches(conn, 0, profile, settings).items) == 10
+    event.remove(engine, "before_cursor_execute", _grab)
+    assert seen
+    with engine.connect() as conn:
+        for statement, parameters in seen:
+            plan = " ".join(
+                str(row[3])
+                for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters)
+            )
+            assert "SEARCH postings USING INTEGER PRIMARY KEY" in plan, plan

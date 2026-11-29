@@ -1,8 +1,9 @@
 """Storing and loading identities (design §1.2, §2.2, §6.3)."""
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import insert, update
+from sqlalchemy import event, insert, update
 
 from boardwatch.core.posting_identity import compute_identities
 from boardwatch.store.identity_queries import (
@@ -11,6 +12,7 @@ from boardwatch.store.identity_queries import (
     load_identity_inputs,
     write_identities,
 )
+from boardwatch.store.param_chunks import ID_CHUNK_SIZE
 from boardwatch.store.tables import posting_identities, postings
 
 
@@ -145,6 +147,44 @@ def test_an_explicit_id_list_bounds_the_load(seed_dedup):
         assert [r.posting_id for r in load_identity_inputs(conn, [seed.posting_ids[0]])] == [
             seed.posting_ids[0]
         ]
+
+
+def test_an_explicit_id_list_is_read_by_primary_key_not_by_walking_the_open_set(seed_dedup):
+    """Each id chunk seeks `postings` by primary key, and a closed id is still left out.
+
+    A bare `status = 'open'` beside `id IN (...)` lets SQLite (no ANALYZE statistics, as on the
+    live store) seek `ix_postings_corpus` and walk every open posting once per 500-id chunk: the
+    funnel's dedup read of 63,507 ids cost 16.5 s that way on 2026-11-29. The fixture's plan is
+    the production plan because neither store has statistics.
+    """
+    seed = seed_dedup(count=2)
+    with seed.engine.begin() as conn:
+        conn.execute(
+            update(postings).where(postings.c.id == seed.posting_ids[1]).values(status="closed")
+        )
+    seen: list[tuple[str, Any]] = []
+
+    @event.listens_for(seed.engine, "before_cursor_execute")
+    def _grab(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        if "FROM postings" in statement:
+            seen.append((statement, parameters))
+
+    # A full production-sized chunk: with two ids the planner happens to pick the primary key
+    # even for the bare status term, so a short list would pass against the walk.
+    absent = range(10_000, 10_000 + ID_CHUNK_SIZE - len(seed.posting_ids))
+    with seed.engine.connect() as conn:
+        rows = load_identity_inputs(conn, [*seed.posting_ids, *absent])
+    event.remove(seed.engine, "before_cursor_execute", _grab)
+    assert [r.posting_id for r in rows] == [seed.posting_ids[0]]
+    assert seen
+    with seed.engine.connect() as conn:
+        for statement, parameters in seen:
+            plan = " ".join(
+                str(row[3])
+                for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters)
+            )
+            assert "SEARCH postings USING INTEGER PRIMARY KEY" in plan, plan
+            assert "ix_postings_corpus" not in plan, plan
 
 
 def test_round_trip_through_the_store_matches_direct_computation(seed_dedup):

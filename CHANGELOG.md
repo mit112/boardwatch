@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The run's funnel spends about 7 s less on its duplicate sweep (T377).** The read of the postings that can collide
+  looked each 500-id chunk up through the open-postings index, walking every open posting once per chunk, and the
+  resolver re-normalized each group's survivor for every member. On clones of the 2026-11-29 store the sweep fell from
+  about 34 s to 28 s with identical results. `boardwatch notify`'s read of new postings had the same walk (2.6 s to
+  0.07 s for 37k postings). Nothing a user sees changes.
 - **Apply and skip in the web viewer answer about 7 s sooner: the queue reconcile reads the delivered leads once
   (T376).** Its closed, ineligible, review and requisition-copy drains each re-ran the same read of every delivered
   lead. On a clone of the 2026-11-28 store the reconcile fell from 9.3–10.8 s to 3.3 s with the same four drain sets.

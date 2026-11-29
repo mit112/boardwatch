@@ -33,6 +33,9 @@ from boardwatch.core.posting_identity import (
 
 _HOST_RANK = {"ats": 0, "unknown": 1, "aggregator": 2}
 
+# company id, normalized title, normalized locations, normalized body.
+_QuadEvidence = tuple[int, str, str, str]
+
 
 class MissingSuppressionResolver(ValueError):
     """A kind is marked `suppresses=True` in the catalog but has no resolver here."""
@@ -62,8 +65,13 @@ def _elect(members: Sequence[IdentityInputs]) -> IdentityInputs:
     )
 
 
-def _verify_quad(a: IdentityInputs, b: IdentityInputs) -> bool:
+def _verify_quad(survivor: _QuadEvidence | None, b: IdentityInputs) -> bool:
     """Re-compare the underlying strings before acting on a hash equality.
+
+    `survivor` is the group survivor's `_quad_evidence`, computed once per group rather than
+    once per member: the body normalization is a regex over the whole JD, and recomputing it
+    per member was most of the funnel's dedup CPU (163k calls for 63.5k postings on the
+    2026-11-29 store).
 
     Locations AND body are checked for PRESENCE, not merely for equality, and that is not
     belt-and-braces: `compute_identities` emits no exact_quad without either (design §2.1;
@@ -86,16 +94,16 @@ def _verify_quad(a: IdentityInputs, b: IdentityInputs) -> bool:
     stop being actionable here, and `write_identities` drops each one as an unwanted kind
     the next time that posting's identities are written.
     """
-    loc_a = normalized_locations(a.locations)
-    body_a = body_evidence(a.body_text)
-    return (
-        a.company_id == b.company_id
-        and normalize_title(a.title) == normalize_title(b.title)
-        and loc_a is not None
-        and loc_a == normalized_locations(b.locations)
-        and body_a is not None
-        and body_a == body_evidence(b.body_text)
-    )
+    return survivor is not None and survivor == _quad_evidence(b)
+
+
+def _quad_evidence(m: IdentityInputs) -> _QuadEvidence | None:
+    """One posting's side of `_verify_quad`, or None when locations or body are absent."""
+    locations = normalized_locations(m.locations)
+    body = body_evidence(m.body_text)
+    if locations is None or body is None:
+        return None
+    return (m.company_id, normalize_title(m.title), locations, body)
 
 
 def _verify_cross_host(a: IdentityInputs, b: IdentityInputs) -> bool:
@@ -110,7 +118,8 @@ def _resolve_exact_quad(
     members: Sequence[IdentityInputs],
 ) -> tuple[IdentityInputs, list[IdentityInputs]]:
     survivor = _elect(members)
-    losers = [m for m in members if m is not survivor and _verify_quad(survivor, m)]
+    evidence = _quad_evidence(survivor)
+    losers = [m for m in members if m is not survivor and _verify_quad(evidence, m)]
     return survivor, losers
 
 
