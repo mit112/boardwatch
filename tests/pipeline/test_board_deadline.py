@@ -402,14 +402,21 @@ def test_a_board_queued_behind_an_abandoned_one_runs_soon_after_its_cap(
     engine: Engine, tmp_path: Path, looping: _DetailLoopProvider
 ) -> None:
     """T192c. With ONE worker, the abandoned thread holds the only slot: the healthy board behind
-    it ran only when the provider's loop had run out — hours, on the live fleet."""
+    it ran only when the provider's loop had run out — hours, on the live fleet.
+
+    Two claims, each read without a wall-clock bound from the start (T372): the board's clock
+    cut the loop short (fewer than its 20 requests were sent), and the freed slot went to the
+    healthy board at once. With a busy thread in the same process the abandoned one takes 3-4 s
+    to return after its cap, so a bound from the start failed with nothing wrong. The 1 s cap
+    leaves the healthy board's one request room for a collector pause on a loaded runner."""
     ids = {slug: _add_company(engine, slug) for slug in ("slow", "acme")}
-    summary, started = _loop_scan(
-        engine, tmp_path, looping, board_deadline_seconds=0.5, fetch_deadline_seconds=0.2
+    summary, _ = _loop_scan(
+        engine, tmp_path, looping, board_deadline_seconds=1.0, fetch_deadline_seconds=0.2
     )
 
     assert (summary.failed, summary.complete) == (1, 1)
-    assert looping.ended["acme"] - started < 2.0
+    assert sum("//slow-" in url for url in looping.requests) < 20
+    assert looping.ended["acme"] - looping.ended["slow"] < 2.0
     with engine.connect() as conn:
         statuses = dict(
             conn.execute(
