@@ -52,6 +52,7 @@ the two death-probe budgets.
 | `death_probe_budget` | int, ≥ 0 | 50 | Liveness probes per run against postings no board scan enumerates (0 disarms it) | next run |
 | `death_probe_company_budget` | int, ≥ 0 | 100 | List-endpoint reads per run, one per company, for providers that publish a whole board (Ashby, Greenhouse, Lever); 0 disarms that half | next run |
 | `death_probe_ttl_hours` | int, ≥ 1 | 24 | Hours before such a posting may be probed again | next run |
+| `death_probe_last_hosts` | list of hosts | `[]` | Hosts whose postings the death probe asks only after every other due posting, and never in its reserved slots. Name them as the run funnel's `death_probe.cost` table does (`www.indeed.com`); list a host whose answers have closed nothing | next run |
 | `form_question_fetch_budget` | int, ≥ 0 | 100 | Greenhouse application forms fetched per queue sync, looking for a citizenship or export-control hard stop the job description never states (0 disarms it) | next run |
 
 ### Discovery lanes

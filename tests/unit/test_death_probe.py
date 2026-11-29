@@ -1381,14 +1381,24 @@ def test_a_last_host_row_takes_no_never_asked_reserve_slot(tmp_path: Path) -> No
     assert url.asked == [*held[:4], other]  # type: ignore[attr-defined]
 
 
+@pytest.mark.parametrize(
+    "listed_url",
+    [
+        "https://www.indeed.com/viewjob?jk=2",
+        "https://www.indeed.com:443/viewjob?jk=2",
+        "https://www.indeed.com#jk=2",
+        "https://www.indeed.com?jk=2",
+    ],
+)
 def test_a_last_host_matches_the_host_and_nothing_that_only_starts_with_it(
-    tmp_path: Path,
+    tmp_path: Path, listed_url: str
 ) -> None:
-    """The host's own boundary: a longer host sharing its prefix is an ordinary row."""
+    """The host's own boundary (path, port, fragment, query), as `host_key` names the host: a
+    longer host sharing its prefix is an ordinary row."""
     engine = _store(tmp_path)
     company_id = _company(engine, slug="acme", watched=False)
     # The listed row has the lower id, so only the host test can put the lookalike first.
-    _posting(engine, company_id, pid="listed", url="https://www.indeed.com/viewjob?jk=2")
+    _posting(engine, company_id, pid="listed", url=listed_url)
     lookalike = _posting(
         engine, company_id, pid="lookalike", url="https://www.indeed.com.example.test/j/1"
     )

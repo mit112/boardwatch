@@ -37081,8 +37081,9 @@ standing leads sit on those hosts. LinkedIn's guest check, also an aggregator by
 
 **Choice (owner, 2026-11-29: "check last + shorter").** A setting, `death_probe_last_hosts` (empty by default), names
 hosts as the funnel's `death_probe.cost` rows name them. Their due rows sort after every other due row (ahead of the
-priority and standing-lead keys) and take no never-asked reserve slot, as a LinkedIn job-view row does while the guest
-check is off. The due set is unchanged: they are asked when budget is left. On the maintainer's install the four hosts
+priority and standing-lead keys) and take no slot of either reserve (T284's never-asked one, T334's handed-over one), as
+a LinkedIn job-view row is kept out of the first while the guest check is off. A host matches at its own boundary
+(path, query, fragment or port), as `host_key` names it. The due set is unchanged: they are asked when budget is left. On the maintainer's install the four hosts
 (and `indeed.com`) are listed and `death_probe_budget` goes from 1,000 to 600, which should save about 6 minutes a
 night with the same closes. The setting is OUT of the config and routing hashes, like the other probe budgets: it
 moves the order of asking, never how a posting is judged.

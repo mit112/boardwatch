@@ -472,18 +472,17 @@ def _due_predicate(cutoff: datetime) -> ColumnElement[bool]:
 
 def _on_hosts(hosts: Collection[str]) -> ColumnElement[bool]:
     """The posting's stored URL is on one of `hosts`, compared case-folded as `host_key` names
-    a host (the funnel's `death_probe.cost` rows). A prefix ending at the host's own boundary,
-    so `www.indeed.com` never matches `www.indeed.com.example.test`. False for no hosts."""
+    a host (the funnel's `death_probe.cost` rows). A prefix ending at the host's own boundary (a
+    path, query, fragment or port), so `www.indeed.com` never matches `www.indeed.com.example.test`.
+    A URL carrying userinfo is not matched, and is asked in the ordinary order. False for no hosts.
+    """
     url = func.lower(postings.c.url)
     terms: list[ColumnElement[bool]] = []
     for host in sorted({h.strip().lower() for h in hosts if h.strip()}):
         for scheme in ("https", "http"):
             base = f"{scheme}://{host}"
-            terms += [
-                url == base,
-                url.startswith(f"{base}/", autoescape=True),
-                url.startswith(f"{base}?", autoescape=True),
-            ]
+            terms.append(url == base)
+            terms += [url.startswith(f"{base}{end}", autoescape=True) for end in "/?#:"]
     return or_(*terms) if terms else false()
 
 
@@ -576,8 +575,9 @@ def sweep_unwatched_deaths(
 
     `last_hosts` (T344, D-718) are hosts whose answer has never closed anything (an aggregator
     that answers every closed job 200, a page that blocks the probe). Their rows are asked after
-    every other due row, the standing-lead and priority orders included, and never take a
-    never-asked reserve slot. The due set is unchanged: they are still asked when budget is left.
+    every other due row, the standing-lead and priority orders included, and take no slot of
+    either reserve (the never-asked one, or the handed-over rows'). The due set is unchanged:
+    they are still asked when budget is left.
     """
     now = utcnow()
     cutoff = now - timedelta(hours=ttl_hours)
@@ -737,6 +737,7 @@ def sweep_unwatched_deaths(
                     has_url,
                     postings.c.company_id.in_(judgeable_ids),
                     ~has_a_standing_lead,
+                    ~on_last_host,
                 )
             )
             .order_by(postings.c.last_death_probe_at.asc(), postings.c.id.asc())
