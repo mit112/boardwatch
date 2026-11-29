@@ -34,7 +34,8 @@ readers that count evaluations by run rather than by posting.
 atomically, so one transaction cannot both write the archive and delete from the store safely.
 The copy is one transaction on the archive: the rows that are movable now, ids unchanged. The
 delete is one transaction on the store, under its write lock. It re-reads the current identity
-and refuses if it moved (`ArchiveIdentityChanged`: a `policy set` does not take the scan lease),
+and refuses if it moved (`ArchiveIdentityChanged`: a `policy set` does not take the scan lease,
+and `rules.yaml` is a file; it is read again just before the commit),
 recomputes the movable rows, keeps only those already in the archive, proves each equal to its
 archived copy column by column and storage class by storage class, and deletes them children
 first, foreign keys on, with the four no-delete triggers dropped and re-created inside it. A row
@@ -360,6 +361,10 @@ def _delete(
             deleted[table] = cur.rowcount
         for sql in triggers:
             cur.execute(sql)
+        # Once more just before the commit: the identity also hangs on `rules.yaml`, a file no lock
+        # covers, so an edit during the verify and the deletes is caught here and rolls them back.
+        if (now := identity_now()) != current:
+            raise ArchiveIdentityChanged(current, now)
     except BaseException:
         cur.execute("ROLLBACK")
         raise

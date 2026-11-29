@@ -62,7 +62,7 @@ from boardwatch.reports.abstain import build_abstain_report
 from boardwatch.reports.leveling_bindings import DEFAULT_MIN_N, LevelingReportError, leveling_report
 from boardwatch.scan.coordinator import ScanLockHeldError, scan_lease
 from boardwatch.store.abstain_queries import count_requirement_dispositions
-from boardwatch.store.db import get_readonly_engine
+from boardwatch.store.db import ensure_schema, get_engine, get_readonly_engine
 from boardwatch.store.eligibility_archive import (
     ArchiveIdentityChanged,
     ArchiveIdReuse,
@@ -1099,7 +1099,10 @@ def archive_cmd(
             except ScanLockHeldError as exc:
                 typer.echo(f"archive refused: {exc}")
                 raise typer.Exit(code=2) from None
-            engine = build_context(ctx.obj).engine
+            # From the same `settings`, never a second `load_settings`: the lease, the identity, the
+            # archive path and the engine must all name one data dir.
+            engine = get_engine(settings.data_dir, busy_timeout_ms=settings.busy_timeout_ms)
+            ensure_schema(engine)
         try:
             reader = get_readonly_engine(
                 settings.data_dir, busy_timeout_ms=settings.busy_timeout_ms

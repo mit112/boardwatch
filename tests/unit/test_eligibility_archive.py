@@ -323,6 +323,19 @@ def test_an_identity_change_during_the_move_deletes_nothing(built):
     assert _dump(built["engine"]) == before
 
 
+def test_an_identity_change_after_the_deletes_rolls_them_back(built):
+    """`rules.yaml` is a file no lock covers: an edit during the verify and deletes is caught at
+    the commit, and the rollback restores the rows and the no-delete triggers with them."""
+    before = _dump(built["engine"])
+    answers = iter([CUR, A])
+    with pytest.raises(ea.ArchiveIdentityChanged):
+        ea.archive_superseded(built["engine"], built["data_dir"], CUR, 1, None, lambda: next(answers))
+    assert _dump(built["engine"]) == before
+    with built["engine"].begin() as conn:
+        with pytest.raises(Exception, match="append-only"):
+            conn.execute(text("DELETE FROM eligibility_inputs"))
+
+
 def test_a_copy_that_differs_from_its_original_deletes_nothing(built, monkeypatch):
     monkeypatch.setattr(ea, "_delete", _crash)
     with pytest.raises(KeyboardInterrupt):

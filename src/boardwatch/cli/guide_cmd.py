@@ -520,8 +520,10 @@ is the one pair that inspects the funnel without writing a verdict row.""",
         """Moves superseded identities' deterministic rows into `archive/eligibility.db` in the data
 directory, ids unchanged: only rows the current identity has already re-evaluated, on an open
 posting's current version, so no command's answer changes. Keeps the newest `--keep` superseded
-identities (2), closed postings' rows and LLM-referenced inputs. Counts without `--apply`; only
-`--apply` migrates, and it refuses while a run holds the lease. The file shrinks after a VACUUM.""",
+identities (2), closed postings' rows, LLM-referenced inputs, run-less rows and the rows of the
+runs the delivery-drought check reads. Counts without `--apply`; only `--apply` migrates, and it
+refuses while a run holds the lease or if the identity moves mid-way. The file shrinks after a
+VACUUM.""",
     ),
     "eligibility extract": Entry(
         ("writes store", "llm"),
