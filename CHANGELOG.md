@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **`death_probe_last_hosts` names hosts the death probe asks only after every other due posting (T344, D-718).**
+  Over three nights four hosts (Indeed, jobright, recruitics, vansh) closed nothing and took about 45% of the checks,
+  because the probe asks standing leads first. A listed host's rows now wait for every other due row and take no
+  never-asked reserve slot; they are still asked when budget is left. Empty by default, so nothing changes until a
+  host is listed. Name hosts as the funnel's `death_probe.cost` table does.
 - **Every read of the delivered leads spends less time mapping versions to postings (T379).** Above 5,000 ids the
   map scanned all 1.56M posting versions and filtered them in Python; the filter now runs inside SQLite. On clones of
   the 2026-11-29 store the funnel's apply-lane read fell from 13–21 s to 8.5–10 s with identical placements. The queue

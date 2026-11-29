@@ -151,7 +151,9 @@ def _lever_board(engine: Engine, slug: str = "shieldai", rows: int = 1) -> tuple
     return company_id, ids
 
 
-def _sweep(engine: Engine, prober, run_id: int, *, budget: int = 10):  # type: ignore[no-untyped-def]
+def _sweep(  # type: ignore[no-untyped-def]
+    engine: Engine, prober, run_id: int, *, budget: int = 10, last_hosts: tuple[str, ...] = ()
+):
     return sweep_unwatched_deaths(
         engine,
         prober=prober,
@@ -160,6 +162,7 @@ def _sweep(engine: Engine, prober, run_id: int, *, budget: int = 10):  # type: i
         budget=budget,
         company_budget=10,
         ttl_hours=24,
+        last_hosts=last_hosts,
     )
 
 
@@ -710,3 +713,27 @@ def test_the_reserve_asks_the_least_recently_probed_handed_over_row_first(
     _sweep(engine, url, tonight, budget=10)
 
     assert url.asked == [*held[:9], g1]  # type: ignore[attr-defined]
+
+
+def test_a_handed_over_row_on_a_last_host_takes_no_reserve_slot(tmp_path: Path) -> None:
+    """T344 (D-718). The reserve's one slot would go to the row probed longest ago, which is on a
+    listed last host; it goes to the other handed-over row instead."""
+    engine = _store(tmp_path)
+    unwatched = _company(engine, slug="u", watched=False)
+    held = _held_rows(engine, unwatched, 12)
+    company_id, (plain,) = _lever_board(engine, rows=1)
+    listed = _posting(engine, company_id, pid="listed", url="https://www.indeed.com/viewjob?jk=9")
+    tonight = _history(engine, company_id, "g" * NIGHTS)
+    now = datetime.now()
+    with engine.begin() as conn:
+        for posting_id, hours in ((listed, 50), (plain, 30)):
+            conn.execute(
+                update(tables.postings)
+                .where(tables.postings.c.id == posting_id)
+                .values(last_death_probe_at=now - timedelta(hours=hours))
+            )
+
+    url = _url_prober_that_records(_error)
+    _sweep(engine, url, tonight, budget=10, last_hosts=("www.indeed.com",))
+
+    assert url.asked == [*held[:9], plain]  # type: ignore[attr-defined]

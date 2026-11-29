@@ -164,6 +164,11 @@ _SCALAR_KEYS: dict[str, tuple[Callable[[str], Any], str, str]] = {
     "lanes_enabled": (
         _enabled_lanes, "next run", "comma-separated lane names; blank disarms every lane"
     ),
+    "death_probe_last_hosts": (
+        _lane_names,
+        "next run",
+        "comma-separated hosts the death probe asks after every other due posting; blank clears",
+    ),
     "lane_search_hubs": (
         _search_hubs,
         "next run",

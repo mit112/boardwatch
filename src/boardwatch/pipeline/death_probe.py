@@ -127,7 +127,7 @@ withholding a POSITIVE observation is the one direction this may never take.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from time import monotonic
@@ -143,6 +143,7 @@ from sqlalchemy import (
     and_,
     case,
     distinct,
+    false,
     func,
     or_,
     select,
@@ -469,6 +470,22 @@ def _due_predicate(cutoff: datetime) -> ColumnElement[bool]:
     return and_(unreachable_by_the_scanner(), _past_ttl(cutoff))
 
 
+def _on_hosts(hosts: Collection[str]) -> ColumnElement[bool]:
+    """The posting's stored URL is on one of `hosts`, compared case-folded as `host_key` names
+    a host (the funnel's `death_probe.cost` rows). A prefix ending at the host's own boundary (a
+    path, query, fragment or port), so `www.indeed.com` never matches `www.indeed.com.example.test`.
+    A URL carrying userinfo is not matched, and is asked in the ordinary order. False for no hosts.
+    """
+    url = func.lower(postings.c.url)
+    terms: list[ColumnElement[bool]] = []
+    for host in sorted({h.strip().lower() for h in hosts if h.strip()}):
+        for scheme in ("https", "http"):
+            base = f"{scheme}://{host}"
+            terms.append(url == base)
+            terms += [url.startswith(f"{base}{end}", autoescape=True) for end in "/?#:"]
+    return or_(*terms) if terms else false()
+
+
 _CostKind = Literal["url", "linkedin_guest", "listing"]
 
 
@@ -513,6 +530,7 @@ def sweep_unwatched_deaths(
     ttl_hours: int,
     linkedin_can_close: bool = False,
     priority_ids: frozenset[int] = frozenset(),
+    last_hosts: Collection[str] = (),
     console: Console | None = None,
 ) -> DeathProbeReport:
     """Probe the unreachable-by-the-scanner class two ways and close the proven-dead postings.
@@ -554,6 +572,12 @@ def sweep_unwatched_deaths(
 
     `linkedin_can_close` says whether `prober` asks a LinkedIn job-view URL through the guest
     endpoint (D-653). Without it those rows go last (`PROBED_LAST_PROVIDERS`).
+
+    `last_hosts` (T344, D-718) are hosts whose answer has never closed anything (an aggregator
+    that answers every closed job 200, a page that blocks the probe). Their rows are asked after
+    every other due row, the standing-lead and priority orders included, and take no slot of
+    either reserve (the never-asked one, or the handed-over rows'). The due set is unchanged:
+    they are still asked when budget is left.
     """
     now = utcnow()
     cutoff = now - timedelta(hours=ttl_hours)
@@ -619,6 +643,7 @@ def sweep_unwatched_deaths(
             postings.c.url.like("%linkedin.com/%"),
         )
         probed_last = case((linkedin_job_view, 1), else_=0)
+        on_last_host = _on_hosts(last_hosts)
         # Ahead of the standing-lead key: a row that cannot close is not worth a probe before one
         # that can, whoever holds it.
         url_order: list[ColumnElement[Any]] = [
@@ -640,6 +665,10 @@ def sweep_unwatched_deaths(
                 0 if linkedin_can_close else 1,
                 case((postings.c.id.in_(sorted(priority_ids)), 0), else_=1),
             )
+        if last_hosts:
+            # Outermost: a row whose host has never closed anything goes after every other due
+            # row, a priority or standing-lead row included (owner, 2026-11-29).
+            url_order.insert(0, case((on_last_host, 1), else_=0).asc())
         company_holds_a_standing_lead = func.max(case((has_a_standing_lead, 1), else_=0))
         # One pass for both URL denominators. `unprobeable` is a row this mechanism can never
         # reach by any future refinement — `postings.url` is nullable — so it is reported rather
@@ -680,6 +709,8 @@ def sweep_unwatched_deaths(
         ]
         if not linkedin_can_close:
             reserve_where.append(~linkedin_job_view)
+        if last_hosts:
+            reserve_where.append(~on_last_host)
         row_columns = (
             postings.c.id,
             postings.c.url,
@@ -706,6 +737,7 @@ def sweep_unwatched_deaths(
                     has_url,
                     postings.c.company_id.in_(judgeable_ids),
                     ~has_a_standing_lead,
+                    ~on_last_host,
                 )
             )
             .order_by(postings.c.last_death_probe_at.asc(), postings.c.id.asc())
