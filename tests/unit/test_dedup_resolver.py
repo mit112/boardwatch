@@ -188,6 +188,16 @@ def test_different_companies_do_not_match_on_exact_quad():
     assert _resolve(_p(1, company_id=10), _p(2, company_id=11)) == ()
 
 
+def test_a_stale_key_shared_across_companies_is_refused_by_the_verifier():
+    """The verifier's own company term, reached the only way it can be: a stored key that
+    groups two companies (a stale row, or a key change that drops the company). The key
+    test above cannot see it, because fresh keys already differ by company."""
+    a, b = _p(1, company_id=10), _p(2, company_id=11)
+    shared = {pid: compute_identities(a) for pid in (1, 2)}
+    assert _resolve(a, b, overrides=shared) == ()
+    assert _resolve(a, _p(2), overrides=shared) != ()
+
+
 def test_elect_prefers_the_ats_host_over_an_earlier_first_seen_aggregator():
     """host_class is the FIRST term of the election key (D-086), ahead of first_seen_at.
 

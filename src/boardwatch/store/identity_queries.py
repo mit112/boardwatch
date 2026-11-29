@@ -22,6 +22,7 @@ from boardwatch.core.near_duplicate import PostingEvidence
 from boardwatch.core.posting_identity import IdentityInputs, PostingIdentity
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.posting_blobs import posting_body
+from boardwatch.store.queries import open_as_filter
 from boardwatch.store.tables import (
     applications,
     companies,
@@ -64,11 +65,17 @@ def load_identity_inputs(
         postings.c.url,
         postings.c.first_seen_at,
     ).join(companies, postings.c.company_id == companies.c.id)
-    if open_only:
-        stmt = stmt.where(postings.c.status == "open")
     if posting_ids is None:
+        if open_only:
+            stmt = stmt.where(postings.c.status == "open")
         rows = list(conn.execute(stmt).all())
     else:
+        # `open_as_filter`, not `status = 'open'`, beside the id list: a bare status term lets
+        # SQLite seek `ix_postings_corpus` and walk every open posting once per chunk instead of
+        # looking each id up by primary key. On the 2026-11-29 store that was 16.5 s for the
+        # funnel's 63,507 colliding ids (128 chunks over 740k open rows).
+        if open_only:
+            stmt = stmt.where(open_as_filter())
         # `dict.fromkeys` DEDUPES while preserving order, and that is load-bearing rather than
         # tidiness: `IN (7, 7)` returns posting 7 once, but two 7s in DIFFERENT chunks return
         # it once per chunk, and a concatenating merge keeps both. The four `dict.update`

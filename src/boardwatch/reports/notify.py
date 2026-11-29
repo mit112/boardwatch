@@ -31,7 +31,7 @@ from boardwatch.rank.role_gate import taxonomy_role_verdict, zero_signal_verdict
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
 from boardwatch.rank.seniority_gate import TargetBand, seniority_verdict
 from boardwatch.store.param_chunks import id_chunks
-from boardwatch.store.queries import body_is_empty, current_posting_versions
+from boardwatch.store.queries import body_is_empty, current_posting_versions, open_as_filter
 from boardwatch.store.tables import companies, extractions, posting_events, postings
 
 
@@ -119,7 +119,10 @@ def select_new_matches(
             & (extractions.c.kind == "taxonomy")
             & (extractions.c.engine_version == version),
         )
-        .where(postings.c.status == "open")
+        # `open_as_filter`, not `status = 'open'`: beside the id list a bare status term walks
+        # `ix_postings_corpus` over every open posting once per chunk (2.6 s against 0.07 s for
+        # 37,438 ids on the 2026-11-29 store).
+        .where(open_as_filter())
     )
     # Chunked past SQLite's bound-parameter cap. `new_ids` is NOT bounded by one run: the
     # cursor only advances when matches are delivered or when there are none, so on an install
