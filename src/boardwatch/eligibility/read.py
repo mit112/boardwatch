@@ -80,15 +80,17 @@ def _posting_by_version(conn: Connection, posting_version_ids: list[int]) -> dic
     if len(posting_version_ids) > _REVERSE_MAP_SCAN_ABOVE:
         # `INDEXED BY`: with the id set as a subquery the planner would otherwise look each id up
         # by primary key, which is the per-version body read the threshold exists to avoid.
-        rows = conn.execute(
-            text(
-                "SELECT id, posting_id FROM posting_versions"
-                " INDEXED BY ix_posting_versions_posting_captured"
-                " WHERE id IN (SELECT value FROM json_each(:ids))"
-            ),
-            {"ids": json.dumps([int(i) for i in posting_version_ids])},
-        )
-        return {int(row.id): int(row.posting_id) for row in rows}
+        return {
+            int(row.id): int(row.posting_id)
+            for row in conn.execute(
+                text(
+                    "SELECT id, posting_id FROM posting_versions"
+                    " INDEXED BY ix_posting_versions_posting_captured"
+                    " WHERE id IN (SELECT value FROM json_each(:ids))"
+                ),
+                {"ids": json.dumps([int(i) for i in posting_version_ids])},
+            )
+        }
     out: dict[int, int] = {}
     for chunk in id_chunks(posting_version_ids):
         rows = conn.execute(
