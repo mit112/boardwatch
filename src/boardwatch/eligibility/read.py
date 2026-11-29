@@ -9,9 +9,10 @@ export of closed tracked postings needs.
 
 from __future__ import annotations
 
+import json
 from typing import NamedTuple
 
-from sqlalchemy import Connection, and_, func, or_, select
+from sqlalchemy import Connection, and_, func, or_, select, text
 from sqlalchemy.sql.elements import ColumnElement
 
 from boardwatch.eligibility.catalog import RulesCatalog
@@ -65,6 +66,8 @@ def current_evaluations_chunked(
 #: Above this many ids the map scans `posting_versions`' smallest index once instead of asking per
 #: chunk. A chunk's lookups go through the primary key, whose row holds the whole body, at a disk
 #: page per version: ~95 s per call over the open corpus against about a second for the scan.
+#: The ids go in as one JSON array and are tested inside SQLite during the scan, so only the
+#: wanted rows reach Python: 1.0 s to 0.08 s for 20,000 ids over 1.56M versions (T379).
 _REVERSE_MAP_SCAN_ABOVE = 5000
 
 
@@ -75,11 +78,18 @@ def _posting_by_version(conn: Connection, posting_version_ids: list[int]) -> dic
     by posting rather than by version.
     """
     if len(posting_version_ids) > _REVERSE_MAP_SCAN_ABOVE:
-        wanted = set(posting_version_ids)
+        # `INDEXED BY`: with the id set as a subquery the planner would otherwise look each id up
+        # by primary key, which is the per-version body read the threshold exists to avoid.
         return {
             int(row.id): int(row.posting_id)
-            for row in conn.execute(select(posting_versions.c.id, posting_versions.c.posting_id))
-            if row.id in wanted
+            for row in conn.execute(
+                text(
+                    "SELECT id, posting_id FROM posting_versions"
+                    " INDEXED BY ix_posting_versions_posting_captured"
+                    " WHERE id IN (SELECT value FROM json_each(:ids))"
+                ),
+                {"ids": json.dumps([int(i) for i in posting_version_ids])},
+            )
         }
     out: dict[int, int] = {}
     for chunk in id_chunks(posting_version_ids):

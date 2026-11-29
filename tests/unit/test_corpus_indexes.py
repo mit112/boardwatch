@@ -142,11 +142,25 @@ def test_the_reverse_map_returns_only_the_ids_asked_for_on_both_paths(
                     captured_at=now, capture_reason="new",
                 )
             )
+    issued: list[tuple[str, object]] = []
+
+    def _record(_c, _cur, statement, parameters, _ctx, _many):  # type: ignore[no-untyped-def]
+        if statement.startswith("SELECT"):
+            issued.append((statement, parameters))
+
     with engine.connect() as conn:
         chunked = _posting_by_version(conn, [1, 3])
         monkeypatch.setattr(read, "_REVERSE_MAP_SCAN_ABOVE", 0)
+        event.listen(engine, "before_cursor_execute", _record)
         scanned = _posting_by_version(conn, [1, 3])
+        event.remove(engine, "before_cursor_execute", _record)
     assert chunked == scanned == {1: 10, 3: 30}
+    # T379: the scan's filter runs inside SQLite, so only the asked-for rows reach Python. The
+    # earlier scan returned every version and filtered here: 1.0 s per call for 20,000 ids over
+    # 1.56M versions, against 0.08 s.
+    assert len(issued) == 1
+    with engine.connect() as conn:
+        assert len(conn.exec_driver_sql(*issued[0]).all()) == 2  # type: ignore[arg-type]
 
 
 def test_the_duplicate_sweep_reads_no_row(tmp_path: Path) -> None:
