@@ -8,9 +8,10 @@ rather than to hand-inserted rows that could drift from the writer.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
-from sqlalchemy import Engine, insert
+from sqlalchemy import Engine, event, insert
 
 from boardwatch.core.clock import utcnow
 from boardwatch.core.models import RawPosting
@@ -194,3 +195,50 @@ def test_a_run_whose_lane_rows_carry_no_lane_name_falls_back_to_admission(
     assert counts == LaneCaptureCounts(
         first_captures={"hiringcafe": 1, "indeed": 1}, scan_rows=1, attributed_by_row=False
     )
+
+
+def test_the_earlier_scan_test_never_scans_board_scans_once_per_lane_row(engine: Engine) -> None:
+    """No full scan of `board_scans` may sit under a correlated subquery of the capture read.
+
+    No index leads on `board_scans.company_id`, so "no row in an earlier run" written as a
+    correlated NOT EXISTS scanned the whole table once per lane row: 47-63 s for run 2927's
+    6,235 lane rows over 811,819 scans (T378). Each company's first run, grouped once, is the
+    same answer in one pass. The fixture's plan is the production plan: neither store has
+    ANALYZE statistics.
+    """
+    earlier = _run(engine)
+    _land(engine, earlier, "hiringcafe", "old", "o-1")
+    current = _run(engine)
+    _land(engine, current, "hiringcafe", "old", "o-2")
+    _land(engine, current, "hiringcafe", "new", "n-1")
+    seen: list[tuple[str, Any]] = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _grab(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        if statement.lstrip().startswith("SELECT DISTINCT") and "board_scans" in statement:
+            seen.append((statement, parameters))
+
+    with engine.connect() as conn:
+        counts = count_lane_captures(conn, current, {"stub": (("hiringcafe", "new"),)})
+    event.remove(engine, "before_cursor_execute", _grab)
+    assert counts.first_captures == {"stub": 1}
+    assert len(seen) == 1
+    statement, parameters = seen[0]
+    with engine.connect() as conn:
+        plan = conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters).all()
+    parent = {int(row[0]): int(row[1]) for row in plan}
+    correlated = {int(row[0]) for row in plan if str(row[3]).startswith("CORRELATED")}
+
+    def under_correlated(node: int) -> bool:
+        while node in parent and node != 0:
+            node = parent[node]
+            if node in correlated:
+                return True
+        return False
+
+    scans = [
+        str(row[3])
+        for row in plan
+        if str(row[3]).startswith("SCAN") and under_correlated(int(row[0]))
+    ]
+    assert scans == [], [str(row[3]) for row in plan]

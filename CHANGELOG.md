@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The run's funnel spends about 30 s less recounting the lanes' first captures (T378).** The test "this company was
+  never scanned before" scanned the whole scan history once per lane row (6,235 rows over 811,819 scans on run 2927).
+  It now reads each company's first run once. On clones of the 2026-11-29 store the recount fell from 30 s to 0.4 s
+  with identical counts. Nothing a user sees changes.
 - **The run's funnel spends about 7 s less on its duplicate sweep (T377).** The read of the postings that can collide
   looked each 500-id chunk up through the open-postings index, walking every open posting once per chunk, and the
   resolver re-normalized each group's survivor for every member. On clones of the 2026-11-29 store the sweep fell from
