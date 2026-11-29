@@ -216,6 +216,7 @@ def _sweep(
     company_budget: int = 10,
     ttl_hours: int = 24,
     linkedin_can_close: bool = False,
+    last_hosts: tuple[str, ...] = (),
 ):
     """One sweep under its OWN `runs` row — `posting_events.run_id` is a real foreign key, so a
     synthetic id would make the `closed` event unwritable and the close silently fail.
@@ -233,6 +234,7 @@ def _sweep(
         company_budget=company_budget,
         ttl_hours=ttl_hours,
         linkedin_can_close=linkedin_can_close,
+        last_hosts=last_hosts,
     )
 
 
@@ -1338,6 +1340,63 @@ def test_a_linkedin_tail_row_takes_the_reserve_only_when_it_can_close(
 
     expected_tail = linkedin_row if linkedin_can_close else other
     assert url.asked == [*held[:4], expected_tail]  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("last_hosts", [(), ("www.indeed.com",)])
+def test_a_last_host_row_is_asked_after_every_other_due_row(
+    tmp_path: Path, last_hosts: tuple[str, ...]
+) -> None:
+    """T344 (D-718). The Indeed row holds a standing lead and has the lowest id, so every other
+    key puts it first. Listed as a last host, it goes after the unheld row on a host that can
+    close, and it is still asked when the budget reaches it: the order moves, the set does not."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    indeed = _posting(engine, company_id, pid="indeed", url="https://WWW.Indeed.com/viewjob?jk=1")
+    _deliver_lead(engine, indeed)
+    other = _posting(engine, company_id, pid="other", url="https://boards.example.test/j/other")
+
+    first = _url_prober_that_records(_error)
+    _sweep(engine, first, budget=1, last_hosts=last_hosts)
+    assert first.asked == ([other] if last_hosts else [indeed])  # type: ignore[attr-defined]
+
+    both = _url_prober_that_records(_error)
+    _age_the_probe(engine)
+    _sweep(engine, both, budget=2, last_hosts=last_hosts)
+    assert sorted(both.asked) == sorted([indeed, other])  # type: ignore[attr-defined]
+
+
+def test_a_last_host_row_takes_no_never_asked_reserve_slot(tmp_path: Path) -> None:
+    """T284's reserve goes to the lowest-id never-asked unheld row, which is the Indeed row here.
+    Listed as a last host it is skipped for the next one, as a LinkedIn page row is while the
+    guest check is off."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    _posting(engine, company_id, pid="indeed", url="http://www.indeed.com/viewjob?jk=1")
+    other = _posting(engine, company_id, pid="other", url="https://boards.example.test/j/other")
+    held = _held_rows(engine, company_id, 6)
+
+    url = _url_prober_that_records(_error)
+    _sweep(engine, url, budget=5, last_hosts=("www.indeed.com",))
+
+    assert url.asked == [*held[:4], other]  # type: ignore[attr-defined]
+
+
+def test_a_last_host_matches_the_host_and_nothing_that_only_starts_with_it(
+    tmp_path: Path,
+) -> None:
+    """The host's own boundary: a longer host sharing its prefix is an ordinary row."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    # The listed row has the lower id, so only the host test can put the lookalike first.
+    _posting(engine, company_id, pid="listed", url="https://www.indeed.com/viewjob?jk=2")
+    lookalike = _posting(
+        engine, company_id, pid="lookalike", url="https://www.indeed.com.example.test/j/1"
+    )
+
+    url = _url_prober_that_records(_error)
+    _sweep(engine, url, budget=1, last_hosts=("www.indeed.com",))
+
+    assert url.asked == [lookalike]  # type: ignore[attr-defined]
 
 
 def test_a_listing_row_asked_within_the_ttl_is_neither_struck_nor_stamped(

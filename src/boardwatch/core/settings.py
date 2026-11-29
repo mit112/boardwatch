@@ -413,6 +413,12 @@ class Settings(BaseModel):
     # whatever the run cadence, which is what keeps the budget spread across the class instead
     # of re-asking the same head every three hours.
     death_probe_ttl_hours: int = Field(default=24, ge=1)
+    # T344 (D-718) — hosts whose answer has never closed a posting, named as the funnel's
+    # `death_probe.cost` rows name them (`www.indeed.com`, not a URL). Their due rows are asked
+    # after every other due row and take no never-asked reserve slot, so the budget goes to rows
+    # that can close. Empty by default: which hosts never close is measured per install, from
+    # that cost table, and nothing changes until the operator lists one.
+    death_probe_last_hosts: tuple[str, ...] = ()
     # T91 — the Greenhouse application-form fetch. Bounds the GETs one queue sync may spend
     # asking boards for the form behind a delivered lead, never the verdict and never the cache
     # reads: a form already stored under a lead's current posting version is free forever.

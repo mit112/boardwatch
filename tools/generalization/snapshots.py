@@ -107,6 +107,8 @@ EXPECTED_SETTINGS_DEFAULTS: dict[str, object] = {
     # tenant of those vendors gets the identical treatment.
     "Settings.death_probe_company_budget": 100,
     "Settings.death_probe_ttl_hours": 24,
+    # Empty: which hosts never close a posting is measured per install (T344).
+    "Settings.death_probe_last_hosts": (),
     # How many application forms one queue sync may fetch. Neutral by construction: it bounds
     # the COST of asking a board a question and encodes no view about roles, seniority,
     # geography, field or work authorization -- the hold it can produce applies to every
@@ -231,6 +233,7 @@ SETTINGS_FIELD_CLASS: dict[str, str] = {
     "Settings.death_probe_budget": "operational",
     "Settings.death_probe_company_budget": "operational",
     "Settings.death_probe_ttl_hours": "operational",
+    "Settings.death_probe_last_hosts": "operational",
     "Settings.form_question_fetch_budget": "operational",
     "Settings.slate_ceiling": "operational",
     "Settings.slate_direct_share": "operational",

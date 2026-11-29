@@ -151,6 +151,7 @@ _CONFIG_IRRELEVANT: frozenset[str] = frozenset(
         # sweep may ask per run, never how a posting is judged.
         "death_probe_company_budget",
         "death_probe_ttl_hours",
+        "death_probe_last_hosts",  # the order the sweep asks in, never how a posting is judged
         # T91. OUT, on exactly the reasoning the two above carry: it bounds HOW MANY application
         # forms are fetched, never how a posting is judged. The form fetch writes no verdict and
         # no requirement row -- it can only route a lead to the review lane -- and `policy_version`
@@ -401,6 +402,7 @@ _ROUTING_IRRELEVANT: frozenset[str] = frozenset(
         "death_probe_budget",
         "death_probe_company_budget",
         "death_probe_ttl_hours",
+        "death_probe_last_hosts",  # the order the sweep asks in, never how a posting is judged
         # A cap on the LLM tailoring budget and on the separate `eligibility extract` command.
         # Neither is an input to `classify` nor to any fact it reads.
         "llm.max_calls_per_run",

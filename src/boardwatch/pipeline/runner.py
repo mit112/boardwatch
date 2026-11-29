@@ -2961,6 +2961,7 @@ def _run_pipeline_leased(
                     ttl_hours=settings.death_probe_ttl_hours,
                     linkedin_can_close=asks_linkedin_guest(settings),
                     priority_ids=priority_ids,
+                    last_hosts=settings.death_probe_last_hosts,
                     console=console,
                 )
             except Exception as exc:  # noqa: BLE001 - never mask the run's own outcome
