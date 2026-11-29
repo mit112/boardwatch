@@ -1291,10 +1291,16 @@ def _reconcile_locked(conn: Connection, *, root: Path, owner_name: str = "") -> 
     reported = reported_job_ids(conn)
     manual = manual_job_ids(conn)
     held = set(owner_holds(conn))
-    closed = closed_job_ids(conn)
-    ineligible = ineligible_job_ids(conn)
-    review = review_job_ids(conn)
-    lane_copy = lane_copy_posting_ids(conn) | requisition_copy_posting_ids(conn)
+    # One read for every drain derived from it, on this connection's one snapshot. Unwithheld, it
+    # is a valid `standing` for the requisition read too: that excludes its withheld jobs itself.
+    delivered = delivered_unapplied(conn, skipped=set())
+    closed = closed_job_ids(conn, rows=delivered)
+    ineligible = ineligible_job_ids(conn, rows=delivered)
+    review = review_job_ids(conn, rows=delivered)
+    lane_only = lane_copy_posting_ids(conn)
+    lane_copy = lane_only | requisition_copy_posting_ids(
+        conn, standing=delivered, lane_copy=lane_only
+    )
     entries, unclassified = _index(root)
     # Refreshed before `_wanted_location` reads `entry.job_id`: a folder whose canonical job moved
     # would otherwise be filed against the identity it was written under rather than the one it
