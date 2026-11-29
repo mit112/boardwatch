@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections import Counter
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, NoReturn, get_args
 
@@ -58,8 +59,18 @@ from boardwatch.pipeline.runner import DEFAULT_TOP_N
 from boardwatch.rank.role_taxonomy import ROLE_TAXONOMY_FILE
 from boardwatch.reports.abstain import build_abstain_report
 from boardwatch.reports.leveling_bindings import DEFAULT_MIN_N, LevelingReportError, leveling_report
+from boardwatch.scan.coordinator import ScanLockHeldError, scan_lease
 from boardwatch.store.abstain_queries import count_requirement_dispositions
-from boardwatch.store.db import get_readonly_engine
+from boardwatch.store.db import ensure_schema, get_readonly_engine
+from boardwatch.store.eligibility_archive import (
+    ArchiveIdReuse,
+    ArchiveMismatch,
+    ArchivePlan,
+    ArchiveTriggerMissing,
+    archive_path,
+    archive_superseded,
+    plan_archive,
+)
 from boardwatch.store.queries import (
     RUN_FAILED,
     RUN_OK,
@@ -1049,3 +1060,78 @@ def policy_degree_field(ctx: typer.Context, choice: str) -> None:
             policy_json=new_policy.model_dump(mode="json"),
         )
     console.print(f"set degree field of study = {choice}")
+
+
+def _short(identity: tuple[str, str]) -> str:
+    return f"{identity[0][:8]}/{identity[1][:8]}"
+
+
+@eligibility_app.command("archive")
+def archive_cmd(
+    ctx: typer.Context,
+    keep: int = typer.Option(
+        2, "--keep", min=0,
+        help="Superseded identities to keep live besides the current one, newest first.",
+    ),
+    apply_: bool = typer.Option(
+        False, "--apply", help="Actually move. Without it this only counts."
+    ),
+) -> None:
+    """Move superseded identities' deterministic rows to `archive/eligibility.db`.
+
+    A row moves only where the current identity has already evaluated the same open posting's
+    current version after it, so no command's answer changes. Rows of closed postings, older
+    versions, LLM-referenced inputs and versions not yet evaluated under the current identity
+    stay. Counts by default; `--apply` holds the scan lease, copies, checks every copied row
+    against its original, then deletes. The store file shrinks only after a VACUUM, which this
+    does not run.
+    """
+    # T370. Counting must not migrate a behind-schema store or touch the file, so it reads through
+    # the read-only engine. `--apply` writes, so it migrates inside the lease (`postings refetch`).
+    app_ctx = build_context(ctx.obj, ensure=False)
+    settings = app_ctx.settings
+    with ExitStack() as held_lease:
+        if apply_:
+            try:
+                held_lease.enter_context(scan_lease(settings))
+            except ScanLockHeldError as exc:
+                typer.echo(f"archive refused: {exc}")
+                raise typer.Exit(code=2) from None
+            ensure_schema(app_ctx.engine)
+        reader = get_readonly_engine(settings.data_dir, busy_timeout_ms=settings.busy_timeout_ms)
+        with reader.connect() as conn:
+            try:
+                identity = current_identity(conn, settings)
+            except ProfileRowInvalid as exc:
+                refuse_unusable_profile_row(exc)
+        if identity is None:
+            _no_profile()
+        if not apply_:
+            _print_archive(plan_archive(reader, identity, keep), settings.data_dir, moved=False)
+            return
+        try:
+            plan = archive_superseded(app_ctx.engine, settings.data_dir, identity, keep)
+        except (ArchiveIdReuse, ArchiveMismatch, ArchiveTriggerMissing) as exc:
+            typer.echo(f"archive refused: {exc}")
+            raise typer.Exit(code=2) from None
+    _print_archive(plan, settings.data_dir, moved=True)
+
+
+def _print_archive(plan: ArchivePlan, data_dir: Path, *, moved: bool) -> None:
+    kept = ", ".join(_short(i) for i in plan.kept) or "none"
+    older = len(plan.superseded)
+    typer.echo(
+        f"archive: current identity {_short(plan.current)}; kept live: {kept}; "
+        f"{older} older identit{'y' if older == 1 else 'ies'}"
+    )
+    counts = ", ".join(
+        f"{table.removeprefix('eligibility_')} {n}" for table, n in plan.rows.items()
+    )
+    typer.echo(f"  {'moved' if moved else 'would move'}: {counts} -> {archive_path(data_dir)}")
+    if moved:
+        typer.echo(
+            "  space returned to SQLite's free list and reused by later inserts; run VACUUM in "
+            "a no-run window to shrink the file itself"
+        )
+    else:
+        typer.echo("  re-run with --apply to move")
