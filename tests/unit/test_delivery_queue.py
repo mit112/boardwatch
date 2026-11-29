@@ -86,6 +86,7 @@ from boardwatch.eligibility.facts import Facts, Policy, WorkAuthFact, facts_payl
 from boardwatch.eligibility.hashing import build_identity
 from boardwatch.eligibility.resolve import declared_fields
 from boardwatch.pipeline import runner as runner_mod
+from boardwatch.store import delivery_queries
 from boardwatch.store.applications import (
     applied_job_ids,
     create_application,
@@ -5233,6 +5234,31 @@ def test_a_contended_refresh_reports_both_halves_and_changes_nothing(
     assert drained == ReconcileReport(contended=True)
     assert synced == queue.SyncReport(contended=True)
     assert _snapshot(root) == before
+
+
+def test_a_reconcile_reads_the_delivered_leads_once_for_its_three_derived_drains(
+    engine: Engine, root: Path, apps: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_closed`, `_ineligible` and `_review` come from ONE `delivered_unapplied(skipped=set())`
+    read. Each re-ran it (about 3 s on the live store), and the web runs this reconcile inside
+    every apply and skip request."""
+    with engine.begin() as conn:
+        _deliver(conn, apps, "one")
+    unwithheld: list[int] = []
+    real = delivery_queries.delivered_unapplied
+
+    def counted(conn: Connection, *, skipped: set[int]) -> list[QueueRow]:
+        if not skipped:
+            unwithheld.append(1)
+        return real(conn, skipped=skipped)
+
+    monkeypatch.setattr(delivery_queries, "delivered_unapplied", counted)
+    monkeypatch.setattr(queue, "delivered_unapplied", counted)
+    with engine.connect() as conn:
+        report = reconcile_queue(conn, root=root, owner_name=OWNER)
+
+    assert report.failures == ()
+    assert len(unwithheld) == 1
 
 
 def test_refresh_reads_the_store_only_after_the_lock_is_held(

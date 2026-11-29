@@ -674,7 +674,9 @@ def _identity(
     return identity if identity is not None else (None, None)
 
 
-def ineligible_job_ids(conn: Connection) -> dict[int, str]:
+def ineligible_job_ids(
+    conn: Connection, *, rows: Sequence[QueueRow] | None = None
+) -> dict[int, str]:
     """`job_id` -> its verdict, for every delivered lead the eligibility gate now rejects.
 
     Derived from `delivered_unapplied` itself rather than from a second query over the same
@@ -687,12 +689,12 @@ def ineligible_job_ids(conn: Connection) -> dict[int, str]:
     reports the verdict for a skipped lead too and lets the caller decide which wins. Hiding
     them here would make a lead that is BOTH skipped and ineligible flip drain whenever the
     caller changed.
+
+    `rows` is the caller's own `delivered_unapplied(conn, skipped=set())`, so a reader of this,
+    `closed_job_ids` and `review_job_ids` runs that read once (about 3 s each on the live store).
     """
-    return {
-        row.job_id: row.verdict
-        for row in delivered_unapplied(conn, skipped=set())
-        if row.verdict == "ineligible"
-    }
+    rows = delivered_unapplied(conn, skipped=set()) if rows is None else rows
+    return {row.job_id: row.verdict for row in rows if row.verdict == "ineligible"}
 
 
 def standing_slate_keys(
@@ -1163,7 +1165,7 @@ def lane_copy_posting_ids(conn: Connection) -> set[int]:
     return out
 
 
-def closed_job_ids(conn: Connection) -> set[int]:
+def closed_job_ids(conn: Connection, *, rows: Sequence[QueueRow] | None = None) -> set[int]:
     """`job_id` for every delivered lead whose posting the store now reports closed.
 
     Derived from `delivered_unapplied` for the same reason `ineligible_job_ids` is: the drain on
@@ -1173,8 +1175,10 @@ def closed_job_ids(conn: Connection) -> set[int]:
 
     This drain self-heals in both directions with no extra machinery: the set is recomputed every
     reconcile, so a posting the liveness check reopens is drawn straight back out of `_closed`.
+    `rows` as in `ineligible_job_ids`.
     """
-    return {row.job_id for row in delivered_unapplied(conn, skipped=set()) if row.closed}
+    rows = delivered_unapplied(conn, skipped=set()) if rows is None else rows
+    return {row.job_id for row in rows if row.closed}
 
 
 def standing_lead_job_ids(conn: Connection) -> set[int]:
@@ -1197,7 +1201,7 @@ def standing_lead_job_ids(conn: Connection) -> set[int]:
     return {row.job_id for row in delivered_unapplied(conn, skipped=set())}
 
 
-def review_job_ids(conn: Connection) -> set[int]:
+def review_job_ids(conn: Connection, *, rows: Sequence[QueueRow] | None = None) -> set[int]:
     """`job_id` for every delivered lead the verified-uncertain check routes to the review lane.
 
     An `uncertain` lead reached the queue by failing open at a ranker gate; it is
@@ -1213,13 +1217,15 @@ def review_job_ids(conn: Connection) -> set[int]:
     review, so including it would make the function state something false about that lead. No test
     can currently observe the difference — `_wanted_location` ranks `closed` above `review`, so the
     wrong answer is masked downstream — and that mask is precisely why the honesty has to live
-    here: the day the precedence changes, this function must already be right.
+    here: the day the precedence changes, this function must already be right. `rows` as in
+    `ineligible_job_ids`.
     """
     from boardwatch.delivery.review_gate import REVIEW_DIR  # noqa: PLC0415 - import cycle
 
+    rows = delivered_unapplied(conn, skipped=set()) if rows is None else rows
     return {
         row.job_id
-        for row in delivered_unapplied(conn, skipped=set())
+        for row in rows
         if row.verdict != "ineligible" and lane_decision(row).lane == REVIEW_DIR
     }
 

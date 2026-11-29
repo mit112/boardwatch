@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Apply and skip in the web viewer answer about 7 s sooner: the queue reconcile reads the delivered leads once
+  (T376).** Its closed, ineligible, review and requisition-copy drains each re-ran the same read of every delivered
+  lead. On a clone of the 2026-11-28 store the reconcile fell from 9.3–10.8 s to 3.3 s with the same four drain sets.
+  The nightly's queue step is about 6 s shorter too.
 - **The delivery queue's sync reads each folder's job description and board in one batch: 104 s to 4.5 s (T374).**
   It called the web pane's full detail read once per folder, which parsed the rules catalog and read the verdicts,
   the gate and the audit of every lead to keep three fields. A replay of the 2026-11-28 store syncs the same 4,018
