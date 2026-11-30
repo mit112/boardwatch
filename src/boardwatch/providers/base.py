@@ -192,12 +192,15 @@ def detail_phase_stops(fetcher: Fetcher, *, kept: bool, left: int, errors: list[
     that kept nothing (an inactive, withdrawn or failed first detail is not remembered, so that
     `partial` would repeat every scan). On True the `left` unseen postings are noted in `errors`;
     the caller slices `unseen` to what it attempted and breaks, and its `detail_deferred` then
-    counts the rest.
+    counts the rest. On False the caller starts that detail, and it is counted on the board's clock
+    (T343); a row the caller then skips without a request (Apple's row with no title slug) still
+    counts.
     """
-    if not kept or fetcher.request_fits_board_deadline():
-        return False
-    errors.append(board_clock_deferral(left))
-    return True
+    if kept and not fetcher.request_fits_board_deadline():
+        errors.append(board_clock_deferral(left))
+        return True
+    fetcher.count_detail()  # the caller starts this detail now (T343)
+    return False
 
 
 # Subdomain labels that name a CAREER SITE rather than an employer. CLOSED catalog: a host

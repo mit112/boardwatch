@@ -249,6 +249,13 @@ class BoardSnapshot(BaseModel):
     # How many newest-first date runs the listing was (`base.date_runs`, D-710). T340's recommended
     # option lists a board in full when its last full listing had 2+.
     listing_runs: int | None = None
+    # T343: what this board's requests cost, from its `BoardClock` (`scan/workers.fetch_board_job`):
+    # the requests it made, their seconds inside the send (no pacing, no wait for the host's lock),
+    # and the details its provider's loop started. `None` when the board did not run through that
+    # seam (a lane's row, or a board its cap failed whose thread never ended), never zero.
+    fetch_requests: int | None = None
+    request_seconds: float | None = None
+    detail_fetches: int | None = None
 
     @model_validator(mode="after")
     def _postings_empty_for_unchanged_and_failed(self) -> BoardSnapshot:

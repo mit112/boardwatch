@@ -112,7 +112,7 @@ def apply_board(
         if snapshot.status == "unchanged":
             _scan_row(
                 conn, run_id, company_id, started_at, "unchanged", 0, None,
-                scan_kind=scan_kind, lane=lane,
+                costs=snapshot, scan_kind=scan_kind, lane=lane,
                 pipeline_scan=pipeline_scan,
             )
             return ApplyResult(status="unchanged")
@@ -729,11 +729,13 @@ def _scan_row(
     error: str | None,
     *,
     snapshot: BoardSnapshot | None = None,
+    costs: BoardSnapshot | None = None,
     scan_kind: str = "board",
     lane: str | None = None,
     pipeline_scan: bool = False,
     empty_guarded: bool = False,
 ) -> None:
+    costs = snapshot if costs is None else costs
     conn.execute(
         insert(board_scans).values(
             run_id=run_id,
@@ -766,5 +768,10 @@ def _scan_row(
             head_pages=None if snapshot is None else snapshot.head_pages,
             head_missed=None if snapshot is None else snapshot.head_missed,
             listing_runs=None if snapshot is None else snapshot.listing_runs,
+            # What the board's requests cost (T343), from `costs`: an unchanged board (a 304)
+            # still made its request, though its snapshot's other counts are not written.
+            fetch_requests=None if costs is None else costs.fetch_requests,
+            request_seconds=None if costs is None else costs.request_seconds,
+            detail_fetches=None if costs is None else costs.detail_fetches,
         )
     )

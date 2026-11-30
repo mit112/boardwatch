@@ -17,6 +17,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -287,6 +288,12 @@ board_scans = Table(
     Column("head_pages", Integer, nullable=True),
     Column("head_missed", Integer, nullable=True),
     Column("listing_runs", Integer, nullable=True),  # `BoardSnapshot.listing_runs` (D-710)
+    # T343: `BoardSnapshot.fetch_requests`/`request_seconds`/`detail_fetches`. NULL means the board
+    # was not timed through the worker seam (a lane's row, a cap-failed board whose thread never
+    # ended), or the row predates the columns.
+    Column("fetch_requests", Integer, nullable=True),
+    Column("request_seconds", Float, nullable=True),
+    Column("detail_fetches", Integer, nullable=True),
     # Which subsystem wrote this row (D-285). A lane touching an already-watched board writes a
     # SECOND row for the same (company_id, run_id); coverage joins one BoardCoverage per row, so
     # without this the company is counted twice. Defaulted 'board': every pre-existing row is one.
