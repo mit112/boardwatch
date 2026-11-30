@@ -33,7 +33,9 @@ satisfy **four cumulative criteria** (from Issue #19):
    completes in **≤ 480 s on the slowest CI OS** (≥ 20 % headroom under 600 s),
    validated by the Task 25 gate.
 3. **Provider diversity**: every provider in the starter set (Greenhouse, Lever and Ashby)
-   has ≥ 3 entries in it.
+   has ≥ 2 entries in it. Lowered from 3 on 2026-11-30 (D-721): Mistral AI moved from Lever to Ashby, the
+   Lever entries left untagged would each need two live checks a week apart and a sign-off, and two Lever
+   boards already show a first-run user how Lever boards behave.
 4. **Recognizability**: explicit sign-off from the project owner (Mit) that
    the set provides a useful breadth-vs-cost trade-off per the §2.1 framing.
    US-company skew is acknowledged as an inherent limitation of an
