@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from shlex import join
 
 from sqlalchemy import Connection, Engine, func, select, update
 
-from boardwatch.core.politeness import Fetcher
+from boardwatch.core.models import ResponseValidators
+from boardwatch.core.politeness import Fetcher, FetchFailure, FetchResult
 from boardwatch.core.settings import Settings
 from boardwatch.providers.base import BoardHealth
 from boardwatch.providers.registry import build_providers
@@ -77,17 +79,37 @@ def follow_board_moves(
     existing death sweep owns those once their company is unwatched.
     """
     providers = build_providers()
-    fetcher = Fetcher(settings)
+    fetcher = _ProbeFetcher(settings)
     actions: list[str] = []
     errors: list[str] = []
+    refused: set[str] = set()
 
     def probe(targets: list[tuple[str, str]]) -> dict[tuple[str, str], BoardHealth]:
+        """One board's candidates, in target order, up to the first OK (T381).
+
+        `suggest_migrations` takes the first OK in that order, so a later candidate cannot
+        change the choice and its error must not veto it. A provider that ended a request with
+        429 earlier in this call is not asked again: Workable answers 429 to a client that asks
+        for a few absent accounts, and every later ask would be retried into the same throttle.
+        Nothing else refuses a provider: a malformed body, a 500 or a corrupt response (which
+        reads as UNREACHABLE) can be one board's own answer.
+        """
         results = {}
         for provider, slug in targets:
+            if provider in refused:
+                raise BoardMoveProbeError(
+                    f"{provider}:{slug} not asked: {provider} throttled earlier"
+                )
+            fetcher.last_failure = None
             health = providers[provider].healthcheck(fetcher, slug)
             if health in (BoardHealth.ERROR, BoardHealth.UNREACHABLE):
+                failure = fetcher.last_failure
+                if failure is not None and failure.status_code == 429:
+                    refused.add(provider)
                 raise BoardMoveProbeError(f"{provider}:{slug} returned {health.value}")
             results[(provider, slug)] = health
+            if health is BoardHealth.OK:
+                break
         return results
 
     dead_ids = {board.company_id for board in boards}
@@ -136,6 +158,27 @@ def follow_board_moves(
         except Exception as exc:  # a failed probe or transaction changes no watch
             errors.append(f"board moves: {board.provider}:{board.slug}: {exc}")
     return actions, errors
+
+
+class _ProbeFetcher(Fetcher):
+    """The move probe's Fetcher: keeps the last failed GET, because a health check reports a
+    throttled host and one board's bad answer alike as ERROR (T381)."""
+
+    last_failure: FetchFailure | None = None
+
+    def get(
+        self,
+        url: str,
+        validators: ResponseValidators | None = None,
+        *,
+        headers: Mapping[str, str] | None = None,
+        min_host_delay: float | None = None,
+    ) -> FetchResult:
+        try:
+            return super().get(url, validators, headers=headers, min_host_delay=min_host_delay)
+        except FetchFailure as exc:
+            self.last_failure = exc
+            raise
 
 
 class BoardMoveProbeError(Exception):

@@ -309,3 +309,81 @@ def test_another_employer_on_the_same_handle_neither_covers_nor_gets_renamed(
         rows = {r.provider: r for r in conn.execute(select(tables.companies)).all()}
     assert rows["greenhouse"].watched and not rows["lever"].watched
     assert rows["lever"].name == "Different Employer"
+
+
+def _dead_board(engine: Engine, slug: str) -> DeadBoard:
+    _watch(engine, slug)
+    with engine.connect() as conn:
+        company_id = conn.execute(select(tables.companies.c.id).where(
+            tables.companies.c.provider == "greenhouse", tables.companies.c.slug == slug,
+        )).scalar_one()
+    return DeadBoard(company_id, "greenhouse", slug, f"Name {slug}")
+
+
+def test_a_later_candidates_error_does_not_veto_an_earlier_ok(
+    setup: tuple[Engine, Settings],
+) -> None:
+    """T381: Workable answers 429 once a client asks for a few absent accounts. It is the last
+    target, and the first OK in target order is chosen, so its error cannot change the choice."""
+    engine, settings = setup
+    board = _dead_board(engine, "acme")
+    with respx.mock as routes:
+        routes.get(_PROVIDERS["lever"].board_url("acme")).respond(200, json=[{"id": "x"}])
+        workable = routes.get(_PROVIDERS["workable"].board_url("acme")).respond(429)
+        actions, errors = follow_board_moves(engine, settings, [board])
+    assert errors == [] and len(actions) == 1 and "to lever:acme" in actions[0]
+    assert workable.call_count == 0, "no candidate after the first OK is asked"
+
+
+def test_a_provider_that_failed_is_not_asked_again_in_the_same_run(
+    setup: tuple[Engine, Settings],
+) -> None:
+    """T381: each dead board's Workable ask was retried into the same throttle. After the first
+    failure the rest are refused without a request, and each board still keeps its watch."""
+    engine, settings = setup
+    boards = [_dead_board(engine, slug) for slug in ("acme", "beta")]
+    with respx.mock as routes:
+        for slug in ("acme", "beta"):
+            routes.get(_PROVIDERS["lever"].board_url(slug)).respond(404)
+            routes.get(_PROVIDERS["ashby"].board_url(slug)).respond(404)
+        workable = routes.route(host="apply.workable.com").respond(429)
+        actions, errors = follow_board_moves(engine, settings, boards)
+    assert actions == [] and workable.call_count == 1
+    assert errors == [
+        "board moves: greenhouse:acme: workable:acme returned error",
+        "board moves: greenhouse:beta: workable:beta not asked: workable throttled earlier",
+    ]
+    with engine.connect() as conn:
+        assert all(conn.execute(select(tables.companies.c.watched)).scalars().all())
+
+
+def test_one_boards_bad_answer_does_not_refuse_the_provider_for_the_next(
+    setup: tuple[Engine, Settings],
+) -> None:
+    """T381 review: only a throttle (429) or an unreachable host refuses a provider for the rest
+    of the call. A malformed answer for one slug is that board's own problem."""
+    engine, settings = setup
+    boards = [_dead_board(engine, slug) for slug in ("acme", "beta")]
+    with respx.mock as routes:
+        routes.get(_PROVIDERS["lever"].board_url("acme")).respond(200, json={"not": "a list"})
+        routes.get(_PROVIDERS["lever"].board_url("beta")).respond(200, json=[{"id": "x"}])
+        actions, errors = follow_board_moves(engine, settings, boards)
+    assert errors == ["board moves: greenhouse:acme: lever:acme returned error"]
+    assert len(actions) == 1 and "to lever:beta" in actions[0]
+
+
+def test_one_boards_unreadable_answer_does_not_refuse_the_provider_for_the_next(
+    setup: tuple[Engine, Settings],
+) -> None:
+    """T381 verification: a corrupt response raises without a status and reads as UNREACHABLE,
+    and it can be one slug's own answer, so only a 429 refuses a provider."""
+    engine, settings = setup
+    boards = [_dead_board(engine, slug) for slug in ("acme", "beta")]
+    with respx.mock as routes:
+        routes.get(_PROVIDERS["lever"].board_url("acme")).mock(
+            side_effect=httpx.DecodingError("corrupt body")
+        )
+        routes.get(_PROVIDERS["lever"].board_url("beta")).respond(200, json=[{"id": "x"}])
+        actions, errors = follow_board_moves(engine, settings, boards)
+    assert errors == ["board moves: greenhouse:acme: lever:acme returned unreachable"]
+    assert len(actions) == 1 and "to lever:beta" in actions[0]

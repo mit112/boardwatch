@@ -280,6 +280,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Following a dead board's move no longer stalls on a throttled Workable (T381).** Workable answers 429 once a
+  client asks for a few accounts that do not exist, and that one error used to cancel the board's whole move check,
+  even when Greenhouse, Lever or Ashby had already answered with the live board. The check now stops at the first
+  live candidate and does not ask a provider again after it throttled (429) in the same run, which should also
+  shorten the end of a nightly with many dead boards (to be read on the next one). A move is still the
+  first live candidate in the same order (D-669).
+
 - **`python -m tools.replay diff` no longer lists queue folders that differ only in name (T380).** A lead folder's
   name is fitted to the queue root's length, so two arms whose names differ in length named the same lead
   differently, and the diff listed every such lead on both sides. It now compares each lead folder by its bucket and
