@@ -123,6 +123,7 @@ from boardwatch.pipeline.local_twin import find_closed_twin_wrappers, record_loc
 from boardwatch.pipeline.on_disk_links import drain_grnh_seeds, record_on_disk_links
 from boardwatch.pipeline.policy import run_policy_version
 from boardwatch.pipeline.progress import StageProgress
+from boardwatch.pipeline.run_status import RunStatus, reporting_run_status
 from boardwatch.pipeline.slate_cut import SlateCutRecord
 from boardwatch.pipeline.value_shadow import ValueShadow
 from boardwatch.profile_bundle.paths import resolve_bundle_root
@@ -761,9 +762,10 @@ class _StageClock:
     durations, and a wall-clock subtraction is wrong across an NTP step.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, on_mark: Callable[[str, float], None] | None = None) -> None:
         self._last = perf_counter()
         self.durations: list[StageDuration] = []
+        self._on_mark = on_mark  # the live run status (T287)
 
     def mark(self, name: str, *, console: Console | None = None) -> None:
         """Close the stage that just ended. `name` names the work BEHIND this boundary."""
@@ -771,6 +773,8 @@ class _StageClock:
         duration = StageDuration(name=name, seconds=now - self._last)
         self.durations.append(duration)
         self._last = now
+        if self._on_mark is not None:
+            self._on_mark(name, duration.seconds)
         if console is not None:
             console.print(
                 f"  tail {name} → {utcnow().isoformat()} UTC · {duration.seconds:.3f}s",
@@ -2538,10 +2542,11 @@ def run_pipeline(
         raise ValueError("fresh_hours requires skip_scan and an integer >= 1")
     if continue_scan and skip_scan:
         raise ValueError("continue_scan continues a scan, so it cannot be combined with skip_scan")
-    with scan_lease(settings):
-        return _run_pipeline_leased(
+    with scan_lease(settings), reporting_run_status(settings.data_dir, console) as status:
+        summary = _run_pipeline_leased(
             engine,
             settings,
+            status=status,
             console=console,
             top_n=top_n,
             out_root=out_root,
@@ -2556,12 +2561,15 @@ def run_pipeline(
             queue_root=queue_root,
             continue_scan=continue_scan,
         )
+        status.end(fatal=summary.fatal)
+        return summary
 
 
 def _run_pipeline_leased(
     engine: Engine,
     settings: Settings,
     *,
+    status: RunStatus | None = None,
     console: Console | None = None,
     top_n: int = DEFAULT_TOP_N,
     out_root: Path,
@@ -2644,7 +2652,7 @@ def _run_pipeline_leased(
 
     # Started BEFORE the scan, so the scan is the first mark rather than untimed work the
     # run's own artifact cannot see.
-    clock = _StageClock()
+    clock = _StageClock(None if status is None else status.stage_done)
     scan_summary = None
     # SP2: the lane stage's ONE background thread, started as soon as the run row exists (from
     # `on_run_started`, called by the scan INSIDE its lock) so its network work overlaps the
@@ -2682,6 +2690,8 @@ def _run_pipeline_leased(
 
         def _start_lane_stage(started_run_id: int) -> None:
             nonlocal lane_thread
+            if status is not None:
+                status.set_run(started_run_id)
             if not settings.lanes_enabled:
                 return
             lane_console.print("[bold]lanes[/bold]")
@@ -2703,6 +2713,8 @@ def _run_pipeline_leased(
     else:
         ensure_schema(engine)
         run_id = insert_run(engine, incremental=fresh_hours is not None, kind="delivery")
+    if status is not None:  # a scan said it at `on_run_started` already; this is the id it ran
+        status.set_run(run_id)
     clock.mark("scan")
 
     summary = PipelineSummary(run_id=run_id, fresh_hours=fresh_hours)

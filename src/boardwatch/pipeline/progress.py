@@ -1,6 +1,7 @@
 """Checkpoint-triggered console progress and a stage-local ETA (D-658)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from time import monotonic
 
@@ -18,11 +19,28 @@ class ProgressUpdate:
     finished: bool
 
 
+#: Where every `StageProgress` in this process also sends its updates while a run reports its
+#: status (T287, `pipeline/run_status.py`); None outside such a run.
+_sink: Callable[[ProgressUpdate], None] | None = None
+
+
+@contextmanager
+def progress_sink(sink: Callable[[ProgressUpdate], None]) -> Iterator[None]:
+    """Send every `StageProgress` update in this process to `sink` while the block runs. The sink
+    must not raise: it is called on the stage's own thread, inside its loop."""
+    global _sink
+    previous, _sink = _sink, sink
+    try:
+        yield
+    finally:
+        _sink = previous
+
+
 class StageProgress:
     """Count terminal attempts; committed batches advance only on the writer side.
 
     No timer runs between checkpoints. `on_update` receives the same immutable snapshot
-    as the console, a narrow seam for T287; this reporter owns no status storage.
+    as the console; this reporter owns no status storage (T287's run status is `progress_sink`).
     `finish` forces a line with the actual count, even if a stage stopped early.
     """
 
@@ -77,3 +95,5 @@ class StageProgress:
         self._last_done = self.done
         if self._on_update is not None:
             self._on_update(update)
+        if _sink is not None:
+            _sink(update)

@@ -4090,6 +4090,21 @@ def test_companions_are_served_from_the_data_dir(live: Live, ctx: ApiContext) ->
     assert call(live, "/api/companions").status == 401
 
 
+def test_run_status_is_served_from_the_data_dir(live: Live, ctx: ApiContext) -> None:
+    """T287: `/api/run-status` reads `<data_dir>/run-status.json`, with whether its run is alive."""
+    from boardwatch.pipeline.run_status import RunStatus, run_status_path
+
+    assert call(live, "/api/run-status", bearer=live.token).json() == {"run_status": None}
+    status = RunStatus(ctx.settings.data_dir)
+    status.begin()
+    status.set_run(9)
+    got = call(live, "/api/run-status", bearer=live.token).json()["run_status"]
+    assert (got["run_id"], got["state"], got["alive"]) == (9, "running", True)
+    run_status_path(ctx.settings.data_dir).write_text("{", encoding="utf-8")
+    assert "unreadable" in call(live, "/api/run-status", bearer=live.token).json()["run_status"]
+    assert call(live, "/api/run-status").status == 401
+
+
 def test_lead_aging_is_served_read_only(live: Live, engine: Engine) -> None:
     """T298: `/api/lead-aging` counts each delivered lead once."""
     with engine.begin() as conn:

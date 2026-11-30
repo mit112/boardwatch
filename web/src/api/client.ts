@@ -48,6 +48,7 @@ import type {
   RevealResponse,
   RunFunnel,
   RunsResponse,
+  RunStatusResponse,
   SourceYieldResponse,
   RunTrends,
   SkipResponse,
@@ -275,6 +276,9 @@ export const getCompanions = (): Promise<CompanionsResponse> =>
   request<CompanionsResponse>("/api/companions");
 
 export const getRuns = (): Promise<RunsResponse> => request<RunsResponse>("/api/runs");
+
+export const getRunStatus = (): Promise<RunStatusResponse> =>
+  request<RunStatusResponse>("/api/run-status");
 
 export const getBoardHealth = (): Promise<BoardHealthResponse> =>
   request<BoardHealthResponse>("/api/board-health");

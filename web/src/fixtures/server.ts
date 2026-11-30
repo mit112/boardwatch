@@ -409,6 +409,7 @@ function route(method: string, path: string, body: unknown): unknown {
   if (method === "GET" && path === "/api/rejected") return rejectedResponse();
   if (method === "GET" && path === "/api/runs") return { runs: RUNS };
   if (method === "GET" && path === "/api/companions") return { companions: [] };
+  if (method === "GET" && path === "/api/run-status") return { run_status: null };
   if (method === "GET" && path === "/api/near-misses")
     return {
       available: true,
