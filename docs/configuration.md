@@ -23,7 +23,7 @@ with `config show` — the file alone cannot tell a typo from success.
 | `detail_fetch_budget` | int, 1–10000 | 50 | Per-posting detail fetches per board per scan (providers whose list carries no body) | next scan |
 | `listing_gate` | bool | `false` | Skip the detail fetch of a posting whose listing already fails the ranker's title and location vetoes. Anything the listing cannot state keeps the posting (D-663) | next scan |
 | `validator_max_age_hours` | int, ≥ 1 | 24 | Hours after which a board's cached `ETag`/`Last-Modified` is dropped and the board refetched unconditionally | next scan |
-| `head_scan_providers` | list of providers | `[]` | Providers whose boards list only what is new on most nights, with a full listing every `full_sweep_nights` (only a full listing closes postings). `smartrecruiters` is the one built (T348's `releasedAfter` window). An armed board sends no `ETag` | next scan |
+| `head_scan_providers` | list of providers | `[]` | Providers whose boards list only what is new on most nights, with a full listing every `full_sweep_nights` (only a full listing closes postings). `smartrecruiters` (T348's `releasedAfter` window) and `workday` (a head scan: newest pages until two in a row hold nothing new or fresh; a board whose last full listing was two or more date runs, holds no open postings, or missed a night lists in full) are built. An armed board sends no `ETag` | next scan |
 | `full_sweep_nights` | int, ≥ 1 | 7 | Nights between full listings of a board on a head-scan provider, staggered by board and listing cost | next scan |
 | `busy_timeout_ms` | int | 5000 | SQLite busy timeout in milliseconds | next command |
 

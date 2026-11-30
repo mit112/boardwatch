@@ -429,13 +429,15 @@ def test_set_head_scan_providers_arms_a_catalog_provider_and_refuses_any_other(c
     (a typo would otherwise arm nothing while the file looked armed)."""
     assert load_settings(data_dir=cfg / "data").head_scan_providers == ()
     refused = runner.invoke(
-        app, [*_base(cfg), "config", "set", "head_scan_providers", "smartrecruiters,workday"]
+        app, [*_base(cfg), "config", "set", "head_scan_providers", "smartrecruiters,oraclehcm"]
     )
     assert refused.exit_code == 1
-    assert "'workday' has no head scan" in refused.stdout
+    assert "'oraclehcm' has no head scan" in refused.stdout
     assert not (cfg / "config.toml").exists()
 
     armed = runner.invoke(app, [*_base(cfg), "config", "set", "head_scan_providers",
-                                "smartrecruiters"])
+                                "smartrecruiters,workday"])
     assert armed.exit_code == 0, armed.output
-    assert load_settings(data_dir=cfg / "data").head_scan_providers == ("smartrecruiters",)
+    assert load_settings(data_dir=cfg / "data").head_scan_providers == (
+        "smartrecruiters", "workday"
+    )
