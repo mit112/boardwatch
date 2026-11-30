@@ -331,11 +331,15 @@ def _arm_with(
     tmp_path: Path, name: str, funnel: dict[str, Any], *, exit_code: int = 0,
     isolation: str = "ok: the source store holds no row of this run",
     folders: tuple[str, ...] = ("Acme_Engineer", "_closed/Old_Role"),
+    postings: dict[str, int] | None = None,
 ) -> Path:
     arm = tmp_path / name
     (arm / "out" / "2026-11-28").mkdir(parents=True)
     for folder in folders:
         (arm / "queue" / folder).mkdir(parents=True)
+    for folder, posting_id in (postings or {}).items():
+        (arm / "queue" / folder).mkdir(parents=True)
+        (arm / "queue" / folder / "details.json").write_text(json.dumps({"posting_id": posting_id}))
     (arm / "result.json").write_text(
         json.dumps({"exit": exit_code, "isolation": isolation, "wall_seconds": 700.0})
     )
@@ -468,6 +472,55 @@ def test_diff_reports_a_different_queue_outcome_behind_identical_funnels(
     b = _arm_with(tmp_path, "b", _funnel([1, 2], [5]), folders=("_closed/Acme_Engineer",))
     assert replay.diff_arms(a, b) == 1
     assert "queue folders" in capsys.readouterr().out
+
+
+def test_diff_keys_a_lead_folder_by_its_posting_not_its_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The folder-name budget counts the queue root's bytes, so arms `base` and `k0` name the same
+    lead `..._Developme_0cdd798a` and `..._Development_Program` (T380). The same posting in the
+    same bucket is the same outcome; the same posting in another bucket is not."""
+    a = _arm_with(tmp_path, "base", _funnel([1, 2], [5]), postings={
+        "Samsung_Emerging_Engineer_Developme_0cdd798a": 246730, "_closed/Acme_Engi_1a2b3c4d": 7,
+    })
+    b = _arm_with(tmp_path, "k0", _funnel([1, 2], [5]), postings={
+        "Samsung_Emerging_Engineer_Development_Program": 246730, "_closed/Acme_Engineer": 7,
+    })
+    assert replay.diff_arms(a, b) == 0
+    assert "queue folders" not in capsys.readouterr().out
+    moved = _arm_with(tmp_path, "k1", _funnel([1, 2], [5]), postings={
+        "Samsung_Emerging_Engineer_Development_Program": 246730, "_review/Acme_Engineer": 7,
+    })
+    assert replay.diff_arms(a, moved) == 1
+    out = capsys.readouterr().out
+    assert "'_closed/posting 7'" in out and "'_review/posting 7'" in out
+
+
+def test_diff_keys_survive_a_lead_subfolder_a_duplicate_and_a_malformed_details_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A lead's own `notes/` belongs to the lead, a malformed `details.json` (the queue leaves it in
+    place) falls back to the path, and a second folder for one posting in one bucket stays a
+    difference (T380 review)."""
+    def arm(name: str, lead: str, copies: int) -> Path:
+        made = _arm_with(tmp_path, name, _funnel([1, 2], [5]), postings={lead: 246730})
+        (made / "queue" / lead / "notes").mkdir()
+        (made / "queue" / "Broken_Lead").mkdir()
+        (made / "queue" / "Broken_Lead" / "details.json").write_text("{not json")
+        for n in range(1, copies):
+            twin = made / "queue" / f"Samsung_Twin_{n}"
+            twin.mkdir()
+            (twin / "details.json").write_text(json.dumps({"posting_id": 246730}))
+        return made
+
+    a = arm("base", "Samsung_Emerging_Engineer_Developme_0cdd798a", 1)
+    b = arm("k0", "Samsung_Emerging_Engineer_Development_Program", 1)
+    assert replay.diff_arms(a, b) == 0
+    assert "queue folders" not in capsys.readouterr().out
+    assert "Broken_Lead" in replay.queue_folders(a), "a malformed lead must stay in the diff by its path"
+    twice = arm("k1", "Samsung_Emerging_Engineer_Development_Program", 2)
+    assert replay.diff_arms(a, twice) == 1
+    assert "'posting 246730 (copy 2)'" in capsys.readouterr().out
 
 
 def test_a_symlinked_config_file_becomes_a_copy_and_its_target_is_never_written(

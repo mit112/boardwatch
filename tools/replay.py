@@ -53,6 +53,7 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -510,11 +511,35 @@ def differences(a: Any, b: Any, path: str = "") -> list[str]:
 
 
 def queue_folders(arm: Path) -> set[str]:
-    """The delivery queue's folders after the run (bucket/folder), the queue sync's outcome."""
+    """The delivery queue's folders after the run, the queue sync's outcome: a lead folder (its
+    `details.json` names a posting) as its bucket and posting id, numbered when one bucket holds
+    the posting more than once; a lead's own subfolders as part of the lead; any other folder as
+    its path.
+
+    Not the folder's name: `delivery/names.py` budgets it against the queue root's length, so two
+    arms whose names differ in length name the same lead differently (T380).
+    """
     root = arm / "queue"
-    return {str(p.relative_to(root)) for p in root.glob("*/*") if p.is_dir()} | {
-        p.name for p in root.iterdir() if p.is_dir()
-    }
+    out: set[str] = set()
+    seen: Counter[str] = Counter()
+    for folder in sorted([*root.iterdir(), *root.glob("*/*")]):
+        if not folder.is_dir() or _posting(folder.parent) is not None:
+            continue
+        parts = folder.relative_to(root).parts
+        posting = _posting(folder)
+        key = "/".join(parts if posting is None else (*parts[:-1], f"posting {posting}"))
+        seen[key] += 1
+        out.add(key if seen[key] == 1 else f"{key} (copy {seen[key]})")
+    return out
+
+
+def _posting(folder: Path) -> object:
+    """The posting id a lead folder's `details.json` names; None when it has no readable one."""
+    try:
+        details = json.loads((folder / "details.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return details.get("posting_id") if isinstance(details, dict) else None
 
 
 def finished_cleanly(arm: Path) -> str | None:
