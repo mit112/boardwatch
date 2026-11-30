@@ -13,6 +13,7 @@ ended leaves `state: running`; the viewer tells that apart by asking whether `pi
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import threading
@@ -20,7 +21,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 
 from rich.console import Console
 
@@ -155,13 +156,16 @@ def reporting_run_status(data_dir: Path, console: Console | None) -> Iterator[Ru
             raise
 
 
+_MAX_PID = 2**31 - 1
+
+
 def _pid_alive(pid: int) -> bool:
+    if not 0 < pid <= _MAX_PID:
+        return False  # not a pid this machine can have
     if sys.platform == "win32":
         # `os.kill` on Windows TERMINATES the process for any signal but the two console events,
         # so signal 0 would kill the run it asks about. Not checked there: a killed run reads live.
         return True
-    if pid <= 0:
-        return False
     try:
         os.kill(pid, 0)  # signal 0 sends nothing on POSIX: it only asks whether the process exists
     except ProcessLookupError:
@@ -174,7 +178,8 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _is_number(value: object) -> bool:
-    return type(value) in (int, float)
+    # finite: `json` reads `1e999` and `Infinity` as inf, which the API cannot serialise back
+    return type(value) in (int, float) and math.isfinite(cast(float, value))
 
 
 def _well_formed(doc: object) -> bool:
@@ -183,7 +188,8 @@ def _well_formed(doc: object) -> bool:
         return False
     stages, active = doc.get("stages"), doc.get("active")
     return (
-        doc.get("schema") == SCHEMA
+        "unreadable" not in doc  # the reader's own failure key, never the writer's
+        and doc.get("schema") == SCHEMA
         and doc.get("state") in ("running", "ok", "failed")
         and type(doc.get("pid")) is int
         and (doc.get("run_id") is None or type(doc.get("run_id")) is int)

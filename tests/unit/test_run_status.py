@@ -107,6 +107,7 @@ def test_a_run_ends_failed_with_its_fatal(tmp_path: Path) -> None:
     assert (_doc(tmp_path)["state"], _doc(tmp_path)["fatal"]) == ("failed", "cohort incomplete")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not check the pid (D-720)")
 def test_reading_tells_a_live_run_from_a_killed_one(tmp_path: Path) -> None:
     assert read_run_status(tmp_path) is None  # no run has written one: nothing to show
 
@@ -198,8 +199,13 @@ def _planted(tmp_path: Path, **over: object) -> None:
     run_status_path(tmp_path).write_text(json.dumps(_doc(tmp_path) | over), encoding="utf-8")
 
 
-def test_a_pid_no_machine_can_have_reads_as_gone(tmp_path: Path) -> None:
-    _planted(tmp_path, pid=10**30)
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("pid", [0, -1, 10**30])
+def test_a_pid_no_machine_can_have_reads_as_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str, pid: int
+) -> None:
+    monkeypatch.setattr(rs.sys, "platform", platform)
+    _planted(tmp_path, pid=pid)
     read = read_run_status(tmp_path)
     assert read is not None and read["alive"] is False
 
@@ -207,10 +213,11 @@ def test_a_pid_no_machine_can_have_reads_as_gone(tmp_path: Path) -> None:
 @pytest.mark.parametrize("over", [
     {"stages": None}, {"active": "x"}, {"active": [{"stage": "scan"}]},
     {"stages": [{"name": "scan"}]}, {"run_id": "7"}, {"started_at": None},
-], ids=["no-stages", "active-not-list", "active-row", "stage-row", "run-id", "started"])
+    {"stages": [{"name": "scan", "seconds": float("inf")}]}, {"unreadable": {}},
+], ids=["no-stages", "active-not-list", "active-row", "stage-row", "run-id", "started",
+        "infinite", "reader-key"])
 def test_a_document_the_page_could_not_render_is_unreadable(
     tmp_path: Path, over: dict[str, object]
 ) -> None:
     _planted(tmp_path, **over)
-    read = read_run_status(tmp_path)
-    assert read is not None and "unreadable" in read
+    assert read_run_status(tmp_path) == {"unreadable": f"run status is not {rs.SCHEMA}"}
