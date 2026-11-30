@@ -28,6 +28,7 @@ from sqlalchemy import Connection, Engine, exists, func, select
 
 from boardwatch.core.settings import Settings
 from boardwatch.eligibility.engine import digest_of_sources
+from boardwatch.scan.sweep import armed_providers
 from boardwatch.store.db import schema_revision
 from boardwatch.store.tables import board_scans, posting_events, postings, runs, scan_manifests
 
@@ -65,6 +66,11 @@ class ScanManifest:
     location_filter_mode: str
     detail_fetch_budget: int
     validator_max_age_hours: int
+    #: T340: the armed head-scan providers and their sweep interval (None when none is armed): a
+    #: retry under other ones would read the boards it has left another way. The night a sweep is
+    #: scheduled on needs no field: it comes from the run's own `started_at` (`scan/sweep.py`).
+    head_scan_providers: tuple[str, ...]
+    full_sweep_nights: int | None
     scan_code: str
 
     def as_json(self) -> dict[str, Any]:
@@ -128,6 +134,8 @@ def scan_manifest(
         location_filter_mode=settings.location_filter_mode,
         detail_fetch_budget=settings.detail_fetch_budget,
         validator_max_age_hours=settings.validator_max_age_hours,
+        head_scan_providers=tuple(sorted(armed_providers(settings))),
+        full_sweep_nights=settings.full_sweep_nights if armed_providers(settings) else None,
         scan_code=scan_code_digest(),
     )
 

@@ -208,6 +208,14 @@ class Settings(BaseModel):
     # server that keeps echoing the same validator yields silent 304s and permanently frozen
     # postings, with no self-healing path.
     validator_max_age_hours: int = Field(default=24, ge=1)
+    # T340/T348 (D-721): the providers whose boards are read only to what is new on most nights,
+    # with a full listing every `full_sweep_nights` nights, staggered by board (`scan/sweep.py`).
+    # Only a full listing closes postings. Empty, so off: nothing is armed until the operator
+    # names a provider, one at a time in the ruled order. A name outside the catalog is refused at
+    # `config set` and reported on every scan; it is not refused here, so a stale name cannot stop
+    # the daily run.
+    head_scan_providers: tuple[str, ...] = ()
+    full_sweep_nights: int = Field(default=7, ge=1)
     recency_half_life_days: float = 14.0
     # How long a job stays suppressed after being surfaced as a lead without a deliverable
     # being produced (P6 slice 2). The TTL is itself a drain: a job you were shown and did not

@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **SmartRecruiters can read only what is new on most nights (T340 slice 2b, T348, D-722), off by default.**
+  `head_scan_providers = ["smartrecruiters"]` makes each board list only the postings released since a day before
+  its last drained listing (`releasedAfter` on every page), and list in full every `full_sweep_nights` (7) nights,
+  staggered across the fleet by listing cost; only a full listing closes postings. A board with no window yet, a
+  changed listing gate, an empty guard that fired or an overdue sweep lists in full; a sweep that did not drain is
+  retried every other night, with a window between; and an armed board sends no `ETag`. A window's scan row states no
+  board totals, the funnel's stale-complete floor follows the sweep interval, and `run --continue-scan` keeps the
+  killed run's night. Nothing is armed, so nothing a user sees changes until an operator names the provider.
 - **The store can hold where each board's next SmartRecruiters window starts (T340 slice 2a, T348).**
   Migration `p_board_windows` adds `board_windows` (per armed board, the start of the run whose listing last drained
   and of the run whose full listing last drained, under the board URL and listing gate they were read with) and

@@ -1,7 +1,7 @@
 """Coordinator round-trip, state test d, failure isolation, CLI smoke."""
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from time import sleep
 from typing import Any
@@ -199,11 +199,13 @@ def test_apply_failure_on_one_board_never_aborts_the_scan(
     def flaky_apply(
         engine_: Engine, snapshot: Any, company_id: int, run_id: int, *,
         pipeline_scan: bool = False, gate_key: str | None = None,
+        watermark_at: datetime | None = None,
     ) -> Any:
         if company_id == acme_id:
             raise RuntimeError("boom in apply")
         return real_apply(
-            engine_, snapshot, company_id, run_id, pipeline_scan=pipeline_scan, gate_key=gate_key
+            engine_, snapshot, company_id, run_id, pipeline_scan=pipeline_scan, gate_key=gate_key,
+            watermark_at=watermark_at,
         )
 
     monkeypatch.setattr(coordinator, "apply_board", flaky_apply)

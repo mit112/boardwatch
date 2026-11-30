@@ -3130,7 +3130,8 @@ def _watched_stale_complete_markdown(
     stranded = sum(row.open_postings for row in rows)
     out = [
         "",
-        f"**{len(rows)} watched board(s) have completed a scan before but not within a day, and "
+        f"**{len(rows)} watched board(s) have completed a scan before but not within a day (on a "
+        "head-scan provider, within its `full_sweep_nights`), and "
         f"{stranded} open posting(s) sit under them.** *Disjoint from the block above, which "
         "counts boards that have NEVER completed. Age alone does not mean dead and nothing is "
         "retired on it: a board here may simply be answering `304 Not Modified`. What the age "

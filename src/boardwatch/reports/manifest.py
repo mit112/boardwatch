@@ -98,6 +98,11 @@ _CONFIG_IRRELEVANT: frozenset[str] = frozenset(
         # would stale every permanent disposition via policy_version the moment the TTL moved — a
         # corpus-wide drain from a knob that judged nothing.
         "validator_max_age_hours",
+        # T340/T348: HOW MUCH of a board is listed tonight, never how a posting is judged. A window
+        # finds the same new postings a full listing does; only closures wait for the sweep, and
+        # closure is corpus membership, which this hash has never carried (see the probe knobs).
+        "head_scan_providers",
+        "full_sweep_nights",
         "notify",              # delivery, post-selection: changes who is told, not which leads
         # The seven lane acquisition knobs are ACQUISITION, in the same class as
         # `detail_fetch_budget`:
@@ -377,6 +382,8 @@ _ROUTING_IRRELEVANT: frozenset[str] = frozenset(
         "follow_board_moves",  # acquisition, like watching a board by hand
         "reap_stale_after_hours",
         "validator_max_age_hours",
+        "head_scan_providers",  # how much of a board is listed, never where a lead sits
+        "full_sweep_nights",
         # Post-selection: who is told, not where a lead sits.
         "notify",
         # ACQUISITION — how much corpus arrives. Corpus membership has never been fingerprinted

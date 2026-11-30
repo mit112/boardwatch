@@ -86,6 +86,7 @@ def posting_api_target(url: str) -> tuple[str, str] | None:
 def _failed(
     url: str, error: str, *, board_reported_total: int | None = None,
     board_enumerated: int | None = None, detail_deferred: int | None = None,
+    released_after: datetime | None = None,
 ) -> BoardSnapshot:
     """A failed snapshot. A board whose every detail failed also carries its listing counts
     (T252): the cap's verdict for a board its clock cut at the first detail takes the provider's
@@ -93,7 +94,7 @@ def _failed(
     return BoardSnapshot(
         status="failed", postings=[], url=url, observed_validators=None, error=error,
         board_reported_total=board_reported_total, board_enumerated=board_enumerated,
-        detail_deferred=detail_deferred,
+        detail_deferred=detail_deferred, released_after=released_after,
     )
 
 
@@ -126,22 +127,33 @@ class SmartRecruitersProvider:
             f"?limit={_PAGE_LIMIT}&offset=0"
         )
 
-    def _page_url(self, slug: str, offset: int) -> str:
+    def _page_url(self, slug: str, offset: int, released_after: datetime | None = None) -> str:
+        """One listing page; with `released_after` (T348), on EVERY page, so an offset counts
+        within the window's own `totalFound` and never into the whole board."""
+        window = ""
+        if released_after is not None:
+            window = f"&releasedAfter={_released_after(released_after)}"
         return (
             f"https://api.smartrecruiters.com/v1/companies/{slug}/postings"
-            f"?limit={_PAGE_LIMIT}&offset={offset}"
+            f"?limit={_PAGE_LIMIT}&offset={offset}{window}"
         )
 
     def _detail_url(self, slug: str, posting_id: str) -> str:
         return f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{posting_id}"
 
     def fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
+        """The whole board, or with `request.released_after` only the postings released after it
+        (T348): a window. A window that drained is `head`; it closes nothing and states no board
+        totals, and `snapshot.url` stays the canonical board URL, whose validators it never
+        touches (the coordinator sends none to an armed board)."""
+        window = request.released_after
+        first_url = request.url if window is None else self._page_url(request.slug, 0, window)
         try:
-            result = fetcher.get(request.url, validators=request.validators)
+            result = fetcher.get(first_url, validators=request.validators)
         except FetchFailure as exc:
             # No `dead`: an unknown organization answers 200 and empty here, so a 404 is CDN or WAF
             # trouble (`healthcheck`), and it must never count toward a board having moved.
-            return _failed(request.url, str(exc))
+            return _failed(request.url, str(exc), released_after=window)
         if result.not_modified:
             return BoardSnapshot(
                 status="unchanged", postings=[], url=request.url,
@@ -150,11 +162,15 @@ class SmartRecruitersProvider:
 
         payload = _json_object(result.content)
         if payload is None or not isinstance(payload.get("content"), list):
-            return _failed(request.url, "invalid board payload: missing 'content' list")
+            return _failed(
+                request.url, "invalid board payload: missing 'content' list", released_after=window
+            )
         try:
             total = max(0, int(payload["totalFound"]))
         except (KeyError, TypeError, ValueError):
-            return _failed(request.url, "invalid board payload: missing 'totalFound'")
+            return _failed(
+                request.url, "invalid board payload: missing 'totalFound'", released_after=window
+            )
         listed: list[dict[str, Any]] = [e for e in payload["content"] if isinstance(e, dict)]
         page_ends = [len(listed)]  # len(listed) after each page read: the head-scan shadow's pages
 
@@ -162,7 +178,7 @@ class SmartRecruitersProvider:
         offset = _PAGE_LIMIT
         while len(listed) < total and offset < total:
             try:
-                page = fetcher.get(self._page_url(request.slug, offset))
+                page = fetcher.get(self._page_url(request.slug, offset, window))
             except FetchFailure as exc:
                 errors.append(f"page at offset {offset}: {exc}")
                 break
@@ -183,6 +199,13 @@ class SmartRecruitersProvider:
 
         budget = request.detail_budget
         unseen = [e for e in listed if str(e.get("id")) not in request.known_posting_ids]
+        if window is not None:
+            # Postings released while the window pages shift its offsets, so a window repeats rows
+            # more often than a full listing: one detail per id, before the budget is spent.
+            first: dict[str, dict[str, Any]] = {}
+            for entry in unseen:
+                first.setdefault(str(entry.get("id")), entry)
+            unseen = list(first.values())
         unseen, gated = apply_listing_gate(request, unseen, _listing_fields)
         shadow = head_shadow(
             listed, page_ends, {str(e.get("id")) for e in unseen},
@@ -232,11 +255,15 @@ class SmartRecruitersProvider:
             except Exception as exc:  # per-posting isolation
                 errors.append(f"posting {posting_id}: {exc}")
 
+        # A window's `totalFound` and ids are the slice's, never the board's (see `BoardSnapshot`).
+        board_total = total if window is None else None
+        board_enumerated = len(listed_ids) if window is None else None
         if unseen and detail_failures == len(unseen):
             return _failed(
                 request.url, f"all {len(unseen)} detail fetches failed; {first_failure}",
-                board_reported_total=total, board_enumerated=len(listed_ids),
+                board_reported_total=board_total, board_enumerated=board_enumerated,
                 detail_deferred=len(unseen_before_truncation) - len(unseen),
+                released_after=window,
             )
 
         # The live inventory for _process_missing (C1): every listed id minus those a
@@ -245,7 +272,7 @@ class SmartRecruitersProvider:
         if errors:
             status, error = "partial", f"{len(errors)} issue(s): " + "; ".join(errors[:3])
         else:
-            status, error = "complete", None
+            status, error = ("complete" if window is None else "head"), None
         return BoardSnapshot(
             status=status,
             postings=postings,
@@ -253,17 +280,19 @@ class SmartRecruitersProvider:
             observed_validators=result.observed_validators,
             error=error,
             listed_ids=board_ids,
-            board_reported_total=total,
+            board_reported_total=board_total,
             # DISTINCT ids, not len(listed): `listed` carries id-less rows and cross-page
             # duplicates, so it made `total - board_enumerated` read 0 on exactly the boards
             # whose id-less rows the subtraction exists to expose (D-271).
-            board_enumerated=len(listed_ids),
+            board_enumerated=board_enumerated,
             detail_deferred=len(unseen_before_truncation) - len(unseen),
             gated_listings=gated,
             listing_pages=shadow.listing_pages,
-            head_pages=shadow.head_pages,
-            head_missed=shadow.head_missed,
-            listing_runs=shadow.listing_runs,
+            # The head-scan shadow and the date runs describe a full listing, never a window.
+            head_pages=shadow.head_pages if window is None else None,
+            head_missed=shadow.head_missed if window is None else None,
+            listing_runs=shadow.listing_runs if window is None else None,
+            released_after=window,
         )
 
     def fetch_posting(
@@ -328,6 +357,11 @@ def parse_posting(listed: dict[str, Any], detail: dict[str, Any]) -> RawPosting:
         body_text=_body_text(detail),
         raw_json={"listed": listed, "detail": detail},
     )
+
+
+def _released_after(instant: datetime) -> str:
+    """The form the API was verified with (`2026-11-21T00:00:00.000Z`), from a naive UTC instant."""
+    return instant.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
 def _listed_day(entry: dict[str, Any], today: date) -> date | None:

@@ -182,6 +182,7 @@ from boardwatch.scan.coordinator import (
     scan_under_lease,
     systemic_scan_outage_reason,
 )
+from boardwatch.scan.sweep import sweep_nights_by_provider
 from boardwatch.store import tables
 from boardwatch.store.application_destinations import effective_apply_url, verified_application_url
 from boardwatch.store.applications import applied_job_ids
@@ -4826,7 +4827,9 @@ def _emit_funnel(
             with sections.time("watched_never_complete"):
                 watched_never_complete = watched_boards_never_complete(conn)
             with sections.time("watched_stale_complete"):
-                watched_stale_complete = watched_boards_stale_complete(conn, now=utcnow())
+                watched_stale_complete = watched_boards_stale_complete(
+                    conn, now=utcnow(), sweep_nights=sweep_nights_by_provider(settings)
+                )
     funnel = collect_run_funnel(
         engine,
         settings,
