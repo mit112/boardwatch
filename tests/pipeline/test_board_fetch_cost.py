@@ -25,7 +25,8 @@ from boardwatch.scan.workers import board_deadline_snapshot, fetch_board_job
 from boardwatch.store import tables
 
 #: Per board: how many details its listing names. The detail answering 500 still costs a request.
-DETAILS = {"alpha": 3, "beta": 0, "gamma": 2}
+#: `delta` answers 304: no details, and its one request must still be stored.
+DETAILS = {"alpha": 3, "beta": 0, "gamma": 2, "delta": 0}
 FAILING_DETAIL = "https://gamma.cost.example/detail/1"
 
 
@@ -40,6 +41,9 @@ class _CostProvider:
 
     def fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
         fetcher.get(request.url)
+        if request.slug == "delta":
+            return BoardSnapshot(status="unchanged", postings=[], url=request.url,
+                                 observed_validators=None)
         errors: list[str] = []
         details = DETAILS[request.slug]
         for index in range(details):
@@ -59,10 +63,8 @@ class _CostProvider:
 
 
 def _settings(tmp_path: Path, **overrides: float) -> Settings:
-    return Settings(
-        data_dir=tmp_path, config_dir=tmp_path, retry_attempts=1, per_host_delay_seconds=0.25,
-        **overrides,
-    )
+    fields: dict[str, float] = {"retry_attempts": 1, "per_host_delay_seconds": 0.25, **overrides}
+    return Settings(data_dir=tmp_path, config_dir=tmp_path, **fields)
 
 
 @pytest.mark.usefixtures("no_real_sleep")
@@ -89,7 +91,8 @@ def test_per_board_requests_sum_to_the_fetchers_own_count_and_are_stored(
     with engine.connect() as conn:
         rows = {
             r.slug: r for r in conn.execute(
-                select(tables.companies.c.slug, tables.board_scans.c.fetch_requests,
+                select(tables.companies.c.slug, tables.board_scans.c.status,
+                       tables.board_scans.c.fetch_requests,
                        tables.board_scans.c.request_seconds, tables.board_scans.c.detail_fetches)
                 .join(tables.companies, tables.companies.c.id == tables.board_scans.c.company_id)
             )
@@ -98,6 +101,7 @@ def test_per_board_requests_sum_to_the_fetchers_own_count_and_are_stored(
     assert {s: (r.fetch_requests, r.detail_fetches) for s, r in rows.items()} == {
         s: (1 + n, n) for s, n in DETAILS.items()
     }
+    assert rows["delta"].status == "unchanged"
     assert sum(r.fetch_requests for r in rows.values()) == len(sent) == sum(
         c.requests for c in fetcher.host_costs().values()
     )
@@ -193,3 +197,38 @@ def test_a_detail_the_loop_stops_before_is_not_counted(tmp_path: Path) -> None:
         assert not detail_phase_stops(fetcher, kept=False, left=4, errors=errors)
         assert clock.details == 1  # nothing kept yet, so it goes out and is counted
     fetcher.count_detail()  # outside a board: no clock to count on, and no error
+
+
+def test_a_request_its_clock_refuses_before_sending_is_not_the_boards(tmp_path: Path) -> None:
+    """Real time: the host owes 0.25 s of pacing and the board has 0.05 s left, so the request is
+    refused after its pacing and never reaches the transport."""
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        return httpx.Response(200)
+
+    fetcher = Fetcher(
+        _settings(tmp_path), client=httpx.Client(transport=httpx.MockTransport(handler)),
+        pacing=HostPacing(),
+    )
+    fetcher.get("https://paced.cost.example/x")  # outside a board: stamps the host
+    with fetcher.under_deadline(time.monotonic() + 0.05, 0.05) as clock:
+        with pytest.raises(FetchFailure):
+            fetcher.get("https://paced.cost.example/x")
+    assert len(sent) == 1
+    assert (clock.requests, clock.request_seconds) == (0, 0.0)
+
+
+@pytest.mark.usefixtures("no_real_sleep")
+def test_a_retried_request_is_one_request_of_the_board(tmp_path: Path) -> None:
+    answers = iter([httpx.Response(503), httpx.Response(200)])
+    fetcher = Fetcher(
+        _settings(tmp_path, retry_attempts=2),
+        client=httpx.Client(transport=httpx.MockTransport(lambda _: next(answers))),
+        pacing=HostPacing(),
+    )
+    with fetcher.under_deadline(time.monotonic() + 30, 30) as clock:
+        fetcher.get("https://retry.cost.example/x")
+    assert clock.requests == 1
+    assert fetcher.host_costs()["retry.cost.example"].attempts == 2  # two sends, one request

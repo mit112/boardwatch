@@ -163,8 +163,8 @@ class BoardClock:
     #: The longest one request of this board has taken, its retries included and its pacing and
     #: host-lock wait not (T243 round 2); None until the first one ends.
     slowest: float | None = None
-    #: What this board's requests cost (T343), counted as `HostCost` counts its host's:
-    #: `requests` every request that reached the host's lock, a failed one included;
+    #: What this board's requests cost (T343): `requests` every request that sent at least once,
+    #: a failed one included (one its clock refused before sending is not, unlike `HostCost`);
     #: `request_seconds` their time inside the send (retries and backoff included), never the
     #: pacing sleep or the wait for the host's lock, so a board queued behind a sibling on its
     #: host does not take the sibling's time; `details` each detail its provider's loop started
@@ -678,6 +678,8 @@ class Fetcher:
             if self._pace_from_start:
                 self._pacing.last_request_at[host] = time.monotonic()
             sent = time.monotonic()
+            with self._costs_guard:
+                sends_before = cost.attempts  # only this thread sends on this host while it holds
             try:
                 return self._send_with_retries(
                     method, url, validators, json_body, headers, min_host_delay
@@ -687,12 +689,15 @@ class Fetcher:
                     self._pacing.last_request_at[host] = time.monotonic()
                 board: BoardClock | None = getattr(self._board, "deadline", None)
                 done = time.monotonic()
+                took = done - sent
                 if board is not None:  # a failed request's time counts too (T243 round 2)
-                    took = done - sent
                     board.slowest = took if board.slowest is None else max(board.slowest, took)
-                    board.requests += 1
-                    board.request_seconds += took
                 with self._costs_guard:  # a failed request costs the host too
+                    if board is not None and cost.attempts > sends_before:
+                        # the board's own cost counts only a request that SENT (T343): one its
+                        # clock refused during pacing reached no host
+                        board.requests += 1
+                        board.request_seconds += took
                     cost.in_flight -= 1
                     cost.requests += 1
                     cost.lock_wait_seconds += held - asked
