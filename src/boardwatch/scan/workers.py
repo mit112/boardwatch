@@ -45,7 +45,8 @@ def fetch_board_job(
         snapshot = provider.fetch_board(fetcher, request)
     if clock.tripped:
         snapshot = board_deadline_snapshot(
-            request.url, cap, counts_from=snapshot, released_after=request.released_after
+            request.url, cap, counts_from=snapshot, released_after=request.released_after,
+            head_scan=request.head_scan,
         )
     return snapshot.model_copy(update={
         "fetch_seconds": perf_counter() - started,
@@ -71,6 +72,7 @@ def board_deadline_snapshot(
     *,
     counts_from: BoardSnapshot | None = None,
     released_after: datetime | None = None,
+    head_scan: bool = False,
 ) -> BoardSnapshot:
     """The verdict on a board `board_deadline_seconds` cut short, for both halves of the cap:
     the coordinator failing it at the cap, and its own thread cut short by the same clock.
@@ -78,11 +80,12 @@ def board_deadline_snapshot(
     `counts_from` is the provider's own snapshot of that board, when there is one: its counts
     ride on the verdict (T248), because replacing them left a board failed at its cap with no
     listing size and no throttle counts, so it could not be measured afterwards. `released_after`
-    is the request's window (T348), so a window failed at its cap still reads as a window.
+    is the request's window (T348), so a window failed at its cap still reads as a window, and
+    `head_scan` the request's head scan (T340) for the same reason.
     """
     counts = {} if counts_from is None else {k: getattr(counts_from, k) for k in _CARRIED_COUNTS}
     return BoardSnapshot(
         status="failed", postings=[], url=url, observed_validators=None,
         error=f"board deadline {cap:g}s exceeded", fetch_seconds=fetch_seconds,
-        released_after=released_after, **counts,
+        released_after=released_after, head_scan=head_scan, **counts,
     )

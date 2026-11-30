@@ -670,6 +670,10 @@ def _known_posting_ids(engine: Engine, company_id: int) -> frozenset[str]:
         )
 
 
+#: A board scan that listed the whole board: neither a window (T348) nor a head scan (T340).
+_FULL_LISTING = (board_scans.c.released_after.is_(None), board_scans.c.head_scan.is_(False))
+
+
 @dataclass(frozen=True)
 class _SweepFacts:
     """What `scan/sweep.released_after` needs about the armed boards, read once per scan."""
@@ -690,6 +694,12 @@ def _sweep_facts(
     `complete` board scan of an EARLIER run its listing pages (the sweep's cost) and whether the
     empty guard refused it; and whether its newest full listing of an earlier run ended `partial`
     or `failed`, and if so whether that listing is also its newest scan.
+
+    Those scans, but for "its newest scan", are `pipeline_scan` rows only, the rows T334's guarded
+    streak counts
+    (`pipeline/death_probe.guarded_for_the_drain`): a standalone `boardwatch scan` that answered
+    non-empty, or a standalone sweep that failed, must not move a guarded board onto a window or
+    a head scan, which would break the streak the death probe waits for.
 
     Every watched board, not the scan's selection, so a board's sweep night is the fleet's and a
     `--company` scan or a continued one staggers it as the nightly does. Earlier runs only, and the
@@ -715,6 +725,7 @@ def _sweep_facts(
             board_scans.c.status == "complete",
             board_scans.c.company_id.in_(ids),
             board_scans.c.scan_kind == "board",
+            board_scans.c.pipeline_scan.is_(True),
             board_scans.c.run_id < run_id,
         )
         .group_by(board_scans.c.company_id)
@@ -730,12 +741,24 @@ def _sweep_facts(
     earlier = (
         board_scans.c.company_id.in_(ids),
         board_scans.c.scan_kind == "board",
+        board_scans.c.pipeline_scan.is_(True),
         board_scans.c.run_id < run_id,
     )
-    newest = select(func.max(board_scans.c.id)).where(*earlier).group_by(board_scans.c.company_id)
+    # The newest scan of ANY kind, standalone included: a window or head a standalone scan read
+    # after a failed nightly sweep is the night between (D-722), so the next scan sweeps. Read
+    # from nightly rows alone, a board scanned only standalone after that sweep never swept again.
+    newest = (
+        select(func.max(board_scans.c.id))
+        .where(
+            board_scans.c.company_id.in_(ids),
+            board_scans.c.scan_kind == "board",
+            board_scans.c.run_id < run_id,
+        )
+        .group_by(board_scans.c.company_id)
+    )
     newest_full = (
         select(func.max(board_scans.c.id))
-        .where(*earlier, board_scans.c.released_after.is_(None))
+        .where(*earlier, *_FULL_LISTING)
         .group_by(board_scans.c.company_id)
     )
     newest_ids = set(conn.execute(newest).scalars())
@@ -1023,7 +1046,7 @@ def _scan_body(
                     row, request, seconds = unrecorded.pop(future)
                     snapshot = board_deadline_snapshot(
                         request.url, cap, seconds, counts_from=_returned(future),
-                        released_after=request.released_after,
+                        released_after=request.released_after, head_scan=request.head_scan,
                     )
                 # Not ours any more: an abandoned thread ended, so its worker and host are free
                 # again. Keyed on `future_map` rather than `abandoned`, which `_submit_ready`
@@ -1054,7 +1077,7 @@ def _scan_body(
                         snapshot = BoardSnapshot(
                             status="failed", postings=[], url=request.url,
                             observed_validators=None, error=f"unexpected worker error: {exc}",
-                            released_after=request.released_after,
+                            released_after=request.released_after, head_scan=request.head_scan,
                         )
                 # Accounted BEFORE the apply, and outside its try: the fetch already cost the run
                 # its seconds whether or not the apply then succeeds, and attributing cost only to

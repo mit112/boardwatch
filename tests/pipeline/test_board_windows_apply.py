@@ -193,3 +193,74 @@ def test_coverage_reads_a_scoped_scan_as_stale_and_an_unscoped_one_as_measured(
             (coverage,) = load_board_coverage(conn, run_id=run)
         buckets[window] = (coverage.bucket, coverage.board_reported_total)
     assert buckets == {WINDOW: ("stale", None), None: ("measured", 4)}
+
+
+def _head(status: str) -> BoardSnapshot:
+    """A head scan (T340 slice 3): no bound, flagged by `head_scan` alone."""
+    return _snapshot(status).model_copy(update={"head_scan": True})
+
+
+def test_a_drained_head_scan_moves_only_the_release_watermark(engine: Engine) -> None:
+    """The control is `("head", None)` above: the same status unflagged moves nothing."""
+    company = _company(engine)
+    _apply(engine, company, _snapshot("complete"), NIGHT1)
+    _apply(engine, company, _head("head"), NIGHT2)
+    assert _window_row(engine, company) == (URL, GATE, NIGHT2, NIGHT1)
+
+
+@pytest.mark.parametrize("status", ["partial", "failed"])
+def test_a_head_scan_that_did_not_drain_moves_nothing(engine: Engine, status: str) -> None:
+    company = _company(engine)
+    _apply(engine, company, _snapshot("complete"), NIGHT1)
+    _apply(engine, company, _head(status), NIGHT2)
+    assert _window_row(engine, company) == (URL, GATE, NIGHT1, NIGHT1)
+
+
+def test_a_head_scan_on_a_board_with_no_row_writes_none(engine: Engine) -> None:
+    company = _company(engine)
+    _apply(engine, company, _head("head"), NIGHT2)
+    assert _window_row(engine, company) is None
+
+
+@pytest.mark.parametrize("status", ["head", "partial", "failed"])
+def test_every_scan_row_of_a_head_scan_says_so_and_records_no_bound(
+    engine: Engine, status: str
+) -> None:
+    company = _company(engine)
+    _apply(engine, company, _head(status), NIGHT2)
+    _apply(engine, company, _snapshot("complete"), NIGHT2)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(tables.board_scans.c.head_scan, tables.board_scans.c.released_after)
+            .order_by(tables.board_scans.c.id)
+        ).all()
+    assert [tuple(r) for r in rows] == [(True, None), (False, None)]
+
+
+def test_the_cap_verdict_on_a_head_scan_still_reads_as_a_head_scan(tmp_path: Path) -> None:
+    fetcher = Fetcher(
+        Settings(data_dir=tmp_path, config_dir=tmp_path, retry_attempts=1),
+        client=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200))),
+        pacing=HostPacing(),
+    )
+    request = BoardRequest(provider="workday", slug="acme", url=URL, head_scan=True)
+    cut = fetch_board_job(_Overruns(), fetcher, request, time.monotonic() + 0.1, 0.1)
+    assert cut.status == "failed" and "board deadline" in (cut.error or "")
+    assert (cut.head_scan, cut.released_after) == (True, None)
+    verdict = board_deadline_snapshot(URL, 0.1, 0.2, head_scan=request.head_scan)
+    assert verdict.head_scan
+
+
+def test_coverage_reads_a_head_scan_that_did_not_drain_as_stale(engine: Engine) -> None:
+    """A `partial` head states no total; unflagged, the same row is the control that would read as
+    `enumerated_only`, a claim about the whole board."""
+    company = _company(engine)
+    buckets = {}
+    for flagged in (True, False):
+        run = insert_run(engine)
+        snapshot = _snapshot("partial").model_copy(update={"head_scan": flagged})
+        apply_board(engine, snapshot, company, run, gate_key=GATE, watermark_at=NIGHT2)
+        with engine.connect() as conn:
+            (coverage,) = load_board_coverage(conn, run_id=run)
+        buckets[flagged] = coverage.bucket
+    assert buckets == {True: "stale", False: "enumerated_only"}

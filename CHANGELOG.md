@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **A board scan can say it listed only the board's head (T340 slice 3a).** Migration `p_board_scans_head_scan` adds
+  `board_scans.head_scan` (False on every existing row). A Workday head scan has no `releasedAfter` bound, so it is
+  flagged here and never in `released_after`; the flag rides on every status, including the board deadline's verdict.
+  A head scan is never a full listing: it does not count as a sweep that failed, coverage reads it as `stale`, and a
+  drained one moves only the board's `released_through`. The sweep decision now reads its empty-guard and failed-sweep
+  facts from nightly (`pipeline_scan`) rows only, the rows T334's guarded streak counts, so a standalone
+  `boardwatch scan` can no longer move a guarded board onto a window. Nothing writes a head scan yet.
 - **SmartRecruiters can read only what is new on most nights (T340 slice 2b, T348, D-722), off by default.**
   `head_scan_providers = ["smartrecruiters"]` makes each board list only the postings released since a day before
   its last drained listing (`releasedAfter` on every page), and list in full every `full_sweep_nights` (7) nights,

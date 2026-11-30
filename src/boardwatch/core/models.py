@@ -58,6 +58,8 @@ class BoardRequest(BaseModel):
     # T348: list only the postings released after this instant (`scan/sweep.py`). None lists the
     # whole board. Not part of the cache key either: a filtered response is never validated.
     released_after: datetime | None = None
+    # T340: list only the board's head, stopping at T338's rule (`scan/sweep.head_scan`).
+    head_scan: bool = False
 
 
 # The structured fields an observation can declare it is NOT the record of truth for (D-414(a)).
@@ -266,6 +268,9 @@ class BoardSnapshot(BaseModel):
     # a slice. Such a snapshot states no `board_reported_total` or `board_enumerated`: both would
     # describe the slice, and every reader of them means the whole board.
     released_after: datetime | None = None
+    # T340: the request's `head_scan`, carried the same way: a head listed the board's newest
+    # pages, states no board totals, no run count and no shadow, and is never a full listing.
+    head_scan: bool = False
 
     @model_validator(mode="after")
     def _postings_empty_for_unchanged_and_failed(self) -> BoardSnapshot:
