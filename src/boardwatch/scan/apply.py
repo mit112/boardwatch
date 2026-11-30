@@ -45,6 +45,7 @@ from boardwatch.store.queries import open_as_filter
 from boardwatch.store.sources import record_version_source
 from boardwatch.store.tables import (
     board_scans,
+    board_windows,
     companies,
     http_cache,
     jobs,
@@ -79,6 +80,7 @@ def apply_board(
     lane: str | None = None,
     pipeline_scan: bool = False,
     gate_key: str | None = None,
+    watermark_at: datetime | None = None,
 ) -> ApplyResult:
     """Apply one board snapshot. `scan_kind` says which subsystem produced it (D-285), and `lane`
     which lane, when one did (T199).
@@ -96,6 +98,10 @@ def apply_board(
     `digest`...) arriving during one of the ~30 boards per run whose apply exceeds the 5 s
     `busy_timeout` now waits up to 5 s and then fails with `database is locked` on the CLI side.
     That is chosen: the interactive command loses, the unattended scan does not.
+
+    `watermark_at` is passed for a board on a head-scan provider (T340/T348): the start of its run.
+    A listing of it that drained moves the board's `board_windows` row to that instant here, in
+    this transaction (`_advance_window`); nothing else does.
     """
     started_at = utcnow()
     with write_connection(engine) as conn, conn.begin():
@@ -164,6 +170,8 @@ def apply_board(
             # guarded scans from this column and never infers one from `postings_listed`.
             empty_guarded=result.empty_complete_guarded,
         )
+        if watermark_at is not None and gate_key is not None:
+            _advance_window(conn, snapshot, company_id, gate_key, watermark_at, result)
         return result
 
 
@@ -688,6 +696,55 @@ def _process_missing(
     return closed
 
 
+def _advance_window(
+    conn: Connection,
+    snapshot: BoardSnapshot,
+    company_id: int,
+    gate_key: str,
+    at: datetime,
+    result: ApplyResult,
+) -> None:
+    """Move the board's window watermark to `at` when this listing DRAINED (T348): a window read
+    to its end with every detail fetched (`head`), or a full listing that was `complete` and not
+    refused by the empty guard. A `partial`, `failed` or guarded listing leaves the row alone, so
+    whatever it deferred or missed is asked for again from the old watermark.
+
+    The row is bound to the board URL and the listing gate key it was read under. A full listing
+    rewrites the binding; a window drained under another binding moves nothing. Each instant only
+    moves forward.
+    """
+    full = snapshot.released_after is None
+    drained = (
+        snapshot.status == "complete" and full and not result.empty_complete_guarded
+    ) or (snapshot.status == "head" and not full)
+    if not drained:
+        return
+    held = conn.execute(
+        select(board_windows).where(board_windows.c.company_id == company_id)
+    ).first()
+    bound = held is not None and (held.board_url, held.gate_key) == (snapshot.url, gate_key)
+    if held is None or not bound:
+        if not full:
+            return
+        released, swept = at, at
+    else:
+        released = max(held.released_through, at)
+        swept = max(held.swept_through, at) if full else held.swept_through
+    stmt = sqlite_insert(board_windows).values(
+        company_id=company_id, board_url=snapshot.url, gate_key=gate_key,
+        released_through=released, swept_through=swept,
+    )
+    conn.execute(stmt.on_conflict_do_update(
+        index_elements=[board_windows.c.company_id],
+        set_={
+            "board_url": stmt.excluded.board_url,
+            "gate_key": stmt.excluded.gate_key,
+            "released_through": stmt.excluded.released_through,
+            "swept_through": stmt.excluded.swept_through,
+        },
+    ))
+
+
 def _persist_validators(
     conn: Connection, snapshot: BoardSnapshot, gate_key: str | None = None
 ) -> None:
@@ -773,5 +830,6 @@ def _scan_row(
             fetch_requests=None if costs is None else costs.fetch_requests,
             request_seconds=None if costs is None else costs.request_seconds,
             detail_fetches=None if costs is None else costs.detail_fetches,
+            released_after=None if snapshot is None else snapshot.released_after,
         )
     )

@@ -34,4 +34,6 @@ def test_head_is_the_board_scans_lane_revision() -> None:
     # `perf_eligibility_evaluations_llm` (a partial index on the final gate's rows) on that, and
     # T343 `p_board_fetch_cost` (each board scan's requests, request seconds and details) on that,
     # and T340 `p_board_scans_head` (`head` in the scan status CHECK, `runs.boards_head`) on top.
-    assert schema_revision() == "p_board_scans_head"
+    # T340 slice 2 `p_board_windows` (each armed board's drained-listing watermark, and the window
+    # bound a scan row was filtered on) on top.
+    assert schema_revision() == "p_board_windows"

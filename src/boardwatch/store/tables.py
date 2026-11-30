@@ -294,6 +294,10 @@ board_scans = Table(
     Column("fetch_requests", Integer, nullable=True),
     Column("request_seconds", Float, nullable=True),
     Column("detail_fetches", Integer, nullable=True),
+    # T348: the `releasedAfter` bound a SmartRecruiters window listing was filtered on, whatever the
+    # row's status. NULL means the listing was not filtered (every row before the column). Such a
+    # row's totals are left NULL at the source: the window's `totalFound` is not the board's.
+    Column("released_after", DateTime, nullable=True),
     # Which subsystem wrote this row (D-285). A lane touching an already-watched board writes a
     # SECOND row for the same (company_id, run_id); coverage joins one BoardCoverage per row, so
     # without this the company is counted twice. Defaulted 'board': every pre-existing row is one.
@@ -524,6 +528,23 @@ scan_manifests = Table(
     # still running. `runs.boards_attempted` cannot say this, since it is 0 both at insert and for
     # an empty fleet.
     Column("scan_finalized_at", DateTime, nullable=True),
+)
+
+board_windows = Table(
+    "board_windows",
+    metadata,
+    # T340/T348 (`scan/sweep.py`): one row per armed board, written in the same transaction as the
+    # apply of a listing that DRAINED (nothing deferred, nothing failed, not refused by the empty
+    # guard). Each instant is the start of the run that read it (`runs.started_at`) and only moves
+    # forward. A row read under another board URL or listing gate key is not used: the board lists
+    # in full, and that listing rewrites the row.
+    Column("company_id", Integer, ForeignKey("companies.id"), primary_key=True),
+    Column("board_url", Text, nullable=False),
+    Column("gate_key", Text, nullable=False),
+    # The last drained listing of either kind: a window starts here, less a day.
+    Column("released_through", DateTime, nullable=False),
+    # The last drained FULL listing: the sweep schedule's overdue rule reads it.
+    Column("swept_through", DateTime, nullable=False),
 )
 
 http_cache = Table(
