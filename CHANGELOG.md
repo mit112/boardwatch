@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **A board scan can be recorded as `head` (T340 slice 1, D-721).** The head scan will read a newest-first listing
+  only to its head: such a scan stores what it listed and closes nothing. It gets its own status instead of `partial`,
+  so the funnel's board split, the runs table (`boards_head`), the outage and degraded-scan checks, board coverage
+  and board health all read it as a scan that did what it set out to do. Migration `p_board_scans_head` widens the
+  status CHECK by rebuilding `board_scans` from the store's own table definition (0.9 s and identical rows on a clone
+  of the live store) and adds `runs.boards_head`. Nothing writes `head` yet, so nothing a user sees changes.
 - **`death_probe_last_hosts` names hosts the death probe asks only after every other due posting (T344, D-718).**
   Over three nights four hosts (Indeed, jobright, recruitics, vansh) closed nothing and took about 45% of the checks,
   because the probe asks standing leads first. A listed host's rows now wait for every other due row and take no

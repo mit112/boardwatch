@@ -152,6 +152,8 @@ def test_a_scanning_runs_artifact_is_unchanged_apart_from_the_timing_key() -> No
     for timings in (None, _ROWS):
         payload = funnel_to_dict(replace(_scanning_funnel(), section_timings=timings))
         payload.pop("section_timings")
+        # T340's additive key, measured 0 on a run without head scans; everything else as before
+        assert payload["scan"].pop("boards_head") == 0  # type: ignore[union-attr]
 
         assert _canonical(payload) == _PRE_T361_SCANNING_JSON_SHA256
 
@@ -169,3 +171,15 @@ def test_a_raising_report_callback_loses_neither_the_row_nor_the_sections_own_er
         raise ValueError("the read failed")  # the section's exception, not the callback's
 
     assert [row.name for row in clock.rows] == ["corpus", "dedup"]
+
+
+def test_a_run_without_head_scans_renders_its_board_line_as_before() -> None:
+    """T340: the head tally and the fifth outcome appear only once a head scan has run."""
+    from boardwatch.reports.run_funnel import funnel_to_markdown
+
+    plain = funnel_to_markdown(_scanning_funnel())
+    assert " head · " not in plain and "four outcomes" in plain and "five outcomes" not in plain
+    scan = replace(_scanning_funnel().scan, boards_head=2,
+                   boards_attempted=_scanning_funnel().scan.boards_attempted + 2)
+    headed = funnel_to_markdown(replace(_scanning_funnel(), scan=scan))
+    assert " 2 head · " in headed and "five outcomes" in headed

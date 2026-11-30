@@ -644,6 +644,10 @@ export function RunsPage() {
                   ["Boards completed", `${formatCount(selected.boards_complete)} / ${formatCount(selected.boards_attempted)}`, false],
                   ["Partial boards", formatCount(selected.boards_partial), false],
                   ["Unchanged boards", formatCount(selected.boards_unchanged), false],
+                  // T340: shown only once a head scan has run, so a run without one reads as before.
+                  ...((selected.boards_head ?? 0) > 0
+                    ? ([["Head-scanned boards", formatCount(selected.boards_head ?? null), false]] as [string, ReactNode, boolean][])
+                    : []),
                   // The ONE cell in this row whose value changes what you should do about the run,
                   // and it was rendered in the same weight as the zeros beside it.
                   ["Failed boards", formatCount(selected.boards_failed), (selected.boards_failed ?? 0) > 0],

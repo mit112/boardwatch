@@ -678,6 +678,8 @@ export interface RunSummary {
   boards_partial: number | null;
   boards_unchanged: number | null;
   boards_failed: number | null;
+  /** T340: boards read only to their newest-first head. `undefined` from an older server. */
+  boards_head?: number | null;
   postings_seen: number | null;
   new_count: number | null;
   leads: number | null;
@@ -1305,6 +1307,8 @@ export interface RunFunnel {
     boards_partial: number | null;
     boards_unchanged: number | null;
     boards_failed: number | null;
+    /** T340. Absent from an artifact written before it. */
+    boards_head?: number | null;
     postings_seen: number | null;
   };
   sources: FunnelSource[];

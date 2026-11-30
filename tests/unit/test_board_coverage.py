@@ -443,3 +443,9 @@ def test_a_board_with_no_ratio_renders_a_dash_never_a_percentage() -> None:
     )
 
     assert any("| — | dark |" in row for row in rows)
+
+
+def test_a_head_scan_measures_nothing_new_about_the_boards_size() -> None:
+    """T340: a head scan's total is not the board's size against what it listed."""
+    assert classify_board(status="head", board_reported_total=2000, censored=False) == "stale"
+    assert classify_board(status="complete", board_reported_total=2000, censored=False) == "measured"

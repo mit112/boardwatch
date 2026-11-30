@@ -55,6 +55,7 @@ def degraded_scan_alert(
     boards_complete: int,
     boards_unchanged: int,
     boards_partial: int,
+    boards_head: int = 0,
 ) -> str | None:
     """Return a soft-alert string when a scan produced usable postings but NOT ONE board came
     back clean — `complete == 0 and unchanged == 0 and partial > 0` — else ``None``.
@@ -70,7 +71,8 @@ def degraded_scan_alert(
     """
     if boards_attempted <= 0:
         return None
-    if boards_complete > 0 or boards_unchanged > 0 or boards_partial <= 0:
+    # A `head` board (T340) came back as clean as its scan was meant to.
+    if boards_complete > 0 or boards_unchanged > 0 or boards_head > 0 or boards_partial <= 0:
         return None
     return (
         f"scan degraded: {boards_partial} of {boards_attempted} boards returned PARTIAL "

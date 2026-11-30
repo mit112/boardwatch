@@ -255,7 +255,9 @@ def classify_board(
         raise UnknownScanStatus(status)
     if status == "failed":
         return "dark"
-    if status == "unchanged":
+    if status in ("unchanged", "head"):
+        # A head scan (T340) read a newest-first prefix: whatever total it saw is not the
+        # board's size against what it listed, so, like a 304, it measured nothing new.
         return "stale"
     if censored:
         return "censored"

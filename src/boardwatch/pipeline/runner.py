@@ -2797,6 +2797,7 @@ def _run_pipeline_leased(
                 complete=scan_summary.complete,
                 unchanged=scan_summary.unchanged,
                 partial=scan_summary.partial,
+                head=scan_summary.head,
             ):
                 summary.fatal = systemic_scan_outage_reason(attempted)
             # NOT added to stage_errors: the scan stage already persisted these into
@@ -4204,6 +4205,7 @@ def _run_pipeline_leased(
                     scan_summary.complete,
                     scan_summary.unchanged,
                     scan_summary.partial,
+                    scan_summary.head,
                 )
                 if degraded is not None:
                     console.print(f"  ! {degraded}", markup=False)
@@ -4839,6 +4841,7 @@ def _emit_funnel(
             # would add two fields with one reader apiece.
             boards_partial=scan_summary.partial if scan_summary else 0,
             boards_unchanged=scan_summary.unchanged if scan_summary else 0,
+            boards_head=scan_summary.head if scan_summary else 0,
             boards_failed=summary.scan_boards_failed,
             dead_boards=tuple(b.label for b in scan_summary.dead_boards) if scan_summary else (),
             postings_seen=summary.scan_postings_seen,

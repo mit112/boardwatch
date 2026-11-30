@@ -82,3 +82,9 @@ def test_degraded_silent_when_no_boards_were_attempted() -> None:
     # Rejects dropping the `boards_attempted <= 0` guard: a `--no-scan` or lane-only run
     # carries no board signal and must not read as a degraded scan.
     assert degraded_scan_alert(0, 0, 0, 0) is None
+
+
+def test_degraded_silent_when_any_board_was_head_scanned() -> None:
+    # T340: a head scan is as clean as it was meant to be, so partial-plus-head is not degraded.
+    assert degraded_scan_alert(2, 0, 0, 1, 1) is None
+    assert degraded_scan_alert(2, 0, 0, 1, 0) is not None

@@ -25,6 +25,7 @@ from boardwatch.store.board_health_queries import (
     ISSUES,
     KNOWN_HEALTH,
     KNOWN_SCAN_STATUS,
+    _missing,
     _Scan,
     classify_board,
     load_board_health,
@@ -273,6 +274,7 @@ def test_every_closed_catalog_value_maps_and_an_unknown_value_is_shown_not_dropp
     # Every scan status in the enum maps too.
     assert {s: classify_board("ok", scan(s)) for s in sorted(KNOWN_SCAN_STATUS)} == {
         "complete": None, "failed": "error", "partial": "partial", "unchanged": None,
+        "head": None,  # T340: a head scan did what it set out to do
     }
     # Outside both catalogs: "unknown", whose label is "unknown status" -- never None (dropped).
     assert classify_board("not-a-status", None) == "unknown"
@@ -303,3 +305,12 @@ def test_the_route_serves_the_payload_and_needs_the_token(
     assert payload["watched_boards"] == 12
     assert {r["company_id"] for r in payload["boards"]} >= {ids["dead"], ids["failing"]}
     assert payload["slowest"][0]["seconds"] == 30.0
+
+
+def test_a_head_scans_prefix_count_is_never_a_mismatch() -> None:
+    """T340: a newest-first head scan lists a prefix, so its count against the board's total is
+    not a gap; the same numbers on a `complete` scan are (the control)."""
+    head = _Scan("head", False, None, 2000, 120, None, T0, T0)
+    full = _Scan("complete", False, None, 2000, 120, None, T0, T0)
+    assert (_missing(head), classify_board("ok", head)) == (None, None)
+    assert (_missing(full), classify_board("ok", full)) == (1880, "mismatch")
