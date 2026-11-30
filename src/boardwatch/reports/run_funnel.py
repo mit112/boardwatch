@@ -3907,19 +3907,21 @@ def funnel_to_markdown(funnel: RunFunnel) -> str:
             f"{funnel.scan.boards_attempted} boards attempted · "
             f"{funnel.scan.boards_complete} complete · {funnel.scan.boards_partial} partial · "
             f"{funnel.scan.boards_unchanged} unchanged · {funnel.scan.boards_failed} failed · "
-            f"{funnel.scan.boards_head} head · "
+            # T340: named only once a head scan ran, so a run without one reads as before
+            f"{f'{funnel.scan.boards_head} head · ' if funnel.scan.boards_head else ''}"
             f"{funnel.scan.postings_seen} postings listed"
         )
         lines.append("")
+        outcomes = "five" if funnel.scan.boards_head else "four"
         if funnel.scan.boards_reconciled:
             lines.append(
-                "*The five outcomes partition the boards attempted, and here they sum to it. "
-                "`partial` is a board a detail budget truncated; `unchanged` is a board that "
+                f"*The {outcomes} outcomes partition the boards attempted, and here they sum to "
+                "it. `partial` is a board a detail budget truncated; `unchanged` is a board that "
                 "returned 304 — neither is a failure, and neither is a board that did nothing.*"
             )
         else:
             lines.append(
-                "**NO — the five outcomes do not sum to the boards attempted; some board is "
+                f"**NO — the {outcomes} outcomes do not sum to the boards attempted; some board is "
                 "unaccounted for.**"
             )
         lines.append("")

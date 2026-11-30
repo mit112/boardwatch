@@ -98,6 +98,8 @@ def test_the_upgrade_is_safe_to_retry_and_the_downgrade_folds_head_into_partial(
     command.upgrade(_cfg(db), HEAD)
     _seed(engine)
     _insert(engine, 50, "head")
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE runs SET boards_partial = 1, boards_head = 1"))
 
     command.stamp(_cfg(db), BASE)  # a retry after a half-applied run
     command.upgrade(_cfg(db), HEAD)
@@ -106,6 +108,8 @@ def test_the_upgrade_is_safe_to_retry_and_the_downgrade_folds_head_into_partial(
     command.downgrade(_cfg(db), BASE)
     with engine.connect() as conn:
         assert conn.execute(text("SELECT status FROM board_scans WHERE id = 50")).scalar_one() == "partial"
+        # the run's tally follows its rows, so the four buckets still sum to what was attempted
+        assert conn.execute(text("SELECT boards_partial FROM runs")).scalar_one() == 2
         assert "boards_head" not in [r[1] for r in conn.execute(text("PRAGMA table_info(runs)"))]
     with pytest.raises(IntegrityError):
         _insert(engine, 60, "head")

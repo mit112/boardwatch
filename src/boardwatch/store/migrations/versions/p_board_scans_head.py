@@ -12,8 +12,8 @@ store has on the table is re-created from its own text. No table references `boa
 dropping the old one orphans nothing. A store whose CHECK already allows `head` is left alone, so a
 retry after a half-applied run is safe. `runs.boards_head` is an additive nullable column.
 
-Downgrade folds `head` rows into `partial` (both list postings and close nothing) and rebuilds
-with the old CHECK.
+Downgrade folds `head` rows into `partial` (both list postings and close nothing), and each run's
+`boards_head` into its `boards_partial`, and rebuilds with the old CHECK.
 """
 
 import re
@@ -75,4 +75,10 @@ def downgrade() -> None:
     op.execute("UPDATE board_scans SET status = 'partial' WHERE status = 'head'")
     _rebuild(NEW_CHECK, OLD_CHECK)
     if "boards_head" in _runs_columns():
+        # The run tallies follow the rows: a head board counts as partial, so the four left
+        # still partition `boards_attempted`.
+        op.execute(
+            "UPDATE runs SET boards_partial = COALESCE(boards_partial, 0) + boards_head "
+            "WHERE boards_head > 0"
+        )
         op.execute("ALTER TABLE runs DROP COLUMN boards_head")

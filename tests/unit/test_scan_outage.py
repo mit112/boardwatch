@@ -66,4 +66,5 @@ def test_the_exact_boundary_on_partial(
 def test_false_when_any_board_was_head_scanned() -> None:
     """T340: a head scan read the listing it set out to read, so a night of them is no outage."""
     assert is_systemic_scan_outage(attempted=5, complete=0, unchanged=0, partial=0, head=5) is False
+    assert is_systemic_scan_outage(attempted=5, complete=0, unchanged=0, partial=0, head=1) is False
     assert is_systemic_scan_outage(attempted=5, complete=0, unchanged=0, partial=0, head=0) is True

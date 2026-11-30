@@ -365,3 +365,18 @@ def test_a_head_scan_stores_what_it_listed_and_closes_nothing(engine: Engine) ->
         apply_board(engine, BoardSnapshot(status="complete", postings=_listed("a", "c"),
                                           url="https://x/y"), company_id, insert_run(engine))
     assert _open_misses(engine)["b"] == ("closed", 2)  # the control: complete does close it
+
+
+def test_a_head_scan_resets_the_misses_of_a_known_id_it_listed(engine: Engine) -> None:
+    """A listed id is positive evidence on a head scan as on a full one: b missed one complete
+    scan, then a head scan listed it without re-fetching its detail (a known id)."""
+    company_id = _insert_company(engine)
+    apply_board(engine, BoardSnapshot(status="complete", postings=_listed("a", "b"),
+                                      url="https://x/y"), company_id, insert_run(engine))
+    apply_board(engine, BoardSnapshot(status="complete", postings=_listed("a"), url="https://x/y"),
+                company_id, insert_run(engine))
+    assert _open_misses(engine)["b"] == ("open", 1)
+    apply_board(engine, BoardSnapshot(status="head", postings=_listed("a"), url="https://x/y",
+                                      listed_ids=frozenset({"a", "b"})),
+                company_id, insert_run(engine))
+    assert _open_misses(engine)["b"] == ("open", 0)
