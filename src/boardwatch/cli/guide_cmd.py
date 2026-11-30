@@ -521,9 +521,10 @@ is the one pair that inspects the funnel without writing a verdict row.""",
 directory, ids unchanged: only rows the current identity has already re-evaluated, on an open
 posting's current version, so no command's answer changes. Keeps the newest `--keep` superseded
 identities (2), closed postings' rows, LLM-referenced inputs, run-less rows and the rows of the
-runs the delivery-drought check reads. Counts without `--apply`; only `--apply` migrates, and it
-refuses while a run holds the lease or if the identity moves mid-way. The file shrinks after a
-VACUUM.""",
+runs the delivery-drought check reads. Counts without `--apply`, through `get_readonly_engine`;
+only `--apply` migrates, through `get_engine` and `ensure_schema` inside the lease, and it refuses
+while a run holds the lease or if the identity moves mid-way. The file shrinks after a VACUUM.""",
+        migrates=True,
     ),
     "eligibility extract": Entry(
         ("writes store", "llm"),
