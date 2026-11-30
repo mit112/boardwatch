@@ -48,6 +48,9 @@ def test_a_run_reports_its_id_every_stage_and_its_end(tmp_path: Path, data_dir: 
 
     assert summary.fatal is None
     assert seen and all(doc["state"] == "running" for doc in seen)  # live while the stages ran
+    names = [d.name for d in summary.stage_durations]
+    for count, doc in enumerate(seen, start=1):  # each mark was written AT its mark, not later
+        assert [s["name"] for s in doc["stages"]] == names[:count]  # type: ignore[union-attr]
     assert seen[0]["run_id"] == summary.run_id
     done = json.loads(run_status_path(data_dir).read_text(encoding="utf-8"))
     assert (done["state"], done["run_id"], done["pid"], done["active"]) == (

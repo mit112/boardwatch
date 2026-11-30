@@ -131,3 +131,86 @@ def test_an_unreadable_status_is_said_never_silent(tmp_path: Path, body: str) ->
     run_status_path(tmp_path).write_text(body, encoding="utf-8")
     read = read_run_status(tmp_path)
     assert read is not None and "unreadable" in read
+
+
+class _BrokenConsole(Console):
+    def print(self, *args: object, **kwargs: object) -> None:  # type: ignore[override]
+        raise OSError("log closed")
+
+
+def test_saying_a_write_failed_cannot_fail_the_run_either(tmp_path: Path) -> None:
+    with reporting_run_status(tmp_path / "gone", _BrokenConsole()) as status:
+        StageProgress("scan", 3, every=1).advance()
+        status.end(fatal=None)
+    assert status.write_failures >= 2
+
+
+def test_a_counter_left_behind_by_an_ended_run_writes_into_no_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rs, "MIN_WRITE_INTERVAL", 0.0)
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    with reporting_run_status(first, None) as status:
+        lingering = StageProgress("lanes fetched", 4, every=1)  # the lane thread's, never joined
+        status.end(fatal=None)
+    ended = _doc(first)
+    with reporting_run_status(second, None) as status:
+        lingering.advance()
+        assert _doc(second)["active"] == []  # not the next run's counter
+        status.end(fatal=None)
+    assert _doc(first) == ended  # nor rewritten into the run that ended
+
+
+def test_an_end_that_cannot_be_written_leaves_no_running_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status = RunStatus(tmp_path)
+    status.begin()
+    assert _doc(tmp_path)["state"] == "running"
+
+    def refuse(*_: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rs.os, "replace", refuse)
+    status.end(fatal=None)
+    assert not run_status_path(tmp_path).exists()  # nothing, rather than a live-looking lie
+
+
+def test_on_windows_the_reader_never_signals_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status = RunStatus(tmp_path)
+    status.begin()
+
+    def kill(*_: object) -> None:
+        raise AssertionError("os.kill terminates a process on Windows")
+
+    monkeypatch.setattr(rs.sys, "platform", "win32")
+    monkeypatch.setattr(rs.os, "kill", kill)
+    assert read_run_status(tmp_path)["alive"] is True  # type: ignore[index]
+
+
+def _planted(tmp_path: Path, **over: object) -> None:
+    status = RunStatus(tmp_path)
+    status.begin()
+    run_status_path(tmp_path).write_text(json.dumps(_doc(tmp_path) | over), encoding="utf-8")
+
+
+def test_a_pid_no_machine_can_have_reads_as_gone(tmp_path: Path) -> None:
+    _planted(tmp_path, pid=10**30)
+    read = read_run_status(tmp_path)
+    assert read is not None and read["alive"] is False
+
+
+@pytest.mark.parametrize("over", [
+    {"stages": None}, {"active": "x"}, {"active": [{"stage": "scan"}]},
+    {"stages": [{"name": "scan"}]}, {"run_id": "7"}, {"started_at": None},
+], ids=["no-stages", "active-not-list", "active-row", "stage-row", "run-id", "started"])
+def test_a_document_the_page_could_not_render_is_unreadable(
+    tmp_path: Path, over: dict[str, object]
+) -> None:
+    _planted(tmp_path, **over)
+    read = read_run_status(tmp_path)
+    assert read is not None and "unreadable" in read

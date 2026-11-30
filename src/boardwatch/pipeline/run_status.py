@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -56,6 +57,7 @@ class RunStatus:
             "write_failures": 0,
         }
         self._last_write: float | None = None
+        self._ended = False
 
     @property
     def write_failures(self) -> int:
@@ -80,6 +82,8 @@ class RunStatus:
 
     def progress(self, update: ProgressUpdate) -> None:
         with self._lock:
+            if self._ended:  # a thread the run left behind (the lane fetch) writes nothing more
+                return
             if update.finished:
                 self._doc["active"].pop(update.stage, None)
             else:
@@ -105,9 +109,16 @@ class RunStatus:
             self._doc["fatal"] = fatal
             self._doc["ended_at"] = utcnow().isoformat()
             self._doc["active"] = {}
-            self._write()
+            self._ended = True
+            if not self._write():
+                # The file on disk still says `running`: a viewer would show a finished run as
+                # live, then as stopped. No file says nothing, which is true.
+                try:
+                    self.path.unlink(missing_ok=True)
+                except Exception:  # noqa: BLE001, S110 - never fail the run over its status
+                    pass
 
-    def _write(self) -> None:
+    def _write(self) -> bool:
         self._last_write = monotonic()
         self._doc["updated_at"] = utcnow().isoformat()
         doc = {**self._doc, "active": [{"stage": k, **v} for k, v in self._doc["active"].items()]}
@@ -115,12 +126,17 @@ class RunStatus:
         try:
             temp.write_text(json.dumps(doc), encoding="utf-8")
             os.replace(temp, self.path)  # a reader sees the old file or the new one, never half
+            return True
         except Exception as exc:  # noqa: BLE001 - a status write must never fail the run
             self._doc["write_failures"] += 1
             if self._doc["write_failures"] == 1 and self._console is not None:
-                self._console.print(
-                    f"  ! run status not written ({self.path}): {exc}", markup=False
-                )
+                try:  # the console can fail too (a closed log): saying so must not raise either
+                    self._console.print(
+                        f"  ! run status not written ({self.path}): {exc}", markup=False
+                    )
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            return False
 
 
 @contextmanager
@@ -140,15 +156,54 @@ def reporting_run_status(data_dir: Path, console: Console | None) -> Iterator[Ru
 
 
 def _pid_alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        # `os.kill` on Windows TERMINATES the process for any signal but the two console events,
+        # so signal 0 would kill the run it asks about. Not checked there: a killed run reads live.
+        return True
     if pid <= 0:
         return False
     try:
-        os.kill(pid, 0)  # signal 0 sends nothing: it only asks whether the process exists
+        os.kill(pid, 0)  # signal 0 sends nothing on POSIX: it only asks whether the process exists
     except ProcessLookupError:
         return False
     except PermissionError:
         return True  # it exists, under another user
+    except (OverflowError, ValueError, OSError):
+        return False  # not a pid this machine can have
     return True
+
+
+def _is_number(value: object) -> bool:
+    return type(value) in (int, float)
+
+
+def _well_formed(doc: object) -> bool:
+    """Every field the viewer reads, with its type: a document that passes renders."""
+    if not isinstance(doc, dict):
+        return False
+    stages, active = doc.get("stages"), doc.get("active")
+    return (
+        doc.get("schema") == SCHEMA
+        and doc.get("state") in ("running", "ok", "failed")
+        and type(doc.get("pid")) is int
+        and (doc.get("run_id") is None or type(doc.get("run_id")) is int)
+        and isinstance(doc.get("started_at"), str)
+        and all(doc.get(k) is None or isinstance(doc.get(k), str)
+                for k in ("updated_at", "ended_at", "fatal"))
+        and type(doc.get("write_failures")) is int
+        and isinstance(stages, list)
+        and all(isinstance(s, dict) and isinstance(s.get("name"), str)
+                and _is_number(s.get("seconds")) for s in stages)
+        and isinstance(active, list)
+        and all(
+            isinstance(a, dict) and isinstance(a.get("stage"), str)
+            and type(a.get("done")) is int and type(a.get("total")) is int
+            and _is_number(a.get("elapsed_seconds"))
+            and (a.get("remaining_seconds") is None or _is_number(a.get("remaining_seconds")))
+            and (a.get("item") is None or isinstance(a.get("item"), str))
+            for a in active
+        )
+    )
 
 
 def read_run_status(data_dir: Path) -> dict[str, Any] | None:
@@ -160,17 +215,12 @@ def read_run_status(data_dir: Path) -> dict[str, Any] | None:
     could say it ended. A recycled pid would read as alive; nothing here can tell the two apart.
     """
     try:
-        doc = json.loads(run_status_path(data_dir).read_text(encoding="utf-8"))
+        doc: object = json.loads(run_status_path(data_dir).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:
         return {"unreadable": f"run status could not be read: {exc}"}
-    if (
-        not isinstance(doc, dict)
-        or doc.get("schema") != SCHEMA
-        or doc.get("state") not in ("running", "ok", "failed")
-        or type(doc.get("pid")) is not int
-    ):
+    if not isinstance(doc, dict) or not _well_formed(doc):
         return {"unreadable": f"run status is not {SCHEMA}"}
     doc["alive"] = doc["state"] == "running" and _pid_alive(doc["pid"])
     return doc

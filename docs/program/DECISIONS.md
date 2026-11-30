@@ -37183,4 +37183,12 @@ each `StageProgress` site*: twelve call sites threaded through five modules for 
 (T294)*: that contract is for tools beside boardwatch, and the health strip would show a run twice. *A whole-run ETA*:
 stage times vary by an order of magnitude with what is new (a full re-check after a rules change), so only each
 stage's own pace is shown. A recycled pid reads as alive; nothing here tells the two apart, and the next run rewrites
-the file.
+the file. *Signal 0 on Windows*: `os.kill` there terminates the process for any signal but the two console events, so
+the viewer would kill the run it asked about; on Windows `alive` is not checked and a killed run reads live.
+
+**Review (Codex `gpt-6.2-sol`, round 1, six blockers, five fixed).** The console line that says a write failed is
+itself guarded; a `StageProgress` keeps the sink it started under and an ended status takes no more writes, so a lane
+thread a run left behind cannot write into a later run; an end that cannot be written removes the file rather than
+leave `running` on disk; Windows skips the pid check; the reader validates every field the page reads, and a pid no
+machine can have reads as gone. Not changed: status I/O runs on the reporting thread under one lock, so a stalled
+volume would stall a progress line; the file sits on the store's own volume, whose stall stalls the run anyway.

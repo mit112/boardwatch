@@ -62,6 +62,9 @@ class StageProgress:
         self._every = every
         self._clock = clock
         self._on_update = on_update
+        # The sink this stage started under, not whichever is current when it reports: a thread a
+        # run left behind (the lane fetch) must not write into the next run's status (T287).
+        self._sink = _sink
         self._started = clock()
         self._last_time = self._started
         self._last_done = 0
@@ -95,5 +98,5 @@ class StageProgress:
         self._last_done = self.done
         if self._on_update is not None:
             self._on_update(update)
-        if _sink is not None:
-            _sink(update)
+        if self._sink is not None:
+            self._sink(update)
