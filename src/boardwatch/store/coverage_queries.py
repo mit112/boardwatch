@@ -93,6 +93,7 @@ def load_board_coverage(conn: Connection, *, run_id: int | None = None) -> list[
             board_scans.c.board_enumerated,
             board_scans.c.detail_deferred,
             board_scans.c.board_total_censored,
+            board_scans.c.released_after,
         )
         .select_from(companies.outerjoin(board_scans, join_condition))
         .where(companies.c.watched.is_(True))
@@ -136,7 +137,8 @@ def _board_coverage(r: Row[Any], held: int) -> BoardCoverage:
     # r.status is None when the LEFT JOIN found no board_scans row at all for this run —
     # classify_board's first check turns that into "unscanned", never "measured" or "dark".
     bucket = classify_board(
-        status=r.status, board_reported_total=r.board_reported_total, censored=censored
+        status=r.status, board_reported_total=r.board_reported_total, censored=censored,
+        scoped=r.released_after is not None,
     )
     stated = r.board_reported_total
     # A shortfall needs a stated total to be a gap FROM, and `censored` boards now publish one:

@@ -233,6 +233,7 @@ def classify_board(
     status: str | None,
     board_reported_total: int | None,
     censored: bool,
+    scoped: bool = False,
 ) -> CoverageBucket:
     """Order matters: `unscanned` is checked first because it is a claim about a DIFFERENT run
     dimension than the rest — the caller passes `status=None` to mean "no `board_scans` row
@@ -248,6 +249,9 @@ def classify_board(
     Raises `UnknownScanStatus` for a status outside the closed catalog: `complete` and
     `partial` are the only remaining values, and every OTHER value used to fall through to
     exactly the same place they do.
+
+    `scoped` is a scan that listed a slice of the board (a SmartRecruiters window, T348): unless it
+    failed, it is `stale` whatever its status, since a slice says nothing about the board's size.
     """
     if status is None:
         return "unscanned"
@@ -255,7 +259,7 @@ def classify_board(
         raise UnknownScanStatus(status)
     if status == "failed":
         return "dark"
-    if status in ("unchanged", "head"):
+    if status in ("unchanged", "head") or scoped:
         # A head scan (T340) read a newest-first prefix: whatever total it saw is not the
         # board's size against what it listed, so, like a 304, it measured nothing new.
         return "stale"

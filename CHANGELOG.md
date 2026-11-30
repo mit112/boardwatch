@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The store can hold where each board's next SmartRecruiters window starts (T340 slice 2a, T348).**
+  Migration `p_board_windows` adds `board_windows` (per armed board, the start of the run whose listing last drained
+  and of the run whose full listing last drained, under the board URL and listing gate they were read with) and
+  `board_scans.released_after` (the bound a window listing was filtered on; NULL for a full listing). The apply moves
+  the row in its own transaction, only for a listing that drained and only forward; a window's failure, including the
+  board deadline's verdict, still records its bound, and coverage reads a window as `stale`. Nothing passes a board to
+  it yet, so nothing a user sees changes. 0.03 s on a clone of the live store, every row unchanged.
 - **A board scan can be recorded as `head` (T340 slice 1, D-721).** The head scan will read a newest-first listing
   only to its head: such a scan stores what it listed and closes nothing. It gets its own status instead of `partial`,
   so the funnel's board split, the runs table (`boards_head`), the outage and degraded-scan checks, board coverage

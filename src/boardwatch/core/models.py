@@ -55,6 +55,9 @@ class BoardRequest(BaseModel):
     # What the listing alone already rules out, when the operator armed it. A callable and not a
     # verdict list because a posting's listing is only known once the provider has paged it.
     listing_gate: ListingGate | None = Field(default=None, repr=False)
+    # T348: list only the postings released after this instant (`scan/sweep.py`). None lists the
+    # whole board. Not part of the cache key either: a filtered response is never validated.
+    released_after: datetime | None = None
 
 
 # The structured fields an observation can declare it is NOT the record of truth for (D-414(a)).
@@ -258,6 +261,11 @@ class BoardSnapshot(BaseModel):
     fetch_requests: int | None = None
     request_seconds: float | None = None
     detail_fetches: int | None = None
+    # T348: the request's `released_after`, carried by every snapshot of a window listing, its
+    # failures and the cap's verdict on it included (`scan/workers.py`), so its row says it read
+    # a slice. Such a snapshot states no `board_reported_total` or `board_enumerated`: both would
+    # describe the slice, and every reader of them means the whole board.
+    released_after: datetime | None = None
 
     @model_validator(mode="after")
     def _postings_empty_for_unchanged_and_failed(self) -> BoardSnapshot:
