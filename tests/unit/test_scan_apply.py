@@ -322,3 +322,46 @@ def test_an_undeclared_listing_still_clears_both_counters_and_reopens(engine: En
     assert last_seen != SEEDED  # bumped to `utcnow()`
     assert result.reopened == 1
     assert _events(engine, posting_id) == ["reopened"]
+
+
+def _listed(*ids: str) -> list[RawPosting]:
+    return [
+        RawPosting(
+            provider_posting_id=pid, title=f"Engineer {pid}", url=f"https://x/jobs/{pid}",
+            locations=["Remote"], body_text=f"Python services {pid}.", raw_json={},
+        )
+        for pid in ids
+    ]
+
+
+def _open_misses(engine: Engine) -> dict[str, tuple[str, int]]:
+    with engine.connect() as conn:
+        return {
+            str(r.provider_posting_id): (str(r.status), int(r.consecutive_missing))
+            for r in conn.execute(select(
+                tables.postings.c.provider_posting_id, tables.postings.c.status,
+                tables.postings.c.consecutive_missing,
+            ))
+        }
+
+
+def test_a_head_scan_stores_what_it_listed_and_closes_nothing(engine: Engine) -> None:
+    """T340: a head scan reads a newest-first prefix, so a posting it did not reach is not
+    evidence of anything. The same absences under `complete` close the posting (the control)."""
+    company_id = _insert_company(engine)
+    apply_board(engine, BoardSnapshot(status="complete", postings=_listed("a", "b"),
+                                      url="https://x/y"), company_id, insert_run(engine))
+    for _ in range(3):  # more than CLOSE_AFTER_MISSES nights of head scans that never reach b
+        result = apply_board(engine, BoardSnapshot(status="head", postings=_listed("a", "c"),
+                                                   url="https://x/y"),
+                             company_id, insert_run(engine))
+        assert (result.status, result.closed) == ("head", 0)
+    assert _open_misses(engine) == {"a": ("open", 0), "b": ("open", 0), "c": ("open", 0)}
+    with engine.connect() as conn:
+        assert conn.execute(select(board_scans.c.status).order_by(board_scans.c.id.desc())
+                            .limit(1)).scalar_one() == "head"
+
+    for _ in range(2):
+        apply_board(engine, BoardSnapshot(status="complete", postings=_listed("a", "c"),
+                                          url="https://x/y"), company_id, insert_run(engine))
+    assert _open_misses(engine)["b"] == ("closed", 2)  # the control: complete does close it

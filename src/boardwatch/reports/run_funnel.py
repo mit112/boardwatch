@@ -1953,7 +1953,7 @@ class ScanContext:
 
     ran: bool
     boards_attempted: int = 0
-    # `ScanSummary` sorts every attempted board into exactly one of these four, so together
+    # `ScanSummary` sorts every attempted board into exactly one of these five, so together
     # they PARTITION `boards_attempted`. Publishing only `complete` and `failed` left the other
     # two invisible and the reader subtracting: run 126 read "346 attempted · 166 complete ·
     # 1 failed", which invites the conclusion that 179 boards silently did nothing when in
@@ -1963,9 +1963,12 @@ class ScanContext:
     boards_partial: int = 0
     boards_unchanged: int = 0
     boards_failed: int = 0
+    # T340: the fifth member. A newest-first board read only to its head; it lists postings and
+    # closes nothing. 0 until a head scan is armed, which is measured, not absent.
+    boards_head: int = 0
     dead_boards: tuple[str, ...] = ()
     postings_seen: int = 0
-    # T39. A SUBSET of `boards_complete`, not a fifth partition member: `apply_board`'s guard
+    # T39. A SUBSET of `boards_complete`, not a partition member: `apply_board`'s guard
     # (`_empty_complete_is_evidence_of_nothing`) still counts the board `complete`, it only
     # refuses to treat the empty answer as closure. Slugs, not a count, mirroring
     # `ScanSummary.empty_complete_guarded` one layer down — "which board" is the operator's
@@ -1973,7 +1976,7 @@ class ScanContext:
     empty_complete_guarded: tuple[str, ...] = ()
     # T74. What a provider's measured-transient throttle cost this run: extra requests
     # (`throttle_retries`) and boards that still lost rows to it (`throttle_exhausted`). The
-    # named boards are a SUBSET of `boards_partial`, never a fifth partition member — the
+    # named boards are a SUBSET of `boards_partial`, never a partition member — the
     # provider forces `partial` on any abandonment precisely so `apply_board` cannot close what
     # the throttle stopped it listing. `0` / `()` on a run no throttle touched, which is every
     # healthy run and is a different statement from the key being absent.
@@ -2023,6 +2026,7 @@ class ScanContext:
             + self.boards_partial
             + self.boards_unchanged
             + self.boards_failed
+            + self.boards_head
         ) == self.boards_attempted
 
 
@@ -3435,12 +3439,13 @@ def funnel_to_dict(funnel: RunFunnel) -> dict[str, object]:
         "scan": {
             "ran": funnel.scan.ran,
             "boards_attempted": funnel.scan.boards_attempted,
-            # The full four-way partition of `boards_attempted`, always present. A bucket that
+            # The full five-way partition of `boards_attempted`, always present. A bucket that
             # is genuinely empty emits 0 — measured, and not the same claim as a missing key.
             "boards_complete": funnel.scan.boards_complete,
             "boards_partial": funnel.scan.boards_partial,
             "boards_unchanged": funnel.scan.boards_unchanged,
             "boards_failed": funnel.scan.boards_failed,
+            "boards_head": funnel.scan.boards_head,
             "dead_boards": list(funnel.scan.dead_boards),
             # `None` on a `--no-scan` run: nothing was attempted, so there is no identity to
             # check, and 0 == 0 would report a pass the run never earned.
@@ -3902,18 +3907,19 @@ def funnel_to_markdown(funnel: RunFunnel) -> str:
             f"{funnel.scan.boards_attempted} boards attempted · "
             f"{funnel.scan.boards_complete} complete · {funnel.scan.boards_partial} partial · "
             f"{funnel.scan.boards_unchanged} unchanged · {funnel.scan.boards_failed} failed · "
+            f"{funnel.scan.boards_head} head · "
             f"{funnel.scan.postings_seen} postings listed"
         )
         lines.append("")
         if funnel.scan.boards_reconciled:
             lines.append(
-                "*The four outcomes partition the boards attempted, and here they sum to it. "
+                "*The five outcomes partition the boards attempted, and here they sum to it. "
                 "`partial` is a board a detail budget truncated; `unchanged` is a board that "
                 "returned 304 — neither is a failure, and neither is a board that did nothing.*"
             )
         else:
             lines.append(
-                "**NO — the four outcomes do not sum to the boards attempted; some board is "
+                "**NO — the five outcomes do not sum to the boards attempted; some board is "
                 "unaccounted for.**"
             )
         lines.append("")

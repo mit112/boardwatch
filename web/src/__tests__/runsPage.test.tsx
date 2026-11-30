@@ -285,3 +285,17 @@ describe("a run list that cannot be loaded", () => {
     await screen.findByText("No runs are recorded yet.");
   });
 });
+
+it("names head-scanned boards in the summary only once a head scan has run (T340)", async () => {
+  await renderRuns(runFunnel(), [runSummary({ id: 5, boards_head: 3 })]);
+  expect(valueFor(screen.getByRole("region", { name: "Run summary" }), "Head-scanned boards")).toBe(
+    "3",
+  );
+});
+
+it("leaves the head cell out of a run with none", async () => {
+  await renderRuns(runFunnel(), [runSummary({ id: 5, boards_head: 0 })]);
+  expect(
+    within(screen.getByRole("region", { name: "Run summary" })).queryByText("Head-scanned boards"),
+  ).toBeNull();
+});

@@ -118,7 +118,7 @@ def apply_board(
             return ApplyResult(status="unchanged")
         result = _apply_listed(conn, snapshot.postings, company_id, run_id, snapshot.url)
         result.status = snapshot.status
-        if snapshot.status in ("complete", "partial"):
+        if snapshot.status in ("complete", "partial", "head"):  # `head` closes nothing (T340)
             _reset_listed_but_unrefreshed(
                 conn, snapshot.postings, snapshot.listed_ids, company_id
             )

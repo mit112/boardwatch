@@ -3176,7 +3176,7 @@ def test_the_runs_payload_carries_the_four_way_board_split(live: Live, engine: E
         conn.execute(
             update(runs)
             .where(runs.c.id == measured)
-            .values(boards_partial=1, boards_unchanged=1, boards_failed=1)
+            .values(boards_partial=1, boards_unchanged=1, boards_failed=1, boards_head=1)
         )
         unmeasured = _run(conn)
 
@@ -3184,7 +3184,9 @@ def test_the_runs_payload_carries_the_four_way_board_split(live: Live, engine: E
     assert by_id[measured]["boards_partial"] == 1
     assert by_id[measured]["boards_unchanged"] == 1
     assert by_id[measured]["boards_failed"] == 1
+    assert by_id[measured]["boards_head"] == 1  # T340's fifth member
     assert by_id[unmeasured]["boards_partial"] is None
+    assert by_id[unmeasured]["boards_head"] is None
     assert by_id[unmeasured]["boards_unchanged"] is None
     assert by_id[unmeasured]["boards_failed"] is None
 

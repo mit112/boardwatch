@@ -128,7 +128,7 @@ def _lock_held_message(lock_path: Path, meta_path: Path) -> str:
 
 
 def is_systemic_scan_outage(
-    *, attempted: int, complete: int, unchanged: int, partial: int
+    *, attempted: int, complete: int, unchanged: int, partial: int, head: int = 0
 ) -> bool:
     """CLAUDE.md's fail-safe table: "systemic outage => fatal (prevents the silent empty day)".
 
@@ -138,9 +138,10 @@ def is_systemic_scan_outage(
     degraded success, never the silent empty day this guard exists to prevent; it is reported
     by `notify/scan_health.degraded_scan_alert` instead. This is the single predicate both
     `run_scan` (standalone) and `run_pipeline` classify a run's outcome by, so the two callers
-    can never disagree on the same event (D-037).
+    can never disagree on the same event (D-037). A `head` board (T340) read the listing it
+    set out to read, so a night of head scans is not an outage either.
     """
-    return attempted > 0 and complete == 0 and unchanged == 0 and partial == 0
+    return attempted > 0 and complete == 0 and unchanged == 0 and partial == 0 and head == 0
 
 
 def systemic_scan_outage_reason(attempted: int) -> str:
@@ -181,6 +182,7 @@ class ScanSummary:
     partial: int = 0
     failed: int = 0
     unchanged: int = 0
+    head: int = 0  # T340: newest-first boards read only to their head; they close nothing
     new: int = 0
     closed: int = 0
     reopened: int = 0
@@ -692,6 +694,8 @@ def _carry_settled(
             summary.partial += 1
         elif board.status == "unchanged":
             summary.unchanged += 1
+        elif board.status == "head":
+            summary.head += 1
         else:
             summary.failed += 1
             if not finish and board.dead:
@@ -970,6 +974,8 @@ def _scan_body(
                     summary.partial += 1
                 elif result.status == "unchanged":
                     summary.unchanged += 1
+                elif result.status == "head":
+                    summary.head += 1
                 else:
                     summary.failed += 1
                     if not finish and snapshot.dead:
@@ -1004,6 +1010,7 @@ def _scan_body(
         complete=summary.complete,
         unchanged=summary.unchanged,
         partial=summary.partial,
+        head=summary.head,
     )
     # A `failed` row whose errors_json is `[]` cannot answer why it failed. Every board in an
     # outage now failed outright and wrote its own error line, so this sentence is the run-level
@@ -1026,7 +1033,8 @@ def _scan_body(
         # `boardwatch run` the scan is called with `finish=False` and the pipeline appends its
         # own copy, so recording here too would write one event onto one row twice.
         degraded = degraded_scan_alert(
-            summary.companies, summary.complete, summary.unchanged, summary.partial
+            summary.companies, summary.complete, summary.unchanged, summary.partial,
+            summary.head,
         )
         if degraded is not None:
             summary.errors.append(degraded)
@@ -1037,6 +1045,7 @@ def _scan_body(
         boards_complete=summary.complete,
         boards_partial=summary.partial,
         boards_unchanged=summary.unchanged,
+        boards_head=summary.head,
         boards_failed=summary.failed,
         postings_seen=summary.postings_seen,
         new_count=summary.new,

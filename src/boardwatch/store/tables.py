@@ -303,7 +303,7 @@ board_scans = Table(
     # lane row.
     Column("lane", Text, nullable=True),
     CheckConstraint(
-        "status IN ('complete', 'partial', 'failed', 'unchanged')", name="status_enum"
+        "status IN ('complete', 'partial', 'failed', 'unchanged', 'head')", name="status_enum"
     ),
     CheckConstraint("scan_kind IN ('board', 'lane')", name="scan_kind_enum"),
     # Answers "which companies have ever completed a scan" (`delivery_queries._board_ever_complete`)
@@ -379,6 +379,7 @@ runs = Table(
     # distinct from a scan that genuinely found zero partial/unchanged/failed boards.
     Column("boards_partial", Integer, nullable=True),
     Column("boards_unchanged", Integer, nullable=True),
+    Column("boards_head", Integer, nullable=True),  # T340's fifth member; NULL before the column
     Column("boards_failed", Integer, nullable=True),
     # The standing eligible corpus this run measured, lifted out of the funnel artifact so a
     # cross-run query can reach it (D-371). `corpus_candidates` is eligible + uncertain — the

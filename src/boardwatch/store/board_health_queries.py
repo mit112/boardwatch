@@ -34,16 +34,17 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, get_args
 
 from sqlalchemy import Connection, func, select
 
+from boardwatch.core.models import SnapshotStatus
 from boardwatch.store.tables import board_scans, companies
 
 # The closed catalogs, as the CheckConstraints on the two tables spell them. A value outside
 # either is classified `unknown`, so a future status is shown rather than silently healthy.
 KNOWN_HEALTH = frozenset({"ok", "empty", "dead", "error", "unreachable"})
-KNOWN_SCAN_STATUS = frozenset({"complete", "partial", "failed", "unchanged"})
+KNOWN_SCAN_STATUS = frozenset(get_args(SnapshotStatus))  # the one catalog (T340)
 
 # issue -> (label, what to do). Order is severity: the page lists the worst first.
 ISSUES: dict[str, tuple[str, str]] = {
@@ -108,6 +109,8 @@ def _missing(scan: _Scan) -> int | None:
     differ; None otherwise. Positive means postings the scan did not reach. NULL on either side
     is "not measured", which is a different claim from agreeing, so it never flags."""
     if scan.reported_total is None or scan.enumerated is None:
+        return None
+    if scan.status == "head":  # a newest-first prefix: its count is not the board's (T340)
         return None
     gap = scan.reported_total - scan.enumerated
     return gap if gap != 0 else None

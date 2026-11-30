@@ -1499,6 +1499,7 @@ def runs_payload(conn: Connection) -> dict[str, Any]:
                 "boards_complete": row.boards_complete,
                 "boards_partial": row.boards_partial,
                 "boards_unchanged": row.boards_unchanged,
+                "boards_head": row.boards_head,
                 "boards_failed": row.boards_failed,
                 "postings_seen": row.postings_seen,
                 "new_count": row.new_count,

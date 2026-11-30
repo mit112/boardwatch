@@ -32,7 +32,9 @@ def scan(
     line = (
         f"Scanned {summary.companies} companies · {summary.providers} provider(s) · "
         f"complete {summary.complete} · partial {summary.partial} · failed {summary.failed} · "
-        f"unchanged {summary.unchanged} · {summary.open_postings} open postings"
+        f"unchanged {summary.unchanged} · "
+        # T340: named only when a head scan ran, so the line reads as before until one is armed
+        f"{f'head {summary.head} · ' if summary.head else ''}{summary.open_postings} open postings"
     )
     if summary.empty_complete_guarded:
         # Named, not counted: an operator seeing this needs to know WHICH board answered empty,

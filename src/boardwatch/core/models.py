@@ -13,7 +13,9 @@ from typing import Any, Literal, NamedTuple, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SnapshotStatus = Literal["complete", "partial", "failed", "unchanged"]
+# `head` (T340, D-721): a newest-first listing read only to its head. It lists real postings and
+# closes nothing, like `partial`, but it did what it set out to do, so it is its own status.
+SnapshotStatus = Literal["complete", "partial", "failed", "unchanged", "head"]
 RemotePolicy = Literal["remote", "hybrid", "onsite", "unknown"]
 
 
