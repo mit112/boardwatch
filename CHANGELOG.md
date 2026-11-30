@@ -166,6 +166,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`boardwatch eligibility archive` moves superseded eligibility rows out of the store (T370, D-719).** Every change
+  to your facts, policy or rules re-evaluates the open postings under a new identity and keeps the old rows, which
+  every pass then reads past. The command counts the rows it can move; `--apply` copies them to
+  `archive/eligibility.db` in the data directory, checks each copy against its original and deletes the store's
+  copy. It moves only rows the current identity has already re-evaluated on an open posting's current version, so no
+  command's answer changes, and it keeps the two newest superseded identities (`--keep`). On clones of the 2026-11-29
+  store `--keep 0` moved 2.54M inputs in 190 s and nearly halved two cold reads of every eligibility pass (`_pending` 10.9 →
+  5.0 s, `current_evaluations` 9.5 → 5.3 s); `--keep 2` moved 1.30M in 97 s (7.9 and 7.3 s). The store file shrinks
+  after a VACUUM, which the command does not run.
+
 - **`python -m tools.replay` checks a local-stage change on clones of the store the same afternoon (T371, D-717).**
   Development tooling, not part of the package. `clone` makes isolated arms from the same store bytes (an APFS clone
   on macOS, 10.5 s for three arms of a 30 GB store), refuses while a run holds `scan.lock`, and discards its arms if
