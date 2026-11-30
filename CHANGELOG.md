@@ -166,6 +166,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The Runs page shows the run that is going now (T287, D-720).** A pipeline run rewrites
+  `<data_dir>/run-status.json` as it goes: each finished stage with its time, each stage's progress counter, its run id
+  and how it ended. `boardwatch web` serves it at `/api/run-status`, and the Runs page's "Run in progress" panel shows
+  each open stage as a progress bar with its count, current item and time left at that stage's own pace, plus the
+  finished stages. A run whose process is gone without recording an end reads "Stopped: … did not finish". A finished
+  run shows nothing there; its funnel already does. A status write that fails never fails the run: it is counted and
+  said once on the console.
 - **Each board scan records what its own requests cost (T343).** `board_scans` gains `fetch_requests` (requests the
   board sent, a failed one and an unchanged board's 304 included, never one its clock refused before sending), `request_seconds` (their time inside the send, never the pacing sleep or the
   wait for the host's lock, so a board queued behind a sibling on its host does not take the sibling's time) and

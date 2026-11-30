@@ -708,6 +708,40 @@ export interface CompanionsResponse {
   companions: Companion[];
 }
 
+/* `GET /api/run-status` (T287): the file the running pipeline rewrites at each stage boundary and
+ * progress line. `alive` is the server's check that a `running` run's process still exists. */
+export interface RunStatusStage {
+  name: string;
+  seconds: number;
+}
+
+export interface RunStatusActive {
+  stage: string;
+  done: number;
+  total: number;
+  elapsed_seconds: number;
+  remaining_seconds: number | null;
+  item: string | null;
+}
+
+export interface RunStatusDoc {
+  run_id: number | null;
+  state: "running" | "ok" | "failed";
+  alive: boolean;
+  started_at: string;
+  updated_at: string | null;
+  ended_at: string | null;
+  fatal: string | null;
+  stages: RunStatusStage[];
+  active: RunStatusActive[];
+  write_failures: number;
+}
+
+export interface RunStatusResponse {
+  /** `null` when no run has written one; `{unreadable}` when the file could not be read. */
+  run_status: RunStatusDoc | { unreadable: string } | null;
+}
+
 /* `GET /api/lead-aging` (T298). Days are from a lead's FIRST delivery to its first outcome. */
 export interface AgingSummary {
   count: number;

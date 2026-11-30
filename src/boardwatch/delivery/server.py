@@ -96,6 +96,7 @@ from boardwatch.delivery.queue import reconcile_queue, refresh_queue
 from boardwatch.eligibility.catalog import CatalogError
 from boardwatch.eligibility.facts import ProfileRowInvalid
 from boardwatch.eligibility.preflight import current_identity
+from boardwatch.pipeline.run_status import read_run_status
 from boardwatch.store.applications import (
     ApplicationStatus,
     MarkOutcome,
@@ -622,6 +623,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 # report of the very failure it caused (T294).
                 companions = read_companions(deps.ctx.settings.data_dir)
                 self._json(HTTPStatus.OK, {"companions": companions})
+                return
+            if path == "/api/run-status":
+                # A file read, no store connection, like `/api/companions`: the run holds the
+                # store's writer while it goes, and this is how far along it is (T287).
+                status = read_run_status(deps.ctx.settings.data_dir)
+                self._json(HTTPStatus.OK, {"run_status": status})
                 return
             if path == "/api/runs":
                 self._json(HTTPStatus.OK, self._read(lambda conn, _ctx: runs_payload(conn)))

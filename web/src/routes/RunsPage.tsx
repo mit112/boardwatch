@@ -11,6 +11,7 @@ import { CompanyHiring } from "../components/CompanyHiring";
 import { JudgeAgreementPanel } from "../components/JudgeAgreementPanel";
 import { NearMissPanel } from "../components/NearMissPanel";
 import { RuleDispositions } from "../components/RuleDispositions";
+import { RunProgress } from "../components/RunProgress";
 import { SourceYield } from "../components/SourceYield";
 import { StoreHygiene } from "../components/StoreHygiene";
 import { EM_DASH, formatCount, formatFraction, formatTimestamp } from "../lib/format";
@@ -608,6 +609,7 @@ export function RunsPage() {
         <h1 className="page-title">Runs</h1>
         <p className="mt-1 text-sm text-fg-2">See what each scan found, what reached Jobs, and where a run ran into trouble.</p>
       </header>
+      <RunProgress />
       <div className="flex flex-col gap-4">
         <label className="flex max-w-md flex-col gap-1.5">
           <span className="label-micro text-fg-2">Run</span>
