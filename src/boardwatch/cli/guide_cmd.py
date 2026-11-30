@@ -515,6 +515,17 @@ as unevaluated rather than judged on the spot.""",
 at 100% is a monitoring failure to report, never a feature. It judges nothing: with `summary` it
 is the one pair that inspects the funnel without writing a verdict row.""",
     ),
+    "eligibility archive": Entry(
+        ("writes store", "writes files"),
+        """Moves superseded identities' deterministic rows into `archive/eligibility.db` in the data
+directory, ids unchanged: only rows the current identity has already re-evaluated, on an open
+posting's current version, so no command's answer changes. Keeps the newest `--keep` superseded
+identities (2), closed postings' rows, LLM-referenced inputs, run-less rows and the rows of the
+runs the delivery-drought check reads. Counts without `--apply`, through `get_readonly_engine`;
+only `--apply` migrates, through `get_engine` and `ensure_schema` inside the lease, and it refuses
+while a run holds the lease or if the identity moves mid-way. The file shrinks after a VACUUM.""",
+        migrates=True,
+    ),
     "eligibility extract": Entry(
         ("writes store", "llm"),
         """Opt-in LLM-assisted extraction, advisory only, off by default. `--dry-run` spends

@@ -20,7 +20,7 @@ verdict is enough to say the run found something to ship.
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import Connection, func, select
 from sqlalchemy.engine import Engine
 
 from boardwatch.store.queries import RUN_OK, run_kind
@@ -34,6 +34,26 @@ DELIVERY_DROUGHT_WINDOW = 3
 _CANDIDATE_VERDICTS = ("eligible", "uncertain")
 
 
+def window_run_ids(conn: Connection, window: int = DELIVERY_DROUGHT_WINDOW) -> list[int]:
+    """The runs the detector reads, newest first: the last `window` clean delivery runs.
+
+    Also the floor `eligibility archive` keeps evaluations above, so archiving cannot move a row
+    this detector counts.
+    """
+    return [
+        int(rid)
+        for (rid,) in conn.execute(
+            select(runs.c.id)
+            .where(
+                runs.c.status == RUN_OK, runs.c.incremental.is_(False),
+                run_kind() == "delivery",
+            )
+            .order_by(runs.c.id.desc())
+            .limit(window)
+        ).all()
+    ]
+
+
 def check_delivery_drought(engine: Engine, *, window: int = DELIVERY_DROUGHT_WINDOW) -> str | None:
     """Return a soft-alert string when the last `window` clean runs each judged a candidate
     yet delivered nothing, else ``None``.
@@ -44,18 +64,7 @@ def check_delivery_drought(engine: Engine, *, window: int = DELIVERY_DROUGHT_WIN
     a fresh store, mirroring the intake-death detector.
     """
     with engine.connect() as conn:
-        run_ids = [
-            int(rid)
-            for (rid,) in conn.execute(
-                select(runs.c.id)
-                .where(
-                    runs.c.status == RUN_OK, runs.c.incremental.is_(False),
-                    run_kind() == "delivery",
-                )
-                .order_by(runs.c.id.desc())
-                .limit(window)
-            ).all()
-        ]
+        run_ids = window_run_ids(conn, window)
         if len(run_ids) < window:
             return None
         delivered = {

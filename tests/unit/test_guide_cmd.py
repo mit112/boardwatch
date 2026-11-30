@@ -48,6 +48,7 @@ OVERRIDE_EVIDENCE = {
         "mark routes write"
     ),
     "eligibility leveling": "It opens the store read-only (`get_readonly_engine`) and writes nothing",
+    "eligibility archive": "only `--apply` migrates, through `get_engine` and `ensure_schema`",
 }
 
 #: Every effect label this branch's review corrected after reading the command's source:

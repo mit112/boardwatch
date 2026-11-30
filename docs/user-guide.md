@@ -204,6 +204,16 @@ verdict split, and what fired per family) so you can watch the catalog working b
 trust a hidden count. By default `top` hides postings that are ruled out and reports the
 count; `top --include-ineligible` shows them.
 
+Every change to your facts, your policy or the rules re-evaluates the open postings under a new
+identity, and the old rows stay. `boardwatch eligibility archive` counts the old rows it can move,
+and `--apply` moves them to `archive/eligibility.db` in the data directory, checking each copy
+against its original before the store's copy is deleted. It moves a row only where the current
+identity has already re-evaluated the same open posting's current version, so no command's answer
+changes. It keeps the two newest superseded identities (`--keep`), every row of a closed posting
+or an older version, every row an LLM verdict refers to, and the rows of your latest runs. Run it
+with no `boardwatch run` in progress (it refuses otherwise). The store file shrinks only after a
+`VACUUM` run with no boardwatch process open.
+
 `top` also hides postings whose **title** is not a software role — a "Deal Strategist" or an
 "Asset Tracking Technician" that fuzzy title matching would otherwise float to the top. The
 same rule applies to `notify`. This filter is deliberately loud rather than silent: the count
