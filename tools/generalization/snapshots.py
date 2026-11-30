@@ -28,6 +28,11 @@ EXPECTED_SETTINGS_DEFAULTS: dict[str, object] = {
     # validator cannot freeze a board forever. 24 is neutral — one day caps the silent-staleness
     # window at a natural period and says nothing about roles, geography or field.
     "Settings.validator_max_age_hours": 24,
+    # T340/T348: off until the operator names a provider, and a sweep interval of one week. Neutral
+    # by construction: they decide how much of a board is read on a night, for every tenant of a
+    # provider alike, and say nothing about roles, seniority, geography or field.
+    "Settings.head_scan_providers": (),
+    "Settings.full_sweep_nights": 7,
     "Settings.recency_half_life_days": 14.0,
     # How long a surfaced-but-unbuilt job stays suppressed (P6 slice 2). 7 is neutral: one
     # week is the shortest period that outlives a single work week, so a job shown on Monday
@@ -212,6 +217,8 @@ SETTINGS_FIELD_CLASS: dict[str, str] = {
     "Settings.listing_gate": "operational",
     "Settings.follow_board_moves": "capability",
     "Settings.validator_max_age_hours": "operational",
+    "Settings.head_scan_providers": "operational",
+    "Settings.full_sweep_nights": "operational",
     "Settings.recency_half_life_days": "preference",
     "Settings.seen_ttl_days": "preference",
     "Settings.location_filter_mode": "preference",

@@ -1025,3 +1025,27 @@ def test_the_stalest_board_is_named_first(engine: Engine) -> None:
         ("greenhouse:older", "7-29 days"),
         ("greenhouse:recent", "1-6 days"),
     ]
+
+
+def test_a_board_on_a_head_scan_provider_is_stale_only_past_its_sweep_interval(
+    engine: Engine,
+) -> None:
+    """T340: only a sweep is `complete`, so on an armed provider a board 6 days past its sweep is
+    on schedule at `full_sweep_nights` 7, and one 7 days past is not. The unarmed provider's board
+    at the same 6 days is the control: it keeps the 1-day floor."""
+    with engine.begin() as conn:
+        for slug, provider, days in (
+            ("on-schedule", "smartrecruiters", 6),
+            ("overdue", "smartrecruiters", 7),
+            ("daily", "greenhouse", 6),
+        ):
+            board = _board(conn, slug, provider=provider)
+            _scan(conn, board, "complete", finished_at=NOW - timedelta(days=days, minutes=5))
+            _posting_on(conn, board, slug)
+
+    with engine.connect() as conn:
+        rows = watched_boards_stale_complete(conn, now=NOW, sweep_nights={"smartrecruiters": 7})
+
+    assert [(r.board, r.days_since_complete) for r in rows] == [
+        ("smartrecruiters:overdue", 7), ("greenhouse:daily", 6),
+    ]

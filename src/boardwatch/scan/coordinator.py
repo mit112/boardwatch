@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +51,13 @@ from boardwatch.scan.resume import (
     scan_manifest,
     settled_event_counts,
 )
+from boardwatch.scan.sweep import (
+    BoardWindow,
+    armed_providers,
+    night_of,
+    released_after,
+    sweep_slots,
+)
 from boardwatch.scan.workers import board_deadline_snapshot, fetch_board_job
 from boardwatch.store.app_state import HostBusy, get_host_busy, set_host_busy
 from boardwatch.store.db import ensure_schema
@@ -67,7 +74,7 @@ from boardwatch.store.queries import (
     reopen_run,
     write_scan_manifest,
 )
-from boardwatch.store.tables import postings
+from boardwatch.store.tables import board_scans, board_windows, companies, postings, runs
 
 SCAN_LOCK_MESSAGE = "another scan is already running; try again when it finishes."
 
@@ -663,6 +670,101 @@ def _known_posting_ids(engine: Engine, company_id: int) -> frozenset[str]:
         )
 
 
+@dataclass(frozen=True)
+class _SweepFacts:
+    """What `scan/sweep.released_after` needs about the armed boards, read once per scan."""
+
+    started_at: datetime  # the run's own start: the watermark a drained listing records
+    night: int
+    windows: dict[int, BoardWindow]
+    slots: dict[int, int]
+    guarded: frozenset[int]
+    sweep_undrained: frozenset[int]  # its newest full listing ended `partial` or `failed`
+    undrained_last: frozenset[int]  # ... and that listing is its newest scan of any kind
+
+
+def _sweep_facts(
+    conn: Connection, armed: frozenset[str], run_id: int, nights: int
+) -> _SweepFacts:
+    """For every watched board of an armed provider: its `board_windows` row; from its latest
+    `complete` board scan of an EARLIER run its listing pages (the sweep's cost) and whether the
+    empty guard refused it; and whether its newest full listing of an earlier run ended `partial`
+    or `failed`, and if so whether that listing is also its newest scan.
+
+    Every watched board, not the scan's selection, so a board's sweep night is the fleet's and a
+    `--company` scan or a continued one staggers it as the nightly does. Earlier runs only, and the
+    night from the run's own `started_at`, so a continued scan (T353) decides each board it has
+    left exactly as the killed attempt would have.
+    """
+    started_at = conn.execute(select(runs.c.started_at).where(runs.c.id == run_id)).scalar_one()
+    rows = conn.execute(
+        select(companies.c.id, companies.c.provider).where(
+            companies.c.watched.is_(True), companies.c.provider.in_(sorted(armed))
+        )
+    ).all()
+    ids = [int(row.id) for row in rows]
+    windows = {
+        int(r.company_id): BoardWindow(
+            str(r.board_url), str(r.gate_key), r.released_through, r.swept_through
+        )
+        for r in conn.execute(select(board_windows).where(board_windows.c.company_id.in_(ids)))
+    }
+    latest = (
+        select(func.max(board_scans.c.id))
+        .where(
+            board_scans.c.status == "complete",
+            board_scans.c.company_id.in_(ids),
+            board_scans.c.scan_kind == "board",
+            board_scans.c.run_id < run_id,
+        )
+        .group_by(board_scans.c.company_id)
+    )
+    last = {
+        int(r.company_id): r
+        for r in conn.execute(
+            select(
+                board_scans.c.company_id, board_scans.c.listing_pages, board_scans.c.empty_guarded
+            ).where(board_scans.c.id.in_(latest))
+        )
+    }
+    earlier = (
+        board_scans.c.company_id.in_(ids),
+        board_scans.c.scan_kind == "board",
+        board_scans.c.run_id < run_id,
+    )
+    newest = select(func.max(board_scans.c.id)).where(*earlier).group_by(board_scans.c.company_id)
+    newest_full = (
+        select(func.max(board_scans.c.id))
+        .where(*earlier, board_scans.c.released_after.is_(None))
+        .group_by(board_scans.c.company_id)
+    )
+    newest_ids = set(conn.execute(newest).scalars())
+    undrained = {
+        int(r.company_id): int(r.id) in newest_ids
+        for r in conn.execute(
+            select(board_scans.c.id, board_scans.c.company_id).where(
+                board_scans.c.id.in_(newest_full), board_scans.c.status.in_(("partial", "failed"))
+            )
+        )
+    }
+    costs: defaultdict[str, list[tuple[int, int]]] = defaultdict(list)
+    for row in rows:
+        pages = last[row.id].listing_pages if row.id in last else None
+        costs[str(row.provider)].append((int(row.id), int(pages or 1)))
+    slots: dict[int, int] = {}
+    for provider_costs in costs.values():
+        slots.update(sweep_slots(provider_costs, nights))
+    return _SweepFacts(
+        started_at=started_at,
+        night=night_of(started_at),
+        windows=windows,
+        slots=slots,
+        guarded=frozenset(cid for cid, r in last.items() if r.empty_guarded),
+        sweep_undrained=frozenset(undrained),
+        undrained_last=frozenset(cid for cid, last_scan in undrained.items() if last_scan),
+    )
+
+
 def _carry_settled(
     engine: Engine,
     summary: ScanSummary,
@@ -742,7 +844,12 @@ def _scan_body(
     )
     work: list[tuple[Any, Provider, BoardRequest]] = []
     listing_gate = None if gate_inputs is None else build_listing_gate(*gate_inputs)
+    armed = armed_providers(settings)
+    for name in sorted(set(settings.head_scan_providers) - armed):
+        summary.errors.append(f"head_scan_providers: {name!r} has no head scan; ignored")
+    nights = settings.full_sweep_nights
     with engine.connect() as conn:
+        sweep = _sweep_facts(conn, armed, active_run_id, nights) if armed else None
         for row in company_rows:
             prov = providers.get(row.provider)
             if prov is None:
@@ -760,21 +867,36 @@ def _scan_body(
                 summary.companies += 1
                 progress.advance(item=row.slug)
                 continue
+            if sweep is not None and row.provider in armed:
+                # T340/T348: an armed board sends no validator, sweep or window. A 304 on a sweep
+                # would skip its miss counting, and a window's response is not the board's.
+                validators = None
+                # A board unwatched since it was selected has no slot: it lists in full.
+                window = None if row.id not in sweep.slots else released_after(
+                    sweep.windows.get(row.id), board_url=url, gate_key=gate_key,
+                    night=sweep.night, slot=sweep.slots[row.id], nights=nights,
+                    guarded=row.id in sweep.guarded,
+                    sweep_undrained=row.id in sweep.sweep_undrained,
+                    undrained_last=row.id in sweep.undrained_last,
+                )
+            else:
+                # T355: a gating provider's validator is sent only under the gate it was learned
+                # under, so a 304 never hides rows a new gate would keep.
+                validators = get_validators(
+                    conn, url, max_age=timedelta(hours=settings.validator_max_age_hours),
+                    gate_key=gate_key if _gates_listings(prov) else None,
+                )
+                window = None
             work.append(
                 (
                     row,
                     prov,
                     BoardRequest(
-                        provider=row.provider, slug=row.slug, url=url,
-                        # T355: a gating provider's validator is sent only under the gate it was
-                        # learned under, so a 304 never hides rows a new gate would keep.
-                        validators=get_validators(
-                            conn, url, max_age=timedelta(hours=settings.validator_max_age_hours),
-                            gate_key=gate_key if _gates_listings(prov) else None,
-                        ),
+                        provider=row.provider, slug=row.slug, url=url, validators=validators,
                         # Loaded when the board is handed to the pool (`_submit_ready`), T350.
                         detail_budget=settings.detail_fetch_budget,
                         listing_gate=listing_gate,
+                        released_after=window,
                     ),
                 )
             )
@@ -900,7 +1022,8 @@ def _scan_body(
                     _submit_ready()  # its worker and host are free if its thread ended
                     row, request, seconds = unrecorded.pop(future)
                     snapshot = board_deadline_snapshot(
-                        request.url, cap, seconds, counts_from=_returned(future)
+                        request.url, cap, seconds, counts_from=_returned(future),
+                        released_after=request.released_after,
                     )
                 # Not ours any more: an abandoned thread ended, so its worker and host are free
                 # again. Keyed on `future_map` rather than `abandoned`, which `_submit_ready`
@@ -931,6 +1054,7 @@ def _scan_body(
                         snapshot = BoardSnapshot(
                             status="failed", postings=[], url=request.url,
                             observed_validators=None, error=f"unexpected worker error: {exc}",
+                            released_after=request.released_after,
                         )
                 # Accounted BEFORE the apply, and outside its try: the fetch already cost the run
                 # its seconds whether or not the apply then succeeds, and attributing cost only to
@@ -951,6 +1075,10 @@ def _scan_body(
                     result = apply_board(
                         engine, snapshot, row.id, active_run_id, pipeline_scan=not finish,
                         gate_key=gate_key,
+                        watermark_at=(
+                            sweep.started_at
+                            if sweep is not None and request.provider in armed else None
+                        ),
                     )
                 except Exception as exc:  # noqa: BLE001 - one board's apply must not abort the scan
                     # A single board's apply failing — a data quirk tripping a DB constraint, as a

@@ -1153,7 +1153,7 @@ class StaleCompleteBoard:
 
 
 def watched_boards_stale_complete(
-    conn: Connection, *, now: datetime
+    conn: Connection, *, now: datetime, sweep_nights: Mapping[str, int] | None = None
 ) -> tuple[StaleCompleteBoard, ...]:
     """The second liveness cohort (T126): completed once, not completed lately.
 
@@ -1168,6 +1168,10 @@ def watched_boards_stale_complete(
 
     Ordered STALEST FIRST, then by board, which is both the operator's triage order and a stable
     order two runs' artifacts can be diffed on.
+
+    `sweep_nights` maps each provider on head scans to its `full_sweep_nights` (T340): only a sweep
+    is `complete`, so such a board is stale only once its last one is that many days old, the
+    night its schedule sweeps it at the latest. Every other board keeps the 1-day floor.
     """
     open_by_company = (
         select(postings.c.company_id, func.count().label("open_postings"))
@@ -1200,10 +1204,11 @@ def watched_boards_stale_complete(
         .order_by(last_complete.c.last_complete_at, companies.c.provider, companies.c.slug)
     ).all()
     floor = STALE_COMPLETE_BANDS[0][0]
+    sweeps = sweep_nights or {}
     out = []
     for provider, slug, count, last_complete_at in rows:
         days = (now - last_complete_at).days
-        if days < floor:
+        if days < max(floor, sweeps.get(str(provider), floor)):
             continue
         out.append(
             StaleCompleteBoard(

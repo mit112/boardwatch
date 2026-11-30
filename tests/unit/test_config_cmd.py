@@ -422,3 +422,20 @@ def test_show_prints_base_url_and_the_new_companies_overrides(cfg) -> None:
     assert payload["llm.base_url"]["value"] is None
     overrides = payload["lane_new_companies_per_run_overrides"]["value"]
     assert overrides == {"jobapps": "unlimited", "hiringcafe": "unlimited"}
+
+
+def test_set_head_scan_providers_arms_a_catalog_provider_and_refuses_any_other(cfg) -> None:
+    """T340: off by default, armed by name, and a name with no head scan is refused at the edit
+    (a typo would otherwise arm nothing while the file looked armed)."""
+    assert load_settings(data_dir=cfg / "data").head_scan_providers == ()
+    refused = runner.invoke(
+        app, [*_base(cfg), "config", "set", "head_scan_providers", "smartrecruiters,workday"]
+    )
+    assert refused.exit_code == 1
+    assert "'workday' has no head scan" in refused.stdout
+    assert not (cfg / "config.toml").exists()
+
+    armed = runner.invoke(app, [*_base(cfg), "config", "set", "head_scan_providers",
+                                "smartrecruiters"])
+    assert armed.exit_code == 0, armed.output
+    assert load_settings(data_dir=cfg / "data").head_scan_providers == ("smartrecruiters",)

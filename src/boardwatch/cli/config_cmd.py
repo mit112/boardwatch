@@ -21,6 +21,7 @@ from boardwatch.core.secrets import LLM_API_KEY_ENV, resolve_secret
 from boardwatch.core.settings import LLMTier, NotifyTier, Settings, load_settings
 from boardwatch.notify.webhook import WEBHOOK_URL_ENV
 from boardwatch.pipeline.runner import LANE_FACTORIES
+from boardwatch.scan.sweep import HEAD_SCAN_PROVIDERS
 
 config_app = typer.Typer(no_args_is_help=True, help="Show or change settings.")
 console = Console()
@@ -34,6 +35,18 @@ def _lane_names(raw: str) -> list[str]:
     named "", which would then be reported as unknown on every run.
     """
     return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+def _head_scan_providers(raw: str) -> list[str]:
+    """`head_scan_providers` from one CLI string, refused when a name has no head scan. Checked here
+    only, as `lanes_enabled` is: a scan reports a name outside the catalog and arms nothing."""
+    names = _lane_names(raw)
+    for name in names:
+        if name not in HEAD_SCAN_PROVIDERS:
+            raise ValueError(
+                f"{name!r} has no head scan; known: {', '.join(sorted(HEAD_SCAN_PROVIDERS))}"
+            )
+    return names
 
 
 class UnknownLane(ValueError):
@@ -142,6 +155,15 @@ _SCALAR_KEYS: dict[str, tuple[Callable[[str], Any], str, str]] = {
     ),
     "detail_fetch_budget": (
         int, "next scan", "per-posting detail fetches per board per scan, 1–10000"
+    ),
+    "head_scan_providers": (
+        _head_scan_providers,
+        "next scan",
+        "comma-separated providers read only to what is new on most nights, with a full listing "
+        "every full_sweep_nights; blank disarms",
+    ),
+    "full_sweep_nights": (
+        int, "next scan", "nights between full listings of a board on a head-scan provider, ≥1"
     ),
     "validator_max_age_hours": (
         int,
