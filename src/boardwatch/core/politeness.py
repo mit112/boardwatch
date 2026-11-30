@@ -163,6 +163,15 @@ class BoardClock:
     #: The longest one request of this board has taken, its retries included and its pacing and
     #: host-lock wait not (T243 round 2); None until the first one ends.
     slowest: float | None = None
+    #: What this board's requests cost (T343), counted as `HostCost` counts its host's:
+    #: `requests` every request that reached the host's lock, a failed one included;
+    #: `request_seconds` their time inside the send (retries and backoff included), never the
+    #: pacing sleep or the wait for the host's lock, so a board queued behind a sibling on its
+    #: host does not take the sibling's time; `details` each detail its provider's loop started
+    #: (`providers.base.detail_phase_stops`).
+    requests: int = 0
+    request_seconds: float = 0.0
+    details: int = 0
 
 
 @dataclass
@@ -567,6 +576,13 @@ class Fetcher:
         latency = self._deadline if board.slowest is None else 2 * board.slowest
         return board.at - time.monotonic() > self._delay + latency
 
+    def count_detail(self) -> None:
+        """Count one detail started on the board this thread is running (T343); outside a
+        board, nothing."""
+        board: BoardClock | None = getattr(self._board, "deadline", None)
+        if board is not None:
+            board.details += 1
+
     @property
     def effective_delay(self) -> float:
         return self._delay
@@ -674,6 +690,8 @@ class Fetcher:
                 if board is not None:  # a failed request's time counts too (T243 round 2)
                     took = done - sent
                     board.slowest = took if board.slowest is None else max(board.slowest, took)
+                    board.requests += 1
+                    board.request_seconds += took
                 with self._costs_guard:  # a failed request costs the host too
                     cost.in_flight -= 1
                     cost.requests += 1

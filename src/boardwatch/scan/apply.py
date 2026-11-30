@@ -766,5 +766,8 @@ def _scan_row(
             head_pages=None if snapshot is None else snapshot.head_pages,
             head_missed=None if snapshot is None else snapshot.head_missed,
             listing_runs=None if snapshot is None else snapshot.listing_runs,
+            fetch_requests=None if snapshot is None else snapshot.fetch_requests,
+            request_seconds=None if snapshot is None else snapshot.request_seconds,
+            detail_fetches=None if snapshot is None else snapshot.detail_fetches,
         )
     )

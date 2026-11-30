@@ -44,14 +44,20 @@ def fetch_board_job(
         snapshot = provider.fetch_board(fetcher, request)
     if clock.tripped:
         snapshot = board_deadline_snapshot(request.url, cap, counts_from=snapshot)
-    return snapshot.model_copy(update={"fetch_seconds": perf_counter() - started})
+    return snapshot.model_copy(update={
+        "fetch_seconds": perf_counter() - started,
+        "fetch_requests": clock.requests,
+        "request_seconds": clock.request_seconds,
+        "detail_fetches": clock.details,
+    })
 
 
 #: The provider's COUNTS a cap-failed board keeps (T248): what it listed, what it deferred and
-#: what the throttle cost it. Never its postings, validators or status — the verdict is the cap's.
+#: what the throttle cost it, and what its requests cost (T343). Never its postings, validators or
+#: status — the verdict is the cap's.
 _CARRIED_COUNTS = (
     "board_reported_total", "board_enumerated", "detail_deferred", "board_total_censored",
-    "throttle_retries", "throttle_exhausted",
+    "throttle_retries", "throttle_exhausted", "fetch_requests", "request_seconds", "detail_fetches",
 )
 
 

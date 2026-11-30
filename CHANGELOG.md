@@ -166,6 +166,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Each board scan records what its own requests cost (T343).** `board_scans` gains `fetch_requests` (requests the
+  board made, a failed one included), `request_seconds` (their time inside the send, never the pacing sleep or the
+  wait for the host's lock, so a board queued behind a sibling on its host does not take the sibling's time) and
+  `detail_fetches` (details its provider's loop started). A scan change such as the head scan (T340) can now be
+  measured per board, not only per provider or host. NULL on a lane's row and on a board failed at its cap whose
+  thread never ended. Migration `p_board_fetch_cost` adds the three columns; it is additive, with no rebuild and no
+  backfill. Nothing a user sees changes.
 - **`boardwatch eligibility archive` moves superseded eligibility rows out of the store (T370, D-719).** Every change
   to your facts, policy or rules re-evaluates the open postings under a new identity and keeps the old rows, which
   every pass then reads past. The command counts the rows it can move; `--apply` copies them to

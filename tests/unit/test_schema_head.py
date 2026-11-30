@@ -31,5 +31,6 @@ def test_head_is_the_board_scans_lane_revision() -> None:
     # and D-710 `p_listing_runs` (how many newest-first date runs a full listing was) on top,
     # and T363 `p_eligibility_snapshots` (each eligibility snapshot stored once) on that, and T364
     # `p_posting_blobs` (each posting's body and payload in a side table) on that, and
-    # `perf_eligibility_evaluations_llm` (a partial index on the final gate's rows) on top.
-    assert schema_revision() == "perf_eligibility_evaluations_llm"
+    # `perf_eligibility_evaluations_llm` (a partial index on the final gate's rows) on that, and
+    # T343 `p_board_fetch_cost` (each board scan's requests, request seconds and details) on top.
+    assert schema_revision() == "p_board_fetch_cost"
