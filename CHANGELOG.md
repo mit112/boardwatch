@@ -280,6 +280,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`python -m tools.replay diff` no longer lists queue folders that differ only in name (T380).** A lead folder's
+  name is fitted to the queue root's length, so two arms whose names differ in length named the same lead
+  differently, and the diff listed every such lead on both sides. It now compares each lead folder by its bucket and
+  posting id, counts a second folder for one posting as a difference, and reads a folder with no readable
+  `details.json` by its path. Development tooling only.
 - **Time to apply leaves out an application you undid (T336).** The Applied page's undo keeps the submission date, and
   the posting-lifetime view still read it as an application and added a wait. It now counts only applications still
   marked applied, as lead aging already did.
