@@ -331,8 +331,9 @@ the shortfall named. Takes `--json`. Opens the store without migrating (no migra
         """Whether each provider with a head or window listing is ready to arm: how its
 sweep stagger spreads the pages over `full_sweep_nights`, its nightly boards, pages, requests,
 new postings and closures, and its closures per 7-night week before and after the night it was
-armed, against a 10% bar and beside the baseline's own week-to-week change. Arms nothing. Takes
-`--json`. It opens the store read-only (`get_readonly_engine`) and writes nothing, which nothing in
+armed, against a 10% bar and beside the baseline's own week-to-week change; and, from each nightly's
+funnel artifact under `--out-root`, the scan stage's time and the liveness stage's dead slots.
+Arms nothing. Takes `--json`. It opens the store read-only (`get_readonly_engine`) and writes nothing, which nothing in
 its own body would tell you.""",
         migrates=False,
     ),

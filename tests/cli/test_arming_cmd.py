@@ -62,3 +62,54 @@ def test_an_absent_store_is_refused_and_not_created(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert "schema: ABSENT" in result.output
     assert not (tmp_path / "boardwatch.db").exists()
+
+
+def test_the_fleet_nights_come_from_each_nightlys_funnel_artifact(tmp_path: Path) -> None:
+    """Slice 5b: the scan stage's seconds and the liveness stage's dead slots, read from the run's
+    `funnel-<id>.json` under `--out-root`; with no artifact the night says 0 read and None, never
+    0 seconds or 0 dead."""
+    engine = get_engine(tmp_path)
+    ensure_schema(engine)
+    yesterday = utcnow() - timedelta(days=1)
+    with engine.begin() as conn:
+        wd = int(conn.execute(insert(companies).values(
+            name="a", provider="workday", slug="a", source="user", watched=True,
+        )).inserted_primary_key[0])
+    run = insert_run(engine)
+    with engine.begin() as conn:
+        conn.execute(update(runs).where(runs.c.id == run).values(
+            started_at=yesterday, finished_at=yesterday,
+        ))
+        conn.execute(insert(board_scans).values(
+            run_id=run, company_id=wd, started_at=yesterday, finished_at=yesterday,
+            status="complete", postings_listed=0, pipeline_scan=True,
+        ))
+    out = tmp_path / "apps"
+    (out / yesterday.date().isoformat()).mkdir(parents=True)
+    (out / yesterday.date().isoformat() / f"funnel-{run}.json").write_text(json.dumps({
+        "stage_durations": [{"name": "scan", "seconds": 2151.6}],
+        "liveness": {"instrumented": True, "checked": 199, "dead": 51},
+    }))
+    night = yesterday.date().isoformat()
+
+    found = _cli(tmp_path, ["arming", "--json", "--out-root", str(out)])
+    assert found.exit_code == 0, found.output
+    assert json.loads(found.stdout)["fleet"] == [{
+        "night": night, "runs": [run], "artifacts": 1, "scan_seconds": 2151.6,
+        "liveness_checked": 199, "liveness_dead": 51,
+    }]
+    text = _cli(tmp_path, ["arming", "--out-root", str(out)])
+    assert f"{night}    1       1   2,152               199             51" in text.stdout
+
+    absent = {
+        "night": night, "runs": [run], "artifacts": 0, "scan_seconds": None,
+        "liveness_checked": None, "liveness_dead": None,
+    }
+    missing = _cli(tmp_path, ["arming", "--json", "--out-root", str(tmp_path / "none")])
+    assert json.loads(missing.stdout)["fleet"] == [absent]
+    corrupt = tmp_path / "corrupt"
+    (corrupt / night).mkdir(parents=True)
+    (corrupt / night / f"funnel-{run}.json").write_text("{not json")
+    unreadable = _cli(tmp_path, ["arming", "--json", "--out-root", str(corrupt)])
+    assert unreadable.exit_code == 0, unreadable.output
+    assert json.loads(unreadable.stdout)["fleet"] == [absent]
