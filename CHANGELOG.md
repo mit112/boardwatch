@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Oracle HCM can read only its newest pages on most nights, behind `head_scan_providers` (T340 slice 4, D-724).** Off
+  by default; `config set head_scan_providers oraclehcm` arms it. An armed Oracle board pages its newest-first listing
+  by the Workday head's rule (two pages in a row with no unknown row the listing gate keeps and no row posted within a
+  day), never splits by posting date, closes nothing and states no board totals. A head that ends short of the board's
+  stated total, on a repeated page, at the 10,000-row result window before its stop, or that saw the listing move
+  while it read it, is `partial`. A board whose
+  latest full listing was split by posting date lists in full every night. Full listings keep T352's split. Nothing
+  changes until the flag names `oraclehcm`.
 - **Workday can read only its newest pages on most nights, behind `head_scan_providers` (T340 slice 3, D-723).** Off by
   default; `config set head_scan_providers workday` arms it. An armed Workday board pages newest-first until two pages
   in a row hold no unknown row the listing gate keeps and no row posted within a day (T338's rule; an unreadable date

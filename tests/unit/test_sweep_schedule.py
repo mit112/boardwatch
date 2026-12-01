@@ -106,11 +106,12 @@ def test_an_overdue_sweep_lists_in_full_off_its_night() -> None:
 def test_only_a_catalogued_provider_is_armed(tmp_path: Path) -> None:
     off = Settings(data_dir=tmp_path, config_dir=tmp_path)
     settings = off.model_copy(update={
-        "head_scan_providers": ("smartrecruiters", "workday", "oraclehcm", "typo"),
+        "head_scan_providers": ("smartrecruiters", "workday", "oraclehcm", "eightfold", "typo"),
         "full_sweep_nights": 5,
     })
-    assert armed_providers(settings) == {"smartrecruiters", "workday"}
-    assert sweep_nights_by_provider(settings) == {"smartrecruiters": 5, "workday": 5}
+    assert armed_providers(settings) == {"smartrecruiters", "workday", "oraclehcm"}
+    assert sweep_nights_by_provider(settings) == {
+        "smartrecruiters": 5, "workday": 5, "oraclehcm": 5}
     assert armed_providers(off) == frozenset()
 
 

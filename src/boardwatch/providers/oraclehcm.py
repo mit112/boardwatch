@@ -73,6 +73,16 @@ this path.
    so it is never a child. The split board is `complete` only when the children's totals sum to
    the root's, each is within the window and listed its own total in distinct ids, and nothing
    failed; a child still over the window leaves the board `partial`.
+
+7. A HEAD SCAN (T340) IS UNSPLIT. With `request.head_scan` the root listing is paged newest first
+   (`sortBy=POSTING_DATES_DESC`, T338) only until HEAD_QUIET_PAGES pages in a row hold neither an
+   unknown row the listing gate keeps nor a row dated within the last day (`_HeadStop`), and never
+   split, over the window or not: a split has no single newest-first order. It is `head` only when
+   it read to that stop, or to the listing's real end with no error; a listing that ends short of
+   its total, a repeated page or row, a row with no `Id`, or the result window's end met before
+   the stop leaves it `partial`.
+   It lists what it reads, closes nothing, and states no board totals, no shadow and no run count.
+   Full listings are unchanged, the property-6 split included.
 """
 
 from __future__ import annotations
@@ -86,17 +96,19 @@ from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
-from boardwatch.core.clock import to_naive_utc
+from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.html_text import html_to_text
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import (
+    HEAD_QUIET_PAGES,
     BoardHealth,
     apply_listing_gate,
     detail_phase_stops,
     employer_label_from_host,
     head_shadow,
     health_from_failure,
+    listed_within_a_day,
 )
 
 _HOST_SUFFIX = ".oraclecloud.com"
@@ -242,6 +254,7 @@ class _Listing:
     seen_ids: set[str] = field(default_factory=set)
     page_ends: list[int] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    idless: int = 0  # rows skipped for having no `Id`
 
     def read(self, rows: list[dict[str, Any]], scope: set[str]) -> int:
         """Take one page into the board's inventory and into `scope`, the ids the query that
@@ -252,6 +265,7 @@ class _Listing:
         for row in rows:
             posting_id = row.get("Id")
             if posting_id is None:
+                self.idless += 1
                 continue
             key = str(posting_id)
             repeated += key in scope
@@ -272,6 +286,7 @@ def _page_query(
     budget: int,
     label: str = "",
     watch_deadline: bool = False,
+    stop: _HeadStop | None = None,
 ) -> tuple[str, set[str], int]:
     """Page one query to its end, its offset-0 page (`first_rows`) already requested.
 
@@ -279,11 +294,16 @@ def _page_query(
     page (offset paging over a listing that moved while it was read). "short" is the only complete
     ending; the others are "repeat", "cap" (`budget` requests spent across the board), "failed"
     and "deadline". The unsplit listing is exactly the pager this module always ran: the same
-    requests and the same notes. Only a split watches the board's deadline."""
+    requests and the same notes. Only a split watches the board's deadline.
+
+    `stop` is a head scan's rule (T340): asked after each full page that added ids, with the rows
+    it added, and True ends the query as "head", a complete ending for a head scan. A repeated
+    page is the listing's end before it is a quiet page, so a head that met one never drains."""
     scope: set[str] = set()
     rows, offset, repeated = first_rows, 0, 0
     while True:
         before = len(scope)
+        added = len(listing.listed)
         repeated += listing.read(rows, scope)
         if len(rows) < _PAGE_LIMIT:
             # THE termination condition. NOT the echoed `Limit`, which reports whatever
@@ -298,6 +318,8 @@ def _page_query(
                 f"({len(scope)} collected, listing may be incomplete)"
             )
             return "repeat", scope, repeated
+        if stop is not None and stop(listing.listed[added:]):
+            return "head", scope, repeated
         if listing.requests >= budget:
             return "cap", scope, repeated
         offset += _PAGE_LIMIT
@@ -324,6 +346,26 @@ def _page_query(
             )
             return "failed", scope, repeated
         rows = next_rows
+
+
+@dataclass
+class _HeadStop:
+    """T340's stop rule on a live listing, page by page, as `base.head_scan_shadow` reads it on a
+    full one (T338): a page is quiet when no row on it is both unknown to the store and kept by the
+    listing gate, and none is dated within the last day (an unreadable date is fresh, so the head
+    keeps paging: the fail-safe direction for recall). The head ends after HEAD_QUIET_PAGES quiet
+    pages in a row."""
+
+    request: BoardRequest
+    today: date
+    quiet: int = 0
+
+    def __call__(self, rows: list[dict[str, Any]]) -> bool:
+        unseen = [row for row in rows if str(row["Id"]) not in self.request.known_posting_ids]
+        kept, _ = apply_listing_gate(self.request, unseen, _listing_fields)
+        fresh = any(listed_within_a_day(_listed_day(row, self.today), self.today) for row in rows)
+        self.quiet = 0 if kept or fresh else self.quiet + 1
+        return self.quiet >= HEAD_QUIET_PAGES
 
 
 def _total(item: dict[str, Any]) -> int | None:
@@ -422,6 +464,20 @@ class OracleHCMProvider:
         return details_url(host, site, posting_id)
 
     def fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
+        """The board, or with `request.head_scan` only its head (property 7)."""
+        snapshot = self._fetch_board(fetcher, request)
+        if not request.head_scan:
+            return snapshot
+        # A head is no enumeration of the board, so nothing that means the whole board describes
+        # it: no totals, no shadow and no run count (D-715 reads the latest FULL listing's). It
+        # closes nothing either way; `head` says it read its head with no error.
+        return snapshot.model_copy(update={
+            "status": "head" if snapshot.status == "complete" else snapshot.status,
+            "head_scan": True, "board_reported_total": None, "board_enumerated": None,
+            "head_pages": None, "head_missed": None, "listing_runs": None,
+        })
+
+    def _fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
         try:
             host, site = split_slug(request.slug)
         except ValueError as exc:
@@ -450,26 +506,53 @@ class OracleHCMProvider:
         total = _total(item)
         listing = _Listing(requests=1)
         errors = listing.errors
-        split = total is not None and total > _RESULT_WINDOW
+        split = total is not None and total > _RESULT_WINDOW and not request.head_scan
         if split:
             assert total is not None
             # The root's own rows are kept, and not paged further: its children read them again.
             listing.read(rows, set())
             self._list_by_posting_date(fetcher, host, site, total, listing)
         else:
-            ending, _, _ = _page_query(
+            stop = _HeadStop(request, utcnow().date()) if request.head_scan else None
+            ending, _, repeated = _page_query(
                 fetcher, partial(self._page_url, host, site), rows, listing, budget=_MAX_PAGES,
+                stop=stop,
             )
             if ending == "cap":
                 errors.append(
                     f"page cap of {_MAX_PAGES} pages reached; listing may be incomplete, "
                     "treating as partial so unseen postings are not closed"
                 )
-            elif total is not None and len(listing.seen_ids) < total:
+            elif ending != "head" and total is not None and len(listing.seen_ids) < total:
+                # A head that stopped by its rule is short of the board by design; one that met
+                # the listing's end short of its stated size did not read its head (T340).
                 errors.append(
                     f"incomplete listing: collected {len(listing.seen_ids)} of {total} postings; "
                     "treating as partial so unseen postings are not closed"
                 )
+            if stop is not None and ending == "short" and (
+                total > _RESULT_WINDOW if total is not None
+                else len(listing.page_ends) > _RESULT_WINDOW // _PAGE_LIMIT
+            ):
+                # Past the window the list answers empty (property 6): that short page is the
+                # window's end, not the board's, and the head met it before its stop (T340). With
+                # no stated total, a short page past the window's last page is read as its end.
+                errors.append(
+                    f"head scan reached the result window's end ({len(listing.seen_ids)} "
+                    "collected) before its stop"
+                )
+            if stop is not None and repeated:
+                # Offset paging over a listing that moved (rows of one date swap places between
+                # requests): a row served twice can mean another was skipped, and a head has no
+                # total to show it, so it does not drain (T340).
+                errors.append(
+                    f"head scan: {repeated} postings served on two pages: the listing moved while "
+                    "it was read"
+                )
+            if stop is not None and listing.idless:
+                # The stop never saw these rows, so their dates kept no page fresh; a full listing
+                # is partial on them too, short of its total (T340).
+                errors.append(f"head scan: {listing.idless} rows with no Id skipped")
         listed, seen_ids, page_ends = listing.listed, listing.seen_ids, listing.page_ends
 
         # The FULL live inventory, computed BEFORE the detail phase: known and budget-skipped

@@ -204,10 +204,10 @@ def test_a_name_with_no_head_scan_is_reported_and_arms_nothing(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     acme = _company(engine, "acme")
-    summary, sent = _scan(engine, _settings(tmp_path, armed=("oraclehcm",)), monkeypatch,
+    summary, sent = _scan(engine, _settings(tmp_path, armed=("eightfold",)), monkeypatch,
                           _at(date(2026, 12, 10)), {"acme": _Board(["a"])})
     assert sent == [_Sent(_list_url("acme"), validated=True)]
-    assert summary.errors == ["head_scan_providers: 'oraclehcm' has no head scan; ignored"]
+    assert summary.errors == ["head_scan_providers: 'eightfold' has no head scan; ignored"]
     assert _window_row(engine, acme) is None
 
 
