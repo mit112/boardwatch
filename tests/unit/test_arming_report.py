@@ -184,6 +184,8 @@ def test_what_an_artifact_does_not_carry_stays_absent() -> None:
         "stage_durations": "x", "liveness": {"instrumented": True, "checked": True, "dead": "3"},
     }
     assert funnel_run(7, at, malformed) == FunnelRun(7, at, None, None, None)
+    false_seconds = {"stage_durations": [{"name": "scan", "seconds": False}]}
+    assert funnel_run(7, at, false_seconds) == FunnelRun(7, at, None, None, None)
 
 
 def test_funnel_nights_sum_a_nights_runs_and_count_the_artifacts_read() -> None:

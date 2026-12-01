@@ -197,7 +197,7 @@ def funnel_run(
     return FunnelRun(
         run_id,
         started_at,
-        float(scan) if isinstance(scan, int | float) else None,
+        float(scan) if isinstance(scan, int | float) and not isinstance(scan, bool) else None,
         _count_of(liveness, "checked") if instrumented else None,
         _count_of(liveness, "dead") if instrumented else None,
     )

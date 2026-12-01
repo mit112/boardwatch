@@ -756,7 +756,7 @@ and is a no-op when the index is already right. `make index-check` reports drift
 | D-723 | DECISIONS.md | 37274 | T340 slice 3: Workday reads its head on most nights, flagged by `board_scans.head_scan`; a missed night means no drained listing since the night before last |
 | D-724 | DECISIONS.md | 37313 | T340 slice 4: Oracle HCM reads its head on most nights, unsplit; a head that met the result window's end before its stop is `partial` |
 | D-725 | DECISIONS.md | 37338 | T340 slice 5a: `boardwatch arming` reports the sweep stagger and each provider's nightly pages and closures; the 10% closure bar is printed beside the baseline's own week-to-week change |
-| D-726 | DECISIONS.md | 37376 | T340 slice 5b: the arming report reads each nightly's scan time and liveness dead slots from its funnel artifact; T348's window-id shadow is answered by the 2026-11-26 measurement |
+| D-726 | DECISIONS.md | 37376 | T340 slice 5b: the arming report reads each nightly's scan time and liveness dead slots from its funnel artifact; T348's acceptance is an owner call between the 2026-11-26 measurement and a week of window-id shadow |
 
 ---
 
@@ -37373,7 +37373,7 @@ make the counts move. A pass or fail on the stagger: see (2). Reading the funnel
 and the liveness stage's dead slots in this slice: they are files in the output root, not store rows, and slice 5b
 adds them with the T348 arming record.
 
-## D-726 — T340 slice 5b: the arming report reads each nightly's scan time and liveness dead slots from its funnel artifact; T348's window-id shadow is answered by the 2026-11-26 measurement
+## D-726 — T340 slice 5b: the arming report reads each nightly's scan time and liveness dead slots from its funnel artifact; T348's acceptance is an owner call between the 2026-11-26 measurement and a week of window-id shadow
 
 **Context.** D-725 left two arming criteria of plan v2 item 8 to slice 5b: scan time on comparable days, with the
 liveness stage's dead slots (the T340 ticket: "a rise is the real cost of N"), and T348's acceptance, a week of
@@ -37385,17 +37385,19 @@ measurement satisfies it (the Codex plan review).
 and `liveness.checked` / `liveness.dead`, summed per night, fleet-wide (neither is per provider). A run without an
 artifact, or whose liveness was not instrumented, reads None, and each night says how many artifacts it read, so a
 gap never reads as 0 seconds or 0 dead. The store holds neither number, and the artifact is what the morning read
-already trusts for them. (2) **The arming record for T348: no window-id shadow is built.** The 2026-11-26
-measurement answers both questions the shadow was to ask. Release dates do not predate visibility: on 3,287
-SmartRecruiters postings first seen 11-12 to 11-26 on boards with history, the release was at most 1.0 day before
-boardwatch stored it (median 0.49, p95 0.94), inside `WINDOW_OVERLAP` plus a night, with the null control (763
-first-scan rows, median lag 31 days) showing the query sees old dates. The server filter is exact: `averydennison` 55
-of 436 and `servicenow` 45 of 972, the same ids as the full listing filtered locally, none on one side only. A shadow
-would list every SmartRecruiters board twice a night for a week to re-measure that. **This record is for the owner's
-agreement when SmartRecruiters is armed**; the T340 head shadow keeps running on every full SmartRecruiters listing,
-and after arming the report's nightly `new` shows whether windows find what sweeps did.
+already trusts for them. (2) **T348's acceptance stays open, an owner call before SmartRecruiters is armed**, between two records.
+(a) **The 2026-11-26 measurement as the arming record.** It answers two of the shadow's questions: release dates do
+not predate visibility (on 3,287 SmartRecruiters postings first seen 11-12 to 11-26 on boards with history, the
+release was at most 1.0 day before boardwatch stored it: median 0.49, p95 0.94; the null control, 763 first-scan rows
+with a median lag of 31 days, shows the query sees old dates), and the server filter is exact (`averydennison` 55 of
+436 and `servicenow` 45 of 972, the same ids as the full listing filtered locally, none on one side only). It leaves
+one case unmeasured, as T348 says: a re-post that keeps its id and an old release date, which a window never lists
+and only the board's next sweep finds. Nothing after arming measures that either: a nightly's `new` pools sweeps and
+windows and does not count `reopened`. (b) **A week of the window-id shadow:** one filtered listing beside each full
+SmartRecruiters listing (one extra page on each of the two measured boards, about one request per board a night),
+counting accepted new rows outside the window's ids. It is the only record that measures the case (a) leaves, at
+the cost of a week before arming and a slice to build it.
 
-**Alternatives rejected.** Copying the two numbers into a store column: a migration for numbers the artifact already
-holds, and only the nightly writes them. Building the window-id shadow: a week of doubled SmartRecruiters requests to
-re-measure what two direct checks settled.
-
+**Alternatives rejected.** Copying the scan time and the dead slots into a store column: a migration for numbers the
+artifact already holds, and only the nightly writes them. Recording (a) here as settled: the case it leaves
+unmeasured is what the shadow was asked to measure, so the choice is the owner's.
