@@ -22,14 +22,15 @@ from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
 from boardwatch.reports.arming import (
     BASELINE_WEEKS,
-    CLOSURE_BAR_PERCENT,
     WEEK_NIGHTS,
     ClosureCheck,
+    DeadCheck,
     FunnelNight,
     Night,
     ProviderArming,
     Stagger,
     closure_check,
+    dead_check,
     funnel_night_dict,
     funnel_nights,
     funnel_run,
@@ -42,6 +43,7 @@ from boardwatch.store.db import db_revision, get_readonly_engine, schema_revisio
 from boardwatch.store.sweep_queries import (
     first_scoped_run,
     latest_complete_listings,
+    nightly_runs,
     provider_runs,
     run_started_at,
     watched_boards,
@@ -85,11 +87,19 @@ def arming(
         today = utcnow().date()
         earliest = min([*armed.values(), today])
         since = earliest - timedelta(days=WEEK_NIGHTS * (BASELINE_WEEKS + 1))
-        rows = provider_runs(conn, providers, datetime.combine(since, datetime.min.time()))
+        since_at = datetime.combine(since, datetime.min.time())
+        rows = provider_runs(conn, providers, since_at)
+        fleet_runs = nightly_runs(conn, since_at)
         boards = watched_boards(conn, providers)
         listings = latest_complete_listings(
             conn, [cid for ids in boards.values() for cid in ids], None
         )
+    # The fleet and the one anchor for every provider and the dead slots: every nightly, whatever
+    # providers it scanned, not only the head-scan providers' rows.
+    fleet = funnel_nights([
+        funnel_run(run_id, at, _artifact(out_root, run_id)) for run_id, at in fleet_runs
+    ])
+    latest = max((at.date() for _, at in fleet_runs), default=None)
     reports = []
     for provider in providers:
         costs = [
@@ -102,15 +112,11 @@ def arming(
                 provider=provider,
                 configured=provider in settings.head_scan_providers,
                 stagger=stagger(costs, nights_n),
-                closures=closure_check(nights, armed.get(provider)),
+                closures=closure_check(nights, armed.get(provider), latest),
+                dead=dead_check(fleet, armed.get(provider), latest),
                 nights=tuple(nights),
             )
         )
-
-    started = {r.run_id: r.started_at for r in rows}
-    fleet = funnel_nights([
-        funnel_run(run_id, at, _artifact(out_root, run_id)) for run_id, at in started.items()
-    ])
 
     if as_json:
         typer.echo(json.dumps({
@@ -147,8 +153,10 @@ def _print(report: ProviderArming) -> None:
     typer.echo(f"  stagger: {_stagger_line(report.stagger)}")
     for line in _closure_lines(closures):
         typer.echo(f"  {line}")
+    typer.echo(f"  {_dead_line(report.dead, closures.armed is not None)}")
     typer.echo(
         "  night       runs boards full window head failed   pages requests  req_s   new closed"
+        " reopen (full)"
     )
     for night in report.nights[-SHOWN_NIGHTS:]:
         typer.echo(f"  {_night_line(night)}")
@@ -159,10 +167,13 @@ def _fleet_line(n: FunnelNight) -> str:
     def opt(v: int | float | None, fmt: str) -> str:
         return "—" if v is None else format(v, fmt)
 
+    # A night some of whose runs carried no liveness reading prints none: a part is not the night.
+    partial = n.liveness_runs < len(n.runs) and n.liveness_dead is not None
+    checked = "partial" if partial else opt(n.liveness_checked, ",d")
+    dead = "partial" if partial else opt(n.liveness_dead, ",d")
     return (
         f"{n.night.isoformat()} {len(n.runs):>4} {n.artifacts:>7} "
-        f"{opt(n.scan_seconds, ',.0f'):>7} {opt(n.liveness_checked, ',d'):>17} "
-        f"{opt(n.liveness_dead, ',d'):>14}"
+        f"{opt(n.scan_seconds, ',.0f'):>7} {checked:>17} {dead:>14}"
     )
 
 
@@ -191,12 +202,24 @@ def _closure_lines(c: ClosureCheck) -> list[str]:
         lines.append(f"armed week: waiting for its {WEEK_NIGHTS} nights")
         return lines
     change = "—" if c.change is None else f"{c.change:+.0%}"
-    within = {None: "not measurable", True: "yes", False: "NO"}[c.within_bar]
+    within = {None: "not measurable", True: "yes", False: "NO"}[c.within_spread]
     lines.append(
         f"armed week: {c.armed_week.closed:,} closures ({c.armed_week.nights} nights), {change} "
-        f"against the week before; within {CLOSURE_BAR_PERCENT}%: {within}"
+        f"against the week before; within the baseline's own change: {within}"
     )
     return lines
+
+
+def _dead_line(d: DeadCheck, armed: bool) -> str:
+    weeks = " · ".join(f"{w.dead:,} ({w.nights} nights)" for w in d.baseline) or "no readings"
+    line = (
+        f"liveness dead per {WEEK_NIGHTS}-night week, fleet, before "
+        f"{'arming' if armed else 'tonight'}: {weeks}"
+    )
+    if d.armed_week is not None:
+        change = "—" if d.change is None else f"{d.change:+.0%}"
+        line += f"; armed week {d.armed_week.dead:,} ({d.armed_week.nights} nights), {change}"
+    return line
 
 
 def _night_line(n: Night) -> str:
@@ -207,5 +230,5 @@ def _night_line(n: Night) -> str:
         f"{n.night.isoformat()} {len(n.runs):>4} {n.boards:>6,} {n.full:>4,} {n.window:>6,} "
         f"{n.head:>4,} {n.failed:>6,} {opt(n.listing_pages, ',d'):>7} "
         f"{opt(n.fetch_requests, ',d'):>8} {opt(n.request_seconds, ',.0f'):>6} "
-        f"{n.new:>5,} {n.closed:>6,}"
+        f"{n.new:>5,} {n.closed:>6,} {n.reopened:>6,} {n.reopened_full:>6,}"
     )
