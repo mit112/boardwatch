@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import typer
 from rich.console import Console
 
 from boardwatch.cli._json_out import narrative
+from boardwatch.cli.run_cmd import DEFAULT_OUT_ROOT
+from boardwatch.cli.verify_cmd import resolve_run_artifact
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
 from boardwatch.reports.arming import (
@@ -22,10 +25,14 @@ from boardwatch.reports.arming import (
     CLOSURE_BAR_PERCENT,
     WEEK_NIGHTS,
     ClosureCheck,
+    FunnelNight,
     Night,
     ProviderArming,
     Stagger,
     closure_check,
+    funnel_night_dict,
+    funnel_nights,
+    funnel_run,
     nights_of,
     stagger,
     to_dict,
@@ -48,6 +55,9 @@ SHOWN_NIGHTS = 14
 
 def arming(
     ctx: typer.Context,
+    out_root: Path = typer.Option(  # noqa: B008
+        DEFAULT_OUT_ROOT, "--out-root", help="Where runs wrote their funnel artifacts."
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit JSON instead of text."),
 ) -> None:
     """Whether each head-scan provider is ready to arm: its sweep stagger, and its nightly pages
@@ -97,11 +107,36 @@ def arming(
             )
         )
 
+    started = {r.run_id: r.started_at for r in rows}
+    fleet = funnel_nights([
+        funnel_run(run_id, at, _artifact(out_root, run_id)) for run_id, at in started.items()
+    ])
+
     if as_json:
-        typer.echo(json.dumps({"providers": [to_dict(r) for r in reports]}, indent=2))
+        typer.echo(json.dumps({
+            "providers": [to_dict(r) for r in reports],
+            "fleet": [funnel_night_dict(n) for n in fleet],
+        }, indent=2))
         return
     for report in reports:
         _print(report)
+    typer.echo(f"fleet, from each nightly's funnel artifact under {out_root}:")
+    typer.echo("  night       runs funnels  scan_s  liveness_checked  liveness_dead")
+    for night in fleet[-SHOWN_NIGHTS:]:
+        typer.echo(f"  {_fleet_line(night)}")
+
+
+def _artifact(out_root: Path, run_id: int) -> dict[str, object] | None:
+    """The run's funnel artifact, or None when it is absent or not a JSON object (the night's
+    `funnels` count then says it was not read)."""
+    path = resolve_run_artifact(out_root, run_id)
+    if path is None:
+        return None
+    try:
+        artifact = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return artifact if isinstance(artifact, dict) else None
 
 
 def _print(report: ProviderArming) -> None:
@@ -118,6 +153,17 @@ def _print(report: ProviderArming) -> None:
     for night in report.nights[-SHOWN_NIGHTS:]:
         typer.echo(f"  {_night_line(night)}")
     typer.echo("")
+
+
+def _fleet_line(n: FunnelNight) -> str:
+    def opt(v: int | float | None, fmt: str) -> str:
+        return "—" if v is None else format(v, fmt)
+
+    return (
+        f"{n.night.isoformat()} {len(n.runs):>4} {n.artifacts:>7} "
+        f"{opt(n.scan_seconds, ',.0f'):>7} {opt(n.liveness_checked, ',d'):>17} "
+        f"{opt(n.liveness_dead, ',d'):>14}"
+    )
 
 
 def _stagger_line(s: Stagger) -> str:

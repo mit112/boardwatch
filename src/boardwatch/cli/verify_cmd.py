@@ -55,7 +55,7 @@ def verify(
     """Assert the DB rows and on-disk artifacts for a run (or all runs) agree."""
     engine = build_context(ctx.obj).engine
     if run is not None:
-        path = _resolve_run_artifact(out_root, run)
+        path = resolve_run_artifact(out_root, run)
         if path is None:
             reports = [ReconcileReport(run, (Discrepancy(
                 run, DiscrepancyKind.NO_ARTIFACT,
@@ -75,7 +75,7 @@ def verify(
         raise typer.Exit(code=1)
 
 
-def _resolve_run_artifact(out_root: Path, run_id: int) -> Path | None:
+def resolve_run_artifact(out_root: Path, run_id: int) -> Path | None:
     """Locate funnel-<id>.json by globbing the day-folders, NOT by reconstructing the path from
     the run's start date. The glob finds an artifact even when its `runs` row was deleted — the
     orphaned-artifact case whose `run_status=""` anomaly the reconciliation exists to surface.

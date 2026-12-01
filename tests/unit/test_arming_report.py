@@ -8,7 +8,16 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from boardwatch.reports.arming import Night, Stagger, closure_check, nights_of, stagger
+from boardwatch.reports.arming import (
+    FunnelRun,
+    Night,
+    Stagger,
+    closure_check,
+    funnel_nights,
+    funnel_run,
+    nights_of,
+    stagger,
+)
 from boardwatch.store.sweep_queries import ProviderRun
 
 
@@ -150,3 +159,41 @@ def test_a_baseline_of_no_closures_is_decided_in_integers() -> None:
         check = closure_check(_nights(date(2026, 11, 10), quiet + [0] * 6 + [last]), armed)
         assert check.change is None
         assert check.within_bar is within, last
+
+
+def test_a_funnel_artifact_gives_the_scan_time_and_the_dead_slots() -> None:
+    at = datetime(2026, 11, 30, 10, 0)
+    artifact = {
+        "stage_durations": [
+            {"name": "projection", "seconds": 1.0}, {"name": "scan", "seconds": 2151.6},
+        ],
+        "liveness": {"instrumented": True, "checked": 199, "dead": 51},
+    }
+    assert funnel_run(7, at, artifact) == FunnelRun(7, at, 2151.6, 199, 51)
+
+
+def test_what_an_artifact_does_not_carry_stays_absent() -> None:
+    """No artifact, a run that skipped liveness (`instrumented` False) and a malformed count all
+    read None, never 0: a missing reading must not look like a night with no dead slots."""
+    at = datetime(2026, 11, 30, 10, 0)
+    assert funnel_run(7, at, None) == FunnelRun(7, at, None, None, None)
+    uninstrumented = {"stage_durations": [{"name": "scan", "seconds": 5}],
+                      "liveness": {"instrumented": False, "checked": 0, "dead": 0}}
+    assert funnel_run(7, at, uninstrumented) == FunnelRun(7, at, 5.0, None, None)
+    malformed = {
+        "stage_durations": "x", "liveness": {"instrumented": True, "checked": True, "dead": "3"},
+    }
+    assert funnel_run(7, at, malformed) == FunnelRun(7, at, None, None, None)
+
+
+def test_funnel_nights_sum_a_nights_runs_and_count_the_artifacts_read() -> None:
+    nights = funnel_nights([
+        FunnelRun(2, datetime(2026, 11, 29, 23, 14), 2114.0, 199, 43),
+        FunnelRun(1, datetime(2026, 11, 29, 10, 0), 2100.0, 196, 49),
+        FunnelRun(3, datetime(2026, 11, 30, 10, 0), None, None, None),
+    ])
+    assert [(n.night, n.runs, n.artifacts, n.scan_seconds, n.liveness_checked, n.liveness_dead)
+            for n in nights] == [
+        (date(2026, 11, 29), (1, 2), 2, 4214.0, 395, 92),
+        (date(2026, 11, 30), (3,), 0, None, None, None),
+    ]

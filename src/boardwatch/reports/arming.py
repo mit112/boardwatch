@@ -12,9 +12,9 @@ before that too, because the bar is only as meaningful as the baseline's own wee
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import TypeVar
 
 from boardwatch.scan.sweep import sweep_slots
@@ -170,6 +170,72 @@ def closure_check(nights: Sequence[Night], armed: date | None) -> ClosureCheck:
 
 
 @dataclass(frozen=True)
+class FunnelRun:
+    """What one nightly run's funnel artifact says the whole fleet cost: the scan stage's seconds,
+    and how many shortlisted leads the liveness stage checked and found dead (the slots T340's
+    delayed closures would cost). None: no artifact, or the artifact does not carry it."""
+
+    run_id: int
+    started_at: datetime
+    scan_seconds: float | None
+    liveness_checked: int | None
+    liveness_dead: int | None
+
+
+def funnel_run(
+    run_id: int, started_at: datetime, artifact: Mapping[str, object] | None
+) -> FunnelRun:
+    if artifact is None:
+        return FunnelRun(run_id, started_at, None, None, None)
+    stages = artifact.get("stage_durations")
+    scan = None
+    for stage in stages if isinstance(stages, list) else []:
+        if isinstance(stage, dict) and stage.get("name") == "scan":
+            scan = stage.get("seconds")
+    liveness = artifact.get("liveness")
+    instrumented = isinstance(liveness, dict) and liveness.get("instrumented") is True
+    return FunnelRun(
+        run_id,
+        started_at,
+        float(scan) if isinstance(scan, int | float) else None,
+        _count_of(liveness, "checked") if instrumented else None,
+        _count_of(liveness, "dead") if instrumented else None,
+    )
+
+
+@dataclass(frozen=True)
+class FunnelNight:
+    night: date
+    runs: tuple[int, ...]
+    artifacts: int  # runs whose artifact carried a scan time: fewer than `runs` is a gap, not a 0
+    scan_seconds: float | None
+    liveness_checked: int | None
+    liveness_dead: int | None
+
+
+def funnel_nights(runs: Sequence[FunnelRun]) -> list[FunnelNight]:
+    """Grouped by night (the UTC date of `started_at`), oldest first; NULL sums stay NULL."""
+    by_night: dict[date, list[FunnelRun]] = {}
+    for run in sorted(runs, key=lambda r: r.run_id):
+        by_night.setdefault(run.started_at.date(), []).append(run)
+    return [
+        FunnelNight(
+            night=night,
+            runs=tuple(r.run_id for r in group),
+            artifacts=sum(r.scan_seconds is not None for r in group),
+            scan_seconds=_sum_present([r.scan_seconds for r in group]),
+            liveness_checked=_sum_present([r.liveness_checked for r in group]),
+            liveness_dead=_sum_present([r.liveness_dead for r in group]),
+        )
+        for night, group in sorted(by_night.items())
+    ]
+
+
+def funnel_night_dict(night: FunnelNight) -> dict[str, object]:
+    return {**asdict(night), "night": night.night.isoformat()}
+
+
+@dataclass(frozen=True)
 class ProviderArming:
     provider: str
     configured: bool  # named in `head_scan_providers` now
@@ -223,6 +289,11 @@ def _change(before: Week, after: Week) -> float | None:
     if not (_complete(before) and _complete(after)) or not before.closed:
         return None
     return after.closed / before.closed - 1
+
+
+def _count_of(block: object, key: str) -> int | None:
+    value = block.get(key) if isinstance(block, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _sum_present(values: Sequence[_N | None]) -> _N | None:
