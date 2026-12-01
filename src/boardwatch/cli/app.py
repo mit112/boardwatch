@@ -6,6 +6,7 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
+from boardwatch.cli.arming_cmd import arming as _arming
 from boardwatch.cli.companies_cmd import companies_app
 from boardwatch.cli.config_cmd import config_app
 from boardwatch.cli.coverage_cmd import coverage as _coverage
@@ -104,6 +105,7 @@ app.add_typer(settings_app, name="settings", rich_help_panel=SETUP)
 app.command("guide", rich_help_panel=AGENTS)(_guide)
 app.command("skill", rich_help_panel=AGENTS)(_skill)
 app.command("coverage", rich_help_panel=ADVANCED)(_coverage)
+app.command("arming", rich_help_panel=ADVANCED)(_arming)
 app.command("seeds", rich_help_panel=ADVANCED)(_seeds)
 app.add_typer(identities_app, name="identities", rich_help_panel=ADVANCED)
 app.add_typer(postings_app, name="postings", rich_help_panel=ADVANCED)

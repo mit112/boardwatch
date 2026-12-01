@@ -1,0 +1,165 @@
+"""boardwatch arming — T340's arming report: for each provider with a head or window listing, how
+its sweep stagger spreads the pages, and what its nightly listings cost and close before and after
+it was armed (`reports/arming.py`). Nothing is armed by reading it: arming is the owner's call.
+
+Read-only: it opens the store through `get_readonly_engine` (`mode=ro`, no `mkdir`, no WAL pragma),
+so it never creates, migrates or changes a store, and an absent one is refused.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+
+import typer
+from rich.console import Console
+
+from boardwatch.cli._json_out import narrative
+from boardwatch.core.clock import utcnow
+from boardwatch.core.settings import load_settings
+from boardwatch.reports.arming import (
+    BASELINE_WEEKS,
+    CLOSURE_BAR_PERCENT,
+    WEEK_NIGHTS,
+    ClosureCheck,
+    Night,
+    ProviderArming,
+    Stagger,
+    closure_check,
+    nights_of,
+    stagger,
+    to_dict,
+)
+from boardwatch.scan.sweep import HEAD_SCAN_PROVIDERS
+from boardwatch.store.db import db_revision, get_readonly_engine, schema_revision
+from boardwatch.store.sweep_queries import (
+    first_scoped_run,
+    latest_complete_listings,
+    provider_runs,
+    run_started_at,
+    watched_boards,
+)
+
+console = Console()
+
+#: Nights the text table prints per provider, newest last; `--json` carries every night read.
+SHOWN_NIGHTS = 14
+
+
+def arming(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json", help="Emit JSON instead of text."),
+) -> None:
+    """Whether each head-scan provider is ready to arm: its sweep stagger, and its nightly pages
+    and closures before and after it was armed."""
+    # T340 slice 5 (D-725, plan v2 item 8): the arming criteria. Arming stays the owner's call.
+    settings = load_settings(data_dir=ctx.obj)
+    out = narrative(as_json, console)
+    try:
+        engine = get_readonly_engine(settings.data_dir, busy_timeout_ms=settings.busy_timeout_ms)
+    except FileNotFoundError:
+        out.print("schema: ABSENT — run `boardwatch init` first")
+        raise typer.Exit(code=1) from None
+    with engine.connect() as conn:
+        revision = db_revision(conn)
+    if revision != schema_revision():
+        state = "ABSENT" if revision is None else f"STALE (db={revision}, code={schema_revision()})"
+        out.print(f"schema: {state} — run `boardwatch init` first")
+        raise typer.Exit(code=1)
+
+    nights_n = settings.full_sweep_nights
+    providers = sorted(HEAD_SCAN_PROVIDERS)
+    with engine.connect() as conn:
+        armed_run = first_scoped_run(conn, providers)
+        armed = {p: run_started_at(conn, run).date() for p, run in armed_run.items()}
+        today = utcnow().date()
+        earliest = min([*armed.values(), today])
+        since = earliest - timedelta(days=WEEK_NIGHTS * (BASELINE_WEEKS + 1))
+        rows = provider_runs(conn, providers, datetime.combine(since, datetime.min.time()))
+        boards = watched_boards(conn, providers)
+        listings = latest_complete_listings(
+            conn, [cid for ids in boards.values() for cid in ids], None
+        )
+    reports = []
+    for provider in providers:
+        costs = [
+            (cid, int(listings[cid].listing_pages or 1) if cid in listings else 1)
+            for cid in boards[provider]
+        ]
+        nights = nights_of([r for r in rows if r.provider == provider])
+        reports.append(
+            ProviderArming(
+                provider=provider,
+                configured=provider in settings.head_scan_providers,
+                stagger=stagger(costs, nights_n),
+                closures=closure_check(nights, armed.get(provider)),
+                nights=tuple(nights),
+            )
+        )
+
+    if as_json:
+        typer.echo(json.dumps({"providers": [to_dict(r) for r in reports]}, indent=2))
+        return
+    for report in reports:
+        _print(report)
+
+
+def _print(report: ProviderArming) -> None:
+    closures = report.closures
+    armed = "not armed" if closures.armed is None else f"armed {closures.armed.isoformat()}"
+    configured = "in" if report.configured else "not in"
+    typer.echo(f"{report.provider}: {armed} ({configured} head_scan_providers)")
+    typer.echo(f"  stagger: {_stagger_line(report.stagger)}")
+    for line in _closure_lines(closures):
+        typer.echo(f"  {line}")
+    typer.echo(
+        "  night       runs boards full window head failed   pages requests  req_s   new closed"
+    )
+    for night in report.nights[-SHOWN_NIGHTS:]:
+        typer.echo(f"  {_night_line(night)}")
+    typer.echo("")
+
+
+def _stagger_line(s: Stagger) -> str:
+    if not s.boards:
+        return "no watched boards"
+    per_night = " · ".join(f"{p:,}" for p in s.night_pages)
+    heaviest = "—" if s.heaviest is None else f"{s.heaviest:.2f}×"
+    return (
+        f"{s.boards:,} boards, {s.pages:,} pages over {s.nights} nights: {per_night}; heaviest "
+        f"night {heaviest} an even share (largest board {s.largest_board:,} pages)"
+    )
+
+
+def _closure_lines(c: ClosureCheck) -> list[str]:
+    weeks = " · ".join(f"{w.closed:,} ({w.nights} nights)" for w in c.baseline) or "no nights"
+    spread = "—" if c.baseline_spread is None else f"{c.baseline_spread:.0%}"
+    lines = [
+        f"closures per {WEEK_NIGHTS}-night week before "
+        f"{'arming' if c.armed else 'tonight'}, oldest first: {weeks}; "
+        f"largest week-to-week change {spread}"
+    ]
+    if c.armed is None:
+        return lines
+    if c.armed_week is None:
+        lines.append(f"armed week: waiting for its {WEEK_NIGHTS} nights")
+        return lines
+    change = "—" if c.change is None else f"{c.change:+.0%}"
+    within = {None: "not measurable", True: "yes", False: "NO"}[c.within_bar]
+    lines.append(
+        f"armed week: {c.armed_week.closed:,} closures ({c.armed_week.nights} nights), {change} "
+        f"against the week before; within {CLOSURE_BAR_PERCENT}%: {within}"
+    )
+    return lines
+
+
+def _night_line(n: Night) -> str:
+    def opt(v: int | float | None, fmt: str) -> str:
+        return "—" if v is None else format(v, fmt)
+
+    return (
+        f"{n.night.isoformat()} {len(n.runs):>4} {n.boards:>6,} {n.full:>4,} {n.window:>6,} "
+        f"{n.head:>4,} {n.failed:>6,} {opt(n.listing_pages, ',d'):>7} "
+        f"{opt(n.fetch_requests, ',d'):>8} {opt(n.request_seconds, ',.0f'):>6} "
+        f"{n.new:>5,} {n.closed:>6,}"
+    )
