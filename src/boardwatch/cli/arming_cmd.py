@@ -95,6 +95,8 @@ def arming(
     fleet = funnel_nights([
         funnel_run(run_id, at, _artifact(out_root, run_id)) for run_id, at in started.items()
     ])
+    # One anchor for every provider and the dead slots: the latest nightly of any provider.
+    latest = max((r.started_at.date() for r in rows), default=None)
     reports = []
     for provider in providers:
         costs = [
@@ -107,8 +109,8 @@ def arming(
                 provider=provider,
                 configured=provider in settings.head_scan_providers,
                 stagger=stagger(costs, nights_n),
-                closures=closure_check(nights, armed.get(provider)),
-                dead=dead_check(fleet, armed.get(provider)),
+                closures=closure_check(nights, armed.get(provider), latest),
+                dead=dead_check(fleet, armed.get(provider), latest),
                 nights=tuple(nights),
             )
         )
@@ -151,7 +153,7 @@ def _print(report: ProviderArming) -> None:
     typer.echo(f"  {_dead_line(report.dead, closures.armed is not None)}")
     typer.echo(
         "  night       runs boards full window head failed   pages requests  req_s   new closed"
-        " reopen"
+        " reopen (full)"
     )
     for night in report.nights[-SHOWN_NIGHTS:]:
         typer.echo(f"  {_night_line(night)}")
@@ -222,5 +224,5 @@ def _night_line(n: Night) -> str:
         f"{n.night.isoformat()} {len(n.runs):>4} {n.boards:>6,} {n.full:>4,} {n.window:>6,} "
         f"{n.head:>4,} {n.failed:>6,} {opt(n.listing_pages, ',d'):>7} "
         f"{opt(n.fetch_requests, ',d'):>8} {opt(n.request_seconds, ',.0f'):>6} "
-        f"{n.new:>5,} {n.closed:>6,} {n.reopened:>6,}"
+        f"{n.new:>5,} {n.closed:>6,} {n.reopened:>6,} {n.reopened_full:>6,}"
     )

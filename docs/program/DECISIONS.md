@@ -37421,9 +37421,14 @@ dead slots per week are read beside it over the same weeks (`DeadCheck`), the ti
 sweep delays reaches the shortlist and is withheld as dead. The 10% bar is retired. A baseline with no closures has no
 spread and gives no verdict; a week missing a night or a liveness reading is not compared. (2) **T348's arming record
 is the 2026-11-26 measurement; no window-id shadow is built.** Its one unmeasured case, a re-post that keeps its id with
-an old release date after a sweep closed it, is a reopen delayed to the board's next full listing, at most
-`full_sweep_nights` later: the delay T340 already accepts for closures, not a lost posting. `boardwatch arming` counts
-`reopened` events per night, so after arming the sweep nights show how often it happens.
+an old release date after a sweep closed it, is never listed by a window: the board's next full listing finds it (its
+sweep, due within `full_sweep_nights`, later if that sweep does not drain), and one that closes again before then is
+never seen. That is the residual T340 already accepts for a head (a row listed past the stop, with an old date, that
+closes before the next sweep), not a new kind of loss. `boardwatch arming` counts `reopened` per night and, apart,
+`reopened_full`: reopens on boards listed in full that night, an upper bound on this case (a window also reopens a
+re-post with a recent date, and a full listing reopens those too), so after arming a near-zero `reopened_full` shows
+the case is rare. Every count is of events on the boards the nightly scanned: a death-probe closure on an unwatched
+board is not one.
 
 **Alternatives rejected.** Keeping the 10% bar: a pass or a fail on SmartRecruiters or Workday would say nothing about
 arming. A wider fixed bar (say 50%): it would be tuned to these three weeks and still not move with the next ones. The

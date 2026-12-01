@@ -78,7 +78,10 @@ class ProviderRun:
     request_seconds: float | None
     new: int
     closed: int
-    reopened: int  # a posting a full listing found again (a window never lists an old release)
+    reopened: int
+    # Reopened on a board listed in full that night: an upper bound on the re-posts a window
+    # cannot list (an old release date), which only a full listing finds (D-727).
+    reopened_full: int
 
 
 def first_scoped_run(conn: Connection, providers: Collection[str]) -> dict[str, int]:
@@ -114,11 +117,21 @@ def provider_runs(
     conn: Connection, providers: Collection[str], since: datetime
 ) -> list[ProviderRun]:
     """Every finished nightly run started at or after `since` (not incremental, with nightly board
-    scans),
-    per provider, oldest first. `new` and `closed` count `posting_events` of the run on the
-    provider's boards; `posting_events` has no `run_id` index, so that read walks the table
+    scans), per provider, oldest first. `new`, `closed` and `reopened` count the run's
+    `posting_events` on the boards that run scanned: not a death-probe closure on an unwatched
+    board, nor a lane's. `posting_events` has no `run_id` index, so that read walks the table
     (about 30 s on the live store's 2.4 million events)."""
     names = sorted(providers)
+    nightly = (
+        board_scans.c.scan_kind == "board",
+        board_scans.c.pipeline_scan.is_(True),
+        runs.c.incremental.is_(False),
+        # A nightly still running has saved only some of its boards: counted now, its night
+        # would read low and move once it finished (Codex verification round).
+        runs.c.finished_at.is_not(None),
+        runs.c.started_at >= since,
+        companies.c.provider.in_(names),
+    )
     scans = conn.execute(
         select(
             board_scans.c.run_id,
@@ -135,36 +148,45 @@ def provider_runs(
         )
         .join(runs, runs.c.id == board_scans.c.run_id)
         .join(companies, companies.c.id == board_scans.c.company_id)
-        .where(
-            board_scans.c.scan_kind == "board",
-            board_scans.c.pipeline_scan.is_(True),
-            runs.c.incremental.is_(False),
-            # A nightly still running has saved only some of its boards: counted now, its night
-            # would read low and move once it finished (Codex verification round).
-            runs.c.finished_at.is_not(None),
-            runs.c.started_at >= since,
-            companies.c.provider.in_(names),
-        )
+        .where(*nightly)
         .group_by(board_scans.c.run_id, companies.c.provider)
         .order_by(board_scans.c.run_id, companies.c.provider)
     ).all()
-    run_ids = sorted({int(r.run_id) for r in scans})
+    # Each board the run scanned, its provider and whether it was listed in full.
+    scanned: dict[tuple[int, int], tuple[str, bool]] = {}
+    for r in conn.execute(
+        select(
+            board_scans.c.run_id, board_scans.c.company_id, companies.c.provider,
+            and_(*FULL_LISTING).label("full"),
+        )
+        .join(runs, runs.c.id == board_scans.c.run_id)
+        .join(companies, companies.c.id == board_scans.c.company_id)
+        .where(*nightly)
+    ):
+        key = (int(r.run_id), int(r.company_id))
+        scanned[key] = (str(r.provider), bool(r.full) or scanned.get(key, ("", False))[1])
+    run_ids = sorted({run_id for run_id, _ in scanned})
     events: dict[tuple[int, str, str], int] = {}
     if run_ids:
-        for r in conn.execute(
+        for run_id, company_id, kind, n in conn.execute(
             select(
-                posting_events.c.run_id, companies.c.provider, posting_events.c.kind, func.count()
+                posting_events.c.run_id, postings.c.company_id, posting_events.c.kind,
+                func.count(),
             )
             .join(postings, postings.c.id == posting_events.c.posting_id)
-            .join(companies, companies.c.id == postings.c.company_id)
             .where(
                 posting_events.c.run_id.in_(run_ids),
                 posting_events.c.kind.in_(("new", "closed", "reopened")),
-                companies.c.provider.in_(names),
             )
-            .group_by(posting_events.c.run_id, companies.c.provider, posting_events.c.kind)
+            .group_by(posting_events.c.run_id, postings.c.company_id, posting_events.c.kind)
         ):
-            events[(int(r[0]), str(r[1]), str(r[2]))] = int(r[3])
+            board = scanned.get((int(run_id), int(company_id)))
+            if board is None:
+                continue
+            provider, full = board
+            kinds = [str(kind)] + (["reopened_full"] if kind == "reopened" and full else [])
+            for k in kinds:
+                events[(int(run_id), provider, k)] = events.get((int(run_id), provider, k), 0) + n
     return [
         ProviderRun(
             run_id=int(r.run_id),
@@ -181,6 +203,7 @@ def provider_runs(
             new=events.get((int(r.run_id), str(r.provider), "new"), 0),
             closed=events.get((int(r.run_id), str(r.provider), "closed"), 0),
             reopened=events.get((int(r.run_id), str(r.provider), "reopened"), 0),
+            reopened_full=events.get((int(r.run_id), str(r.provider), "reopened_full"), 0),
         )
         for r in scans
     ]

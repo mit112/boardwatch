@@ -218,7 +218,8 @@ All notable changes to this project are documented here. The format follows
   many shortlisted leads the liveness stage checked and found dead, from each nightly's funnel artifact under
   `--out-root` (slice 5b, D-726). Since the owner's rulings (D-727) the armed week passes when its change in closures
   is no larger than the largest week-to-week change of the three weeks before (the 10% bar is retired), the fleet's
-  liveness dead slots are compared over the same weeks, and each night counts its reopened postings.
+  liveness dead slots are compared over the same weeks, and each night counts its reopened postings, apart those
+  reopened on boards listed in full. Every count is of the boards the nightly scanned.
 - **The Runs page shows the run that is going now (T287, D-720).** A pipeline run rewrites
   `<data_dir>/run-status.json` as it goes: each finished stage with its time, each stage's progress counter, its run id
   and how it ended. `boardwatch web` serves it at `/api/run-status`, and the Runs page's "Run in progress" panel shows

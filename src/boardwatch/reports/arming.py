@@ -83,6 +83,7 @@ class Night:
     new: int
     closed: int
     reopened: int
+    reopened_full: int  # on boards listed in full that night (`ProviderRun.reopened_full`)
 
 
 def nights_of(rows: Sequence[ProviderRun]) -> list[Night]:
@@ -105,6 +106,7 @@ def nights_of(rows: Sequence[ProviderRun]) -> list[Night]:
             new=sum(r.new for r in group),
             closed=sum(r.closed for r in group),
             reopened=sum(r.reopened for r in group),
+            reopened_full=sum(r.reopened_full for r in group),
         )
         for night, group in sorted(by_night.items())
     ]
@@ -160,9 +162,13 @@ class ClosureCheck:
         return max(changes, default=None)
 
 
-def closure_check(nights: Sequence[Night], armed: date | None) -> ClosureCheck:
-    """`armed` None: the baseline weeks end at the latest night, and nothing is compared."""
-    latest = max((n.night for n in nights), default=None)
+def closure_check(
+    nights: Sequence[Night], armed: date | None, latest: date | None = None
+) -> ClosureCheck:
+    """`armed` None: the baseline weeks end at `latest` (the latest nightly of any provider, so
+    every provider and the dead slots read the same weeks; this provider's latest night when not
+    given), and nothing is compared."""
+    latest = latest or max((n.night for n in nights), default=None)
     if latest is None:
         return ClosureCheck(armed=armed, baseline=(), armed_week=None)
     anchor = armed if armed is not None else latest + timedelta(days=1)
@@ -218,6 +224,7 @@ class FunnelNight:
     scan_seconds: float | None
     liveness_checked: int | None
     liveness_dead: int | None
+    liveness_runs: int  # runs whose artifact carried a liveness reading
 
 
 def funnel_nights(runs: Sequence[FunnelRun]) -> list[FunnelNight]:
@@ -233,6 +240,7 @@ def funnel_nights(runs: Sequence[FunnelRun]) -> list[FunnelNight]:
             scan_seconds=_sum_present([r.scan_seconds for r in group]),
             liveness_checked=_sum_present([r.liveness_checked for r in group]),
             liveness_dead=_sum_present([r.liveness_dead for r in group]),
+            liveness_runs=sum(r.liveness_dead is not None for r in group),
         )
         for night, group in sorted(by_night.items())
     ]
@@ -268,16 +276,23 @@ class DeadCheck:
         return after.dead / before.dead - 1
 
 
-def dead_check(fleet: Sequence[FunnelNight], armed: date | None) -> DeadCheck:
-    """The same weeks as `closure_check`, read from the fleet's funnel nights."""
-    latest = max((n.night for n in fleet), default=None)
+def dead_check(
+    fleet: Sequence[FunnelNight], armed: date | None, latest: date | None = None
+) -> DeadCheck:
+    """The same weeks as `closure_check` (give both the same `latest`), read from the fleet's
+    funnel nights. A night is read only when every run on it carried a liveness reading: a
+    second run's missing artifact must not make the night read low."""
+    latest = latest or max((n.night for n in fleet), default=None)
     if latest is None:
         return DeadCheck(baseline=(), armed_week=None)
     anchor = armed if armed is not None else latest + timedelta(days=1)
 
     def week(first: date) -> DeadWeek:
         end = first + timedelta(days=WEEK_NIGHTS)
-        read = [n for n in fleet if first <= n.night < end and n.liveness_dead is not None]
+        read = [
+            n for n in fleet
+            if first <= n.night < end and n.runs and n.liveness_runs == len(n.runs)
+        ]
         return DeadWeek(first, len(read), sum(n.liveness_dead or 0 for n in read))
 
     baseline = tuple(

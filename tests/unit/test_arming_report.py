@@ -39,11 +39,11 @@ def test_a_provider_with_no_boards_has_no_heaviest_night() -> None:
 
 
 def _run(run_id: int, at: datetime, *, pages: int | None = None, closed: int = 0,
-         reopened: int = 0) -> ProviderRun:
+         reopened: int = 0, reopened_full: int = 0) -> ProviderRun:
     return ProviderRun(
         run_id=run_id, started_at=at, provider="workday", boards=2, full=2, window=0, head=0,
         failed=0, listing_pages=pages, fetch_requests=None, request_seconds=None, new=1,
-        closed=closed, reopened=reopened,
+        closed=closed, reopened=reopened, reopened_full=reopened_full,
     )
 
 
@@ -52,14 +52,14 @@ def test_two_runs_on_one_utc_date_are_one_night() -> None:
     day starts another. A NULL page count beside a real one sums to the real one; all NULL stays
     NULL (absent, never zero)."""
     nights = nights_of([
-        _run(2, datetime(2026, 11, 29, 23, 14), pages=5, closed=3, reopened=2),
-        _run(1, datetime(2026, 11, 29, 10, 0), closed=4, reopened=1),
+        _run(2, datetime(2026, 11, 29, 23, 14), pages=5, closed=3, reopened=2, reopened_full=1),
+        _run(1, datetime(2026, 11, 29, 10, 0), closed=4, reopened=1, reopened_full=1),
         _run(3, datetime(2026, 11, 30, 0, 30)),
     ])
-    assert [(n.night, n.runs, n.boards, n.listing_pages, n.closed, n.reopened)
+    assert [(n.night, n.runs, n.boards, n.listing_pages, n.closed, n.reopened, n.reopened_full)
             for n in nights] == [
-        (date(2026, 11, 29), (1, 2), 4, 5, 7, 3),
-        (date(2026, 11, 30), (3,), 2, None, 0, 0),
+        (date(2026, 11, 29), (1, 2), 4, 5, 7, 3, 2),
+        (date(2026, 11, 30), (3,), 2, None, 0, 0, 0),
     ]
 
 
@@ -67,7 +67,7 @@ def _nights(first: date, closed: list[int]) -> list[Night]:
     return [
         Night(night=first + timedelta(days=i), runs=(i,), boards=1, full=1, window=0, head=0,
               failed=0, listing_pages=None, fetch_requests=None, request_seconds=None, new=0,
-              closed=c, reopened=0)
+              closed=c, reopened=0, reopened_full=0)
         for i, c in enumerate(closed)
     ]
 
@@ -210,7 +210,7 @@ def test_funnel_nights_sum_a_nights_runs_and_count_the_artifacts_read() -> None:
 def _fleet(first: date, dead: list[int | None]) -> list[FunnelNight]:
     return [
         FunnelNight(night=first + timedelta(days=i), runs=(i,), artifacts=1, scan_seconds=1.0,
-                    liveness_checked=200, liveness_dead=d)
+                    liveness_checked=200, liveness_dead=d, liveness_runs=int(d is not None))
         for i, d in enumerate(dead)
     ]
 
@@ -237,3 +237,38 @@ def test_a_dead_week_missing_a_reading_is_not_compared() -> None:
     check = dead_check(_fleet(date(2026, 11, 10), dead), armed)
     assert check.armed_week is not None and check.armed_week.nights == 6
     assert check.change is None
+
+
+def test_a_two_run_night_missing_one_reading_is_not_read() -> None:
+    """Codex round 1: two runs on one night, one artifact without liveness. Summing the one reading
+    would make the night read low; the night is left out and its week is short."""
+    nights = funnel_nights([
+        FunnelRun(1, datetime(2026, 11, 29, 10, 0), 2100.0, 196, 20),
+        FunnelRun(2, datetime(2026, 11, 29, 23, 14), None, None, None),
+    ])
+    assert [(n.liveness_dead, n.liveness_runs, len(n.runs)) for n in nights] == [(20, 1, 2)]
+    check = dead_check(nights, None)
+    assert check.baseline[-1].nights == 0 and check.baseline[-1].dead == 0
+
+
+def test_the_weeks_end_at_the_shared_latest_night() -> None:
+    """Codex round 1: a provider whose latest nightly row is 11-30 while another's is 12-01. Given
+    the shared latest night, its weeks end 12-01, as the dead slots' do, not 11-30."""
+    nights = _nights(date(2026, 11, 10), BASELINE)  # 11-10 .. 11-30
+    own = closure_check(nights, None)
+    shared = closure_check(nights, None, date(2026, 12, 1))
+    assert own.baseline[-1].first == date(2026, 11, 24)
+    assert shared.baseline[-1].first == date(2026, 11, 25)
+    assert shared.baseline[-1].nights == 6  # 12-01 had no row of this provider: not compared
+
+
+def test_an_exact_tenth_is_within_a_spread_of_a_tenth() -> None:
+    """Codex round 1: weeks of 1,000, 900 and 900 make the spread exactly 1/10; an armed week of
+    990 is +1/10 against 900. In floating point 990/900 - 1 is 0.10000000000000009 and the spread
+    0.09999999999999998, so a float comparison fails it; only an exact one passes it."""
+    weeks = [140] * 6 + [160] + [130] * 6 + [120] + [130] * 6 + [120]
+    armed = [140] * 6 + [150]
+    check = closure_check(_nights(date(2026, 11, 10), weeks + armed), date(2026, 12, 1))
+    assert [w.closed for w in check.baseline] == [1000, 900, 900]
+    assert check.armed_week is not None and check.armed_week.closed == 990
+    assert check.within_spread is True

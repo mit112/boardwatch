@@ -97,7 +97,7 @@ def test_the_fleet_nights_come_from_each_nightlys_funnel_artifact(tmp_path: Path
     payload = json.loads(found.stdout)
     assert payload["fleet"] == [{
         "night": night, "runs": [run], "artifacts": 1, "scan_seconds": 2151.6,
-        "liveness_checked": 199, "liveness_dead": 51,
+        "liveness_checked": 199, "liveness_dead": 51, "liveness_runs": 1,
     }]
     workday = {p["provider"]: p for p in payload["providers"]}["workday"]
     # Not armed: the last baseline week ends at the latest night and holds its one reading.
@@ -108,7 +108,7 @@ def test_the_fleet_nights_come_from_each_nightlys_funnel_artifact(tmp_path: Path
 
     absent = {
         "night": night, "runs": [run], "artifacts": 0, "scan_seconds": None,
-        "liveness_checked": None, "liveness_dead": None,
+        "liveness_checked": None, "liveness_dead": None, "liveness_runs": 0,
     }
     missing = _cli(tmp_path, ["arming", "--json", "--out-root", str(tmp_path / "none")])
     assert json.loads(missing.stdout)["fleet"] == [absent]
@@ -118,3 +118,32 @@ def test_the_fleet_nights_come_from_each_nightlys_funnel_artifact(tmp_path: Path
     unreadable = _cli(tmp_path, ["arming", "--json", "--out-root", str(corrupt)])
     assert unreadable.exit_code == 0, unreadable.output
     assert json.loads(unreadable.stdout)["fleet"] == [absent]
+
+
+def test_every_provider_reads_the_weeks_ending_at_the_latest_nightly(tmp_path: Path) -> None:
+    """Codex round 1: Workday's latest nightly row is two days ago, Oracle's yesterday. Workday's
+    closure weeks and the dead-slot weeks both end yesterday, the latest nightly of any provider."""
+    engine = get_engine(tmp_path)
+    ensure_schema(engine)
+    now = utcnow()
+    for provider, ago in (("workday", 2), ("oraclehcm", 1)):
+        at = now - timedelta(days=ago)
+        with engine.begin() as conn:
+            company = int(conn.execute(insert(companies).values(
+                name=provider, provider=provider, slug=provider, source="user", watched=True,
+            )).inserted_primary_key[0])
+        run = insert_run(engine)
+        with engine.begin() as conn:
+            conn.execute(update(runs).where(runs.c.id == run).values(
+                started_at=at, finished_at=at,
+            ))
+            conn.execute(insert(board_scans).values(
+                run_id=run, company_id=company, started_at=at, finished_at=at,
+                status="complete", postings_listed=0, pipeline_scan=True,
+            ))
+    result = _cli(tmp_path, ["arming", "--json", "--out-root", str(tmp_path / "none")])
+    assert result.exit_code == 0, result.output
+    workday = {p["provider"]: p for p in json.loads(result.stdout)["providers"]}["workday"]
+    last_week_first = ((now - timedelta(days=1)).date() - timedelta(days=6)).isoformat()
+    assert workday["closures"]["baseline"][-1]["first"] == last_week_first
+    assert workday["liveness_dead"]["baseline"][-1]["first"] == last_week_first

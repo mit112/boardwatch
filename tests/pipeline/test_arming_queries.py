@@ -71,7 +71,7 @@ def _fleet(engine: Engine) -> dict[str, int]:
     two Workday heads and a SmartRecruiters window; an incremental run reads more."""
     ids = {slug: _company(engine, provider, slug) for provider, slug in (
         ("workday", "wd1"), ("workday", "wd2"), ("workday", "wd3"),
-        ("smartrecruiters", "sr1"), ("greenhouse", "gh1"),
+        ("smartrecruiters", "sr1"), ("greenhouse", "gh1"), ("workday", "wd9"),
     )}
     night_1 = _run(engine, NIGHT_1)
     _scan(engine, night_1, ids["wd1"], pages=10, requests=12, seconds=1.5)
@@ -84,6 +84,8 @@ def _fleet(engine: Engine) -> dict[str, int]:
     _events(engine, night_1, ids["wd3"], "closed", 1)
     _events(engine, night_1, ids["wd1"], "revised", 1)
     _events(engine, night_1, ids["gh1"], "closed", 4)
+    # A death-probe closure on a board the nightly never scanned: not a closure on a swept board.
+    _events(engine, night_1, ids["wd9"], "closed", 5)
     standalone = _run(engine, NIGHT_1)
     _scan(engine, standalone, ids["wd1"], "head", pipeline=False, head=True)
     night_2 = _run(engine, NIGHT_2)
@@ -92,7 +94,8 @@ def _fleet(engine: Engine) -> dict[str, int]:
     _scan(engine, night_2, ids["wd3"])
     _scan(engine, night_2, ids["sr1"], "head", window=NIGHT_1)
     _events(engine, night_2, ids["sr1"], "closed", 2)
-    _events(engine, night_2, ids["wd3"], "reopened", 3)
+    _events(engine, night_2, ids["wd3"], "reopened", 3)  # wd3 listed in full that night
+    _events(engine, night_2, ids["wd1"], "reopened", 1)  # wd1 read by its head
     incremental = _run(engine, NIGHT_2, incremental=True)
     _scan(engine, incremental, ids["wd1"])
     return {**ids, "night_1": night_1, "standalone": standalone, "night_2": night_2}
@@ -105,16 +108,16 @@ def test_each_nightly_run_is_counted_per_provider(engine: Engine) -> None:
     assert rows == [
         ProviderRun(ids["night_1"], NIGHT_1, "smartrecruiters", boards=1, full=1, window=0,
                     head=0, failed=0, listing_pages=None, fetch_requests=None,
-                    request_seconds=None, new=0, closed=0, reopened=0),
+                    request_seconds=None, new=0, closed=0, reopened=0, reopened_full=0),
         ProviderRun(ids["night_1"], NIGHT_1, "workday", boards=3, full=3, window=0, head=0,
                     failed=1, listing_pages=15, fetch_requests=15, request_seconds=2.0, new=2,
-                    closed=1, reopened=0),
+                    closed=1, reopened=0, reopened_full=0),
         ProviderRun(ids["night_2"], NIGHT_2, "smartrecruiters", boards=1, full=0, window=1,
                     head=0, failed=0, listing_pages=None, fetch_requests=None,
-                    request_seconds=None, new=0, closed=2, reopened=0),
+                    request_seconds=None, new=0, closed=2, reopened=0, reopened_full=0),
         ProviderRun(ids["night_2"], NIGHT_2, "workday", boards=3, full=1, window=0, head=2,
                     failed=0, listing_pages=None, fetch_requests=None, request_seconds=None,
-                    new=0, closed=0, reopened=3),
+                    new=0, closed=0, reopened=4, reopened_full=3),
     ]
 
 
