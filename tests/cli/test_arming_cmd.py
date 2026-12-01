@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from sqlalchemy import insert, update
 from typer.testing import CliRunner
 
 from boardwatch.cli.app import app
+from boardwatch.cli.arming_cmd import _fleet_line
 from boardwatch.core.clock import utcnow
+from boardwatch.reports.arming import FunnelNight
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.queries import insert_run
 from boardwatch.store.tables import board_scans, companies, runs
@@ -121,12 +123,13 @@ def test_the_fleet_nights_come_from_each_nightlys_funnel_artifact(tmp_path: Path
 
 
 def test_every_provider_reads_the_weeks_ending_at_the_latest_nightly(tmp_path: Path) -> None:
-    """Codex round 1: Workday's latest nightly row is two days ago, Oracle's yesterday. Workday's
-    closure weeks and the dead-slot weeks both end yesterday, the latest nightly of any provider."""
+    """Codex rounds 1-2: Workday's latest nightly row is two days ago, and yesterday's nightly
+    scanned only Greenhouse, no head-scan provider. Workday's closure weeks and the dead-slot weeks
+    both end yesterday, the latest nightly of any provider."""
     engine = get_engine(tmp_path)
     ensure_schema(engine)
     now = utcnow()
-    for provider, ago in (("workday", 2), ("oraclehcm", 1)):
+    for provider, ago in (("workday", 2), ("greenhouse", 1)):
         at = now - timedelta(days=ago)
         with engine.begin() as conn:
             company = int(conn.execute(insert(companies).values(
@@ -143,7 +146,23 @@ def test_every_provider_reads_the_weeks_ending_at_the_latest_nightly(tmp_path: P
             ))
     result = _cli(tmp_path, ["arming", "--json", "--out-root", str(tmp_path / "none")])
     assert result.exit_code == 0, result.output
-    workday = {p["provider"]: p for p in json.loads(result.stdout)["providers"]}["workday"]
+    payload = json.loads(result.stdout)
+    workday = {p["provider"]: p for p in payload["providers"]}["workday"]
+    # The fleet holds the Greenhouse-only nightly too, not only the head-scan providers' nights.
+    assert [n["night"] for n in payload["fleet"]] == [
+        (now - timedelta(days=2)).date().isoformat(), (now - timedelta(days=1)).date().isoformat(),
+    ]
     last_week_first = ((now - timedelta(days=1)).date() - timedelta(days=6)).isoformat()
     assert workday["closures"]["baseline"][-1]["first"] == last_week_first
     assert workday["liveness_dead"]["baseline"][-1]["first"] == last_week_first
+
+
+def test_a_night_with_a_run_missing_its_liveness_prints_partial() -> None:
+    """Codex verification round: two runs, one carrying liveness. The night's row must not print
+    the one run's dead count as the night's."""
+    night = FunnelNight(night=date(2026, 11, 29), runs=(1, 2), artifacts=2, scan_seconds=4214.0,
+                        liveness_checked=196, liveness_dead=49, liveness_runs=1)
+    assert _fleet_line(night).split()[-2:] == ["partial", "partial"]
+    whole = FunnelNight(night=date(2026, 11, 29), runs=(1, 2), artifacts=2, scan_seconds=4214.0,
+                        liveness_checked=395, liveness_dead=92, liveness_runs=2)
+    assert _fleet_line(whole).split()[-2:] == ["395", "92"]

@@ -14,7 +14,12 @@ from sqlalchemy import Engine, insert, update
 from boardwatch.store import tables
 from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.queries import insert_run
-from boardwatch.store.sweep_queries import ProviderRun, first_scoped_run, provider_runs
+from boardwatch.store.sweep_queries import (
+    ProviderRun,
+    first_scoped_run,
+    nightly_runs,
+    provider_runs,
+)
 
 PROVIDERS = ("oraclehcm", "smartrecruiters", "workday")
 NIGHT_1 = datetime(2026, 11, 20, 10, 0)
@@ -158,3 +163,16 @@ def test_a_nightly_still_running_is_not_read(engine: Engine) -> None:
     with engine.connect() as conn:
         rows = provider_runs(conn, PROVIDERS, datetime(2026, 11, 1))
     assert {r.run_id for r in rows} == {ids["night_1"], ids["night_2"]}
+
+
+def test_nightly_runs_include_a_night_with_no_head_scan_provider(engine: Engine) -> None:
+    """Codex verification round: the fleet and the week anchor are every finished nightly,
+    whatever it scanned; a standalone-only run, an incremental one and one still running are not."""
+    ids = _fleet(engine)
+    greenhouse_only = _run(engine, datetime(2026, 11, 22, 10, 0))
+    _scan(engine, greenhouse_only, ids["gh1"])
+    running = _run(engine, datetime(2026, 11, 23, 10, 0), done=False)
+    _scan(engine, running, ids["gh1"])
+    with engine.connect() as conn:
+        found = [run for run, _ in nightly_runs(conn, datetime(2026, 11, 1))]
+    assert found == [ids["night_1"], ids["night_2"], greenhouse_only]

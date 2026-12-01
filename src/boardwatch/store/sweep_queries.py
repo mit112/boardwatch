@@ -79,8 +79,9 @@ class ProviderRun:
     new: int
     closed: int
     reopened: int
-    # Reopened on a board listed in full that night: an upper bound on the re-posts a window
-    # cannot list (an old release date), which only a full listing finds (D-727).
+    # Reopened on a board this run listed in full: an upper bound on the re-posts a window cannot
+    # list (an old release date) that a full listing recovered. One that closed again first is in
+    # no count (D-727).
     reopened_full: int
 
 
@@ -104,6 +105,29 @@ def first_scoped_run(conn: Connection, providers: Collection[str]) -> dict[str, 
             .group_by(companies.c.provider)
         )
     }
+
+
+def nightly_runs(conn: Connection, since: datetime) -> list[tuple[int, datetime]]:
+    """Every finished nightly run (not incremental, with nightly board scans of any provider)
+    started at or after `since`, oldest first: the fleet the funnel artifacts and the shared
+    week anchor are read from. Walks `board_scans` (no `run_id` index), about a second."""
+    return [
+        (int(r.id), r.started_at)
+        for r in conn.execute(
+            select(runs.c.id, runs.c.started_at)
+            .where(
+                runs.c.incremental.is_(False),
+                runs.c.finished_at.is_not(None),
+                runs.c.started_at >= since,
+                runs.c.id.in_(
+                    select(board_scans.c.run_id).where(
+                        board_scans.c.scan_kind == "board", board_scans.c.pipeline_scan.is_(True)
+                    )
+                ),
+            )
+            .order_by(runs.c.id)
+        )
+    ]
 
 
 def run_started_at(conn: Connection, run_id: int) -> datetime:

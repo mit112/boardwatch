@@ -43,6 +43,7 @@ from boardwatch.store.db import db_revision, get_readonly_engine, schema_revisio
 from boardwatch.store.sweep_queries import (
     first_scoped_run,
     latest_complete_listings,
+    nightly_runs,
     provider_runs,
     run_started_at,
     watched_boards,
@@ -86,17 +87,19 @@ def arming(
         today = utcnow().date()
         earliest = min([*armed.values(), today])
         since = earliest - timedelta(days=WEEK_NIGHTS * (BASELINE_WEEKS + 1))
-        rows = provider_runs(conn, providers, datetime.combine(since, datetime.min.time()))
+        since_at = datetime.combine(since, datetime.min.time())
+        rows = provider_runs(conn, providers, since_at)
+        fleet_runs = nightly_runs(conn, since_at)
         boards = watched_boards(conn, providers)
         listings = latest_complete_listings(
             conn, [cid for ids in boards.values() for cid in ids], None
         )
-    started = {r.run_id: r.started_at for r in rows}
+    # The fleet and the one anchor for every provider and the dead slots: every nightly, whatever
+    # providers it scanned, not only the head-scan providers' rows.
     fleet = funnel_nights([
-        funnel_run(run_id, at, _artifact(out_root, run_id)) for run_id, at in started.items()
+        funnel_run(run_id, at, _artifact(out_root, run_id)) for run_id, at in fleet_runs
     ])
-    # One anchor for every provider and the dead slots: the latest nightly of any provider.
-    latest = max((r.started_at.date() for r in rows), default=None)
+    latest = max((at.date() for _, at in fleet_runs), default=None)
     reports = []
     for provider in providers:
         costs = [
@@ -164,10 +167,13 @@ def _fleet_line(n: FunnelNight) -> str:
     def opt(v: int | float | None, fmt: str) -> str:
         return "—" if v is None else format(v, fmt)
 
+    # A night some of whose runs carried no liveness reading prints none: a part is not the night.
+    partial = n.liveness_runs < len(n.runs) and n.liveness_dead is not None
+    checked = "partial" if partial else opt(n.liveness_checked, ",d")
+    dead = "partial" if partial else opt(n.liveness_dead, ",d")
     return (
         f"{n.night.isoformat()} {len(n.runs):>4} {n.artifacts:>7} "
-        f"{opt(n.scan_seconds, ',.0f'):>7} {opt(n.liveness_checked, ',d'):>17} "
-        f"{opt(n.liveness_dead, ',d'):>14}"
+        f"{opt(n.scan_seconds, ',.0f'):>7} {checked:>17} {dead:>14}"
     )
 
 

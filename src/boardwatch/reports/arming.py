@@ -83,7 +83,7 @@ class Night:
     new: int
     closed: int
     reopened: int
-    reopened_full: int  # on boards listed in full that night (`ProviderRun.reopened_full`)
+    reopened_full: int  # on boards a run listed in full (`ProviderRun.reopened_full`)
 
 
 def nights_of(rows: Sequence[ProviderRun]) -> list[Night]:

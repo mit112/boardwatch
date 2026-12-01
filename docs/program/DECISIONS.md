@@ -37425,13 +37425,13 @@ an old release date after a sweep closed it, is never listed by a window: the bo
 sweep, due within `full_sweep_nights`, later if that sweep does not drain), and one that closes again before then is
 never seen. That is the residual T340 already accepts for a head (a row listed past the stop, with an old date, that
 closes before the next sweep), not a new kind of loss. `boardwatch arming` counts `reopened` per night and, apart,
-`reopened_full`: reopens on boards listed in full that night, an upper bound on this case (a window also reopens a
-re-post with a recent date, and a full listing reopens those too), so after arming a near-zero `reopened_full` shows
-the case is rare. Every count is of events on the boards the nightly scanned: a death-probe closure on an unwatched
+`reopened_full`: reopens on boards the same run listed in full. It bounds from above only the re-posts of this kind a
+full listing recovered (a window also reopens a re-post with a recent date, and a full listing reopens those too); a
+re-post that closed again first is in no count, so `reopened_full` cannot show the case is rare. Every count is of events on the boards the nightly scanned: a death-probe closure on an unwatched
 board is not one.
 
 **Alternatives rejected.** Keeping the 10% bar: a pass or a fail on SmartRecruiters or Workday would say nothing about
 arming. A wider fixed bar (say 50%): it would be tuned to these three weeks and still not move with the next ones. The
-window-id shadow: a week's wait and a slice to build, to measure a bounded delay; and as T348 worded it, it counted new
+window-id shadow: a week's wait and a slice to build, to measure the head's accepted residual; and as T348 worded it, it counted new
 rows only, which a re-post keeping its id is not.
 
