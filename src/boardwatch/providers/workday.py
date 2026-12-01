@@ -261,14 +261,19 @@ def cxs_job_url(url: str) -> str | None:
     answers HTTP 200 on it (0 of 37, D-325). The CXS endpoint does not, so the probe asks it
     instead (`pipeline/liveness.py`). Two page shapes map onto it:
 
-        {tenant}.wdN.myworkdayjobs.com/[{locale}/]{site}/job/{location}/{ref}
-        {host}.myworkdaysite.com/[{locale}/]recruiting/{tenant}/{site}/job/{location}/{ref}
-            -> https://{host}/wday/cxs/{tenant}/{site}/job/{location}/{ref}
+        {tenant}.wdN.myworkdayjobs.com/[{locale}/]{site}/job/[{location}/]{ref}[/apply]
+        {host}.myworkdaysite.com/[{locale}/]recruiting/{tenant}/{site}/job/[{location}/]{ref}[/apply]
+            -> https://{host}/wday/cxs/{tenant}/{site}/job/[{location}/]{ref}
 
-    `{locale}` is `en-US`, or on the first host family also a 2-letter `es`. Exactly that shape
-    and nothing looser: anything else (a `/details/` page, an `/apply` tail, a path without the
-    location segment) is None and keeps the plain page probe, which strikes only
-    when the page itself answers 404/410. A guessed endpoint that 404s would be read as a death.
+    `{locale}` is `en-US`, or on the first host family also a 2-letter `es` before a location
+    segment. T282, measured 2026-12-01 on 114 postings of 30 watched boards: the endpoint asked
+    without the location segment answered exactly as with it (57 listed alive, 57 closed dead),
+    so a page without one maps too, when its `{ref}` has the `{title}_{requisition}` underscore
+    (1,342 of 1,343 stored three-segment paths; the other was truncated). An `/apply` tail is
+    the same posting's form page and is dropped, never passed on: the endpoint answered that path
+    as dead for all 57 open postings. Anything looser (a `/details/` page) is None and keeps the
+    plain page probe, which strikes only when the page itself answers 404/410. A guessed
+    endpoint that 404s would be read as a death.
     """
     parts_url = urlsplit(url)
     host = (parts_url.hostname or "").lower()
@@ -281,8 +286,14 @@ def cxs_job_url(url: str) -> str | None:
         tenant, rest = parts[1], parts[2:]
     else:
         return None
-    # site, "job", location, reference: the `externalPath` shape the board scan itself stores
+    if rest and rest[-1].lower() == "apply":
+        rest = rest[:-1]
+
+    # site, "job", location, reference: the `externalPath` shape the board scan itself stores;
+    # or site, "job", reference, with no location segment
     def is_posting(segments: list[str]) -> bool:
+        if len(segments) == 3:
+            return segments[1].lower() == "job" and "_" in segments[2]
         return len(segments) == 4 and segments[1].lower() == "job"
 
     # A 2-letter locale (`/es/`) cannot be told from a 2-letter site by shape, so it is peeled

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from rich.console import Console
 from sqlalchemy import Engine, select
@@ -53,6 +53,22 @@ from boardwatch.providers.oraclehcm import details_url_for_page
 from boardwatch.providers.smartrecruiters import posting_api_target
 from boardwatch.providers.workday import cxs_job_url
 from boardwatch.store.tables import postings
+
+# T282: a Recruitics tracking redirect sends the browser to the employer page in its `rx_url`
+# (same host and path, measured 2026-12-01). A page probe follows it, so its 404 is
+# `refetch_gone_after_redirect` and can never strike; a Workday or Oracle HCM page inside one is
+# asked through its API like any other. Only those two: every other probe keeps the stored URL.
+_RECRUITICS_HOST = "jsv3.recruitics.com"
+
+
+def _unwrapped(url: str) -> str:
+    """The employer page a Recruitics redirect wraps, or `url` itself."""
+    parts = urlsplit(url)
+    if (parts.hostname or "").lower() != _RECRUITICS_HOST or parts.path.rstrip("/") != "/redirect":
+        return url
+    targets = parse_qs(parts.query).get("rx_url", [])
+    return targets[0] if len(targets) == 1 else url
+
 
 # A probe of one posting. Injectable so tests never touch the network and so the pipeline does
 # not have to know how a URL is fetched.
@@ -226,10 +242,11 @@ def build_prober(settings: Settings) -> LivenessProber:
         )
 
     def probe(posting_id: int, url: str) -> Liveness:
-        cxs_url = cxs_job_url(url)
+        page = _unwrapped(url)
+        cxs_url = cxs_job_url(page)
         if cxs_url is not None:
             return probe_workday(posting_id, cxs_url)
-        details_url = details_url_for_page(url)
+        details_url = details_url_for_page(page)
         if details_url is not None:
             return probe_oracle(posting_id, details_url)
         guest_url = guest_posting_url(url) if ask_linkedin_guest else None
