@@ -3,7 +3,8 @@
 Pure: the coordinator hands in what the store says, and nothing here reads or writes it. An armed
 board lists in full (a sweep, the only listing that may close postings) when any of these holds,
 and otherwise lists only what was released since its last drained listing, less a day (a window,
-SmartRecruiters), or only its head (a head scan, Workday: `head_scan`, with three more rules):
+SmartRecruiters), or only its head (a head scan, Workday and Oracle HCM: `head_scan`, three more
+rules):
 
 - it has no `board_windows` row, or its row was written for another board URL or another listing
   gate (a gate that rejects less must see the rows the old one discarded unstored);
@@ -28,9 +29,9 @@ from datetime import datetime, timedelta
 
 from boardwatch.core.settings import Settings
 
-#: The providers that have a head or window listing. A closed catalog: slice 4 of T340 adds Oracle
-#: HCM when its head scan is built, never before.
-HEAD_SCAN_PROVIDERS: frozenset[str] = frozenset({"smartrecruiters", "workday"})
+#: The providers that have a head or window listing. A closed catalog: a provider joins it only
+#: once its head or window listing is built.
+HEAD_SCAN_PROVIDERS: frozenset[str] = frozenset({"oraclehcm", "smartrecruiters", "workday"})
 
 #: The providers in HEAD_SCAN_PROVIDERS whose listing between sweeps is a `releasedAfter` window
 #: (`released_after`); every other one reads its head (`head_scan`).
