@@ -78,6 +78,7 @@ class ProviderRun:
     request_seconds: float | None
     new: int
     closed: int
+    reopened: int  # a posting a full listing found again (a window never lists an old release)
 
 
 def first_scoped_run(conn: Connection, providers: Collection[str]) -> dict[str, int]:
@@ -158,7 +159,7 @@ def provider_runs(
             .join(companies, companies.c.id == postings.c.company_id)
             .where(
                 posting_events.c.run_id.in_(run_ids),
-                posting_events.c.kind.in_(("new", "closed")),
+                posting_events.c.kind.in_(("new", "closed", "reopened")),
                 companies.c.provider.in_(names),
             )
             .group_by(posting_events.c.run_id, companies.c.provider, posting_events.c.kind)
@@ -179,6 +180,7 @@ def provider_runs(
             request_seconds=None if r.request_seconds is None else float(r.request_seconds),
             new=events.get((int(r.run_id), str(r.provider), "new"), 0),
             closed=events.get((int(r.run_id), str(r.provider), "closed"), 0),
+            reopened=events.get((int(r.run_id), str(r.provider), "reopened"), 0),
         )
         for r in scans
     ]

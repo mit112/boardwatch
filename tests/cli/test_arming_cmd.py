@@ -94,10 +94,15 @@ def test_the_fleet_nights_come_from_each_nightlys_funnel_artifact(tmp_path: Path
 
     found = _cli(tmp_path, ["arming", "--json", "--out-root", str(out)])
     assert found.exit_code == 0, found.output
-    assert json.loads(found.stdout)["fleet"] == [{
+    payload = json.loads(found.stdout)
+    assert payload["fleet"] == [{
         "night": night, "runs": [run], "artifacts": 1, "scan_seconds": 2151.6,
         "liveness_checked": 199, "liveness_dead": 51,
     }]
+    workday = {p["provider"]: p for p in payload["providers"]}["workday"]
+    # Not armed: the last baseline week ends at the latest night and holds its one reading.
+    assert workday["liveness_dead"]["baseline"][-1]["dead"] == 51
+    assert workday["liveness_dead"]["baseline"][-1]["nights"] == 1
     text = _cli(tmp_path, ["arming", "--out-root", str(out)])
     assert f"{night}    1       1   2,152               199             51" in text.stdout
 

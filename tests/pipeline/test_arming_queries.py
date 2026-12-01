@@ -92,6 +92,7 @@ def _fleet(engine: Engine) -> dict[str, int]:
     _scan(engine, night_2, ids["wd3"])
     _scan(engine, night_2, ids["sr1"], "head", window=NIGHT_1)
     _events(engine, night_2, ids["sr1"], "closed", 2)
+    _events(engine, night_2, ids["wd3"], "reopened", 3)
     incremental = _run(engine, NIGHT_2, incremental=True)
     _scan(engine, incremental, ids["wd1"])
     return {**ids, "night_1": night_1, "standalone": standalone, "night_2": night_2}
@@ -104,16 +105,16 @@ def test_each_nightly_run_is_counted_per_provider(engine: Engine) -> None:
     assert rows == [
         ProviderRun(ids["night_1"], NIGHT_1, "smartrecruiters", boards=1, full=1, window=0,
                     head=0, failed=0, listing_pages=None, fetch_requests=None,
-                    request_seconds=None, new=0, closed=0),
+                    request_seconds=None, new=0, closed=0, reopened=0),
         ProviderRun(ids["night_1"], NIGHT_1, "workday", boards=3, full=3, window=0, head=0,
                     failed=1, listing_pages=15, fetch_requests=15, request_seconds=2.0, new=2,
-                    closed=1),
+                    closed=1, reopened=0),
         ProviderRun(ids["night_2"], NIGHT_2, "smartrecruiters", boards=1, full=0, window=1,
                     head=0, failed=0, listing_pages=None, fetch_requests=None,
-                    request_seconds=None, new=0, closed=2),
+                    request_seconds=None, new=0, closed=2, reopened=0),
         ProviderRun(ids["night_2"], NIGHT_2, "workday", boards=3, full=1, window=0, head=2,
                     failed=0, listing_pages=None, fetch_requests=None, request_seconds=None,
-                    new=0, closed=0),
+                    new=0, closed=0, reopened=3),
     ]
 
 

@@ -6,8 +6,10 @@ Pure: `cli/arming_cmd.py` reads the store (`store/sweep_queries.py`) and hands t
 A night is the UTC date of a run's `started_at` (D-722), so two nightly runs on one date are one
 night. A provider's armed night is its first nightly run that read any board by window or head.
 A week is 7 consecutive nights, compared only when a nightly ran on every one of them: the closure
-check compares the week from the armed night with the week before it, and reports the weeks
-before that too, because the bar is only as meaningful as the baseline's own week-to-week change.
+check compares the week from the armed night with the week before it, and passes when that change
+is no larger than the largest week-to-week change among the weeks before (D-727: the owner's
+criterion, replacing T340's 10%, which those weeks' own moves of up to 45% made blind). The
+fleet's liveness dead slots are reported over the same weeks, the ticket's "real cost of N".
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 from typing import TypeVar
 
 from boardwatch.scan.sweep import sweep_slots
@@ -23,9 +26,6 @@ from boardwatch.store.sweep_queries import ProviderRun
 _N = TypeVar("_N", int, float)
 
 WEEK_NIGHTS = 7
-#: T340's acceptance: closures per week on swept boards within 10% of the pre-change weekly count.
-#: A whole percent, compared in integers, so a change of exactly 10% is within it.
-CLOSURE_BAR_PERCENT = 10
 #: Weeks reported before the armed night (before the next night while not armed).
 BASELINE_WEEKS = 3
 
@@ -82,6 +82,7 @@ class Night:
     request_seconds: float | None
     new: int
     closed: int
+    reopened: int
 
 
 def nights_of(rows: Sequence[ProviderRun]) -> list[Night]:
@@ -103,6 +104,7 @@ def nights_of(rows: Sequence[ProviderRun]) -> list[Night]:
             request_seconds=_sum_present([r.request_seconds for r in group]),
             new=sum(r.new for r in group),
             closed=sum(r.closed for r in group),
+            reopened=sum(r.reopened for r in group),
         )
         for night, group in sorted(by_night.items())
     ]
@@ -126,25 +128,30 @@ class ClosureCheck:
     @property
     def change(self) -> float | None:
         """The armed week's closures against the week before arming."""
-        if self.armed_week is None or not self.baseline:
-            return None
-        return _change(self.baseline[-1], self.armed_week)
-
-    @property
-    def within_bar(self) -> bool | None:
-        """In integers, so exactly 10% is within the bar and a baseline of 0 closures is decided
-        (only 0 is within it) though its percentage change is not."""
-        if self.armed_week is None or not self.baseline:
-            return None
-        before, after = self.baseline[-1], self.armed_week
-        if not (_complete(before) and _complete(after)):
-            return None
-        return 100 * abs(after.closed - before.closed) <= CLOSURE_BAR_PERCENT * before.closed
+        ratio = self._armed_ratio()
+        return None if ratio is None else float(ratio)
 
     @property
     def baseline_spread(self) -> float | None:
         """The largest week-to-week change between consecutive baseline weeks: what the closure
-        count moves by with nothing armed. A bar inside it cannot tell arming from a normal week."""
+        count moves by with nothing armed."""
+        spread = self._spread()
+        return None if spread is None else float(spread)
+
+    @property
+    def within_spread(self) -> bool | None:
+        """The owner's arming criterion (D-727): the armed week's change against the week before
+        is no larger than the largest the baseline moved by with nothing armed. Exact (rational),
+        so a change equal to the spread is within it."""
+        ratio, spread = self._armed_ratio(), self._spread()
+        return None if ratio is None or spread is None else abs(ratio) <= spread
+
+    def _armed_ratio(self) -> Fraction | None:
+        if self.armed_week is None or not self.baseline:
+            return None
+        return _change(self.baseline[-1], self.armed_week)
+
+    def _spread(self) -> Fraction | None:
         changes = [
             abs(c)
             for a, b in zip(self.baseline, self.baseline[1:], strict=False)
@@ -236,11 +243,59 @@ def funnel_night_dict(night: FunnelNight) -> dict[str, object]:
 
 
 @dataclass(frozen=True)
+class DeadWeek:
+    first: date
+    nights: int  # nights in it whose artifacts carried a liveness reading
+    dead: int
+
+
+@dataclass(frozen=True)
+class DeadCheck:
+    """The fleet's liveness dead slots per week, around one provider's armed night: the T340
+    ticket's "real cost of N" (a closure a sweep delays reaches the shortlist and is withheld as
+    dead). Fleet-wide, because the liveness stage is. A week missing a reading is not compared."""
+
+    baseline: tuple[DeadWeek, ...]
+    armed_week: DeadWeek | None
+
+    @property
+    def change(self) -> float | None:
+        if self.armed_week is None or not self.baseline:
+            return None
+        before, after = self.baseline[-1], self.armed_week
+        if before.nights < WEEK_NIGHTS or after.nights < WEEK_NIGHTS or not before.dead:
+            return None
+        return after.dead / before.dead - 1
+
+
+def dead_check(fleet: Sequence[FunnelNight], armed: date | None) -> DeadCheck:
+    """The same weeks as `closure_check`, read from the fleet's funnel nights."""
+    latest = max((n.night for n in fleet), default=None)
+    if latest is None:
+        return DeadCheck(baseline=(), armed_week=None)
+    anchor = armed if armed is not None else latest + timedelta(days=1)
+
+    def week(first: date) -> DeadWeek:
+        end = first + timedelta(days=WEEK_NIGHTS)
+        read = [n for n in fleet if first <= n.night < end and n.liveness_dead is not None]
+        return DeadWeek(first, len(read), sum(n.liveness_dead or 0 for n in read))
+
+    baseline = tuple(
+        week(anchor - timedelta(days=WEEK_NIGHTS * k)) for k in range(BASELINE_WEEKS, 0, -1)
+    )
+    armed_week = None
+    if armed is not None and latest >= armed + timedelta(days=WEEK_NIGHTS - 1):
+        armed_week = week(armed)
+    return DeadCheck(baseline=baseline, armed_week=armed_week)
+
+
+@dataclass(frozen=True)
 class ProviderArming:
     provider: str
     configured: bool  # named in `head_scan_providers` now
     stagger: Stagger
     closures: ClosureCheck
+    dead: DeadCheck
     nights: tuple[Night, ...]
 
 
@@ -255,9 +310,15 @@ def to_dict(report: ProviderArming) -> dict[str, object]:
             "baseline": [_week_dict(w) for w in closures.baseline],
             "armed_week": None if closures.armed_week is None else _week_dict(closures.armed_week),
             "change": closures.change,
-            "bar_percent": CLOSURE_BAR_PERCENT,
-            "within_bar": closures.within_bar,
             "baseline_spread": closures.baseline_spread,
+            "within_spread": closures.within_spread,
+        },
+        "liveness_dead": {
+            "baseline": [{**asdict(w), "first": w.first.isoformat()} for w in report.dead.baseline],
+            "armed_week": None if report.dead.armed_week is None else {
+                **asdict(report.dead.armed_week), "first": report.dead.armed_week.first.isoformat()
+            },
+            "change": report.dead.change,
         },
         "nights": [{**asdict(n), "night": n.night.isoformat()} for n in report.nights],
     }
@@ -285,10 +346,10 @@ def _complete(week: Week) -> bool:
     return week.nights == WEEK_NIGHTS
 
 
-def _change(before: Week, after: Week) -> float | None:
+def _change(before: Week, after: Week) -> Fraction | None:
     if not (_complete(before) and _complete(after)) or not before.closed:
         return None
-    return after.closed / before.closed - 1
+    return Fraction(after.closed, before.closed) - 1
 
 
 def _count_of(block: object, key: str) -> int | None:
