@@ -250,8 +250,9 @@ def classify_board(
     `partial` are the only remaining values, and every OTHER value used to fall through to
     exactly the same place they do.
 
-    `scoped` is a scan that listed a slice of the board (a SmartRecruiters window, T348): unless it
-    failed, it is `stale` whatever its status, since a slice says nothing about the board's size.
+    `scoped` is a scan that listed a slice of the board (a SmartRecruiters window, T348, or a
+    head scan, T340): unless it failed, it is `stale` whatever its status, since a slice says
+    nothing about the board's size.
     """
     if status is None:
         return "unscanned"

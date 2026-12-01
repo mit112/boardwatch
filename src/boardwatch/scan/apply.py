@@ -704,16 +704,16 @@ def _advance_window(
     at: datetime,
     result: ApplyResult,
 ) -> None:
-    """Move the board's window watermark to `at` when this listing DRAINED (T348): a window read
-    to its end with every detail fetched (`head`), or a full listing that was `complete` and not
-    refused by the empty guard. A `partial`, `failed` or guarded listing leaves the row alone, so
-    whatever it deferred or missed is asked for again from the old watermark.
+    """Move the board's window watermark to `at` when this listing DRAINED (T348): a window or a
+    head scan read to its end with every detail fetched (`head`), or a full listing that was
+    `complete` and not refused by the empty guard. A `partial`, `failed` or guarded listing leaves
+    the row alone, so whatever it deferred or missed is asked for again from the old watermark.
 
     The row is bound to the board URL and the listing gate key it was read under. A full listing
     rewrites the binding; a window drained under another binding moves nothing. Each instant only
     moves forward.
     """
-    full = snapshot.released_after is None
+    full = snapshot.released_after is None and not snapshot.head_scan
     drained = (
         snapshot.status == "complete" and full and not result.empty_complete_guarded
     ) or (snapshot.status == "head" and not full)
@@ -831,5 +831,6 @@ def _scan_row(
             request_seconds=None if costs is None else costs.request_seconds,
             detail_fetches=None if costs is None else costs.detail_fetches,
             released_after=None if snapshot is None else snapshot.released_after,
+            head_scan=snapshot is not None and snapshot.head_scan,
         )
     )

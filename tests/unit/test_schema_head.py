@@ -35,5 +35,6 @@ def test_head_is_the_board_scans_lane_revision() -> None:
     # T343 `p_board_fetch_cost` (each board scan's requests, request seconds and details) on that,
     # and T340 `p_board_scans_head` (`head` in the scan status CHECK, `runs.boards_head`) on top.
     # T340 slice 2 `p_board_windows` (each armed board's drained-listing watermark, and the window
-    # bound a scan row was filtered on) on top.
-    assert schema_revision() == "p_board_windows"
+    # bound a scan row was filtered on) on that, and T340 slice 3 `p_board_scans_head_scan` (a scan
+    # row that listed only the board's head) on top.
+    assert schema_revision() == "p_board_scans_head_scan"

@@ -298,6 +298,10 @@ board_scans = Table(
     # row's status. NULL means the listing was not filtered (every row before the column). Such a
     # row's totals are left NULL at the source: the window's `totalFound` is not the board's.
     Column("released_after", DateTime, nullable=True),
+    # T340: a head scan listed only the board's newest pages (Workday), whatever the row's status.
+    # Like a window it states no board totals and is never a full listing; unlike one it has no
+    # bound, so it is flagged here and never in `released_after`. False on every earlier row.
+    Column("head_scan", Boolean, nullable=False, server_default="0"),
     # Which subsystem wrote this row (D-285). A lane touching an already-watched board writes a
     # SECOND row for the same (company_id, run_id); coverage joins one BoardCoverage per row, so
     # without this the company is counted twice. Defaulted 'board': every pre-existing row is one.
