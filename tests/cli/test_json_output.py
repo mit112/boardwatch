@@ -113,6 +113,7 @@ def _json(data_dir: Path, args: list[str]) -> dict[str, Any]:
         # The `--json` surfaces that predate this branch. `top` is deliberately absent: it is
         # the one command that emits a bare array, which the guide's json section now says.
         (["coverage"], "bucket_counts"),
+        (["arming"], "providers"),
         (["seeds"], "unresolved"),
         (["identities", "leakage"], "window_days"),
     ],

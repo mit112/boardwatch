@@ -76,6 +76,7 @@ from boardwatch.store.queries import (
     reopen_run,
     write_scan_manifest,
 )
+from boardwatch.store.sweep_queries import FULL_LISTING, latest_complete_listings
 from boardwatch.store.tables import board_scans, board_windows, companies, postings, runs
 
 SCAN_LOCK_MESSAGE = "another scan is already running; try again when it finishes."
@@ -672,10 +673,6 @@ def _known_posting_ids(engine: Engine, company_id: int) -> frozenset[str]:
         )
 
 
-#: A board scan that listed the whole board: neither a window (T348) nor a head scan (T340).
-_FULL_LISTING = (board_scans.c.released_after.is_(None), board_scans.c.head_scan.is_(False))
-
-
 @dataclass(frozen=True)
 class _SweepFacts:
     """What `scan/sweep.released_after` needs about the armed boards, read once per scan."""
@@ -725,25 +722,7 @@ def _sweep_facts(
         )
         for r in conn.execute(select(board_windows).where(board_windows.c.company_id.in_(ids)))
     }
-    latest = (
-        select(func.max(board_scans.c.id))
-        .where(
-            board_scans.c.status == "complete",
-            board_scans.c.company_id.in_(ids),
-            board_scans.c.scan_kind == "board",
-            board_scans.c.pipeline_scan.is_(True),
-            board_scans.c.run_id < run_id,
-        )
-        .group_by(board_scans.c.company_id)
-    )
-    last = {
-        int(r.company_id): r
-        for r in conn.execute(
-            select(
-                board_scans.c.company_id, board_scans.c.listing_pages, board_scans.c.empty_guarded
-            ).where(board_scans.c.id.in_(latest))
-        )
-    }
+    last = latest_complete_listings(conn, ids, run_id)
     earlier = (
         board_scans.c.company_id.in_(ids),
         board_scans.c.scan_kind == "board",
@@ -764,7 +743,7 @@ def _sweep_facts(
     )
     newest_full = (
         select(func.max(board_scans.c.id))
-        .where(*earlier, *_FULL_LISTING)
+        .where(*earlier, *FULL_LISTING)
         .group_by(board_scans.c.company_id)
     )
     newest_ids = set(conn.execute(newest).scalars())
@@ -778,7 +757,7 @@ def _sweep_facts(
     }
     enumerated = (
         select(func.max(board_scans.c.id))
-        .where(*earlier, *_FULL_LISTING, board_scans.c.listing_pages.is_not(None))
+        .where(*earlier, *FULL_LISTING, board_scans.c.listing_pages.is_not(None))
         .group_by(board_scans.c.company_id)
     )
     listing_runs = {

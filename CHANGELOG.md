@@ -209,6 +209,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`boardwatch arming`: whether a head-scan provider is ready to arm (T340 slice 5a, D-725).** For SmartRecruiters,
+  Workday and Oracle HCM, armed or not: how the sweep stagger spreads the provider's pages over `full_sweep_nights`
+  (the schedule's own cost query, now shared with the scan), each night's boards listed in full, by window and by
+  head, failed boards, listing pages, requests, request seconds, new postings and closures, and closures per 7-night
+  week before and after the night it was armed, against T340's 10% bar and beside the baseline's own week-to-week
+  change. Read-only, no migration, `--json`. Arms nothing.
 - **The Runs page shows the run that is going now (T287, D-720).** A pipeline run rewrites
   `<data_dir>/run-status.json` as it goes: each finished stage with its time, each stage's progress counter, its run id
   and how it ended. `boardwatch web` serves it at `/api/run-status`, and the Runs page's "Run in progress" panel shows

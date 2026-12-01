@@ -151,7 +151,7 @@ what a scheduler runs every morning. `boardwatch web` is the page the person rev
 Every command whose entry says `reads store` or `writes store` opens the SQLite store. The note
 `(default context: applies pending schema migrations first)` on a command's effect line is the
 only thing that says it migrates UP FRONT; a command without that note either migrates later
-(`scan` and `run`, inside the scan lock) or not at all (`doctor`, `coverage`, `seeds`,
+(`scan` and `run`, inside the scan lock) or not at all (`doctor`, `coverage`, `arming`, `seeds`,
 `companies discover`, `companies discover-grnh`, `companies discover-crawl`, `web`). `show`,
 `stats` and `export` backfill extractions and eligibility verdicts on the way to their readout.
 `top` backfills the same way, and marks what it surfaced `seen` only when given `--record`.
@@ -324,6 +324,14 @@ it WRITES: it probes every board and stores the fresh health, and it reaps stale
         ("reads store",),
         """Per-board discovery coverage: postings held against the board's own stated total, with
 the shortfall named. Takes `--json`. Opens the store without migrating (no migration).""",
+    ),
+    "arming": Entry(
+        ("reads store",),
+        """Whether each provider with a head or window listing (T340) is ready to arm: how its
+sweep stagger spreads the pages over `full_sweep_nights`, its nightly boards, pages, requests,
+new postings and closures, and its closures per 7-night week before and after the night it was
+armed, against a 10% bar and beside the baseline's own week-to-week change. Arms nothing. Takes
+`--json`. Opens the store without migrating (no migration).""",
     ),
     "seeds": Entry(
         ("reads store",),
