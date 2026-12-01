@@ -261,19 +261,19 @@ def cxs_job_url(url: str) -> str | None:
     answers HTTP 200 on it (0 of 37, D-325). The CXS endpoint does not, so the probe asks it
     instead (`pipeline/liveness.py`). Two page shapes map onto it:
 
-        {tenant}.wdN.myworkdayjobs.com/[{locale}/]{site}/job/[{location}/]{ref}[/apply]
-        {host}.myworkdaysite.com/[{locale}/]recruiting/{tenant}/{site}/job/[{location}/]{ref}[/apply]
-            -> https://{host}/wday/cxs/{tenant}/{site}/job/[{location}/]{ref}
+        {tenant}.wdN.myworkdayjobs.com/[{locale}/]{site}/job/{location}/{ref}[/apply]
+        {host}.myworkdaysite.com/[{locale}/]recruiting/{tenant}/{site}/job/{location}/{ref}[/apply]
+            -> https://{host}/wday/cxs/{tenant}/{site}/job/{location}/{ref}
 
-    `{locale}` is `en-US`, or on the first host family also a 2-letter `es` before a location
-    segment. T282, measured 2026-12-01 on 114 postings of 30 watched boards: the endpoint asked
-    without the location segment answered exactly as with it (57 listed alive, 57 closed dead),
-    so a page without one maps too, when its `{ref}` has the `{title}_{requisition}` underscore
-    (1,342 of 1,343 stored three-segment paths; the other was truncated). An `/apply` tail is
-    the same posting's form page and is dropped, never passed on: the endpoint answered that path
-    as dead for all 57 open postings. Anything looser (a `/details/` page) is None and keeps the
-    plain page probe, which strikes only when the page itself answers 404/410. A guessed
-    endpoint that 404s would be read as a death.
+    `{locale}` is `en-US`, or on the first host family also a 2-letter `es`. An `/apply` tail is
+    the same posting's form page and is dropped, never passed on: asked with it, the endpoint
+    answered dead for all 57 open postings measured (T282, 2026-12-01). Anything looser (a
+    `/details/` page, a path without the location segment) is None and keeps the plain page
+    probe, which strikes only when the page itself answers 404/410. A guessed endpoint that 404s
+    would be read as a death. The three-segment `{site}/job/{ref}` is a real Workday shape, and
+    the endpoint answers it as it answers the full one, but it is not mapped: a URL cut off after
+    its location segment has that shape too, and the endpoint answered 404 for all 5 locations
+    asked as a ref (D-728).
     """
     parts_url = urlsplit(url)
     host = (parts_url.hostname or "").lower()
@@ -289,11 +289,8 @@ def cxs_job_url(url: str) -> str | None:
     if rest and rest[-1].lower() == "apply":
         rest = rest[:-1]
 
-    # site, "job", location, reference: the `externalPath` shape the board scan itself stores;
-    # or site, "job", reference, with no location segment
+    # site, "job", location, reference: the `externalPath` shape the board scan itself stores
     def is_posting(segments: list[str]) -> bool:
-        if len(segments) == 3:
-            return segments[1].lower() == "job" and "_" in segments[2]
         return len(segments) == 4 and segments[1].lower() == "job"
 
     # A 2-letter locale (`/es/`) cannot be told from a 2-letter site by shape, so it is peeled

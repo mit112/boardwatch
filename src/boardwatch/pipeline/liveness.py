@@ -62,12 +62,20 @@ _RECRUITICS_HOST = "jsv3.recruitics.com"
 
 
 def _unwrapped(url: str) -> str:
-    """The employer page a Recruitics redirect wraps, or `url` itself."""
+    """The employer page a Recruitics redirect wraps, or `url` itself. A wrapper whose `rx_url`
+    is missing, repeated or not a parseable URL stays the wrapper: the mappers parse what this
+    returns, and a stored URL must never make the probe raise."""
     parts = urlsplit(url)
     if (parts.hostname or "").lower() != _RECRUITICS_HOST or parts.path.rstrip("/") != "/redirect":
         return url
-    targets = parse_qs(parts.query).get("rx_url", [])
-    return targets[0] if len(targets) == 1 else url
+    targets = parse_qs(parts.query, keep_blank_values=True).get("rx_url", [])
+    if len(targets) != 1:
+        return url
+    try:
+        urlsplit(targets[0])
+    except ValueError:
+        return url
+    return targets[0]
 
 
 # A probe of one posting. Injectable so tests never touch the network and so the pipeline does

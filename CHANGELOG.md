@@ -8,14 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- **The death probe asks four more Workday and Oracle HCM URL shapes through their APIs, not the page (T282, D-728).**
+- **The death probe asks three more Workday and Oracle HCM URL shapes through their APIs, not the page (T282, D-728).**
   An Oracle HCM page with no site segment (`/hcmUI/CandidateExperience/{locale}/job/{id}` on `*.oraclecloud.com`) is
-  asked through the requisition detail resource without `siteNumber`, which the resource ignores. A Workday page with
-  no location segment (`{site}/job/{title}_{requisition}`) is asked through CXS without one, and an `/apply` tail is
-  dropped before mapping. A Workday or Oracle page inside a Recruitics redirect (`jsv3.recruitics.com/redirect?rx_url=`)
-  is asked as if stored bare. Each shape was measured against open and closed postings first. On the maintainer's store
-  this reaches 67 of 59,609 open unwatched rows that could not strike before (54 Oracle, 5 Workday, 8 wrapped); no row
-  that mapped before maps differently.
+  asked through the requisition detail resource without `siteNumber`, which the resource ignores. A Workday page's
+  `/apply` tail is dropped before mapping. A Workday or Oracle page inside a Recruitics redirect
+  (`jsv3.recruitics.com/redirect?rx_url=`) is asked as if stored bare. Each shape was measured against open and closed
+  postings first. On the maintainer's store this reaches 64 of 59,609 open unwatched rows that could not strike before
+  (54 Oracle, 2 Workday, 8 wrapped); no row that mapped before maps differently. A Workday page with no location segment
+  still keeps the page probe: a URL cut off after its location has the same shape, and CXS answers that 404.
 - **Oracle HCM can read only its newest pages on most nights, behind `head_scan_providers` (T340 slice 4, D-724).** Off
   by default; `config set head_scan_providers oraclehcm` arms it. An armed Oracle board pages its newest-first listing
   by the Workday head's rule (two pages in a row with no unknown row the listing gate keeps and no row posted within a

@@ -758,7 +758,7 @@ and is a no-op when the index is already right. `make index-check` reports drift
 | D-725 | DECISIONS.md | 37340 | T340 slice 5a: `boardwatch arming` reports the sweep stagger and each provider's nightly pages and closures; the 10% closure bar is printed beside the baseline's own week-to-week change |
 | D-726 | DECISIONS.md | 37378 | T340 slice 5b: the arming report reads each nightly's scan time and liveness dead slots from its funnel artifact; T348's acceptance is an owner call between the 2026-11-26 measurement and a week of window-id shadow |
 | D-727 | DECISIONS.md | 37411 | Owner rulings, 2026-12-01: T340's arming judges the armed week's closures against the baseline's own week-to-week change, beside the liveness dead slots; T348's acceptance is the 2026-11-26 measurement |
-| D-728 | DECISIONS.md | 37439 | The death probe maps four more Workday and Oracle HCM URL shapes onto their APIs, each measured on open and closed postings first (T282) |
+| D-728 | DECISIONS.md | 37439 | The death probe maps three more Workday and Oracle HCM URL shapes onto their APIs, each measured on open and closed postings first (T282) |
 
 ---
 
@@ -37436,7 +37436,7 @@ arming. A wider fixed bar (say 50%): it would be tuned to these three weeks and 
 window-id shadow: a week's wait and a slice to build, to measure the head's accepted residual; and as T348 worded it, it counted new
 rows only, which a re-post keeping its id is not.
 
-## D-728 — The death probe maps four more Workday and Oracle HCM URL shapes onto their APIs, each measured on open and closed postings first (T282)
+## D-728 — The death probe maps three more Workday and Oracle HCM URL shapes onto their APIs, each measured on open and closed postings first (T282)
 
 **Context.** D-647 and D-648 moved the Workday and Oracle HCM death probe off the posting page (200 whatever the
 requisition's state) and onto CXS and the requisition detail resource, for the exact page shapes measured. Anything
@@ -37453,17 +37453,21 @@ answered empty. Of the 67 numeric site-less rows, 31 answered empty: dead rows t
 (2) Workday: on 115 postings of 30 watched boards whose latest scan was complete, CXS asked without the location
 segment answered exactly as with it (57 listed `alive`, 57 closed `dead`; one stored URL already lacked the segment).
 CXS asked with `/apply` appended answered `dead` for all 57 open postings. Of 1,343 stored three-segment Workday paths,
-1,342 carry the `{title}_{requisition}` underscore; the other was truncated. (3) Recruitics: the wrapper answers 302
-to the `rx_url` page's host and path.
+1,342 carry an underscore; the other was truncated. But 961 stored location segments carry one too (`Durban_SA`,
+`LWS_USA_Manvel-TX-3525`), and CXS asked for a location in the ref's place answered 404 on 5 of 5 hosts. (3) Recruitics:
+the wrapper answers 302 to the `rx_url` page's host and path.
 
 **Choice.** `oraclehcm.details_url_for_page` maps `{host}/hcmUI/CandidateExperience/{locale}/job/{id}` on a validated
 `*.oraclecloud.com` host to the detail resource without `siteNumber` (`details_url` takes `site=None`; the scan still
-passes its site). `workday.cxs_job_url` accepts `{site}/job/{ref}` when `{ref}` holds an underscore and drops a
-trailing `/apply` before matching. `pipeline/liveness` unwraps a Recruitics redirect's `rx_url` for those two mappings
-only; every other probe keeps the stored URL. On the maintainer's store this maps 67 of 59,609 open unwatched rows that
-fell back before (54 Oracle, 5 Workday, 8 wrapped), and no row that mapped before maps differently.
+passes its site). `workday.cxs_job_url` drops a trailing `/apply` before matching its four-segment shape.
+`pipeline/liveness` unwraps a Recruitics redirect's `rx_url` for those two mappings only, and keeps the wrapper when
+`rx_url` is missing, repeated or unparseable; every other probe keeps the stored URL. On the maintainer's store this
+maps 64 of 59,609 open unwatched rows that fell back before (54 Oracle, 2 Workday, 8 wrapped), and no row that mapped
+before maps differently.
 
-**Alternatives rejected.** Resolving an Oracle site from the store or from the site-less page's 302: most hosts have no
+**Alternatives rejected.** Mapping Workday's `{site}/job/{ref}` (3 rows that day): a URL cut off after its location
+segment has the same shape, and no test on the segment separates a ref from a location, so that cut-off URL would take
+two strikes and close a live posting. Resolving an Oracle site from the store or from the site-less page's 302: most hosts have no
 known site, and the site does not change the answer. Mapping Oracle site-less pages on a custom domain (17 rows on one
 host answered correctly): the host check is what stops a non-Oracle host answering the resource path with a 404 that
 reads as a death; widening it is a separate change (T382). Unwrapping every Recruitics redirect for the page probe

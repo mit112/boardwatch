@@ -207,23 +207,14 @@ S22_BODY = b'{"errorCode":"S22","errorCaseId":"X","httpStatus":403,"message":"pe
             "https://acme.wd5.myworkdayjobs.com/US/job/Austin-TX/Engineer_R8",
             "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/US/job/Austin-TX/Engineer_R8",
         ),
-        # T282: no location segment, asked without one (114 of 114 answered alike, 2026-12-01).
-        (
-            "https://acme.wd5.myworkdayjobs.com/en-US/Acme_Careers/job/Engineer_R123",
-            "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Acme_Careers/job/Engineer_R123",
-        ),
-        (
-            "https://wd1.myworkdaysite.com/recruiting/uchicago/External/job/Analyst_JR1",
-            "https://wd1.myworkdaysite.com/wday/cxs/uchicago/External/job/Analyst_JR1",
-        ),
         # T282: an `/apply` tail is dropped; the endpoint answers it as dead for an open posting.
         (
             "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Austin-TX/Engineer_R123/apply",
             "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Acme_Careers/job/Austin-TX/Engineer_R123",
         ),
         (
-            "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Engineer_R123/apply",
-            "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Acme_Careers/job/Engineer_R123",
+            "https://acme.wd5.myworkdayjobs.com/en-US/Acme_Careers/job/Austin-TX/Engineer_R123/APPLY",
+            "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Acme_Careers/job/Austin-TX/Engineer_R123",
         ),
     ],
 )
@@ -238,9 +229,11 @@ def test_a_workday_page_maps_to_its_cxs_endpoint(page: str, cxs: str) -> None:
     [
         "https://acme.wd5.myworkdayjobs.com/Acme_Careers",  # a board, not a posting
         "https://acme.wd5.myworkdayjobs.com/Acme_Careers/details/Engineer_R123",
-        # three segments whose last has no `{title}_{requisition}` underscore: a truncated URL
-        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Software-Engine",
-        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/apply",
+        # No location segment. A real shape, but a URL cut off after its location has it too,
+        # and the endpoint answers a location asked as a ref 404 (D-728).
+        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Engineer_R123",
+        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Austin_TX-3525",
+        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Engineer_R123/apply",
         "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Austin-TX/Engineer_R123/apply/x",
         "https://wd1.myworkdaysite.com/recruiting/uchicago/External",
         "https://wd1.myworkdaysite.com/recruiting/uchicago/es/External/job/Madrid/Analyst_JR1",
@@ -468,6 +461,14 @@ def _recruitics(inner: str) -> str:
     return f"https://jsv3.recruitics.com/redirect?rx_cid=1&rx_jobId=2&rx_url={quote(inner, safe='')}"
 
 
+def test_a_recruitics_wrapper_with_a_blank_second_target_is_not_unwrapped() -> None:
+    from boardwatch.pipeline.liveness import _unwrapped  # noqa: PLC0415
+
+    target = _recruitics(WD_PAGE).split("rx_url=")[1]
+    wrapped = f"https://jsv3.recruitics.com/redirect?rx_url=&rx_url={target}"
+    assert _unwrapped(wrapped) == wrapped
+
+
 @pytest.mark.parametrize(
     ("inner", "asked"),
     [
@@ -492,11 +493,17 @@ def test_a_recruitics_wrapped_api_page_is_asked_through_its_api(
     assert api.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "inner",
+    [
+        "https://jobs.example.test/en-us/details/200353151-0836",
+        "https://[",  # not a URL: the mappers would raise on it
+    ],
+)
 @respx.mock
 def test_a_recruitics_wrapped_page_without_an_api_keeps_the_wrapper_probe(
-    tmp_path: Path,
+    tmp_path: Path, inner: str
 ) -> None:
-    inner = "https://jobs.example.test/en-us/details/200353151-0836"
     wrapped = _recruitics(inner)
     wrapper = respx.get(wrapped).mock(return_value=httpx.Response(200))
     page = respx.get(url__startswith="https://jobs.example.test/").mock(
