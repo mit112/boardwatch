@@ -28,10 +28,12 @@ def _company(engine: Engine, provider: str, slug: str) -> int:
         )).inserted_primary_key[0])
 
 
-def _run(engine: Engine, at: datetime, *, incremental: bool = False) -> int:
+def _run(engine: Engine, at: datetime, *, incremental: bool = False, done: bool = True) -> int:
     run = insert_run(engine, incremental=incremental)
     with engine.begin() as conn:
-        conn.execute(update(tables.runs).where(tables.runs.c.id == run).values(started_at=at))
+        conn.execute(update(tables.runs).where(tables.runs.c.id == run).values(
+            started_at=at, finished_at=at if done else None,
+        ))
     return run
 
 
@@ -141,3 +143,14 @@ def test_an_incremental_runs_head_is_not_the_armed_night(engine: Engine) -> None
     _scan(engine, night, wd, "head", head=True)
     with engine.connect() as conn:
         assert first_scoped_run(conn, PROVIDERS) == {"workday": night}
+
+
+def test_a_nightly_still_running_is_not_read(engine: Engine) -> None:
+    """Codex verification round: its boards saved so far would make its night read low, and the
+    week's verdict move once it finished."""
+    ids = _fleet(engine)
+    running = _run(engine, datetime(2026, 11, 22, 10, 0), done=False)
+    _scan(engine, running, ids["wd1"])
+    with engine.connect() as conn:
+        rows = provider_runs(conn, PROVIDERS, datetime(2026, 11, 1))
+    assert {r.run_id for r in rows} == {ids["night_1"], ids["night_2"]}

@@ -112,7 +112,8 @@ def run_started_at(conn: Connection, run_id: int) -> datetime:
 def provider_runs(
     conn: Connection, providers: Collection[str], since: datetime
 ) -> list[ProviderRun]:
-    """Every nightly run started at or after `since` (not incremental, with nightly board scans),
+    """Every finished nightly run started at or after `since` (not incremental, with nightly board
+    scans),
     per provider, oldest first. `new` and `closed` count `posting_events` of the run on the
     provider's boards; `posting_events` has no `run_id` index, so that read walks the table
     (about 30 s on the live store's 2.4 million events)."""
@@ -137,6 +138,9 @@ def provider_runs(
             board_scans.c.scan_kind == "board",
             board_scans.c.pipeline_scan.is_(True),
             runs.c.incremental.is_(False),
+            # A nightly still running has saved only some of its boards: counted now, its night
+            # would read low and move once it finished (Codex verification round).
+            runs.c.finished_at.is_not(None),
             runs.c.started_at >= since,
             companies.c.provider.in_(names),
         )

@@ -37350,7 +37350,8 @@ stagger is the schedule's own**: the cost query (each board's latest `complete` 
 the heaviest against an even share, with no verdict: the midpoint rule already bounds a night at an even share plus
 the largest board. (3) **Nightly rows only**: `pipeline_scan` board rows of a run that is not incremental, per
 provider: boards listed in full, by window and by head, failed, listing pages, fetch requests and request seconds
-(NULL sums stay NULL), and the run's `new` and `closed` events on the provider's boards. (4) **A night is the UTC
+(NULL sums stay NULL), and the run's `new` and `closed` events on the provider's boards. Only finished runs: a
+nightly still running would count its night from the boards saved so far. (4) **A night is the UTC
 date of the run's `started_at`** (D-722), a week 7 consecutive nights. The armed night is the provider's first
 nightly run (not incremental) that read a board by window or head. The armed week (from it) is compared with the
 week before once its seventh night has run, and only when a nightly ran on all 7 nights of both: a missed night's

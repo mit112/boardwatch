@@ -30,7 +30,9 @@ def test_the_report_names_every_head_scan_provider(tmp_path: Path) -> None:
         )).inserted_primary_key[0]) for s in ("a", "b")]
     run = insert_run(engine)
     with engine.begin() as conn:
-        conn.execute(update(runs).where(runs.c.id == run).values(started_at=yesterday))
+        conn.execute(update(runs).where(runs.c.id == run).values(
+            started_at=yesterday, finished_at=yesterday,
+        ))
         for company, pages in zip(wd, (30, 10), strict=True):
             conn.execute(insert(board_scans).values(
                 run_id=run, company_id=company, started_at=yesterday, finished_at=yesterday,
