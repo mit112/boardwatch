@@ -54,7 +54,9 @@ def test_the_report_names_every_head_scan_provider(tmp_path: Path) -> None:
     assert "2 boards, 40 pages over 7 nights" in text.stdout
 
 
-def test_a_store_without_a_schema_is_refused(tmp_path: Path) -> None:
+def test_an_absent_store_is_refused_and_not_created(tmp_path: Path) -> None:
+    """Codex round 1: the writable engine created `boardwatch.db` before reporting it absent."""
     result = _cli(tmp_path, ["arming"])
     assert result.exit_code == 1
     assert "schema: ABSENT" in result.output
+    assert not (tmp_path / "boardwatch.db").exists()

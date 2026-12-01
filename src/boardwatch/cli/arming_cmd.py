@@ -2,8 +2,8 @@
 its sweep stagger spreads the pages, and what its nightly listings cost and close before and after
 it was armed (`reports/arming.py`). Nothing is armed by reading it: arming is the owner's call.
 
-Read-only in the store, as `coverage` is (`ensure=False`, SELECTs only); `get_engine` still
-creates the data dir and an empty database file when they are absent.
+Read-only: it opens the store through `get_readonly_engine` (`mode=ro`, no `mkdir`, no WAL pragma),
+so it never creates, migrates or changes a store, and an absent one is refused.
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ import typer
 from rich.console import Console
 
 from boardwatch.cli._json_out import narrative
-from boardwatch.cli.context import build_context
 from boardwatch.core.clock import utcnow
+from boardwatch.core.settings import load_settings
 from boardwatch.reports.arming import (
     BASELINE_WEEKS,
     CLOSURE_BAR_PERCENT,
@@ -31,7 +31,7 @@ from boardwatch.reports.arming import (
     to_dict,
 )
 from boardwatch.scan.sweep import HEAD_SCAN_PROVIDERS
-from boardwatch.store.db import db_revision, schema_revision
+from boardwatch.store.db import db_revision, get_readonly_engine, schema_revision
 from boardwatch.store.sweep_queries import (
     first_scoped_run,
     latest_complete_listings,
@@ -51,19 +51,23 @@ def arming(
     as_json: bool = typer.Option(False, "--json", help="Emit JSON instead of text."),
 ) -> None:
     """T340's arming report: sweep stagger, nightly pages and closures before and after arming."""
-    app_ctx = build_context(ctx.obj, ensure=False)
+    settings = load_settings(data_dir=ctx.obj)
     out = narrative(as_json, console)
-    with app_ctx.engine.connect() as conn:
+    try:
+        engine = get_readonly_engine(settings.data_dir, busy_timeout_ms=settings.busy_timeout_ms)
+    except FileNotFoundError:
+        out.print("schema: ABSENT — run `boardwatch init` first")
+        raise typer.Exit(code=1) from None
+    with engine.connect() as conn:
         revision = db_revision(conn)
     if revision != schema_revision():
         state = "ABSENT" if revision is None else f"STALE (db={revision}, code={schema_revision()})"
         out.print(f"schema: {state} — run `boardwatch init` first")
         raise typer.Exit(code=1)
 
-    settings = app_ctx.settings
     nights_n = settings.full_sweep_nights
     providers = sorted(HEAD_SCAN_PROVIDERS)
-    with app_ctx.engine.connect() as conn:
+    with engine.connect() as conn:
         armed_run = first_scoped_run(conn, providers)
         armed = {p: run_started_at(conn, run).date() for p, run in armed_run.items()}
         today = utcnow().date()

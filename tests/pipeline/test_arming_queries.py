@@ -130,3 +130,14 @@ def test_the_armed_night_is_the_first_nightly_window_or_head(engine: Engine) -> 
     assert armed == {
         "smartrecruiters": ids["night_2"], "workday": ids["night_2"],
     }
+
+
+def test_an_incremental_runs_head_is_not_the_armed_night(engine: Engine) -> None:
+    """Codex round 1: a scoped incremental run is not a nightly, so it cannot date the arming."""
+    wd = _company(engine, "workday", "wd1")
+    early = _run(engine, NIGHT_1, incremental=True)
+    _scan(engine, early, wd, "head", head=True)
+    night = _run(engine, NIGHT_2)
+    _scan(engine, night, wd, "head", head=True)
+    with engine.connect() as conn:
+        assert first_scoped_run(conn, PROVIDERS) == {"workday": night}

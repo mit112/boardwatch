@@ -5,9 +5,9 @@ Pure: `cli/arming_cmd.py` reads the store (`store/sweep_queries.py`) and hands t
 
 A night is the UTC date of a run's `started_at` (D-722), so two nightly runs on one date are one
 night. A provider's armed night is its first nightly run that read any board by window or head.
-A week is 7 consecutive nights: the closure check compares the week from the armed night with the
-week before it, and reports the weeks before that too, because the bar is only as meaningful as
-the baseline's own week-to-week change.
+A week is 7 consecutive nights, compared only when a nightly ran on every one of them: the closure
+check compares the week from the armed night with the week before it, and reports the weeks
+before that too, because the bar is only as meaningful as the baseline's own week-to-week change.
 """
 
 from __future__ import annotations
@@ -132,10 +132,14 @@ class ClosureCheck:
 
     @property
     def within_bar(self) -> bool | None:
-        if self.change is None or self.armed_week is None:
+        """In integers, so exactly 10% is within the bar and a baseline of 0 closures is decided
+        (only 0 is within it) though its percentage change is not."""
+        if self.armed_week is None or not self.baseline:
             return None
-        before, after = self.baseline[-1].closed, self.armed_week.closed
-        return 100 * abs(after - before) <= CLOSURE_BAR_PERCENT * before
+        before, after = self.baseline[-1], self.armed_week
+        if not (_complete(before) and _complete(after)):
+            return None
+        return 100 * abs(after.closed - before.closed) <= CLOSURE_BAR_PERCENT * before.closed
 
     @property
     def baseline_spread(self) -> float | None:
@@ -209,9 +213,14 @@ def _week_dict(week: Week) -> dict[str, object]:
     return {**asdict(week), "first": week.first.isoformat()}
 
 
+def _complete(week: Week) -> bool:
+    """A week missing a night is not compared: a missed night's closures land on the next night,
+    which may fall in the next week, so the short week reads low."""
+    return week.nights == WEEK_NIGHTS
+
+
 def _change(before: Week, after: Week) -> float | None:
-    # A week with no night has 0 closures: no measurement, not a fall to zero.
-    if not before.closed or not after.nights:
+    if not (_complete(before) and _complete(after)) or not before.closed:
         return None
     return after.closed / before.closed - 1
 

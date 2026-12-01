@@ -129,3 +129,24 @@ def test_an_armed_week_without_a_night_is_not_measurable() -> None:
     check = closure_check(nights, armed)
     assert check.armed_week is not None and check.armed_week.nights == 0
     assert check.change is None and check.within_bar is None
+
+
+def test_a_week_that_missed_a_night_is_not_compared() -> None:
+    """Codex round 1: night 7 of the armed week missed and night 8 ran. Its closures land on night
+    8, outside the week, so the six-night week reads low; no verdict, not a fail."""
+    armed = date(2026, 12, 1)
+    nights = _nights(date(2026, 11, 10), BASELINE + [15] * 6 + [0] + [40])
+    nights = [n for n in nights if n.night != armed + timedelta(days=6)]
+    check = closure_check(nights, armed)
+    assert check.armed_week is not None and check.armed_week.nights == 6
+    assert check.change is None and check.within_bar is None
+
+
+def test_a_baseline_of_no_closures_is_decided_in_integers() -> None:
+    """0 against 0 is within the bar and 1 against 0 is not; the percentage change is undefined."""
+    armed = date(2026, 12, 1)
+    quiet = [0] * 21
+    for last, within in ((0, True), (1, False)):
+        check = closure_check(_nights(date(2026, 11, 10), quiet + [0] * 6 + [last]), armed)
+        assert check.change is None
+        assert check.within_bar is within, last

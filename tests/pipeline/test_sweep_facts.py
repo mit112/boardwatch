@@ -138,14 +138,19 @@ def test_a_standalone_window_after_a_failed_nightly_sweep_is_the_night_between(
 
 def test_the_runs_own_scans_are_not_its_facts(engine: Engine) -> None:
     """A continued run (T353) decides each board it has left exactly as the killed attempt would
-    have: a guarded `complete` row the run itself already wrote is not an earlier scan."""
-    company = _company(engine)
-    _scan(engine, company, "complete")
+    have: a guarded 100-page `complete` row the run itself already wrote is not an earlier scan,
+    so neither the guard nor the stagger moves. One page each: nights 1 and 5 of 7 (midpoints
+    0.5 and 1.5 of 2); with 100 pages for the first, 3 and 6."""
+    first, second = _company(engine, "a"), _company(engine, "b")
+    for company in (first, second):
+        _scan(engine, company, "complete", pages=1)
     run = insert_run(engine)
     with engine.begin() as conn:
         conn.execute(insert(tables.board_scans).values(
-            run_id=run, company_id=company, started_at=AT, finished_at=AT, status="complete",
-            postings_listed=0, pipeline_scan=True, empty_guarded=True,
+            run_id=run, company_id=first, started_at=AT, finished_at=AT, status="complete",
+            postings_listed=0, pipeline_scan=True, empty_guarded=True, listing_pages=100,
         ))
     with engine.connect() as conn:
-        assert _sweep_facts(conn, ARMED, run, 7).guarded == frozenset()
+        facts = _sweep_facts(conn, ARMED, run, 7)
+    assert facts.guarded == frozenset()
+    assert facts.slots == {first: 1, second: 5}

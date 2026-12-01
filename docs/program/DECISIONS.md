@@ -37342,7 +37342,8 @@ SmartRecruiters pages on comparable days. Slices 2 to 4 built the head and windo
 `head_scan_providers`, off. Nothing reported the criteria.
 
 **Choice.** (1) **A read-only command, `boardwatch arming`** (`reports/arming.py`, `store/sweep_queries.py`), for
-every provider in `HEAD_SCAN_PROVIDERS`, armed or not. It arms nothing; arming stays the owner's call. (2) **The
+every provider in `HEAD_SCAN_PROVIDERS`, armed or not. It opens the store through `get_readonly_engine`, so it never
+creates, migrates or changes one. It arms nothing; arming stays the owner's call. (2) **The
 stagger is the schedule's own**: the cost query (each board's latest `complete` nightly listing's pages) moved out of
 `scan/coordinator._sweep_facts` into `store/sweep_queries.latest_complete_listings`, and the report runs
 `scan/sweep.sweep_slots` on it, so it shows the nights the coordinator would use. It reports each night's pages and
@@ -37351,9 +37352,10 @@ the largest board. (3) **Nightly rows only**: `pipeline_scan` board rows of a ru
 provider: boards listed in full, by window and by head, failed, listing pages, fetch requests and request seconds
 (NULL sums stay NULL), and the run's `new` and `closed` events on the provider's boards. (4) **A night is the UTC
 date of the run's `started_at`** (D-722), a week 7 consecutive nights. The armed night is the provider's first
-nightly run that read a board by window or head. The armed week (from it) is compared with the week before, once
-its seventh night has run; a week with no nightly run is not measured. The 10% bar is compared in integers, so a
-change of exactly 10% is within it. (5) **The three weeks before arming (before the next night while unarmed) are
+nightly run (not incremental) that read a board by window or head. The armed week (from it) is compared with the
+week before once its seventh night has run, and only when a nightly ran on all 7 nights of both: a missed night's
+closures land on the next night, which may fall in the next week. The 10% bar is compared in integers, so a change of
+exactly 10% is within it and a baseline of 0 closures is decided (only 0 is within it). (5) **The three weeks before arming (before the next night while unarmed) are
 printed with their largest week-to-week change**, the bar's null control.
 
 **Measured on a clone of the live store, 2026-11-30 (nothing armed):** closures per week, 11-10 to 11-30:

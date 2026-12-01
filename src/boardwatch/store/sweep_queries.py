@@ -81,17 +81,19 @@ class ProviderRun:
 
 
 def first_scoped_run(conn: Connection, providers: Collection[str]) -> dict[str, int]:
-    """Each provider's first nightly run that read any board of it by window or head: the night
-    it was armed. A provider never armed is absent. Reads every board scan (no index on the
-    flags); about a second on the 843,695-row live store."""
+    """Each provider's first nightly run (not incremental) that read any board of it by window or
+    head: the night it was armed. A provider never armed is absent. Reads every board scan (no
+    index on the flags); about a second on the 843,695-row live store."""
     return {
         str(r.provider): int(r.run_id)
         for r in conn.execute(
             select(companies.c.provider, func.min(board_scans.c.run_id).label("run_id"))
             .join(companies, companies.c.id == board_scans.c.company_id)
+            .join(runs, runs.c.id == board_scans.c.run_id)
             .where(
                 board_scans.c.scan_kind == "board",
                 board_scans.c.pipeline_scan.is_(True),
+                runs.c.incremental.is_(False),
                 companies.c.provider.in_(sorted(providers)),
                 ~and_(*FULL_LISTING),
             )
