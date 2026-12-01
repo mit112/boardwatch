@@ -37385,18 +37385,22 @@ measurement satisfies it (the Codex plan review).
 and `liveness.checked` / `liveness.dead`, summed per night, fleet-wide (neither is per provider). A run without an
 artifact, or whose liveness was not instrumented, reads None, and each night says how many artifacts it read, so a
 gap never reads as 0 seconds or 0 dead. The store holds neither number, and the artifact is what the morning read
-already trusts for them. (2) **T348's acceptance stays open, an owner call before SmartRecruiters is armed**, between two records.
-(a) **The 2026-11-26 measurement as the arming record.** It answers two of the shadow's questions: release dates do
-not predate visibility (on 3,287 SmartRecruiters postings first seen 11-12 to 11-26 on boards with history, the
-release was at most 1.0 day before boardwatch stored it: median 0.49, p95 0.94; the null control, 763 first-scan rows
-with a median lag of 31 days, shows the query sees old dates), and the server filter is exact (`averydennison` 55 of
-436 and `servicenow` 45 of 972, the same ids as the full listing filtered locally, none on one side only). It leaves
-one case unmeasured, as T348 says: a re-post that keeps its id and an old release date, which a window never lists
-and only the board's next sweep finds. Nothing after arming measures that either: a nightly's `new` pools sweeps and
-windows and does not count `reopened`. (b) **A week of the window-id shadow:** one filtered listing beside each full
-SmartRecruiters listing (one extra page on each of the two measured boards, about one request per board a night),
-counting accepted new rows outside the window's ids. It is the only record that measures the case (a) leaves, at
-the cost of a week before arming and a slice to build it.
+already trusts for them. (2) **T348's acceptance stays open, an owner call before SmartRecruiters is armed**,
+between two records. (a) **The 2026-11-26 measurement as the arming record.** It measured two things. The release lag:
+on 3,287 SmartRecruiters postings first seen 11-12 to 11-26 on boards with history, the release was at most 1.0 day
+before boardwatch first stored the posting (median 0.49, p95 0.94; the null control, 763 first-scan rows with a median
+lag of 31 days, shows the query sees old dates). That is the lag to first storage, not to public visibility; by
+T348's reading a 1.5-day window would have held all of them. The filter: `averydennison` 55 of 436 and `servicenow`
+45 of 972, the same ids as the full listing filtered locally, none on one side only. T348 names what it left
+unmeasured: a board that failed or was partial the night before (the design's full listing on that fallback covers
+it), and a re-post that keeps its id with an old release date, which a window never lists and the board's next full
+listing finds (its sweep, or an earlier full-listing fallback). Nothing after arming measures that re-post either: a
+nightly's `new` pools sweeps and windows and does not count `reopened`. (b) **A week of the window-id shadow:** one
+filtered listing beside each full SmartRecruiters listing (one extra page on each of the two measured boards, about
+one request per board a night). As T348 words it, the shadow counts accepted NEW rows outside the window's ids, which
+a re-post keeping its id is not; to measure that case it must also compare every id the full listing holds, known or
+reopened, against the window's. Built so, it is the only record that measures what (a) leaves, at the cost of a week
+before arming and a slice to build it.
 
 **Alternatives rejected.** Copying the scan time and the dead slots into a store column: a migration for numbers the
 artifact already holds, and only the nightly writes them. Recording (a) here as settled: the case it leaves
