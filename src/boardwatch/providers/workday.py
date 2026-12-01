@@ -83,6 +83,13 @@ postings only, within the budget.
    only on the structural certificate `_run_split` checks at every split; a union that matches
    the facet sum alone never certifies. The whole split stays within `_MAX_PAGES`: a board whose
    plan does not fit is read blind as before, and stays `partial`.
+
+8. A HEAD SCAN (T340) IS UNSPLIT. With `request.head_scan` the listing is paged newest-first only
+   until HEAD_QUIET_PAGES pages in a row hold neither an unknown row the listing gate keeps nor a
+   row dated within the last day (T338's rule, `_HeadStop`), and never split, censored or not: a
+   split has no single newest-first order. Such a scan lists what it reads, closes nothing (status
+   `head`, or `partial` when anything went wrong) and states no board totals, no shadow and no
+   run count. Full listings are unchanged, the T351 split included.
 """
 
 from __future__ import annotations
@@ -94,16 +101,18 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from boardwatch.core.clock import to_naive_utc
+from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.html_text import html_to_text
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import (
+    HEAD_QUIET_PAGES,
     BoardHealth,
     apply_listing_gate,
     detail_phase_stops,
     head_shadow,
     health_from_failure,
+    listed_within_a_day,
 )
 from boardwatch.rank.location_gate import resolve_countries
 
@@ -652,6 +661,7 @@ def _page_query(
     label: str = "",
     watch_deadline: bool = False,
     stated: int | None = None,
+    stop: _HeadStop | None = None,
 ) -> tuple[str, set[str]]:
     """Page one query to its end, its offset-0 page (`first_rows`) already requested.
 
@@ -666,11 +676,16 @@ def _page_query(
     (the Intel tail; live on genpt's 240-row Production child, 2026-11-24). A repeat at exactly
     `offset == stated`, with that many distinct rows already listed, is therefore the query's
     end. A repeat anywhere else is still the wrap.
+
+    `stop` is a head scan's rule (T340): asked after each full page that added rows, with those
+    rows, and True ends the query as "head", a complete ending for a head scan. A repeated page is
+    the wrap before it is a quiet page, so a head that met one is never read as drained.
     """
     scope: set[str] = set()
     rows, offset = first_rows, 0
     while True:
         before = len(scope)
+        added = len(listing.listed)
         listing.read(rows, scope, offset, label)
         if len(rows) < _PAGE_LIMIT:
             # THE termination condition. NOT `offset < total`: total is capped at 2000
@@ -689,6 +704,8 @@ def _page_query(
                 f"({len(scope)} collected, listing may be incomplete)"
             )
             return "wrap", scope
+        if stop is not None and stop(listing.listed[added:]):
+            return "head", scope
         if listing.requests >= _MAX_PAGES:
             return "cap", scope
         offset += _PAGE_LIMIT
@@ -705,6 +722,29 @@ def _page_query(
             listing.errors.append(f"{label}page at offset {offset}: invalid payload")
             return "failed", scope
         rows = next_rows
+
+
+@dataclass
+class _HeadStop:
+    """T340's stop rule on a live listing, page by page, as `base.head_scan_shadow` reads it on a
+    full one (T338): a page is quiet when no row on it is both unknown to the store and kept by the
+    listing gate, and none is dated within the last day (an unreadable date is fresh, so the head
+    keeps paging: the fail-safe direction for recall). The head ends after HEAD_QUIET_PAGES quiet
+    pages in a row."""
+
+    request: BoardRequest
+    today: date
+    quiet: int = 0
+
+    def __call__(self, rows: list[dict[str, Any]]) -> bool:
+        unseen = [
+            (pid, row) for row in rows
+            if (pid := _posting_id(str(row["externalPath"]))) not in self.request.known_posting_ids
+        ]
+        kept, _ = apply_listing_gate(self.request, unseen, _listing_fields)
+        fresh = any(listed_within_a_day(_listed_day(row, self.today), self.today) for row in rows)
+        self.quiet = 0 if kept or fresh else self.quiet + 1
+        return self.quiet >= HEAD_QUIET_PAGES
 
 
 class _Split(NamedTuple):
@@ -1031,6 +1071,21 @@ class WorkdayProvider:
         return f"https://{host}/wday/cxs/{tenant}/{site}{external_path}"
 
     def fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
+        """The board, or with `request.head_scan` only its head (property 8)."""
+        snapshot = self._fetch_board(fetcher, request)
+        if not request.head_scan:
+            return snapshot
+        # A head is no enumeration of the board, so nothing that means the whole board describes
+        # it: no totals, no shadow and no run count (D-715 reads the latest FULL listing's). It
+        # closes nothing either way; `head` says it read its head with no error.
+        return snapshot.model_copy(update={
+            "status": "head" if snapshot.status == "complete" else snapshot.status,
+            "head_scan": True, "board_reported_total": None, "board_enumerated": None,
+            "board_total_censored": None, "head_pages": None, "head_missed": None,
+            "listing_runs": None,
+        })
+
+    def _fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
         try:
             host, tenant, site, facet = split_target(request.slug)
         except ValueError as exc:
@@ -1083,7 +1138,7 @@ class WorkdayProvider:
 
         # T351: a censored root is listed by facet instead, when a split fits the page budget.
         plan: _Split | str | None = None
-        if board_censored and board_total is not None:
+        if board_censored and board_total is not None and not request.head_scan:
             plan = _plan_split(payload, applied, _MAX_PAGES - 1)
         split = isinstance(plan, _Split)
         if isinstance(plan, _Split):
@@ -1092,14 +1147,17 @@ class WorkdayProvider:
             listing.read(rows, first, 0, "")
             _run_split(fetcher, post_url, applied, plan, listing, 1, "split ", first)
         else:
-            ending, _ = _page_query(fetcher, post_url, applied, rows, listing)
+            stop = _HeadStop(request, utcnow().date()) if request.head_scan else None
+            ending, _ = _page_query(fetcher, post_url, applied, rows, listing, stop=stop)
             if ending == "cap":
                 errors.append(
                     f"page cap of {_MAX_PAGES} pages reached; listing may be incomplete, "
                     "treating as partial so unseen postings are not closed"
                 )
             elif (
-                total is not None and len(listing.listed) < total
+                # A head that stopped by its rule is short of the board by design; one that met
+                # the listing's end short of its stated size did not read its head (T340).
+                ending != "head" and total is not None and len(listing.listed) < total
                 and (total < _TOTAL_CENSOR or (board_total is None and facet is not None))
             ):
                 # A shortfall against the censor is expected, and the censor note below makes
@@ -1110,7 +1168,14 @@ class WorkdayProvider:
                 )
             if isinstance(plan, str):
                 errors.append(f"board not split: {plan}")
-            if board_censored and board_total is not None:
+            if stop is not None and board_censored and ending != "head":
+                # A censored listing ends at the censor, not the board's last row: a head that met
+                # that end before its stop did not read its head (T340).
+                errors.append(
+                    f"head scan reached the censored listing's end ({len(listing.listed)} "
+                    "collected) before its stop"
+                )
+            if board_censored and board_total is not None and stop is None:
                 # human-readable note for the run log ONLY — the typed pair
                 # (board_total_censored, board_reported_total) already carries the whole fact,
                 # and nothing may ever recover it by grepping `errors`. Keyed on `is not None`,

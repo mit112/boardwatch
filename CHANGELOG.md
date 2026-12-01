@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Workday can read only its newest pages on most nights, behind `head_scan_providers` (T340 slice 3, D-723).** Off by
+  default; `config set head_scan_providers workday` arms it. An armed Workday board pages newest-first until two pages
+  in a row hold no unknown row the listing gate keeps and no row posted within a day (T338's rule; an unreadable date
+  keeps it paging), never splits by facet, closes nothing and states no board totals. It lists in full on its sweep
+  night (every `full_sweep_nights`), when it has no drained listing since the night before last, when the store holds
+  none of its postings open, and when its latest full listing was two or more date runs or a facet split (D-715).
+  Full listings keep T351's facet split. Nothing changes until the flag names `workday`.
 - **A board scan can say it listed only the board's head (T340 slice 3a).** Migration `p_board_scans_head_scan` adds
   `board_scans.head_scan` (False on every existing row). A Workday head scan has no `releasedAfter` bound, so it is
   flagged here and never in `released_after`; the flag rides on every status, including the board deadline's verdict.

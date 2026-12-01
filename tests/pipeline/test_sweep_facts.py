@@ -2,15 +2,18 @@
 
 Its guard and undrained-sweep facts come from `pipeline_scan` rows only, the rows T334's guarded
 streak counts, so a standalone `boardwatch scan` cannot move a guarded board off full listings
-(slice 2's Codex round 3). A head scan (slice 3) is never a full listing, whatever its status.
+(slice 2's Codex round 3). A head scan (slice 3) is never a full listing, whatever its status, and
+never stands in for one as the board's run count (D-715).
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Engine, insert
+from sqlalchemy import Engine, insert, update
 
+from boardwatch.core.models import BoardSnapshot, RawPosting
+from boardwatch.scan.apply import apply_board
 from boardwatch.scan.coordinator import _sweep_facts
 from boardwatch.store import tables
 from boardwatch.store.queries import insert_run
@@ -19,21 +22,22 @@ AT = datetime(2026, 12, 1, 10, 0)
 ARMED = frozenset({"smartrecruiters"})
 
 
-def _company(engine: Engine) -> int:
+def _company(engine: Engine, slug: str = "acme") -> int:
     with engine.begin() as conn:
         return int(conn.execute(insert(tables.companies).values(
-            name="Acme", provider="smartrecruiters", slug="acme", source="user", watched=True,
+            name=slug, provider="smartrecruiters", slug=slug, source="user", watched=True,
         )).inserted_primary_key[0])
 
 
 def _scan(engine: Engine, company: int, status: str, *, pipeline: bool = True,
-          guarded: bool = False, head: bool = False, window: datetime | None = None) -> None:
+          guarded: bool = False, head: bool = False, pages: int | None = None,
+          runs: int | None = None, window: datetime | None = None) -> None:
     run = insert_run(engine)
     with engine.begin() as conn:
         conn.execute(insert(tables.board_scans).values(
             run_id=run, company_id=company, started_at=AT, finished_at=AT, status=status,
             postings_listed=1, pipeline_scan=pipeline, empty_guarded=guarded, head_scan=head,
-            released_after=window,
+            listing_pages=pages, listing_runs=runs, released_after=window,
         ))
 
 
@@ -81,6 +85,41 @@ def test_a_head_scan_that_did_not_drain_is_no_full_listing(engine: Engine) -> No
     _scan(engine, company, "partial", head=True)
     facts = _facts(engine)
     assert (facts.sweep_undrained, facts.undrained_last) == (frozenset(), frozenset())  # type: ignore[attr-defined]
+
+
+def test_the_run_count_is_the_latest_full_listing_that_enumerated(engine: Engine) -> None:
+    """A `partial` full listing enumerated and counts; a head prefix and a listing that never
+    started (no pages) do not replace it."""
+    company = _company(engine)
+    _scan(engine, company, "complete", pages=5, runs=1)
+    _scan(engine, company, "partial", pages=5, runs=2)
+    _scan(engine, company, "partial", head=True, pages=2)
+    _scan(engine, company, "failed")
+    assert _facts(engine).listing_runs == {company: 2}  # type: ignore[attr-defined]
+
+
+def test_a_split_listing_states_no_run_count_and_is_not_skipped(engine: Engine) -> None:
+    """The control for the test above: the newest full listing's NULL (a facet split, T351) is the
+    answer, never the older count beneath it."""
+    company = _company(engine)
+    _scan(engine, company, "complete", pages=5, runs=1)
+    _scan(engine, company, "complete", pages=12)
+    assert _facts(engine).listing_runs == {company: None}  # type: ignore[attr-defined]
+
+
+def test_holds_open_names_the_boards_with_an_open_posting(engine: Engine) -> None:
+    holding, empty, closed = (_company(engine, slug) for slug in ("a", "b", "c"))
+    for company in (holding, closed):
+        posting = RawPosting(provider_posting_id="1", title="t", url="https://x/1", locations=[],
+                             body_text="b", raw_json={})
+        apply_board(engine, BoardSnapshot(status="partial", postings=[posting], url="u",
+                                          listed_ids=frozenset({"1"}), error="x"),
+                    company, insert_run(engine))  # not a nightly row: no fact reads it
+    with engine.begin() as conn:
+        conn.execute(update(tables.postings).where(tables.postings.c.company_id == closed)
+                     .values(status="closed"))
+    assert _facts(engine).holds_open == {holding}  # type: ignore[attr-defined]
+    assert empty not in _facts(engine).holds_open  # type: ignore[attr-defined]
 
 
 def test_a_standalone_window_after_a_failed_nightly_sweep_is_the_night_between(

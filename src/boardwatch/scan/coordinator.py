@@ -52,8 +52,10 @@ from boardwatch.scan.resume import (
     settled_event_counts,
 )
 from boardwatch.scan.sweep import (
+    WINDOW_PROVIDERS,
     BoardWindow,
     armed_providers,
+    head_scan,
     night_of,
     released_after,
     sweep_slots,
@@ -685,6 +687,8 @@ class _SweepFacts:
     guarded: frozenset[int]
     sweep_undrained: frozenset[int]  # its newest full listing ended `partial` or `failed`
     undrained_last: frozenset[int]  # ... and that listing is its newest scan of any kind
+    holds_open: frozenset[int]  # the store holds an open posting of it (a head scan's known set)
+    listing_runs: dict[int, int | None]  # its latest full enumeration's date runs (D-715)
 
 
 def _sweep_facts(
@@ -693,7 +697,9 @@ def _sweep_facts(
     """For every watched board of an armed provider: its `board_windows` row; from its latest
     `complete` board scan of an EARLIER run its listing pages (the sweep's cost) and whether the
     empty guard refused it; and whether its newest full listing of an earlier run ended `partial`
-    or `failed`, and if so whether that listing is also its newest scan.
+    or `failed`, and if so whether that listing is also its newest scan; the date runs its latest
+    full listing that enumerated (`listing_pages` set, whatever its status, so a head prefix never
+    stands in for it) recorded, NULL for a facet split; and whether it holds an open posting.
 
     Those scans, but for "its newest scan", are `pipeline_scan` rows only, the rows T334's guarded
     streak counts
@@ -770,6 +776,27 @@ def _sweep_facts(
             )
         )
     }
+    enumerated = (
+        select(func.max(board_scans.c.id))
+        .where(*earlier, *_FULL_LISTING, board_scans.c.listing_pages.is_not(None))
+        .group_by(board_scans.c.company_id)
+    )
+    listing_runs = {
+        int(r.company_id): r.listing_runs
+        for r in conn.execute(
+            select(board_scans.c.company_id, board_scans.c.listing_runs).where(
+                board_scans.c.id.in_(enumerated)
+            )
+        )
+    }
+    holds_open = frozenset(
+        int(company_id)
+        for company_id in conn.execute(
+            select(postings.c.company_id)
+            .where(postings.c.company_id.in_(ids), open_as_filter())
+            .distinct()
+        ).scalars()
+    )
     costs: defaultdict[str, list[tuple[int, int]]] = defaultdict(list)
     for row in rows:
         pages = last[row.id].listing_pages if row.id in last else None
@@ -785,6 +812,8 @@ def _sweep_facts(
         guarded=frozenset(cid for cid, r in last.items() if r.empty_guarded),
         sweep_undrained=frozenset(undrained),
         undrained_last=frozenset(cid for cid, last_scan in undrained.items() if last_scan),
+        holds_open=holds_open,
+        listing_runs=listing_runs,
     )
 
 
@@ -890,18 +919,28 @@ def _scan_body(
                 summary.companies += 1
                 progress.advance(item=row.slug)
                 continue
+            window, head = None, False
             if sweep is not None and row.provider in armed:
-                # T340/T348: an armed board sends no validator, sweep or window. A 304 on a sweep
-                # would skip its miss counting, and a window's response is not the board's.
+                # T340/T348: an armed board sends no validator, sweep, window or head. A 304 on a
+                # sweep would skip its miss counting, and a window's or a head's is not the board's.
                 validators = None
                 # A board unwatched since it was selected has no slot: it lists in full.
-                window = None if row.id not in sweep.slots else released_after(
-                    sweep.windows.get(row.id), board_url=url, gate_key=gate_key,
-                    night=sweep.night, slot=sweep.slots[row.id], nights=nights,
-                    guarded=row.id in sweep.guarded,
-                    sweep_undrained=row.id in sweep.sweep_undrained,
-                    undrained_last=row.id in sweep.undrained_last,
-                )
+                if row.id in sweep.slots:
+                    facts: dict[str, Any] = dict(
+                        board_url=url, gate_key=gate_key,
+                        night=sweep.night, slot=sweep.slots[row.id], nights=nights,
+                        guarded=row.id in sweep.guarded,
+                        sweep_undrained=row.id in sweep.sweep_undrained,
+                        undrained_last=row.id in sweep.undrained_last,
+                    )
+                    if row.provider in WINDOW_PROVIDERS:
+                        window = released_after(sweep.windows.get(row.id), **facts)
+                    else:
+                        head = head_scan(
+                            sweep.windows.get(row.id), **facts,
+                            holds_open=row.id in sweep.holds_open,
+                            listing_runs=sweep.listing_runs.get(row.id),
+                        )
             else:
                 # T355: a gating provider's validator is sent only under the gate it was learned
                 # under, so a 304 never hides rows a new gate would keep.
@@ -909,7 +948,6 @@ def _scan_body(
                     conn, url, max_age=timedelta(hours=settings.validator_max_age_hours),
                     gate_key=gate_key if _gates_listings(prov) else None,
                 )
-                window = None
             work.append(
                 (
                     row,
@@ -920,6 +958,7 @@ def _scan_body(
                         detail_budget=settings.detail_fetch_budget,
                         listing_gate=listing_gate,
                         released_after=window,
+                        head_scan=head,
                     ),
                 )
             )

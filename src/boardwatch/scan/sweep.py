@@ -1,8 +1,9 @@
-"""Which armed boards list in full tonight, and from where the rest list (T340, T348, D-721).
+"""Which armed boards list in full tonight, and how the rest list (T340, T348, D-721).
 
 Pure: the coordinator hands in what the store says, and nothing here reads or writes it. An armed
 board lists in full (a sweep, the only listing that may close postings) when any of these holds,
-and otherwise lists only what was released since its last drained listing, less a day:
+and otherwise lists only what was released since its last drained listing, less a day (a window,
+SmartRecruiters), or only its head (a head scan, Workday: `head_scan`, with three more rules):
 
 - it has no `board_windows` row, or its row was written for another board URL or another listing
   gate (a gate that rejects less must see the rows the old one discarded unstored);
@@ -27,9 +28,13 @@ from datetime import datetime, timedelta
 
 from boardwatch.core.settings import Settings
 
-#: The providers that have a head or window listing. A closed catalog: slices 3 and 4 of T340 add
-#: Workday and Oracle HCM when their head scans are built, never before.
-HEAD_SCAN_PROVIDERS: frozenset[str] = frozenset({"smartrecruiters"})
+#: The providers that have a head or window listing. A closed catalog: slice 4 of T340 adds Oracle
+#: HCM when its head scan is built, never before.
+HEAD_SCAN_PROVIDERS: frozenset[str] = frozenset({"smartrecruiters", "workday"})
+
+#: The providers in HEAD_SCAN_PROVIDERS whose listing between sweeps is a `releasedAfter` window
+#: (`released_after`); every other one reads its head (`head_scan`).
+WINDOW_PROVIDERS: frozenset[str] = frozenset({"smartrecruiters"})
 
 #: How far before the last drained listing a window starts. SmartRecruiters' `releasedDate` was at
 #: most 1.0 day before boardwatch first stored the posting on 3,287 postings (T348, 2026-11-26), and
@@ -98,12 +103,67 @@ def released_after(
     `sweep_undrained`: the board's newest full listing ended `partial` or `failed`.
     `undrained_last`: that listing is also its newest scan of any kind.
     """
-    if guarded or window is None:
+    usable = _usable(window, board_url, gate_key, guarded)
+    if usable is None:
         return None
-    if (window.board_url, window.gate_key) != (board_url, gate_key):
+    if _sweep_due(usable, night, slot, nights, sweep_undrained) and not undrained_last:
         return None
+    return usable.released_through - WINDOW_OVERLAP
+
+
+def head_scan(
+    window: BoardWindow | None,
+    *,
+    board_url: str,
+    gate_key: str,
+    night: int,
+    slot: int,
+    nights: int,
+    guarded: bool,
+    sweep_undrained: bool,
+    undrained_last: bool,
+    holds_open: bool,
+    listing_runs: int | None,
+) -> bool:
+    """Whether the board lists only its head tonight (T340, T338's stop rule); False lists it in
+    full. Every rule of `released_after`, and three that only a head scan needs, because it stops
+    on quiet pages, so it reads nothing past a run's old tail and needs a known set to be quiet:
+
+    - the store holds no open postings of the board (`holds_open` False);
+    - its latest full enumeration listed 2+ newest-first date runs, or recorded no count
+      (`listing_runs` None: a facet split has no single order, D-715);
+    - its last drained listing is older than last night: the first scan after a missed night.
+
+    Each is a due sweep, so the night right after a full listing that did not drain still reads
+    the head (D-722's alternation).
+    """
+    usable = _usable(window, board_url, gate_key, guarded)
+    if usable is None:
+        return False
+    due = (
+        _sweep_due(usable, night, slot, nights, sweep_undrained)
+        or not holds_open
+        or listing_runs is None
+        or listing_runs >= 2
+        or night - night_of(usable.released_through) >= 2
+    )
+    return not due or undrained_last
+
+
+def _usable(
+    window: BoardWindow | None, board_url: str, gate_key: str, guarded: bool
+) -> BoardWindow | None:
+    """None when the board lists in full whatever else holds: while its empty guard fires, and
+    when it has no row read under this board URL and listing gate."""
+    if guarded or window is None or (window.board_url, window.gate_key) != (board_url, gate_key):
+        return None
+    return window
+
+
+def _sweep_due(
+    window: BoardWindow, night: int, slot: int, nights: int, sweep_undrained: bool
+) -> bool:
     swept = night_of(window.swept_through)
-    due = sweep_undrained or night - swept >= nights or (slot == night % nights and swept < night)
-    if due and not undrained_last:
-        return None
-    return window.released_through - WINDOW_OVERLAP
+    return (
+        sweep_undrained or night - swept >= nights or (slot == night % nights and swept < night)
+    )
