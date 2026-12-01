@@ -461,6 +461,15 @@ def _recruitics(inner: str) -> str:
     return f"https://jsv3.recruitics.com/redirect?rx_cid=1&rx_jobId=2&rx_url={quote(inner, safe='')}"
 
 
+def test_a_stored_url_that_does_not_parse_is_UNKNOWN_and_never_raises(  # noqa: N802
+    tmp_path: Path,
+) -> None:
+    """The death sweep calls the prober with no handler around it, so a raise ends the sweep."""
+    result = build_prober(_settings(tmp_path))(42, "https://[")
+
+    assert result.verdict == "unknown"
+
+
 def test_a_recruitics_wrapper_with_a_blank_second_target_is_not_unwrapped() -> None:
     from boardwatch.pipeline.liveness import _unwrapped  # noqa: PLC0415
 

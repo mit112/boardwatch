@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows
   postings first. On the maintainer's store this reaches 64 of 59,609 open unwatched rows that could not strike before
   (54 Oracle, 2 Workday, 8 wrapped); no row that mapped before maps differently. A Workday page with no location segment
   still keeps the page probe: a URL cut off after its location has the same shape, and CXS answers that 404.
+  A stored URL that does not parse now reads `unknown` instead of ending the death sweep.
 - **Oracle HCM can read only its newest pages on most nights, behind `head_scan_providers` (T340 slice 4, D-724).** Off
   by default; `config set head_scan_providers oraclehcm` arms it. An armed Oracle board pages its newest-first listing
   by the Workday head's rule (two pages in a row with no unknown row the listing gate keeps and no row posted within a

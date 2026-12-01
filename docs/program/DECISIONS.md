@@ -37441,8 +37441,8 @@ rows only, which a re-post keeping its id is not.
 **Context.** D-647 and D-648 moved the Workday and Oracle HCM death probe off the posting page (200 whatever the
 requisition's state) and onto CXS and the requisition detail resource, for the exact page shapes measured. Anything
 looser kept the page probe, which on these two providers never strikes, and an `alive` there clears earned strikes.
-T282 named the shapes left over. On 2026-12-01, 84 of 726 open unwatched Workday and Oracle rows still fell back: 69
-site-less Oracle pages, 8 Recruitics redirect wrappers, 3 Workday pages with no location segment and 2 with an `/apply`
+T282 named the shapes left over. On 2026-12-01, 84 of 726 open unwatched Workday and Oracle rows still fell back: 71
+site-less Oracle pages (2 of them non-numeric ids), 8 Recruitics redirect wrappers, 3 Workday pages with no location segment and 2 with an `/apply`
 tail. The myworkdaysite 2-letter locale T282 also named had no rows and is not mapped.
 
 **Measured first (2026-12-01, read-only, no store write).** (1) Oracle: on all 77 watched boards, 278 of 278
@@ -37461,7 +37461,8 @@ the wrapper answers 302 to the `rx_url` page's host and path.
 `*.oraclecloud.com` host to the detail resource without `siteNumber` (`details_url` takes `site=None`; the scan still
 passes its site). `workday.cxs_job_url` drops a trailing `/apply` before matching its four-segment shape.
 `pipeline/liveness` unwraps a Recruitics redirect's `rx_url` for those two mappings only, and keeps the wrapper when
-`rx_url` is missing, repeated or unparseable; every other probe keeps the stored URL. On the maintainer's store this
+`rx_url` is missing, repeated or unparseable; every other probe keeps the stored URL. A stored URL that does not parse
+is `unknown` (none did that day; it used to raise out of the sweep). On the maintainer's store this
 maps 64 of 59,609 open unwatched rows that fell back before (54 Oracle, 2 Workday, 8 wrapped), and no row that mapped
 before maps differently.
 

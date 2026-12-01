@@ -250,11 +250,14 @@ def build_prober(settings: Settings) -> LivenessProber:
         )
 
     def probe(posting_id: int, url: str) -> Liveness:
-        page = _unwrapped(url)
-        cxs_url = cxs_job_url(page)
+        try:
+            page = _unwrapped(url)
+            cxs_url = cxs_job_url(page)
+            details_url = None if cxs_url is not None else details_url_for_page(page)
+        except ValueError as exc:  # a stored URL that does not parse can be asked nothing
+            return verdict_for_failure(posting_id, None, f"unparseable URL: {exc}")
         if cxs_url is not None:
             return probe_workday(posting_id, cxs_url)
-        details_url = details_url_for_page(page)
         if details_url is not None:
             return probe_oracle(posting_id, details_url)
         guest_url = guest_posting_url(url) if ask_linkedin_guest else None
