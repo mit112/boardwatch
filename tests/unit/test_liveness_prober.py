@@ -207,6 +207,15 @@ S22_BODY = b'{"errorCode":"S22","errorCaseId":"X","httpStatus":403,"message":"pe
             "https://acme.wd5.myworkdayjobs.com/US/job/Austin-TX/Engineer_R8",
             "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/US/job/Austin-TX/Engineer_R8",
         ),
+        # T282: an `/apply` tail is dropped; the endpoint answers it as dead for an open posting.
+        (
+            "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Austin-TX/Engineer_R123/apply",
+            "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Acme_Careers/job/Austin-TX/Engineer_R123",
+        ),
+        (
+            "https://acme.wd5.myworkdayjobs.com/en-US/Acme_Careers/job/Austin-TX/Engineer_R123/APPLY",
+            "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Acme_Careers/job/Austin-TX/Engineer_R123",
+        ),
     ],
 )
 def test_a_workday_page_maps_to_its_cxs_endpoint(page: str, cxs: str) -> None:
@@ -220,8 +229,12 @@ def test_a_workday_page_maps_to_its_cxs_endpoint(page: str, cxs: str) -> None:
     [
         "https://acme.wd5.myworkdayjobs.com/Acme_Careers",  # a board, not a posting
         "https://acme.wd5.myworkdayjobs.com/Acme_Careers/details/Engineer_R123",
-        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Austin-TX/Engineer_R123/apply",
+        # No location segment. A real shape, but a URL cut off after its location has it too,
+        # and the endpoint answers a location asked as a ref 404 (D-728).
         "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Engineer_R123",
+        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Austin_TX-3525",
+        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Engineer_R123/apply",
+        "https://acme.wd5.myworkdayjobs.com/Acme_Careers/job/Austin-TX/Engineer_R123/apply/x",
         "https://wd1.myworkdaysite.com/recruiting/uchicago/External",
         "https://wd1.myworkdaysite.com/recruiting/uchicago/es/External/job/Madrid/Analyst_JR1",
         "https://boards.greenhouse.io/acme/jobs/1",
@@ -364,10 +377,35 @@ def test_an_oracle_posting_page_maps_to_its_details_resource(page: str) -> None:
     assert details_url_for_page(page) == ORA_DETAILS
 
 
+ORA_SITELESS = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/job/26012119"
+ORA_DETAILS_NO_SITE = ORA_DETAILS.removesuffix(",siteNumber=CX_1")
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        ORA_SITELESS,
+        ORA_SITELESS + "/",
+        ORA_SITELESS + "?utm_medium=jobboard",
+        ORA_SITELESS.replace(".com/", ".com:443/").replace("/en/", "/sv/"),
+    ],
+)
+def test_a_siteless_oracle_page_is_asked_without_a_site(page: str) -> None:
+    """T282: the resource ignores `siteNumber` (278 of 278 alike, 2026-12-01), so a page that
+    names none is asked with none, never with a guessed one."""
+    from boardwatch.providers.oraclehcm import details_url_for_page  # noqa: PLC0415
+
+    assert details_url_for_page(page) == ORA_DETAILS_NO_SITE
+
+
 @pytest.mark.parametrize(
     "url",
     [
-        "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/job/26012119",  # no site
+        # site-less, but a custom domain: a host that is not Oracle answers the resource 404
+        "https://careers.acme.example/hcmUI/CandidateExperience/en/job/26012119",
+        "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/job/R271283",
+        "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/requisitions/preview/1",
+        "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/job/1/apply",
         "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
         "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/abc",
         "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/1/apply",
@@ -401,6 +439,91 @@ def test_an_oracle_page_is_never_fetched_its_details_resource_is(tmp_path: Path)
     assert details.call_count == 1
     assert details.calls[0].request.headers["accept"] == "application/json"
     assert (result.verdict, result.signal) == ("alive", "refetch_ok")
+
+
+@respx.mock
+def test_a_siteless_oracle_page_is_never_fetched_its_details_resource_is(tmp_path: Path) -> None:
+    page = respx.get(ORA_SITELESS).mock(return_value=httpx.Response(200))
+    details = respx.get(ORA_DETAILS_NO_SITE).mock(
+        return_value=httpx.Response(200, content=b'{"items":[],"count":0}')
+    )
+
+    result = build_prober(_settings(tmp_path))(42, ORA_SITELESS)
+
+    assert not page.called
+    assert details.call_count == 1
+    assert (result.verdict, result.signal) == ("dead", "oracle_unposted")
+
+
+def _recruitics(inner: str) -> str:
+    from urllib.parse import quote  # noqa: PLC0415
+
+    return f"https://jsv3.recruitics.com/redirect?rx_cid=1&rx_jobId=2&rx_url={quote(inner, safe='')}"
+
+
+def test_a_stored_url_that_does_not_parse_is_UNKNOWN_and_never_raises(  # noqa: N802
+    tmp_path: Path,
+) -> None:
+    """The death sweep calls the prober with no handler around it, so a raise ends the sweep."""
+    result = build_prober(_settings(tmp_path))(42, "https://[")
+
+    assert result.verdict == "unknown"
+
+
+def test_a_recruitics_wrapper_with_a_blank_second_target_is_not_unwrapped() -> None:
+    from boardwatch.pipeline.liveness import _unwrapped  # noqa: PLC0415
+
+    target = _recruitics(WD_PAGE).split("rx_url=")[1]
+    wrapped = f"https://jsv3.recruitics.com/redirect?rx_url=&rx_url={target}"
+    assert _unwrapped(wrapped) == wrapped
+
+
+@pytest.mark.parametrize(
+    ("inner", "asked"),
+    [
+        (ORA_PAGE + "?rx_a=0&rx_ch=jobp4p", ORA_DETAILS),
+        (WD_PAGE, WD_CXS),
+    ],
+)
+@respx.mock
+def test_a_recruitics_wrapped_api_page_is_asked_through_its_api(
+    tmp_path: Path, inner: str, asked: str
+) -> None:
+    """T282: the wrapper redirects to `rx_url`, so probing it can never strike; the Workday or
+    Oracle page inside is asked as if it had been stored bare."""
+    wrapper = respx.get(url__startswith="https://jsv3.recruitics.com/").mock(
+        return_value=httpx.Response(404)
+    )
+    api = respx.get(asked).mock(return_value=httpx.Response(403, content=S22_BODY))
+
+    build_prober(_settings(tmp_path))(42, _recruitics(inner))
+
+    assert not wrapper.called
+    assert api.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        "https://jobs.example.test/en-us/details/200353151-0836",
+        "https://[",  # not a URL: the mappers would raise on it
+    ],
+)
+@respx.mock
+def test_a_recruitics_wrapped_page_without_an_api_keeps_the_wrapper_probe(
+    tmp_path: Path, inner: str
+) -> None:
+    wrapped = _recruitics(inner)
+    wrapper = respx.get(wrapped).mock(return_value=httpx.Response(200))
+    page = respx.get(url__startswith="https://jobs.example.test/").mock(
+        return_value=httpx.Response(404)
+    )
+
+    result = build_prober(_settings(tmp_path))(42, wrapped)
+
+    assert wrapper.call_count == 1
+    assert not page.called
+    assert result.verdict == "alive"
 
 
 @respx.mock

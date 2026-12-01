@@ -801,12 +801,14 @@ def parse_posting(
     )
 
 
-def details_url(host: str, site: str, posting_id: str) -> str:
+def details_url(host: str, site: str | None, posting_id: str) -> str:
     """One requisition's detail resource. Shared by the scan's detail fetch and the liveness
-    probe, so the two ask the same question."""
+    probe, so the two ask the same question. `site` None asks without `siteNumber`, which the
+    resource answers exactly as with it (T282, `details_url_for_page`)."""
+    site_arg = "" if site is None else f",siteNumber={site}"
     return (
         f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
-        f"?expand=all&onlyData=true&finder=ById;Id={posting_id},siteNumber={site}"
+        f"?expand=all&onlyData=true&finder=ById;Id={posting_id}{site_arg}"
     )
 
 
@@ -824,13 +826,28 @@ def details_url_for_page(url: str) -> str | None:
 
     The page is a client-rendered shell that answers 200 whatever the requisition's state, so
     the liveness probe asks this resource instead (`pipeline/liveness.py`). Exactly
-    `{host}/hcmUI/CandidateExperience/{locale}/sites/{site}/{tail}/{id}`, with the query string
-    ignored. Anything looser (no site segment, a redirect wrapper) is None and keeps the page
-    probe: a guessed site would answer an empty `items`, and that is read as a death.
+    `{host}/hcmUI/CandidateExperience/{locale}/sites/{site}/{tail}/{id}`, or the site-less
+    `{host}/hcmUI/CandidateExperience/{locale}/job/{id}`, with the query string ignored.
+
+    The site-less page is asked without `siteNumber` (T282). Measured 2026-12-01: the resource
+    ignores the site. On all 77 watched boards, 278 of 278 requisitions answered the same with
+    their own site and with none, including the three hosts with two sites, asked under the other
+    one; on the 22 hosts that carry site-less rows, 88 of 88 ids from the live listing answered
+    with no site, and an id that does not exist answered empty. Anything looser (a host off
+    `*.oraclecloud.com`, a non-numeric id, a redirect wrapper) is None and keeps the page probe:
+    a host that is not Oracle would answer the resource path 404, and that is read as a death.
     """
     parts_url = urlsplit(url)
     parts = [part for part in parts_url.path.split("/") if part]
-    if len(parts) < 7 or tuple(x.lower() for x in parts[:2]) != _UI_PREFIX:
+    if tuple(x.lower() for x in parts[:2]) != _UI_PREFIX:
+        return None
+    if len(parts) == 5 and parts[3].lower() == "job" and parts[4].isdigit():
+        try:
+            host = _validated_host((parts_url.hostname or "").lower())
+        except ValueError:
+            return None
+        return details_url(host, None, parts[4])
+    if len(parts) < 7:
         return None
     if parts[3].lower() != _SITES_SEGMENT or not parts[-1].isdigit():
         return None
