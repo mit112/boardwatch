@@ -50,7 +50,9 @@ def arming(
     ctx: typer.Context,
     as_json: bool = typer.Option(False, "--json", help="Emit JSON instead of text."),
 ) -> None:
-    """T340's arming report: sweep stagger, nightly pages and closures before and after arming."""
+    """Whether each head-scan provider is ready to arm: its sweep stagger, and its nightly pages
+    and closures before and after it was armed."""
+    # T340 slice 5 (D-725, plan v2 item 8): the arming criteria. Arming stays the owner's call.
     settings = load_settings(data_dir=ctx.obj)
     out = narrative(as_json, console)
     try:

@@ -327,7 +327,8 @@ the shortfall named. Takes `--json`. Opens the store without migrating (no migra
     ),
     "arming": Entry(
         ("reads store",),
-        """Whether each provider with a head or window listing (T340) is ready to arm: how its
+        # T340 slice 5 (D-725).
+        """Whether each provider with a head or window listing is ready to arm: how its
 sweep stagger spreads the pages over `full_sweep_nights`, its nightly boards, pages, requests,
 new postings and closures, and its closures per 7-night week before and after the night it was
 armed, against a 10% bar and beside the baseline's own week-to-week change. Arms nothing. Takes
