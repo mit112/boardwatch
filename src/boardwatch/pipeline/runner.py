@@ -124,7 +124,7 @@ from boardwatch.pipeline.on_disk_links import drain_grnh_seeds, record_on_disk_l
 from boardwatch.pipeline.policy import run_policy_version
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.pipeline.run_status import RunStatus, reporting_run_status
-from boardwatch.pipeline.slate_cut import SlateCutRecord
+from boardwatch.pipeline.slate_cut import SlateCutRecord, gate_readings
 from boardwatch.pipeline.value_shadow import ValueShadow
 from boardwatch.profile_bundle.paths import resolve_bundle_root
 from boardwatch.projection.errors import ProjectionError
@@ -143,6 +143,7 @@ from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.direct_share import DirectShareTally, attribute
 from boardwatch.rank.role_gate import taxonomy_role_verdict
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
+from boardwatch.rank.slate_order import seniority_first_cut
 from boardwatch.rank.tenant_assumptions import (
     TenantAssumptionReport,
     TenantAssumptionTally,
@@ -3231,9 +3232,12 @@ def _run_pipeline_leased(
             value_shadow.sent_slate(gate_result.sent_ids)
         # T63 — THE CUT, and it is the last line at which `leads` is the depth slate. Everything
         # below sees only the delivered slate: the lane split, projection, the tailor loop, the
-        # cohort guard and the `seen` write. Taken in RANKER order off the post-gate survivors,
-        # so a lead the judge rejected or liveness withheld gives its slot back to the next lead
-        # down rather than shrinking the day's delivery.
+        # cohort guard and the `seen` write. Taken off the post-gate survivors, so a lead the
+        # judge rejected or liveness withheld gives its slot back to the next lead down rather
+        # than shrinking the day's delivery. With `gate.seniority_hold` on, the slots go to
+        # eligible in-band survivors first, then eligible ones with no seniority reading, then
+        # the rest, ranker order deciding inside each group (T368, `rank/slate_order.py`): an
+        # above-band lead would only reach `_review`. The delivered leads keep ranker order.
         #
         # A cut lead gets NO `seen` row (see the disposition call at the end of this function):
         # it was never presented to anybody, and a `seen` row would bury it for the whole TTL —
@@ -3244,9 +3248,16 @@ def _run_pipeline_leased(
         # is kept up to the ceiling, and undecided leads fill up to `top_n` (`_slate_size`).
         slate_size = _slate_size(leads, top_n=top_n, ceiling=settings.slate_ceiling)
         survivors = leads
-        beyond_slate = leads[slate_size:] if rank_limit > top_n else []
-        if beyond_slate:
-            leads = leads[:slate_size]
+        if rank_limit > top_n and settings.gate.seniority_hold and len(leads) > slate_size:
+            survivor_ids = [posting.posting_id for posting in survivors]
+            decisions, seniority, _ = gate_readings(engine, settings, survivor_ids)
+            kept = seniority_first_cut(survivor_ids, decisions, seniority, slate_size)
+            leads = [posting for posting in survivors if posting.posting_id in kept]
+            beyond_slate = [posting for posting in survivors if posting.posting_id not in kept]
+        else:
+            beyond_slate = leads[slate_size:] if rank_limit > top_n else []
+            if beyond_slate:
+                leads = leads[:slate_size]
         beyond_slate_ids = frozenset(posting.posting_id for posting in beyond_slate)
         # T368: every post-gate survivor as the cut saw it, so the cut's order can be replayed.
         # Recorded only; `survivors` is the list the cut sliced, which it never mutates.

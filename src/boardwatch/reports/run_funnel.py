@@ -3891,7 +3891,7 @@ def funnel_to_markdown(funnel: RunFunnel) -> str:
         "*`routing hash` is the one value above that is NOT about which postings became leads. "
         "It covers which LANE a delivered lead lands in — the knobs `config hash` "
         "excludes that can still move a lead between the apply queue and `_review`, plus the "
-        "source of the five modules that decide the lane. Two runs whose five hashes agree and "
+        "source of the six modules that decide the lane. Two runs whose five hashes agree and "
         "whose routing hash differs are not comparable as apply-lane volume readings. It is "
         "outside `policy_version`, so a routing change reopens no disposition.*",
         "",

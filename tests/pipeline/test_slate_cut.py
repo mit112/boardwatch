@@ -287,3 +287,61 @@ def test_a_run_with_the_gate_off_writes_no_record(env: Path, tmp_path: Path) -> 
     assert summary.fatal is None, summary.fatal
     assert not list((tmp_path / "apps").glob("*/slate-cut-*"))
     assert "slate_cut" not in [stage.name for stage in summary.stage_durations]
+
+
+def _in_band_world(
+    data_dir: Path, apps: Path, monkeypatch: pytest.MonkeyPatch, *, hold: bool
+) -> tuple[object, list[int]]:
+    """`_world`, with the last two survivors in the ranker's order read in band (`yes`) and the
+    first three above band (`no`), all `eligible`. Returns the summary and the ranker order."""
+    monkeypatch.setenv("GATE_FAKE_SENIORITY_YES_LAST", "2")
+    summary, _ = _world(data_dir, apps, monkeypatch, hold=hold)
+    return summary, _gate_row_order(data_dir)
+
+
+@_needs_an_executable_fake
+def test_with_the_hold_on_an_above_band_survivor_ranked_above_an_in_band_one_loses_the_slot(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T368. Five survivors, two slots: the ranker's first three are above band and the last two
+    in band. The two in-band leads are delivered, in ranker order, to the apply lane; the three
+    above-band leads sit beyond the cut with no `seen` row, so they rank again next run."""
+    summary, order = _in_band_world(env, tmp_path / "apps", monkeypatch, hold=True)
+    assert summary.fatal is None, summary.fatal  # type: ignore[attr-defined]
+
+    delivered = [lead.posting_id for lead in summary.tailored]  # type: ignore[attr-defined]
+    assert delivered == order[3:]
+    assert summary.beyond_slate_ids == sorted(order[:3])  # type: ignore[attr-defined]
+    rows = _file(tmp_path / "apps")["survivors"]
+    assert [r["posting_id"] for r in rows] == order  # type: ignore[index]
+    assert [r["in_slate"] for r in rows] == [False, False, False, True, True]  # type: ignore[index]
+    assert [r["lane"] for r in rows] == [None, None, None, "apply", "apply"]  # type: ignore[index]
+    # No lead beyond the cut is buried: the only ledger rows are the two delivered leads'.
+    from tests.pipeline.test_gate_stage import _job_of
+
+    assert set(_dispositions(env)) == set(_job_of(env, order[3:]).values())
+
+
+@_needs_an_executable_fake
+def test_with_the_hold_off_the_cut_keeps_the_rankers_order(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The control for the test above: the same readings with `seniority_hold` off (the default)
+    deliver the ranker's first two, as before T368, since an above-band lead is not sent to
+    review."""
+    summary, order = _in_band_world(env, tmp_path / "apps", monkeypatch, hold=False)
+    assert summary.fatal is None, summary.fatal  # type: ignore[attr-defined]
+    assert [lead.posting_id for lead in summary.tailored] == order[:2]  # type: ignore[attr-defined]
+
+
+@_needs_an_executable_fake
+def test_the_replay_of_a_run_made_with_the_hold_on_swaps_nothing(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replay reads the cut's own groups, so it reproduces the delivered slate."""
+    from tools.slate_cut_replay import replay
+
+    _in_band_world(env, tmp_path / "apps", monkeypatch, hold=True)
+    result = replay(_file(tmp_path / "apps"))
+    assert (result.swapped_in, result.swapped_out) == ((), ())
+    assert result.eligible_in_band_beyond == 0

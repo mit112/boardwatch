@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **With `gate.seniority_hold` on, the slate cut gives its slots to eligible in-band survivors first (T368, D-729).**
+  The cut used to keep the post-gate survivors in ranker order, so a lead the judge had just read above the target
+  band took a slot and the lane split sent it to `_review`, while an eligible in-band lead below it waited beyond the
+  cut. The cut now keeps, in this order, survivors the judge read `eligible` with seniority `yes`, then `eligible`
+  with seniority `unclear` or no reading, then the rest (seniority `no`, or a decision that is `uncertain`,
+  `ineligible` or absent); ranker order decides inside each group, the slate size is unchanged and the delivered leads
+  keep ranker order. A lead that loses its slot gets no `seen` row and ranks again next run. The groups live in
+  `rank/slate_order.py`, which `tools.slate_cut_replay` now reads too, so a run made with the hold on replays with no
+  swaps; the module is part of `routing_hash`, which therefore moves. With the hold off (the default) the cut is
+  unchanged. On the maintainer's last 8 nightlies the replay moved 13 to 34 of 100 slots a night (24 on run 2974),
+  almost all from above-band review leads to eligible ones.
 - **The death probe asks three more Workday and Oracle HCM URL shapes through their APIs, not the page (T282, D-728).**
   An Oracle HCM page with no site segment (`/hcmUI/CandidateExperience/{locale}/job/{id}` on `*.oraclecloud.com`) is
   asked through the requisition detail resource without `siteNumber`, which the resource ignores. A Workday page's

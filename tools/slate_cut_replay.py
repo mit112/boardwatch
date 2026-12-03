@@ -5,15 +5,8 @@ survivors sat beyond the cut, how many above-band (`no`) survivors took slate sl
 seniority-first stable cut would have put in the slate instead, holding the slate size fixed at
 the slots each run filled (a slot taken is not a delivery: a lead can still fail to render).
 
-The cut's groups read the decision and the seniority reading together, because the two reads are
-keyed differently and a seniority `yes` alone is not an opportunity: the judge can answer
-`uncertain` with seniority `yes`, and after an effort switch a lead can carry `yes` from the old
-effort with no current decision.
-
-    1. in band:  decision `eligible` and seniority `yes`
-    2. open:     decision `eligible` and seniority `unclear` or absent
-    3. the rest: seniority `no`, or a decision that is absent, `uncertain` or `ineligible`
-
+The groups are the cut's own (`boardwatch.rank.slate_order.cut_group`, D-729), so on a run made
+with `gate.seniority_hold` on the replay's slate is the delivered one and every swap count is 0.
 Ranker order (`position`) decides inside a group. Only files are replayed: a replay rebuilt from
 gate rows alone would miss every survivor whose reading already stood, so it would be partial.
 By default only runs that scanned (nightlies) are read; an intraday pass shares the day folder.
@@ -30,14 +23,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from boardwatch.rank.slate_order import cut_group
+
 PREFIX = "slate-cut-"
 
 
 def _group(row: dict[str, object]) -> int:
-    if row.get("decision") != "eligible":
-        return 2
-    fit = row.get("seniority_fit")
-    return 0 if fit == "yes" else 2 if fit == "no" else 1
+    decision, fit = row.get("decision"), row.get("seniority_fit")
+    return cut_group(
+        decision if isinstance(decision, str) else None, fit if isinstance(fit, str) else None
+    )
 
 
 @dataclass(frozen=True)
