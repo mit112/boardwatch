@@ -116,6 +116,16 @@ class GateTier(BaseModel):
     #: judge identity just changed, has no model until the readings exist. The model orders
     #: nothing; this only decides whether it exists.
     value_model_min_readings: int = Field(default=1000, ge=1)
+    #: T367. Send the backlog in the value model's order: ever-eligible postings first, then an
+    #: exploration share drawn at random (the control), then the rest by P(good)
+    #: (`rank/backlog_order.py`). Off by default: the existing order stands. With no model (too
+    #: few readings under the current judge) the existing order stands too. It changes WHEN a
+    #: posting is judged, never the verdict it receives — `backlog_budget`'s class.
+    backlog_value_order: bool = False
+    #: T367. The share of the backlog budget, left after the ever-eligible postings, drawn
+    #: uniformly at random from the other candidates, rounded down. Read only while
+    #: `backlog_value_order` is on.
+    backlog_exploration_share: float = Field(default=0.15, ge=0.0, le=1.0)
     #: Whether the judge's `seniority_fit` reading HOLDS a lead for review (2026-09-13).
     #:
     #: **Off by default, and the default is a measurement, not caution.** The reading is always

@@ -320,8 +320,16 @@ _GATE_KEYS: dict[str, str] = {
         "next run"
     ),
     "value_model_min_readings": (
-        "readings the judge must have under its current identity before the shadow value model "
-        "trains (it orders nothing); next run"
+        "readings the judge must have under its current identity before the value model "
+        "trains; next run"
+    ),
+    "backlog_value_order": (
+        "send the backlog by the value model's P(good), after ever-eligible postings and a "
+        "random exploration share; off = newest first; next run"
+    ),
+    "backlog_exploration_share": (
+        "share of the backlog budget drawn at random as the value order's control, 0-1; "
+        "next run"
     ),
     "seniority_hold": (
         "hold a lead for review when the judge reads its BODY as above the target band; "
