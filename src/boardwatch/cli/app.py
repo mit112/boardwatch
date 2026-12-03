@@ -14,6 +14,7 @@ from boardwatch.cli.digest_cmd import digest as _digest
 from boardwatch.cli.doctor_cmd import doctor as _doctor
 from boardwatch.cli.eligibility_cmd import eligibility_app
 from boardwatch.cli.export_cmd import export as _export
+from boardwatch.cli.gaps_cmd import gaps as _gaps
 from boardwatch.cli.guide_cmd import guide as _guide
 from boardwatch.cli.guide_cmd import skill as _skill
 from boardwatch.cli.identities_cmd import identities_app
@@ -99,6 +100,7 @@ app.add_typer(eligibility_app, name="eligibility", rich_help_panel=REVIEW)
 app.add_typer(track_app, name="track", rich_help_panel=REVIEW)
 app.add_typer(tailor_app, name="tailor", rich_help_panel=REVIEW)
 app.command("stats", rich_help_panel=REVIEW)(_stats)
+app.command("gaps", rich_help_panel=REVIEW)(_gaps)
 app.command("export", rich_help_panel=REVIEW)(_export)
 app.add_typer(config_app, name="config", rich_help_panel=SETUP)
 app.add_typer(settings_app, name="settings", rich_help_panel=SETUP)

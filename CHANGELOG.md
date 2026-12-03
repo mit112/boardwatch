@@ -240,6 +240,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`boardwatch gaps`: the requirement terms your delivered leads ask for and your résumé lacks (T383, D-732).**
+  Over the canonical jobs delivered in the last `--days` (default 30), applied or not, that the rules have not ruled
+  ineligible, it lists each requirement term with the share of your delivered leads that ask for it, the lanes, the
+  denominator source (qualifications span or whole body) and up to three example postings. `gap` terms are nowhere on
+  your master résumé; `mentioned` terms are written on it outside its bullets and skill groups, so write them down as
+  skills. Terms the résumé already claims are counted, not listed. A lead whose JD names no recognized term is counted
+  apart, never as zero, and the tailored résumés are never read. `--lane apply|review|all`, `--min-share` (default
+  0.1), `--json`. Read-only (`get_readonly_engine`; an absent or older store is refused). The JD parse runs in a
+  process pool past 500 bodies: about 5,600 leads take 4.3 to 4.8 s, against 14 s serially. The web panel (T384)
+  will read the same `delivery/api.gaps_payload`.
 - **`boardwatch arming`: whether a head-scan provider is ready to arm (T340 slice 5a, D-725).** For SmartRecruiters,
   Workday and Oracle HCM, armed or not: how the sweep stagger spreads the provider's pages over `full_sweep_nights`
   (the schedule's own cost query, now shared with the scan), each night's boards listed in full, by window and by

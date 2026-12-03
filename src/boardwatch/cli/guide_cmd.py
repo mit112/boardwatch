@@ -151,10 +151,10 @@ what a scheduler runs every morning. `boardwatch web` is the page the person rev
 Every command whose entry says `reads store` or `writes store` opens the SQLite store. The note
 `(default context: applies pending schema migrations first)` on a command's effect line is the
 only thing that says it migrates UP FRONT; a command without that note either migrates later
-(`scan` and `run`, inside the scan lock) or not at all (`doctor`, `coverage`, `arming`, `seeds`,
-`companies discover`, `companies discover-grnh`, `companies discover-crawl`, `web`). `show`,
-`stats` and `export` backfill extractions and eligibility verdicts on the way to their readout.
-`top` backfills the same way, and marks what it surfaced `seen` only when given `--record`.
+(`scan` and `run`, inside the scan lock) or not at all (`doctor`, `coverage`, `arming`, `gaps`,
+`seeds`, `companies discover`, `companies discover-grnh`, `companies discover-crawl`, `web`).
+`show`, `stats` and `export` backfill extractions and eligibility verdicts on the way to their
+readout. `top` backfills the same way, and marks what it surfaced `seen` only when given `--record`.
 `doctor` writes board health. So there is no boardwatch command that inspects a store and leaves
 it byte-identical, except the ones marked `pure`.
 
@@ -336,6 +336,20 @@ change the weeks before showed. From each nightly's funnel artifact under `--out
 stage's time and the liveness stage's dead slots, also per week around the armed night. Arms
 nothing. Takes `--json`. It opens the store read-only (`get_readonly_engine`) and writes nothing,
 which nothing in its own body would tell you.""",
+        migrates=False,
+    ),
+    "gaps": Entry(
+        ("reads store",),
+        # T383 (D-732).
+        """The requirement terms your delivered leads ask for that your master résumé does not
+claim as a skill: for each, the share of your delivered leads that ask for it, the lanes, and up
+to three example postings. `gap` terms are nowhere on the résumé; `mentioned` terms are written
+outside its bullets and skill groups (write them down as skills). Counts the canonical jobs
+delivered in the last `--days` (default 30), applied or not, that the rules have not ruled
+ineligible; a lead whose JD names no recognized term is counted apart, never as zero. Never the
+tailored résumé. `--lane apply|review|all`, `--min-share` (default 0.1), `--json`. It opens the
+store read-only (`get_readonly_engine`) and writes nothing, which nothing in its own body would
+tell you.""",
         migrates=False,
     ),
     "seeds": Entry(

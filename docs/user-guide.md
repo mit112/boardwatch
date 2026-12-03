@@ -303,6 +303,31 @@ The first view partitions recent postings into `qualified` / `uncertain` / `inel
 qualified. The second view is the pipeline: seen → passes filters → not ineligible → tracked.
 It needs a profile, so run `boardwatch init` first.
 
+## What your leads ask for that your résumé lacks
+
+`boardwatch gaps` reads the requirement terms in the job descriptions of your delivered leads and
+checks each one against your master résumé (`resume.yaml`), never against the tailored copies:
+
+```bash
+boardwatch gaps                    # the last 30 days, both lanes, terms asked by 10% or more
+boardwatch gaps --days 60 --lane apply --min-share 0.2
+boardwatch gaps --json
+```
+
+Each term shows the share of your delivered leads that ask for it, the lanes it came from, and
+up to three example postings. Two kinds are listed:
+
+- **Not on your résumé** (`gap`): a skill to learn, or one you have and never wrote down.
+- **On your résumé, but not as a skill** (`mentioned`): the term appears in your header,
+  education or other lines, but not in a bullet or a skill group. Write it down as a skill, and
+  every later lead that asks for it counts it as covered.
+
+Terms your bullets and skill groups already claim are counted, not listed. The leads counted are
+the jobs delivered in the window, applied or not, that the rules have not ruled ineligible; a
+lead whose description names no recognized term is counted apart, never as zero. The share is a
+count over your own leads, not a statement about what employers want. The command reads the
+store without changing it.
+
 ## Take your data with you
 
 ```bash

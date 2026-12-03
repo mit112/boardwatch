@@ -61,6 +61,21 @@ def resume_fact_skills(master: Resume, taxonomy: Taxonomy) -> frozenset[str]:
     return frozenset(taxonomy.extract("\n".join(parts)))
 
 
+def resume_prose_skills(master: Resume, taxonomy: Taxonomy) -> frozenset[str]:
+    """Canonical skills the MASTER résumé names OUTSIDE its skill facts: the header, education,
+    extracurricular and title lines, entry headings, and bullet tech tags (T383's `mentioned`).
+
+    Never a coverage input. It only tells `boardwatch gaps` that a term the résumé does not claim
+    as a skill is written somewhere on it, so the user can write it down as one.
+    """
+    parts = [*master.header, *master.education, *master.extracurricular]
+    parts += [master.title] if master.title else []
+    for entry in master.entries:
+        parts += [text for text in (entry.heading, entry.title, entry.subtitle) if text]
+        parts += [tag for bullet in entry.bullets for tag in bullet.tech_tags]
+    return frozenset(taxonomy.extract("\n".join(parts)))
+
+
 def coverage_report(
     jd_requirement_skills: frozenset[str],
     resume_skills: frozenset[str],
