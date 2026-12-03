@@ -939,6 +939,67 @@ export interface CompanyHiring {
   watched_rows: CompanyHiringRow[];
 }
 
+/*
+ * `GET /api/gaps?days=` (T383, T384, D-732). The requirement terms the leads delivered in the window
+ * ask for, against the MASTER résumé. `leads` is every delivered job in the window whose rules
+ * verdict is not ineligible; `share` is over `measured`, the leads whose description named a
+ * recognized term, never over `leads`. `problem` set means no bucket could be computed: render it
+ * as that named state, never as an all-gap table. `have` terms are counted (`have_terms`), not listed.
+ */
+export type GapLane = "apply" | "review" | "closed";
+export type GapBucket = "gap" | "mentioned";
+
+export interface GapTerm {
+  term: string;
+  bucket: GapBucket;
+  leads: number;
+  share: number;
+  lanes: GapLane[];
+  sources: Record<string, number>;
+  /** Up to three posting ids, most recently delivered first; each is named in `Gaps.postings`. */
+  examples: number[];
+}
+
+export interface GapPosting {
+  posting_id: number;
+  title: string;
+  company: string;
+  url: string | null;
+}
+
+export interface RisingTerm {
+  term: string;
+  bucket: GapBucket;
+  leads: number;
+  share: number;
+  previous_leads: number;
+  previous_share: number;
+}
+
+export interface Gaps {
+  window_days: number;
+  since: string;
+  lane: string;
+  problem: "no_resume" | "no_taxonomy" | null;
+  leads: number;
+  lanes: Record<GapLane, number>;
+  measured: number;
+  no_requirements: number;
+  unmeasured: number;
+  have_terms: number;
+  terms: GapTerm[];
+  postings: GapPosting[];
+  /** The previous window of the same length. `comparable` is false unless both windows have 10
+   *  measured leads; `rising` is then empty. */
+  comparison: {
+    since: string;
+    leads: number;
+    measured: number;
+    comparable: boolean;
+    rising: RisingTerm[];
+  };
+}
+
 export interface RunsResponse {
   runs: RunSummary[];
 }

@@ -36,10 +36,16 @@ from boardwatch.cli.app import app
 # A ticket (`T43`), a decision (`D-498`, `D-P3-13`), a design-spec section (`§18`), a program
 # phase (`P6`, `P1a`) or an acceptance bar (`B8`). `\b` keeps an ISO time such as `06:00T12` and
 # a word such as `P2P` from matching.
-INTERNAL_REF = re.compile(r"\b(?:T\d{1,4}|D-\d{2,4}|B[1-8]|P\d+[a-z]?|R-\d+)\b|§")
+REFS = r"T\d{1,4}|D-\d{2,4}|B[1-8]|P\d+[a-z]?|R-\d+"
+INTERNAL_REF = re.compile(rf"\b(?:{REFS})\b|§")
 
 PACKAGE_ROOT = Path(boardwatch.__file__).resolve().parent
 BUNDLE_ASSETS = PACKAGE_ROOT / "web" / "static" / "assets"
+
+#: A match in the bundle that is a bare operand of minified code, not text: the minifier's own names
+#: can read as a reference (`I[R-1]` is a subtraction, T384). Prose has a space or a quote beside a
+#: reference, and an opening parenthesis is left out so "(R-108)" in copy is still caught.
+MINIFIED_OPERAND = re.compile(rf"(?<=[\[=,?:])(?:{REFS})(?=[\],;?:)}}])")
 
 FIX = (
     "reword the text for a user who has never seen this repository, and keep the reference as a "
@@ -174,7 +180,14 @@ def test_the_web_bundle_names_no_internal_reference() -> None:
     offenders = [
         f"{bundle.name}: ...{_snippet(text, ref)}..."
         for bundle in bundles
-        for text in [bundle.read_text(encoding="utf-8")]
+        for text in [MINIFIED_OPERAND.sub("", bundle.read_text(encoding="utf-8"))]
         for ref in dict.fromkeys(internal_refs(text))
     ]
     assert not offenders, f"{FIX} in web/src, then run `make web`:\n" + "\n".join(offenders)
+
+
+def test_only_a_bare_operand_of_minified_code_is_exempt_in_the_bundle() -> None:
+    """The exemption is code-shaped on both sides; a reference in copy keeps its space or quote."""
+    assert MINIFIED_OPERAND.sub("", "I[R-1],x=T12;y?B2:P3}") == "I[],x=;y?:}"
+    for prose in ('"see R-108."', "`Ran (R-108)`", '"T384: done"', "'D-733'", "`at ${x} B2 `"):
+        assert MINIFIED_OPERAND.sub("", prose) == prose, prose

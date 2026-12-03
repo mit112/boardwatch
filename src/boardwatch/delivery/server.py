@@ -70,6 +70,7 @@ from sqlalchemy.exc import OperationalError
 from boardwatch.core.clock import utcnow
 from boardwatch.delivery.answers import AnswersError
 from boardwatch.delivery.api import (
+    GAPS_MAX_DAYS,
     NOTE_MAX_CHARS,
     SETTABLE_STATUSES,
     ApiContext,
@@ -82,6 +83,7 @@ from boardwatch.delivery.api import (
     detail_payload,
     form_questions_payload,
     funnel_payload,
+    gaps_panel_payload,
     local_today,
     near_miss_payload,
     queue_payload,
@@ -614,6 +616,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 )
                 self._json(HTTPStatus.OK, hiring)
                 return
+            if path == "/api/gaps":
+                self._gaps()
+                return
             if path == "/api/near-misses":
                 # A file read: the report is stored by the nightly run, never computed here.
                 self._json(HTTPStatus.OK, near_miss_payload(deps.ctx))
@@ -732,6 +737,18 @@ class ReviewHandler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "those versions are not both of that posting")
             return
         self._json(HTTPStatus.OK, diff)
+
+    def _gaps(self) -> None:
+        """`GET /api/gaps?days=N` (T384): N a whole number of days, 1 to `GAPS_MAX_DAYS`."""
+        given = parse_qs(urlsplit(self.path).query).get("days", [])
+        # ASCII digits only, as `_posting_diff` reads its ids: `str.isdigit` takes superscripts.
+        days = int(given[0]) if len(given) == 1 and re.fullmatch(r"[0-9]{1,3}", given[0]) else 0
+        if not 1 <= days <= GAPS_MAX_DAYS:
+            self._error(HTTPStatus.BAD_REQUEST, f"expected ?days=<1 to {GAPS_MAX_DAYS}>")
+            return
+        self._json(
+            HTTPStatus.OK, self._read(lambda conn, ctx: gaps_panel_payload(conn, ctx, days=days))
+        )
 
     def _answers(self) -> None:
         try:

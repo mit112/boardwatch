@@ -8,6 +8,7 @@ import { BuildEconomics } from "../components/BuildEconomics";
 import type { FunnelStage, RunFunnel, RunSummary } from "../api/types";
 import { CompanionHistory } from "../components/CompanionHistory";
 import { CompanyHiring } from "../components/CompanyHiring";
+import { GapsPanel } from "../components/GapsPanel";
 import { JudgeAgreementPanel } from "../components/JudgeAgreementPanel";
 import { NearMissPanel } from "../components/NearMissPanel";
 import { RuleDispositions } from "../components/RuleDispositions";
@@ -824,6 +825,10 @@ export function RunsPage() {
         <h2 id="run-trends" className="text-xl text-fg">Across runs</h2>
         <RunTrends />
         <BuildEconomics />
+      </section>
+      <section aria-labelledby="your-leads" className="mt-4 flex flex-col gap-4">
+        <h2 id="your-leads" className="text-xl text-fg">Your leads</h2>
+        <GapsPanel />
       </section>
       <section aria-labelledby="monitoring" className="mt-4 flex flex-col gap-4">
         <h2 id="monitoring" className="text-xl text-fg">Sources and monitoring</h2>

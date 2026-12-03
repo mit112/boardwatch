@@ -1345,6 +1345,7 @@ def delivered_unapplied(
     skipped: set[int],
     applied_too: bool = False,
     delivered_since: datetime | None = None,
+    delivered_before: datetime | None = None,
 ) -> list[QueueRow]:
     """Every delivered, unapplied, unskipped lead across ALL runs, one row per canonical job.
 
@@ -1368,12 +1369,16 @@ def delivered_unapplied(
     `applied_too` and `delivered_since` serve `boardwatch gaps` (T383, D-732), which asks what the
     delivered leads in a window asked for, applied or not. A job counts when it has a delivery in
     the window, and its posting is chosen among those deliveries by the same `_supersedes`.
+    `delivered_before` closes the window (strictly before), for the web panel's previous window
+    (T384).
     """
     applied = set() if applied_too else applied_job_ids(conn)
     settings = load_settings()
     stmt = _delivered_select()
     if delivered_since is not None:
         stmt = stmt.where(artifacts.c.created_at >= delivered_since)
+    if delivered_before is not None:
+        stmt = stmt.where(artifacts.c.created_at < delivered_before)
     # Ascending, so `_supersedes` reads a later delivery as the incumbent's challenger and its
     # liveness tie falls through to the most recent one.
     rows = conn.execute(stmt.order_by(artifacts.c.created_at, artifacts.c.id)).all()
