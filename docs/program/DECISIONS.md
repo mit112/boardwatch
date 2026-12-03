@@ -37568,3 +37568,12 @@ None of these tickets creates or changes a verdict or a rank, except J. J change
 - The official MCP SDK: stdlib JSON-RPC in about 200 lines is enough (T390 records the final choice).
 - Feeding outcomes into ranking or the value model now: T398 measures first, and any such use is a separate decision.
 - A Google query builder for discovery: the slate cap binds (D-532).
+
+**Rulings on the open questions (owner, later on 2026-12-03: "go with your choices").**
+- J is approved. T387 measures first, and T388 is built only if T387 shows the hidden text matters.
+- The order with H1–H2 before the launch is accepted, because a new user's `init` search covers 37 boards today.
+- The MCP server leaves saved application answers out of version 1 (T389). A later opt-in setting may add them.
+- Recent same-company applications are a note on the lead, with no hold (T401).
+- Alert emails (T404–T405) still wait on the owner's reading of `LINKEDIN-CLOSURE-PLAN.md`.
+- The catalog probe's timing, the version cut and the posting stay owner go-aheads at their tickets.
+- Whether a launch post leads with the owner's own outcome is undecided (T396).
