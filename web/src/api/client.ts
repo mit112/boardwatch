@@ -40,6 +40,7 @@ import type {
   NearMissesResponse,
   LeadAging,
   CompanyHiring,
+  Gaps,
   PostingLifetime,
   StoreHygiene,
   QueueDetail,
@@ -271,6 +272,9 @@ export const getVersionDiff = (postingId: number, from: number, to: number): Pro
 
 export const getCompanyHiring = (): Promise<CompanyHiring> =>
   request<CompanyHiring>("/api/company-hiring");
+
+export const getGaps = (days: number): Promise<Gaps> =>
+  request<Gaps>(`/api/gaps?days=${String(days)}`);
 
 export const getCompanions = (): Promise<CompanionsResponse> =>
   request<CompanionsResponse>("/api/companions");

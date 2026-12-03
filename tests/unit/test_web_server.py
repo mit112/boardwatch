@@ -53,7 +53,7 @@ from boardwatch.delivery.answers import (
     WORK_AUTH_JURISDICTION_WORDS,
     WORK_AUTH_STATUS_WORDS,
 )
-from boardwatch.delivery.api import TRENDS_LIMIT, ApiContext, local_today
+from boardwatch.delivery.api import GAPS_MAX_DAYS, TRENDS_LIMIT, ApiContext, local_today
 from boardwatch.delivery.queue import MANUAL_DIR, SKIPPED_DIR, sync_queue
 from boardwatch.delivery.server import (
     CONTENT_SECURITY_POLICY,
@@ -4402,6 +4402,20 @@ def test_company_hiring_is_served_read_only(live: Live, engine: Engine) -> None:
     assert by_name["Acme hire-abstain"]["eligible"] == 0
     assert got["rows"][0]["company"] == "Acme hire-ok"
     assert call(live, "/api/company-hiring").status == 401
+
+
+
+def test_gaps_is_served_with_its_comparison_and_refuses_a_bad_window(live: Live) -> None:
+    """T384: `/api/gaps?days=` serves `gaps_panel_payload`, needs the bearer, and takes exactly
+    one whole number of days from 1 to `GAPS_MAX_DAYS`."""
+    got = call(live, "/api/gaps?days=14", bearer=live.token).json()
+    assert got["window_days"] == 14
+    assert set(got["comparison"]) == {"since", "leads", "measured", "comparable", "rising"}
+    assert call(live, f"/api/gaps?days={GAPS_MAX_DAYS}", bearer=live.token).status == 200
+    for bad in ("", "?days=", "?days=0", f"?days={GAPS_MAX_DAYS + 1}", "?days=x", "?days=-1",
+                "?days=1&days=2", "?days=%C2%B9"):
+        assert call(live, "/api/gaps" + bad, bearer=live.token).status == 400, bad
+    assert call(live, "/api/gaps?days=30").status == 401
 
 
 # --------------------------------------------------------- a store behind the code (T325)

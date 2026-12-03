@@ -163,10 +163,12 @@ RUNS_LIMIT = 20
 # How many nightly runs the trend sparklines span (T299).
 TRENDS_LIMIT = 30
 
-#: Hard cap on the `requirement_terms` memo below. The queue renders a few hundred rows and grows
-#: by tens a day, so this is ample — and it is a CAP rather than an absence of one because an
-#: unbounded dict over a corpus that grows every day is a leak on a slow fuse, not a cache.
-TERM_CACHE_MAX = 5_000
+#: Hard cap on the `requirement_terms` memo below. The skill-gaps panel (T384) reads every delivered
+#: job in two windows of up to `GAPS_MAX_DAYS` each, and a busy store delivers several thousand jobs
+#: in 30 days; the queue's entries are among them. A cap under two windows would parse every render
+#: again (D-733). It is a CAP rather than an absence of one because an unbounded dict over a corpus
+#: that grows every day is a leak on a slow fuse.
+TERM_CACHE_MAX = 15_000
 
 #: Fewest unparsed JD bodies `_parse_bodies` hands to a process pool (T383).
 PARALLEL_PARSE_MIN = 500
@@ -1173,6 +1175,16 @@ GAP_LANES = {"": "apply", REVIEW_DIR: "review", CLOSED_DIR: "closed"}
 #: How many example postings one term carries.
 GAP_EXAMPLES = 3
 
+#: The longest window `GET /api/gaps` serves. The panel reads two of them, and `TERM_CACHE_MAX`
+#: is sized to hold both.
+GAPS_MAX_DAYS = 30
+
+#: A term is rising when its share grew by at least this many percentage points (T384)...
+GAPS_RISING_POINTS = 10
+
+#: ...and both windows had at least this many leads that named a recognized term.
+GAPS_RISING_MIN_LEADS = 10
+
 
 def gaps_payload(
     conn: Connection,
@@ -1181,6 +1193,7 @@ def gaps_payload(
     days: int,
     lane: str = "all",
     now: datetime | None = None,
+    until: datetime | None = None,
 ) -> dict[str, Any]:
     """The requirement terms the delivered leads of the last `days` ask for, bucketed against the
     MASTER résumé (T383, D-732). `boardwatch gaps` and the web panel (T384) both read this.
@@ -1194,6 +1207,9 @@ def gaps_payload(
     Buckets: `have` is covered by the master's bullets or skill groups (`coverage_report`'s
     numerator, so the anti-echo rule holds); `mentioned` is named elsewhere on the master;
     `gap` is absent. Only `mentioned` and `gap` terms are listed; `have` is counted.
+
+    `until` ends the window: only deliveries strictly before it count (the panel's previous
+    window, T384). `postings` names every example once, with what the panel links it by.
     """
     since = (now or utcnow()) - timedelta(days=days)
     payload: dict[str, Any] = {
@@ -1208,6 +1224,7 @@ def gaps_payload(
         "unmeasured": 0,
         "have_terms": 0,
         "terms": [],
+        "postings": [],
     }
     taxonomy = _taxonomy(ctx.settings.config_dir)
     if taxonomy is None:
@@ -1227,7 +1244,8 @@ def gaps_payload(
     rows = [
         (row, GAP_LANES[lane_decision(row).lane])
         for row in delivered_unapplied(
-            conn, skipped=set(), applied_too=True, delivered_since=to_naive_utc(since)
+            conn, skipped=set(), applied_too=True, delivered_since=to_naive_utc(since),
+            delivered_before=None if until is None else to_naive_utc(until),
         )
         if row.verdict != "ineligible"
     ]
@@ -1272,7 +1290,57 @@ def gaps_payload(
         {**entry, "share": entry["leads"] / measured, "lanes": sorted(entry["lanes"])}
         for entry in sorted(asked.values(), key=lambda e: (-e["leads"], e["term"]))
     ]
+    examples = {posting for entry in asked.values() for posting in entry["examples"]}
+    payload["postings"] = [
+        {"posting_id": row.posting_id, "title": row.title, "company": row.company,
+         "url": row.apply_url}
+        for row, _ in rows if row.posting_id in examples
+    ]
     return payload
+
+
+def rising_terms(current: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
+    """Which of `current`'s terms rose since `previous` (two `gaps_payload` windows, T384).
+
+    A term rises when its share grew by at least `GAPS_RISING_POINTS` points and both windows
+    have at least `GAPS_RISING_MIN_LEADS` measured leads (`measured`, the share's denominator).
+    Shares, never counts: windows of unequal size are the normal case. The test is in integers
+    (a/m1 - b/m0 >= p/100 as 100(a*m0 - b*m1) >= p*m1*m0), so exactly 10 points is rising,
+    which a float subtraction can read as 9.999.... A term no previous lead asked for rose from 0.
+    Nothing is persisted: both windows are read from the store each time.
+    """
+    m1, m0 = current["measured"], previous["measured"]
+    comparable = min(m1, m0) >= GAPS_RISING_MIN_LEADS
+    rising: list[dict[str, Any]] = []
+    if comparable:
+        before = {entry["term"]: entry["leads"] for entry in previous["terms"]}
+        for entry in current["terms"]:
+            a, b = entry["leads"], before.get(entry["term"], 0)
+            if 100 * (a * m0 - b * m1) >= GAPS_RISING_POINTS * m1 * m0:
+                rising.append({
+                    "term": entry["term"], "bucket": entry["bucket"],
+                    "leads": a, "share": a / m1, "previous_leads": b, "previous_share": b / m0,
+                })
+        rising.sort(key=lambda r: (r["previous_share"] - r["share"], r["term"]))
+    return {
+        "since": previous["since"],
+        "leads": previous["leads"],
+        "measured": m0,
+        "comparable": comparable,
+        "rising": rising,
+    }
+
+
+def gaps_panel_payload(
+    conn: Connection, ctx: ApiContext, *, days: int, now: datetime | None = None
+) -> dict[str, Any]:
+    """`GET /api/gaps?days=` (T384): `gaps_payload` over [now - days, now], and under
+    `comparison` what rose since [now - 2·days, now - days)."""
+    now = now or utcnow()
+    current = gaps_payload(conn, ctx, days=days, now=now)
+    edge = now - timedelta(days=days)
+    previous = gaps_payload(conn, ctx, days=days, now=edge, until=edge)
+    return {**current, "comparison": rising_terms(current, previous)}
 
 
 # ------------------------------------------------------------------------------ the answers panel
@@ -1938,6 +2006,7 @@ __all__ = [
     "RUNS_LIMIT",
     "SETTABLE_STATUSES",
     "TAXONOMY_KIND",
+    "GAPS_MAX_DAYS",
     "TERM_CACHE_MAX",
     "TRENDS_LIMIT",
     "ApiContext",

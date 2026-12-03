@@ -526,6 +526,34 @@ function route(method: string, path: string, body: unknown): unknown {
       rows: [],
       watched_rows: [],
     };
+  const gapsMatch = /^\/api\/gaps\?days=(\d+)$/.exec(path);
+  if (method === "GET" && gapsMatch !== null)
+    return {
+      window_days: Number(gapsMatch[1]),
+      since: "2026-08-01T00:00:00",
+      lane: "all",
+      problem: null,
+      leads: 24,
+      lanes: { apply: 16, review: 6, closed: 2 },
+      measured: 21,
+      no_requirements: 3,
+      unmeasured: 0,
+      have_terms: 5,
+      terms: [
+        { term: "Kubernetes", bucket: "gap", leads: 12, share: 12 / 21, lanes: ["apply", "review"],
+          sources: { body: 12 }, examples: [61310] },
+        { term: "Rust", bucket: "mentioned", leads: 4, share: 4 / 21, lanes: ["apply"],
+          sources: { body: 4 }, examples: [] },
+      ],
+      postings: [
+        { posting_id: 61310, title: "Platform Engineer", company: "Acme", url: "https://boards.test/61310" },
+      ],
+      comparison: {
+        since: "2026-07-02T00:00:00", leads: 20, measured: 18, comparable: true,
+        rising: [{ term: "Kubernetes", bucket: "gap", leads: 12, share: 12 / 21, previous_leads: 3,
+                   previous_share: 3 / 18 }],
+      },
+    };
   if (method === "GET" && path === "/api/runs/trends") return TRENDS;
   if (method === "GET" && path === "/api/board-health") return BOARD_HEALTH;
 

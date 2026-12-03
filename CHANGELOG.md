@@ -240,6 +240,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A "Skill gaps" panel in the web app, with the terms that rose since the previous window (T384, D-733).** The Runs
+  page has a new "Your leads" section. It shows `boardwatch gaps` for the last 7, 14 or 30 days: a table of term,
+  leads, share, lanes, and whether the term is on your résumé. You can sort the table by any of its headers. Terms
+  under 10% are hidden until you ask for them. Up to three example postings per term link to the board. The count of
+  leads with no recognizable requirements is printed beside the table. A term is listed as rising when its share grew
+  by 10 points or more since the window of the same length before it, and both windows have at least 10 leads that
+  named a term. Otherwise the panel prints both counts and says there are too few leads to compare. The panel reads
+  `GET /api/gaps?days=N` (N from 1 to 30). That route reads the store without changing it, and nothing is persisted. A
+  missing résumé or taxonomy is shown by name, never as an empty table. `TERM_CACHE_MAX` is now 15,000 (it was 5,000),
+  so both 30-day windows stay parsed between renders.
 - **`boardwatch gaps`: the requirement terms your delivered leads ask for and your résumé lacks (T383, D-732).**
   Over the canonical jobs delivered in the last `--days` (default 30), applied or not, that the rules have not ruled
   ineligible, it lists each requirement term with the share of your delivered leads that ask for it, the lanes, the

@@ -19,7 +19,13 @@ from sqlalchemy import Connection, Engine, insert
 
 from boardwatch.core.settings import load_settings
 from boardwatch.delivery import api
-from boardwatch.delivery.api import _TERM_CACHE, ApiContext, gaps_payload
+from boardwatch.delivery.api import (
+    _TERM_CACHE,
+    ApiContext,
+    gaps_panel_payload,
+    gaps_payload,
+    rising_terms,
+)
 from boardwatch.store.applications import create_application
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting
@@ -318,3 +324,125 @@ def test_the_pooled_parse_gives_the_serial_answer(
     monkeypatch.setattr(api, "_parse_workers", lambda: 2)
     assert _gaps(engine, ctx) == serial
     assert {t["term"] for t in serial["terms"]} == {"Kubernetes", "Rust", "React"}
+
+
+def test_each_example_carries_the_title_company_and_link_the_panel_prints(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """T384: the panel links an example to its posting, so the payload names every example once.
+    Mutation watched failing: building `postings` from the first term's examples only drops `r`."""
+    with engine.begin() as conn:
+        k, _ = _deliver(conn, "k", "We work in Kubernetes.")
+        r, _ = _deliver(conn, "r", "We work in React.")
+    postings = {p["posting_id"]: p for p in _gaps(engine, ctx)["postings"]}
+    assert set(postings) == {k, r}
+    assert postings[k] == {
+        "posting_id": k, "title": "Software Engineer", "company": "Acme k",
+        "url": "https://boards.test/k",
+    }
+
+
+# ------------------------------------------------------------- the panel: what rose (T384)
+
+
+def _fill(conn: Connection, prefix: str, *, asks: int, of: int, at: datetime) -> None:
+    """`of` measured leads delivered just before `at`; the first `asks` ask for Kubernetes and
+    the rest for React."""
+    for i in range(of):
+        body = "We work in Kubernetes." if i < asks else "We work in React."
+        _deliver(conn, f"{prefix}{i}", body, delivered_at=at - timedelta(minutes=i))
+
+
+def _panel(engine: Engine, ctx: ApiContext, days: int = 30) -> dict[str, Any]:
+    with engine.connect() as conn:
+        return gaps_panel_payload(conn, ctx, days=days, now=NOW)
+
+
+def test_a_term_at_2_of_20_then_12_of_20_is_rising(engine: Engine, ctx: ApiContext) -> None:
+    """The ticket's case, through the store. React goes 18/20 to 8/20, so it is not rising."""
+    with engine.begin() as conn:
+        _fill(conn, "then", asks=2, of=20, at=NOW - timedelta(days=45))
+        _fill(conn, "now", asks=12, of=20, at=NOW - timedelta(hours=1))
+    panel = _panel(engine, ctx)
+    comparison = panel["comparison"]
+    assert (panel["measured"], comparison["measured"], comparison["leads"]) == (20, 20, 20)
+    assert comparison["comparable"] is True
+    assert [r["term"] for r in comparison["rising"]] == ["Kubernetes"]
+    kube = comparison["rising"][0]
+    assert (kube["previous_leads"], kube["leads"]) == (2, 12)
+    assert (kube["previous_share"], kube["share"]) == (pytest.approx(0.1), pytest.approx(0.6))
+    assert kube["bucket"] == "gap"
+
+
+def test_the_previous_window_ends_where_the_current_one_starts(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """[now - 2d, now - d) against [now - d, now]. A lead delivered exactly at now - d is the
+    current window's alone; one a minute earlier is the previous window's; one older than 2d is
+    in neither.
+
+    Mutations watched failing: the previous window read without its upper bound counts `edge`
+    too (measured 2); a previous window of [now - 2d - d, now - d) counts `ancient` (measured 2).
+    """
+    with engine.begin() as conn:
+        _deliver(conn, "edge", "We work in Kubernetes.", delivered_at=NOW - timedelta(days=30))
+        _deliver(conn, "before", "We work in Rust.",
+                 delivered_at=NOW - timedelta(days=30, minutes=1))
+        _deliver(conn, "ancient", "We work in React.",
+                 delivered_at=NOW - timedelta(days=60, minutes=1))
+    panel = _panel(engine, ctx)
+    assert set(_terms(panel)) == {"Kubernetes"}
+    assert (panel["measured"], panel["comparison"]["measured"]) == (1, 1)
+
+
+def _window(measured: int, asked: dict[str, int], *, leads: int | None = None) -> dict[str, Any]:
+    """A `gaps_payload`-shaped window, written by hand."""
+    return {
+        "since": "2026-01-01T00:00:00",
+        "leads": measured if leads is None else leads,
+        "measured": measured,
+        "terms": [
+            {"term": term, "bucket": "gap", "leads": n, "share": n / measured}
+            for term, n in asked.items()
+        ],
+    }
+
+
+def _rising(previous: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    return [r["term"] for r in rising_terms(current, previous)["rising"]]
+
+
+def test_rising_compares_shares_not_counts_at_unequal_windows() -> None:
+    """Go: 2/10 (20%) then 12/100 (12%): ten more leads, eight points down, so not rising.
+    Rust: 30/100 (30%) then 5/10 (50%): 25 fewer leads, 20 points up, so rising.
+
+    Mutation watched failing: comparing counts over the current window (`100 * (a - b) >=
+    10 * m1`) reads Go as rising and Rust as not."""
+    assert _rising(_window(10, {"Go": 2}), _window(100, {"Go": 12})) == []
+    assert _rising(_window(100, {"Rust": 30}), _window(10, {"Rust": 5})) == ["Rust"]
+
+
+def test_ten_points_exactly_is_rising_and_nine_is_not() -> None:
+    """"Moved by at least 10 points". 2/10 then 3/10 is exactly 10 points, which floating-point
+    subtraction reads as 9.999... Mutations watched failing: `a/m1 - b/m0 >= 0.10` in floats,
+    and `>` for `>=`, both drop Go."""
+    assert _rising(_window(10, {"Go": 2}), _window(10, {"Go": 3})) == ["Go"]
+    assert _rising(_window(100, {"Go": 20}), _window(100, {"Go": 29})) == []
+
+
+def test_a_term_no_previous_lead_asked_for_rises_from_zero() -> None:
+    """Mutation watched failing: skipping terms absent from the previous window drops Rust."""
+    assert _rising(_window(10, {"Go": 1}), _window(10, {"Go": 1, "Rust": 2})) == ["Rust"]
+
+
+def test_each_window_needs_ten_leads_that_named_a_term() -> None:
+    """The share's denominator is `measured`, so the minimum is on it, not on `leads`.
+
+    Mutations watched failing: `>` for `>=` makes 10 and 10 not comparable; reading `leads`
+    makes a window of 15 leads with 9 measured comparable."""
+    ten = rising_terms(_window(10, {"Go": 5}), _window(10, {"Go": 1}))
+    assert (ten["comparable"], [r["term"] for r in ten["rising"]]) == (True, ["Go"])
+    thin = rising_terms(_window(10, {"Go": 5}), _window(9, {"Go": 1}, leads=15))
+    assert (thin["comparable"], thin["rising"], thin["measured"], thin["leads"]) == (
+        False, [], 9, 15,
+    )

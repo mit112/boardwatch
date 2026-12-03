@@ -328,6 +328,13 @@ lead whose description names no recognized term is counted apart, never as zero.
 count over your own leads, not a statement about what employers want. The command reads the
 store without changing it.
 
+`boardwatch web` shows the same report on the Runs page, under **Your leads → Skill gaps**, for the
+last 7, 14 or 30 days. It also lists the terms that are **rising**: a term whose share grew by 10
+points or more since the window of the same length before it. It compares shares, not counts, so
+windows of different sizes compare fairly. Both windows need at least 10 leads that named a term;
+with fewer, the panel prints the two counts and says there are too few leads to compare. Each
+example posting links to its page on the board, in a new tab.
+
 ## Take your data with you
 
 ```bash
