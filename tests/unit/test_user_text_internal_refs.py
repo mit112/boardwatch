@@ -41,6 +41,10 @@ INTERNAL_REF = re.compile(r"\b(?:T\d{1,4}|D-\d{2,4}|B[1-8]|P\d+[a-z]?|R-\d+)\b|Â
 PACKAGE_ROOT = Path(boardwatch.__file__).resolve().parent
 BUNDLE_ASSETS = PACKAGE_ROOT / "web" / "static" / "assets"
 
+#: A JavaScript string literal: double, single or backtick quoted. Only literals are scanned in the
+#: bundle, because the minifier's own names are not text: `I[R-1]` reads as a run record (T384).
+JS_STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\]|\\.)*`', re.S)
+
 FIX = (
     "reword the text for a user who has never seen this repository, and keep the reference as a "
     "code comment beside it"
@@ -171,10 +175,16 @@ def test_no_program_string_names_an_internal_reference() -> None:
 def test_the_web_bundle_names_no_internal_reference() -> None:
     bundles = sorted(BUNDLE_ASSETS.glob("*.js"))
     assert bundles, f"no committed bundle under {BUNDLE_ASSETS}"
-    offenders = [
-        f"{bundle.name}: ...{_snippet(text, ref)}..."
+    literals = [
+        (bundle.name, literal)
         for bundle in bundles
-        for text in [bundle.read_text(encoding="utf-8")]
+        for literal in JS_STRING.findall(bundle.read_text(encoding="utf-8"))
+    ]
+    # A pattern that matched nothing would pass for the wrong reason.
+    assert len(literals) > 1000
+    offenders = [
+        f"{name}: ...{_snippet(text, ref)}..."
+        for name, text in literals
         for ref in dict.fromkeys(internal_refs(text))
     ]
     assert not offenders, f"{FIX} in web/src, then run `make web`:\n" + "\n".join(offenders)
