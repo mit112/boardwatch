@@ -50,11 +50,30 @@ profile or the résumé gate no longer restarts anything. The frozen-day count r
 - **More eligibility-engine batches.** Batches 7–10 changed 880 verdicts and none of those postings was ever delivered;
   the slate cap binds (D-532), and every batch restarted the 14 days. Parked: T239, T240, T241c, T242, T244, T249 (D-598).
 - **Discovery / coverage work** (new lanes, boards, LinkedIn tracks): the slate cap binds (D-532); read
-  `RETIREMENT-PLAN.md` and `LINKEDIN-CLOSURE-PLAN.md` before proposing any.
+  `RETIREMENT-PLAN.md` and `LINKEDIN-CLOSURE-PLAN.md` before proposing any. D-731 makes two exceptions. The bundled
+  board catalog (T392, T393, T403) serves a new user's `init` search, not the run's slate. Alert-email intake
+  (T404, T405) waits on the owner's reading of the LinkedIn plan.
 - **v2 — parked on purpose (D-598 ruling 4):** multi-user eligibility (field-dependent rules as data, so a non-software user
-  needs no code), a real second user, a public release beyond the version cut, community launch, the v2 decision doc's
-  product metrics (setup time, review time, retention).
+  needs no code), a real second user, the v2 decision doc's product metrics (setup time, review time, retention). A
+  public release beyond the version cut and the community launch were unparked by D-731.
+- Interview notes and a question bank (D-731: handled by the owner outside this project). Networking and referrals:
+  parked as T406.
 - Cover letters, outreach, auto-apply or any browser automation (`CLAUDE.md`).
+
+## On the path now (D-731): what happens after a lead is delivered, then the launch
+
+T383–T405 in the order written in that group's header (`TICKETS-2026-09-22c.md`, "Added 2026-12-03"):
+- B, the gap report;
+- C, the application snapshot;
+- J, dropping text a posting hides from its reader;
+- A, a read-only MCP server and agent-first onboarding;
+- H1–H2, a bundled board catalog;
+- the release, Discussions and the launch posts;
+- D, outcome dates and a calibration report;
+- E and F, lead-card facts;
+- H3, host-only boards;
+- I, alert-email intake, behind an owner gate.
+None of these is a bar. Each says which invariants it must keep, and the daily bars are still read every day.
 
 ## In scope, small, not a bar
 
