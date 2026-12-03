@@ -154,8 +154,10 @@ def test_a_board_queued_behind_a_sibling_shows_the_wait_outside_its_request_seco
     queued = snapshots["second"]
     assert queued.fetch_requests == 1
     assert queued.request_seconds is not None and queued.fetch_seconds is not None
-    # its own send only: the lock wait (most of _SLOW) and the 0.25 s pacing are outside it
-    assert _SLOW <= queued.request_seconds < _SLOW + 0.15, queued
+    # its own send only: the lock wait (most of _SLOW) and the 0.25 s pacing are outside it. The
+    # bound is _SLOW plus that pacing: a clock that took the pacing in reads at least that much
+    # (a sleep never ends early), and a busy runner's overhead has the whole 0.25 s.
+    assert _SLOW <= queued.request_seconds < _SLOW + 0.25, queued
     assert queued.fetch_seconds - queued.request_seconds >= 0.25, queued
 
 
