@@ -61,13 +61,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing
+import os
 import subprocess
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
+from itertools import repeat
 from pathlib import Path
 from typing import Any, get_args
 
@@ -86,6 +90,7 @@ from boardwatch.delivery.answers import (
 from boardwatch.delivery.apply_routes import ApplyRoute, load_apply_routes
 from boardwatch.delivery.names import NameBudgetError, plan_lead_names
 from boardwatch.delivery.queue import _identity_hash, _index
+from boardwatch.delivery.review_gate import CLOSED_DIR, REVIEW_DIR
 from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.engine import ENGINE_KIND, engine_version
 from boardwatch.eligibility.facts import ProfileRowInvalid, parse_facts, parse_policy
@@ -145,6 +150,7 @@ from boardwatch.tailor.coverage import (
     coverage_report,
     requirement_terms,
     resume_fact_skills,
+    resume_prose_skills,
 )
 from boardwatch.tailor.load import ResumeLoadError, load_resume
 
@@ -161,6 +167,9 @@ TRENDS_LIMIT = 30
 #: by tens a day, so this is ample — and it is a CAP rather than an absence of one because an
 #: unbounded dict over a corpus that grows every day is a leak on a slow fuse, not a cache.
 TERM_CACHE_MAX = 5_000
+
+#: Fewest unparsed JD bodies `_parse_bodies` hands to a process pool (T383).
+PARALLEL_PARSE_MIN = 500
 
 #: The application-status catalog, read off the `ApplicationStatus` alias rather than restated, so
 #: the band's cells and the column's CHECK constraint can never name different sets.
@@ -1079,6 +1088,61 @@ class _TermCache:
                     self._entries.popitem(last=False)
         return computed
 
+    def terms_many(
+        self, identity: CacheIdentity, taxonomy: Taxonomy, versions: Sequence[CurrentVersion]
+    ) -> dict[int, tuple[frozenset[str], str]]:
+        """`terms` for many versions, keyed by `posting_version_id`, with the misses parsed in
+        one batch (`_parse_bodies`). The same identity and store rules as `terms`."""
+        found: dict[int, tuple[frozenset[str], str]] = {}
+        misses: list[CurrentVersion] = []
+        with self._lock:
+            if identity != self._identity:
+                self._identity = identity
+                self._entries.clear()
+            for version in versions:
+                hit = self._entries.get(version.posting_version_id)
+                if hit is None:
+                    misses.append(version)
+                else:
+                    self._entries.move_to_end(version.posting_version_id)
+                    found[version.posting_version_id] = hit
+        parsed = _parse_bodies([version.body_text for version in misses], taxonomy)
+        with self._lock:
+            for version, computed in zip(misses, parsed, strict=True):
+                found[version.posting_version_id] = computed
+                if identity == self._identity:
+                    self._entries[version.posting_version_id] = computed
+            while len(self._entries) > self._max:
+                self._entries.popitem(last=False)
+        return found
+
+
+def _parse_workers() -> int:
+    """CPUs this process may use: `os.process_cpu_count` (3.13+), else `os.cpu_count`."""
+    count: int | None = getattr(os, "process_cpu_count", os.cpu_count)()
+    return count or 1
+
+
+def _parse_bodies(bodies: list[str], taxonomy: Taxonomy) -> list[tuple[frozenset[str], str]]:
+    """`requirement_terms` over every body, in a process pool once there are enough of them.
+
+    The parse is CPU-bound regex at about 2.4 ms a body, so `boardwatch gaps` over a 30-day
+    window of ~5,600 delivered leads spent 12.5 s of its 13.8 s here, serially. Ten workers
+    parsed the same 5,600 bodies in 2.3 s (2026-12-03, T383). Below `PARALLEL_PARSE_MIN` the
+    pool's start-up costs more than it saves.
+    """
+    workers = _parse_workers()
+    if len(bodies) < PARALLEL_PARSE_MIN or workers < 2:
+        return [requirement_terms(body, taxonomy) for body in bodies]
+    # `spawn` everywhere, not the platform default: Linux before 3.14 forks, and the web server
+    # calls this from a request thread, where a fork can copy a lock another thread holds.
+    spawn = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(max_workers=workers, mp_context=spawn) as pool:
+        return list(pool.map(
+            requirement_terms, bodies, repeat(taxonomy),
+            chunksize=max(1, len(bodies) // (workers * 4)),
+        ))
+
 
 #: One memo per process, shared by every request. Lives at module scope rather than on
 #: `ApiContext` because that is rebuilt per launch and frozen, and a cache hanging off a
@@ -1099,6 +1163,116 @@ def _coverage(
         return coverage_report(jd_skills, resume_skills, denominator_source)
     except Exception:  # noqa: BLE001 - a coverage-measurement bug must not drop a whole page
         return None
+
+
+# ------------------------------------------------------------------------------------- skill gaps
+
+#: The lane names `gaps_payload` reports, keyed by `lane_decision`'s drain directory.
+GAP_LANES = {"": "apply", REVIEW_DIR: "review", CLOSED_DIR: "closed"}
+
+#: How many example postings one term carries.
+GAP_EXAMPLES = 3
+
+
+def gaps_payload(
+    conn: Connection,
+    ctx: ApiContext,
+    *,
+    days: int,
+    lane: str = "all",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """The requirement terms the delivered leads of the last `days` ask for, bucketed against the
+    MASTER résumé (T383, D-732). `boardwatch gaps` and the web panel (T384) both read this.
+
+    The population is every canonical job delivered in the window, applied or not, whose rules
+    verdict is not `ineligible`; `lane` narrows it to `apply` or `review` (closed jobs only in
+    `all`). Each term's share is over the leads whose JD named at least one recognized term.
+    A lead whose JD named none is counted in `no_requirements`, and one whose body could not be
+    measured in `unmeasured`; neither is ever a zero in the share.
+
+    Buckets: `have` is covered by the master's bullets or skill groups (`coverage_report`'s
+    numerator, so the anti-echo rule holds); `mentioned` is named elsewhere on the master;
+    `gap` is absent. Only `mentioned` and `gap` terms are listed; `have` is counted.
+    """
+    since = (now or utcnow()) - timedelta(days=days)
+    payload: dict[str, Any] = {
+        "window_days": days,
+        "since": since.isoformat(),
+        "lane": lane,
+        "problem": None,
+        "leads": 0,
+        "lanes": dict.fromkeys(GAP_LANES.values(), 0),
+        "measured": 0,
+        "no_requirements": 0,
+        "unmeasured": 0,
+        "have_terms": 0,
+        "terms": [],
+    }
+    taxonomy = _taxonomy(ctx.settings.config_dir)
+    if taxonomy is None:
+        payload["problem"] = "no_taxonomy"
+        return payload
+    try:
+        master = load_resume(ctx.settings.config_dir / RESUME_FILENAME)
+    except (ResumeLoadError, OSError):
+        payload["problem"] = "no_resume"
+        return payload
+    facts = resume_fact_skills(master, taxonomy)
+    prose = resume_prose_skills(master, taxonomy)
+    identity: CacheIdentity = (
+        str(ctx.settings.data_dir), taxonomy.version, _resume_digest(facts)
+    )
+
+    rows = [
+        (row, GAP_LANES[lane_decision(row).lane])
+        for row in delivered_unapplied(
+            conn, skipped=set(), applied_too=True, delivered_since=to_naive_utc(since)
+        )
+        if row.verdict != "ineligible"
+    ]
+    rows = [(row, name) for row, name in rows if lane in ("all", name)]
+    versions = current_posting_versions(conn, [row.posting_id for row, _ in rows])
+    parsed = _TERM_CACHE.terms_many(identity, taxonomy, list(versions.values()))
+
+    asked: dict[str, dict[str, Any]] = {}
+    have: set[str] = set()
+    for row, name in rows:
+        payload["lanes"][name] += 1
+        version = versions.get(row.posting_id)
+        if version is None:
+            payload["unmeasured"] += 1
+            continue
+        jd_terms, source = parsed[version.posting_version_id]
+        report = coverage_report(jd_terms, facts, source)
+        if report.fraction is None:
+            payload["no_requirements"] += 1
+            continue
+        payload["measured"] += 1
+        have.update(report.covered)
+        for term in report.missing:
+            entry = asked.setdefault(term, {
+                "term": term,
+                "bucket": "mentioned" if term in prose else "gap",
+                "leads": 0,
+                "lanes": set(),
+                "sources": {},
+                "examples": [],
+            })
+            entry["leads"] += 1
+            entry["lanes"].add(name)
+            entry["sources"][source] = entry["sources"].get(source, 0) + 1
+            if len(entry["examples"]) < GAP_EXAMPLES:
+                entry["examples"].append(row.posting_id)
+
+    payload["leads"] = len(rows)
+    payload["have_terms"] = len(have)
+    measured = payload["measured"]
+    payload["terms"] = [
+        {**entry, "share": entry["leads"] / measured, "lanes": sorted(entry["lanes"])}
+        for entry in sorted(asked.values(), key=lambda e: (-e["leads"], e["term"]))
+    ]
+    return payload
 
 
 # ------------------------------------------------------------------------------ the answers panel

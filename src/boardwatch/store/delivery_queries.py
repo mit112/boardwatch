@@ -1339,7 +1339,13 @@ def apply_lane_placements(
     }
 
 
-def delivered_unapplied(conn: Connection, *, skipped: set[int]) -> list[QueueRow]:
+def delivered_unapplied(
+    conn: Connection,
+    *,
+    skipped: set[int],
+    applied_too: bool = False,
+    delivered_since: datetime | None = None,
+) -> list[QueueRow]:
     """Every delivered, unapplied, unskipped lead across ALL runs, one row per canonical job.
 
     Not "the latest run's leads": a run that delivered nothing would then silently present an
@@ -1358,14 +1364,19 @@ def delivered_unapplied(conn: Connection, *, skipped: set[int]) -> list[QueueRow
 
     Ordered most recently delivered first. Callers that want it ranked re-rank it; the store does
     not recompute a score (design §6.2 — score and coverage are recomputed live, never persisted).
+
+    `applied_too` and `delivered_since` serve `boardwatch gaps` (T383, D-732), which asks what the
+    delivered leads in a window asked for, applied or not. A job counts when it has a delivery in
+    the window, and its posting is chosen among those deliveries by the same `_supersedes`.
     """
-    applied = applied_job_ids(conn)
+    applied = set() if applied_too else applied_job_ids(conn)
     settings = load_settings()
+    stmt = _delivered_select()
+    if delivered_since is not None:
+        stmt = stmt.where(artifacts.c.created_at >= delivered_since)
     # Ascending, so `_supersedes` reads a later delivery as the incumbent's challenger and its
     # liveness tie falls through to the most recent one.
-    rows = conn.execute(
-        _delivered_select().order_by(artifacts.c.created_at, artifacts.c.id)
-    ).all()
+    rows = conn.execute(stmt.order_by(artifacts.c.created_at, artifacts.c.id)).all()
     winners: dict[int, Row[Any]] = {}
     for row in rows:
         if row.job_id is None:
