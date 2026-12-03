@@ -343,7 +343,7 @@ def test_routing_hash_fails_closed_on_an_unclassified_knob(
 
 def test_routing_hash_covers_the_modules_that_decide_the_lane(tmp_path: Path) -> None:
     """The second half: a routing change arrives through the CODE as often as through a knob, and
-    none of these five modules is inside `engine_version`'s four.
+    none of these six modules is inside `engine_version`'s four.
 
     Checked rather than asserted — `digested_modules()` is read here, so this fails if that list
     ever grows to cover a lane module and the two fingerprints start double-counting it.

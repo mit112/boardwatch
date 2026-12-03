@@ -42,7 +42,7 @@ taxonomy edit changes which postings are dropped while `skills` sits still.
   * **`routing_hash`** (T111) — the manifest's SIXTH value, and the only one that is not about
     which postings become LEADS. It covers which LANE a delivered lead lands in: the knobs
     `config_hash` deliberately classifies OUT that can still move a lead between the apply queue
-    and `_review`, plus the source of the five modules that decide the lane. Flipping
+    and `_review`, plus the source of the six modules that decide the lane. Flipping
     `seniority_hold` leaves all five existing hashes byte-identical (measured), so two runs could
     carry identical manifests and route every lead differently — and B8's 14-day evidence is read
     against those manifests. It is ADDED beside them and folded into none of them, so a permanent
@@ -292,7 +292,7 @@ def config_hash(settings: Settings) -> str:
 #: The modules that decide WHICH LANE a delivered lead lands in. Every one of them is outside
 #: `eligibility/engine.digested_modules()`, which is checked rather than assumed: that function
 #: returns `catalog.py`, `detect.py`, `resolve.py`, `engine.py`, all under `eligibility/`, and it
-#: is deliberately scoped to what can change a VERDICT. Nothing in the five below can. They decide
+#: is deliberately scoped to what can change a VERDICT. Nothing in the six below can. They decide
 #: where a lead with an unchanged verdict is put, and until now no value in the manifest covered
 #: them at all.
 #:
@@ -309,6 +309,9 @@ _ROUTING_MODULES: tuple[str, ...] = (
     "rank/role_gate.py",
     # Where `seniority_above_band` comes from.
     "rank/title_band.py",
+    # Which survivors the slate cut keeps when `seniority_hold` is on (T368): whether a lead is
+    # delivered to a lane at all.
+    "rank/slate_order.py",
 )
 
 #: The knobs that move a DELIVERED lead between lanes, qualified by their tier so a name that
@@ -487,7 +490,7 @@ def routing_hash(settings: Settings) -> str:
     neither:
 
       * the knobs `config_hash` classifies OUT that can still move a lead between lanes, and
-      * the SOURCE of the five modules that decide the lane (`_ROUTING_MODULES`), digested the
+      * the SOURCE of the six modules that decide the lane (`_ROUTING_MODULES`), digested the
         same AST-canonical way `engine_version` digests its own four, so comments and formatting
         stay invisible and only a semantic edit moves it.
 

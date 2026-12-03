@@ -46,6 +46,27 @@ READING_CACHED = "cached"
 READING_ABSENT = "absent"
 
 
+def gate_readings(
+    engine: Engine, settings: Settings, posting_ids: Sequence[int]
+) -> tuple[dict[int, str | None], dict[int, str], str]:
+    """(posting_id -> the gate's current decision, posting_id -> its current `seniority_fit`, the
+    target band): the same two reads `_lead_lanes` makes. The slate cut (T368) and this record
+    both read through here, so the file records the readings the cut was ordered by."""
+    with engine.connect() as conn:
+        facts, target_band = current_judge_inputs(conn, settings)
+        versions = current_posting_versions(conn, posting_ids)
+        version_ids = [v.posting_version_id for v in versions.values()]
+        decisions = current_gate_verdicts(
+            conn, version_ids, facts, load_rules(settings.config_dir),
+            model=settings.gate.model, effort=gate_effort_key(settings.gate.effort),
+            target_band=target_band,
+        )
+        seniority = current_gate_seniority(
+            conn, version_ids, facts, model=settings.gate.model, target_band=target_band
+        )
+    return decisions, seniority, target_band
+
+
 def _lane_name(lane: str) -> str:
     return "apply" if lane == "" else "review" if lane == REVIEW_DIR else lane
 
@@ -77,18 +98,7 @@ class SlateCutRecord:
         readings. Read-only: the same two reads `_lead_lanes` makes, over every survivor."""
         try:
             ids = [posting.posting_id for posting in survivors]
-            with engine.connect() as conn:
-                facts, target_band = current_judge_inputs(conn, settings)
-                versions = current_posting_versions(conn, ids)
-                version_ids = [v.posting_version_id for v in versions.values()]
-                decisions = current_gate_verdicts(
-                    conn, version_ids, facts, load_rules(settings.config_dir),
-                    model=settings.gate.model, effort=gate_effort_key(settings.gate.effort),
-                    target_band=target_band,
-                )
-                seniority = current_gate_seniority(
-                    conn, version_ids, facts, model=settings.gate.model, target_band=target_band
-                )
+            decisions, seniority, target_band = gate_readings(engine, settings, ids)
             sent = frozenset(sent_ids)
             beyond = frozenset(beyond_slate_ids)
             rows: list[dict[str, object]] = []

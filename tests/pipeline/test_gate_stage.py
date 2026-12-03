@@ -116,6 +116,11 @@ seniority = os.environ.get("GATE_FAKE_SENIORITY")
 if seniority:
     for verdict in verdicts:
         verdict["seniority_fit"] = seniority
+# T368: the last N items of the batch (the ranker's order) read in band.
+in_band_last = int(os.environ.get("GATE_FAKE_SENIORITY_YES_LAST", "0"))
+if in_band_last:
+    for verdict in verdicts[-in_band_last:]:
+        verdict["seniority_fit"] = "yes"
 
 result_text = json.dumps(verdicts)
 if mode == "fenced":
