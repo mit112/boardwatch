@@ -109,6 +109,9 @@ def test_per_board_requests_sum_to_the_fetchers_own_count_and_are_stored(
 
 
 _SLOW = 0.3
+#: This test's per-host pacing, wider than the default so a clock that counted it reads far past
+#: the bound below, whatever the thread handoff after the first send's stamp costs.
+_PACE = 0.5
 
 
 def test_a_board_queued_behind_a_sibling_shows_the_wait_outside_its_request_seconds(
@@ -132,7 +135,7 @@ def test_a_board_queued_behind_a_sibling_shows_the_wait_outside_its_request_seco
             return BoardSnapshot(status="complete", postings=[], url=request.url,
                                  observed_validators=None)
 
-    settings = _settings(tmp_path)
+    settings = _settings(tmp_path, per_host_delay_seconds=_PACE)
     fetcher = Fetcher(
         settings, client=httpx.Client(transport=httpx.MockTransport(slow)), pacing=HostPacing()
     )
@@ -154,9 +157,10 @@ def test_a_board_queued_behind_a_sibling_shows_the_wait_outside_its_request_seco
     queued = snapshots["second"]
     assert queued.fetch_requests == 1
     assert queued.request_seconds is not None and queued.fetch_seconds is not None
-    # its own send only: the lock wait (most of _SLOW) and the 0.25 s pacing are outside it
-    assert _SLOW <= queued.request_seconds < _SLOW + 0.15, queued
-    assert queued.fetch_seconds - queued.request_seconds >= 0.25, queued
+    # its own send only: the lock wait (most of _SLOW) and the pacing are outside it. A busy
+    # runner's overhead gets 0.25 s; a clock that counted the pacing reads about _SLOW + _PACE.
+    assert _SLOW <= queued.request_seconds < _SLOW + 0.25, queued
+    assert queued.fetch_seconds - queued.request_seconds >= _PACE, queued
 
 
 def test_a_board_its_clock_cuts_keeps_the_requests_it_made(tmp_path: Path) -> None:
