@@ -1,4 +1,5 @@
-"""T366: the value model's shadow — P(good) recorded beside every gate candidate, ordering nothing.
+"""T366: the value model's shadow — P(good) recorded beside every gate candidate. T367: with
+`gate.backlog_value_order` on, it also orders the gate backlog (`order_backlog`).
 
 The judge has written thousands of readings under its current identity. At the start of a gate
 run this trains `rank.value_model` on them, BEFORE the run's own judge calls, so what the run
@@ -8,10 +9,12 @@ existing position, P(good) and rank by P(good); the first-seen postings scored p
 rate T341's amendment reads); and, on the run's own judged items, the model's AUC and
 precision against the existing order.
 
-**Nothing reads the score back.** It is never an input to a rule, a lane, a disposition, a ledger
-row or a hash, so it cannot become, change or count as a verdict or an abstain (the keystone
-invariant), and the gate's order is the same with the model on or off. A user with too few
-readings gets no model and no scores — the file says why — never a model that scores zeros.
+**The score is never an input to a rule, a lane, a disposition, a ledger row or a hash,** so it
+cannot become, change or count as a verdict or an abstain (the keystone invariant). Its one use is
+the backlog's send order when `gate.backlog_value_order` is on (T367, `rank.backlog_order`),
+which decides only WHEN a posting is judged; with it off the gate's order is the same with the
+model on or off. A user with too few readings gets no model and no scores — the file says why —
+never a model that scores zeros, and the backlog then keeps its existing order.
 Every method here is reporting: a failure is held and raised by `finish`, which the caller
 records like the near-miss report's failure, and no method raises into the gate.
 """
@@ -38,6 +41,7 @@ from boardwatch.eligibility.final_gate import (
 )
 from boardwatch.eligibility.preflight import engine_facts
 from boardwatch.eligibility.read import gate_judge_identity
+from boardwatch.rank.backlog_order import EXPLORE, MODEL, value_order
 from boardwatch.rank.value_model import (
     BODY_CHARS,
     HASH_BUCKETS,
@@ -202,11 +206,16 @@ class ValueShadow:
         self._sent: dict[str, list[int]] = {pool: [] for pool in _POOLS}
         self._walked: dict[str, int] = {pool: 0 for pool in _POOLS}  # candidates the gate consumed
         self._error: Exception | None = None
+        self._engine: Engine | None = None
+        # T367: why each backlog candidate sits where it does, and what the order did.
+        self._selection: dict[int, str] = {}
+        self._backlog_order: dict[str, object] | None = None
 
     # -- before the judge ---------------------------------------------------------------
 
     def start(self, engine: Engine) -> None:
         """Train on the readings written before this run began. Never raises."""
+        self._engine = engine
         try:
             self._train(engine)
         except Exception as exc:  # noqa: BLE001 - reporting must never reach the gate
@@ -259,6 +268,39 @@ class ValueShadow:
             trained=True, good_readings=sum(r.good for r in readings), buckets=HASH_BUCKETS,
             load_seconds=round(loaded - began, 1), train_seconds=round(perf_counter() - loaded, 1),
         )
+
+    # -- the backlog's order (T367) -------------------------------------------------------
+
+    def order_backlog(self, posting_ids: Sequence[int], ever_eligible: set[int]) -> list[int]:
+        """The backlog's send order: `rank.backlog_order.value_order` when
+        `gate.backlog_value_order` is on and the model trained, else `posting_ids` unchanged.
+        Seeded by the run id, so a run's order can be reproduced. Never raises: on any failure
+        the order handed in is returned, and the file says why."""
+        ids = list(posting_ids)
+        gate = self._settings.gate
+        if not gate.backlog_value_order:
+            return ids
+        if self._model is None or self._engine is None:
+            self._backlog_order = {"applied": False, "reason": "no value model"}
+            return ids
+        try:
+            with self._engine.connect() as conn:
+                documents = _documents(conn, ids)
+            scores = {p: self._model.score(feature_indices(d)) for p, d in documents.items()}
+            ordered = value_order(
+                ids, ever_eligible, scores, budget=gate.backlog_budget,
+                exploration_share=gate.backlog_exploration_share, seed=self._run_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - the backlog keeps its order on any fault
+            self._backlog_order = {"applied": False, "reason": f"{type(exc).__name__}: {exc}"}
+            return ids
+        self._selection = dict(ordered)
+        self._backlog_order = {
+            "applied": True, "seed": self._run_id,
+            "exploration_share": gate.backlog_exploration_share,
+            "explore_drawn": sum(1 for _, why in ordered if why == EXPLORE),
+        }
+        return [p for p, _ in ordered]
 
     # -- the gate's pools ---------------------------------------------------------------
 
@@ -330,6 +372,8 @@ class ValueShadow:
         if "readings" not in self._header and "reason" not in self._header:
             return None  # `start` never ran
         report: dict[str, object] = {"version": 1, "run_id": self._run_id, **self._header}
+        if self._backlog_order is not None:
+            report["backlog_order"] = self._backlog_order
         if self._model is None:
             detail = (
                 f"{self._header['readings']} readings under the current judge "
@@ -373,12 +417,14 @@ class ValueShadow:
                     "posting_id": p, "pool": pool, "position": position[p],
                     "sent": p in sent, "passed_over": p in passed_over,
                     "p_good": round(scores[p], 4), "rank_by_p": rank[p],
+                    **({"selection": self._selection[p]}
+                       if pool == "backlog" and p in self._selection else {}),
                 }
                 for p in scored
             ]
         realized = self._realized(scores, labels, pools)
         return {
-            "summary_line": _summary_line(self._header, realized),
+            "summary_line": _summary_line(self._header, realized, self._backlog_order),
             "realized": realized,
             "candidates": records,
             "arrivals": arrivals,
@@ -430,6 +476,18 @@ class ValueShadow:
             "top_n": len(sent),
             "model_top_picks": best,
             "predicted_for_model_top_n": _mean([scores[p] for p in best]),
+            # T367: the batch the gate sent, split by why each item was picked. The exploration
+            # draw is the control: a uniform sample of the candidates, read beside the model's.
+            "by_selection": {
+                why: {
+                    "sent": sum(1 for p in sent if self._selection.get(p) == why),
+                    "judged": sum(1 for p in batch if self._selection.get(p) == why),
+                    "good_rate": _mean(
+                        [labels[p] for p in batch if self._selection.get(p) == why]
+                    ),
+                }
+                for why in sorted(set(self._selection.values()))
+            },
         }
         return out
 
@@ -480,7 +538,10 @@ def _pct(value: object) -> str:
     return "n/a" if not isinstance(value, float) else f"{value:.0%}"
 
 
-def _summary_line(header: dict[str, object], realized: dict[str, object]) -> str:
+def _summary_line(
+    header: dict[str, object], realized: dict[str, object],
+    backlog_order: dict[str, object] | None = None,
+) -> str:
     """The one line the morning reader prints verbatim."""
     slate = realized["slate"]
     backlog = realized["backlog"]
@@ -494,4 +555,21 @@ def _summary_line(header: dict[str, object], realized: dict[str, object]) -> str
         f"ranker {_pct(slate['top_half_existing_order'])}, "
         f"backlog top-{backlog['top_n']} predicted {_pct(backlog['predicted_for_model_top_n'])} "
         f"realized {_pct(backlog['realized_good_rate'])}"
+        + _order_text(backlog, backlog_order)
     )
+
+
+def _order_text(backlog: dict[str, object], backlog_order: dict[str, object] | None) -> str:
+    """T367's clause of the morning line: empty while the order is off."""
+    if backlog_order is None:
+        return ""
+    if not backlog_order.get("applied"):
+        return f"; backlog order not applied ({backlog_order.get('reason')})"
+    by = backlog.get("by_selection")
+    assert isinstance(by, dict)
+
+    def part(why: str) -> str:
+        row = by.get(why) or {}
+        return f"{_pct(row.get('good_rate'))} (n={row.get('judged', 0)})"
+
+    return f"; backlog by model {part(MODEL)} vs explore {part(EXPLORE)}"

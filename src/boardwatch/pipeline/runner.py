@@ -3824,6 +3824,7 @@ def _run_pipeline_leased(
                     engine, settings, ranked.below_cutoff_in_field, run_id=run_id, console=console,
                     observe=value_shadow.observe_backlog if value_shadow else None,
                     observe_sent=value_shadow.sent_backlog if value_shadow else None,
+                    order=value_shadow.order_backlog if value_shadow else None,
                 )
                 summary.gate_backlog_candidates = backlog.candidates
                 summary.gate_backlog_sent = backlog.sent

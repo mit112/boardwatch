@@ -218,9 +218,14 @@ _GATE_IRRELEVANT: frozenset[str] = frozenset(
         # `depth`'s reasoning, applied below the judged slate: it decides how many unjudged
         # postings are judged this run, under the same judge and identity, and delivers none.
         "backlog_budget",
-        # T366. Decides only whether the shadow value model exists: its score orders nothing and
-        # reaches no verdict, lane or hash, so no lead is created, moved or re-judged by it.
+        # T366. Decides only whether the shadow value model exists: its score reaches no verdict,
+        # lane or hash. Under T367 it also decides whether the backlog has a value order, which
+        # is `backlog_budget`'s class: when a posting is judged, never its verdict.
         "value_model_min_readings",
+        # T367. `backlog_budget`'s reasoning: which unjudged postings are judged this run, under
+        # the same judge and identity; no lead is created and no verdict reached is changed.
+        "backlog_value_order",
+        "backlog_exploration_share",
         # Changes which LANE a delivered lead lands in, never whether it is a lead. The rule
         # above is "can change which postings become leads"; a held lead is still delivered,
         # still carries a disposition, and still reaches the owner — it lands in `_review`
@@ -348,6 +353,13 @@ _ROUTING_RELEVANT: frozenset[str] = frozenset(
         # split on a later run already carrying its verdict, where without it that verdict rests
         # on the slate's own batches.
         "gate.backlog_budget",
+        # T367. Which backlog postings the budget is spent on, so which verdicts a later lane
+        # split finds: `gate.backlog_budget`'s question again.
+        "gate.backlog_value_order",
+        "gate.backlog_exploration_share",
+        # T367. The value model's training floor: with `gate.backlog_value_order` on, whether a
+        # model exists decides whether the backlog is sent in its order.
+        "gate.value_model_min_readings",
         # T91. Decides which leads have a form to be hard-stopped BY. An unfetched form cannot
         # hold anything, so the budget is the difference between a lead in the apply lane and the
         # same lead in `_review` — and it creates and destroys no lead, so `config_hash` excludes
@@ -368,9 +380,6 @@ _ROUTING_IRRELEVANT: frozenset[str] = frozenset(
         "data_dir",
         "config_dir",
         "gate.claude_config_dir",
-        # T366. The shadow value model's training floor. Its score is recorded beside the gate's
-        # candidates and read by nothing that routes, so no lead lands anywhere differently.
-        "gate.value_model_min_readings",
         # Throughput and bookkeeping: they change WHEN and HOW FAST something is fetched or
         # re-asked, never which lane a lead lands in once it is delivered.
         "per_host_delay_seconds",

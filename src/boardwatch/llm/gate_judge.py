@@ -842,11 +842,12 @@ class _Lead:
 
 def _backlog(
     engine: Engine, settings: Settings, candidates: Sequence[tuple[int, int]]
-) -> list[_Lead] | None:
+) -> tuple[list[_Lead], set[int]] | None:
     """The `(posting_id, current posting_version_id)` candidates with no current gate reading,
     ordered for the backlog: a lead a judge EVER read `eligible` — over any version, under any
     key — first, since a re-key stranded a clearance nothing else re-judges; then newest
-    `first_seen_at` first, then highest id. `None` on `run_gate_stage`'s fail-open cases.
+    `first_seen_at` first, then highest id. Returned with the ever-eligible ids, which T367's
+    value order keeps first too. `None` on `run_gate_stage`'s fail-open cases.
 
     The version ids are the ranker's, so no body is read here: `run_gate_stage` loads the bodies
     of the batch it sends, and only of that batch, and re-checks freshness on its own read."""
@@ -872,7 +873,7 @@ def _backlog(
             key=lambda p: (p in once_eligible, first_seen[p], p),
             reverse=True,
         )
-    ]
+    ], once_eligible
 
 
 def run_gate_backlog(
@@ -881,6 +882,7 @@ def run_gate_backlog(
     console: Console | None = None,
     observe: Callable[[Sequence[int]], None] | None = None,
     observe_sent: Callable[[Sequence[int], int], None] | None = None,
+    order: Callable[[Sequence[int], set[int]], list[int]] | None = None,
 ) -> GateBacklogResult:
     """Judge up to `gate.backlog_budget` of `candidates` — `(posting_id, current
     posting_version_id)` for the in-field postings that ranked below the judged slate — that carry
@@ -895,14 +897,21 @@ def run_gate_backlog(
     Unlike the refresh, it stops after `BACKLOG_BREAKER` consecutive failed-open batches.
 
     `observe` and `observe_sent` are `run_gate_refresh`'s taps: the candidates' posting ids in
-    `_backlog`'s order, then the ids each call actually sent.
+    the order they will be sent, then the ids each call actually sent.
+
+    `order` (T367), when given, is handed the candidates in `_backlog`'s order with the
+    ever-eligible ids and returns the same ids in the order to send them. It must not raise: the
+    value shadow's, the only one, falls back to the order it was given.
     """
     budget = settings.gate.backlog_budget
     if not settings.gate.enabled or budget == 0 or not candidates:
         return GateBacklogResult()
-    stale = _backlog(engine, settings, candidates)
-    if stale is None:
+    backlog = _backlog(engine, settings, candidates)
+    if backlog is None:
         return GateBacklogResult()
+    stale, once_eligible = backlog
+    if order is not None:
+        stale = [_Lead(p) for p in order([lead.posting_id for lead in stale], once_eligible)]
     if observe is not None:
         observe([lead.posting_id for lead in stale])
     results, errors, breaker_skipped = _send_in_batches(

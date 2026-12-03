@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The gate backlog can be sent in the value model's order, with a random exploration share as its control (T367 step 1,
+  D-730).** With the new `gate.backlog_value_order` on (off by default), the backlog sends, in this order: every
+  candidate a judge ever read `eligible` (the re-key recovery, as before), then `gate.backlog_exploration_share` (default
+  0.15) of the budget left after them, rounded down and drawn uniformly at random with the run id as seed, then every
+  other candidate by the value model's P(good) (`rank/backlog_order.py`). With no trained model, or on any fault while
+  ordering, the backlog keeps its existing order (newest first) and the shadow file says why (`backlog_order`). The
+  shadow file records each backlog candidate's `selection` (`ever_eligible`, `explore` or `model`) beside its P(good),
+  and `realized.backlog.by_selection` gives the sent, judged and good rate of each; the morning line adds "backlog by
+  model X% (n) vs explore Y% (n)". The order decides only when a posting is judged. Both settings are inside
+  `routing_hash`, and so now is `gate.value_model_min_readings`. Ordering 4,431 candidates on the maintainer's store
+  took 2.5 s.
 - **With `gate.seniority_hold` on, the slate cut gives its slots to eligible in-band survivors first (T368, D-729).**
   The cut used to keep the post-gate survivors in ranker order, so a lead the judge had just read above the target
   band took a slot and the lane split sent it to `_review`, while an eligible in-band lead below it waited beyond the
