@@ -942,12 +942,13 @@ AGENT_STEPS: tuple[tuple[str, str], ...] = (
         "init",
         """First check the install: `boardwatch --version`. If `boardwatch` is not found,
 install it with `pipx install boardwatch` (or `uv tool install boardwatch`). Then this step,
-which is interactive and the person's to answer. Run it in a terminal they can type into, or
-ask them each question it asks and type exactly what they answer. Never invent a profile
-fact, a target role, a location, a seniority, or a work-authorization or sponsorship answer:
-when they do not know, leave it unset. A rule that cannot read a field abstains rather than
-guessing, and an invented answer would clear or reject jobs on the strength of something
-untrue.""",
+which is interactive and the person's to answer: have them run it in their own terminal (in
+Claude Code they can type `! boardwatch init`). Never pipe answers into it. A question it
+asks again takes the next line, and every answer after that lands on the question before it,
+a work-authorization answer included. Never invent a profile fact, a target role, a
+location, a seniority, or a work-authorization or sponsorship answer: when they do not know,
+leave it unset. A rule that cannot read a field abstains rather than guessing, and an
+invented answer would clear or reject jobs on the strength of something untrue.""",
     ),
     (
         "doctor",
@@ -968,8 +969,12 @@ minute.""",
     (
         "tailor init",
         """Only if they want tailored résumé PDFs. This scaffolds `resume.yaml` in the
-config dir; the person writes its content. Never write a bullet, a skill, a date or an
-employer they did not give you, and run `boardwatch tailor validate` once they have.""",
+config dir, and `init` already seeded `resume_template.tex` there with a sample header and
+education. The person writes the YAML's content, replaces the template's header and
+education with their own and deletes its `BOARDWATCH-STARTER-TEMPLATE` line; a `run` refuses
+the unedited template. Never write a name, a contact line, a school, a degree, a bullet, a
+skill, a date or an employer they did not give you, and run `boardwatch tailor validate`
+once they have.""",
     ),
     (
         "run",

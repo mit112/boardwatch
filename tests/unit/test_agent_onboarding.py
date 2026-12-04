@@ -62,6 +62,8 @@ def test_the_brief_names_every_command_that_writes_the_store_and_no_other() -> N
     assert len(listed) == len(set(listed))
     # By the ticket and the entries' own text, independent of the rule above.
     assert {"init", "scan", "top", "run", "doctor"} <= set(listed)
+    # Labelled `reads store`, and they open the default context, which migrates.
+    assert {"profile show", "companies list", "track list"} <= set(listed)
     assert not {"gaps", "mcp", "guide", "skill", "arming"} & set(listed)
 
 
@@ -95,7 +97,9 @@ def test_the_brief_says_what_never_to_invent_and_what_never_to_paste() -> None:
         "pipx install boardwatch",
         "Never invent a profile fact",
         "work-authorization",
-        "the person writes its content",
+        "The person writes the YAML's content",
+        "Never pipe answers into it",
+        "Never write a name, a contact line, a school, a degree",
         "claude mcp add boardwatch -- boardwatch mcp",
         "Never paste their text",
         "boardwatch guide",
