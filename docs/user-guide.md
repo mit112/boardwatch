@@ -328,9 +328,9 @@ applications (below that it prints "k of n"), every rate carries a Wilson 95% in
 segments are called different only when each has 20 resolved applications and their intervals do
 not overlap; otherwise it says "not distinguishable at this n". The median days to an answer says
 how many are still waiting, and leaves out answers you logged on the submission day more than a
-week later. Applications imported or marked before boardwatch recorded what was sent are in the
-`unknown` segment. Nothing here changes the ranking. The Applied page's data comes from the same
-report (`/api/outcomes`).
+week later and imports that gave no date. Applications imported or marked before boardwatch
+recorded what was sent are in the `unknown` segment. Nothing here changes the ranking. The web
+viewer serves the same report as JSON at `/api/outcomes`; no page shows it yet.
 
 ## Where you stand
 

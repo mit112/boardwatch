@@ -14,8 +14,9 @@ so a rejection after an interview still reached the interview tier. A cycle star
 move into the applied set (its creation as applied, or a re-apply after a withdrawal): a
 re-application does not inherit the answers of the attempt it replaced, and its segments read
 the `sent` snapshot taken in that cycle. When the cycle starts with an answer (an import or
-`track add --status rejected`), the tiers count but the timing is unknown: it is left out of the
-median and counted apart.
+`track add --status rejected`), or with an import that gave no date (its created event carries the
+import time, as `lead_aging_queries` reads it), the tiers count but the timing is unknown: it is
+left out of the median and counted apart.
 
 - responded: any move to `interviewing`, `offer` or `rejected`;
 - interviewed: `interviewing` or `offer`, ever;
@@ -48,6 +49,7 @@ from sqlalchemy import Connection, select
 
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.store.applications import APPLIED_STATUSES
+from boardwatch.store.lead_aging_queries import IMPORT_SOURCE
 from boardwatch.store.tables import application_events, applications
 
 #: Days without an answer after which an application counts as "no response". The Applied page's
@@ -100,6 +102,8 @@ class Record:
     submitted_at: datetime | None
     events: tuple[Event, ...]
     sent: Mapping[str, Any] | None
+    #: The cycle starts with an import that gave no date: its start is the import time.
+    undated_import: bool = False
 
 
 @dataclass(frozen=True)
@@ -138,18 +142,20 @@ def load_records(conn: Connection) -> list[Record]:
     """Every application in `APPLIED_STATUSES` with its current cycle's events and that cycle's
     newest `sent` snapshot."""
     apps = conn.execute(
-        select(applications.c.id, applications.c.status, applications.c.submitted_at)
+        select(applications.c.id, applications.c.status, applications.c.submitted_at,
+               applications.c.created_at)
         .where(applications.c.status.in_(APPLIED_STATUSES))
         .order_by(applications.c.id)
     ).all()
     ids = [a.id for a in apps]
     events: dict[int, list[Event]] = {i: [] for i in ids}
+    undated: set[int] = set()
     if ids:
         for row in conn.execute(
             select(application_events.c.application_id, application_events.c.event_type,
                    application_events.c.from_status, application_events.c.to_status,
                    application_events.c.occurred_at, application_events.c.recorded_at,
-                   application_events.c.detail_json)
+                   application_events.c.detail_json, application_events.c.source)
             .where(application_events.c.application_id.in_(ids))
             .order_by(application_events.c.id)
         ):
@@ -160,14 +166,21 @@ def load_records(conn: Connection) -> list[Record]:
                 event_type=str(row.event_type), from_status=row.from_status,
                 sent=sent if isinstance(sent, dict) else None,
             ))
+            if row.event_type == "created" and row.source == IMPORT_SOURCE:
+                undated.add(row.application_id)
     records = []
     for a in apps:
         current = cycle(events[a.id])
+        entry = current[0] if current else None
+        undated_import = (
+            a.id in undated and entry is not None and entry.event_type == "created"
+            and entry.occurred_at == to_naive_utc(a.created_at)
+        )
         snapshot = next((e.sent for e in reversed(current) if e.sent is not None), None)
         records.append(Record(
             application_id=a.id, status=str(a.status),
             submitted_at=None if a.submitted_at is None else to_naive_utc(a.submitted_at),
-            events=current, sent=snapshot,
+            events=current, sent=snapshot, undated_import=undated_import,
         ))
     return records
 
@@ -192,8 +205,9 @@ def fold(record: Record, now: datetime) -> Fold:
     reached = {e.to_status for e in events}
     entry = events[0] if events else None
     # The cycle's own entry is the submission when it entered as `applied`. One that entered as
-    # an answer (an import, `track add --status rejected`) has no submission time of its own.
-    timing_unknown = entry is None or entry.to_status != "applied"
+    # an answer (an import, `track add --status rejected`) or as an undated import has no
+    # submission time of its own.
+    timing_unknown = entry is None or entry.to_status != "applied" or record.undated_import
     start = entry.occurred_at if entry is not None else (record.submitted_at or now)
     responded = bool(responses)
     days: float | None = None

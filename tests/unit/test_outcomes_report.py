@@ -8,6 +8,8 @@ that defends a rule names the mutation it was watched failing against.
 
 from __future__ import annotations
 
+import os
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -157,6 +159,43 @@ def test_a_same_day_answer_recorded_promptly_is_not_a_catch_up() -> None:
     assert not f.catch_up
 
 
+@pytest.fixture()
+def _chicago() -> Iterator[None]:
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset is POSIX-only; the zone cannot be pinned here")
+    before = os.environ.get("TZ")
+    os.environ["TZ"] = "America/Chicago"
+    time.tzset()
+    yield
+    if before is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = before
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("submitted", "answered", "catch_up"),
+    [
+        # 16:30 and 21:00 CST on 10 Nov: one local day, but the answer is 11 Nov in UTC.
+        (datetime(2026, 11, 10, 22, 30), datetime(2026, 11, 11, 3, 0), True),
+        # 23:30 CST on 9 Nov and 01:00 CST on 10 Nov: two local days, one UTC day.
+        (datetime(2026, 11, 10, 5, 30), datetime(2026, 11, 10, 7, 0), False),
+    ],
+)
+def test_a_catch_up_is_the_same_local_day_not_the_same_utc_day(
+    _chicago: None, submitted: datetime, answered: datetime, catch_up: bool
+) -> None:
+    """Both answers are recorded 10 days late, in Chicago. Mutation watched failing: comparing
+    the UTC dates (both cases flip)."""
+    events = (
+        Event("applied", submitted, submitted),
+        Event("rejected", answered, answered + timedelta(days=10)),
+    )
+    f = oc.fold(Record(1, "rejected", submitted, events, None), NOW)
+    assert f.catch_up is catch_up
+
+
 def test_a_re_application_does_not_inherit_the_cycle_it_replaced() -> None:
     """Applied at 0.2, offer, withdrawn, re-applied yesterday: only the new cycle counts, and it is
     in flight. Mutation watched failing: folding every event (the old offer is credited)."""
@@ -229,6 +268,55 @@ def test_the_headline_says_not_distinguishable_at_small_n() -> None:
     assert "too few for a rate" in headline["text"]
 
 
+def test_a_segment_rate_is_over_its_resolved_applications_only() -> None:
+    """Band 0.6-0.8: 4 answered, 6 silent past 21 days, 3 in flight: 4 of 10 with the Wilson
+    interval for 4/10, [0.168, 0.687]. Band 0.2-0.4 holds 5 others, kept apart. Mutation watched
+    failing: a segment's n counting its in-flight applications (4 of 13)."""
+    records = (
+        [_record(i, age_days=30, score=0.7, path=(("rejected", 3),)) for i in range(4)]
+        + [_record(10 + i, age_days=30, score=0.7) for i in range(6)]
+        + [_record(20 + i, age_days=5, score=0.7) for i in range(3)]
+        + [_record(30 + i, age_days=30, score=0.3, path=(("rejected", 3),)) for i in range(5)]
+    )
+    rows = {r["segment"]: r for r in outcomes_report(records, NOW)["segments"]["score band"]}
+    row = rows["0.6-0.8"]
+    assert (row["applications"], row["in_flight"], row["resolved"]) == (13, 3, 10)
+    assert (row["responded"]["k"], row["responded"]["n"]) == (4, 10)
+    assert row["responded"]["rate"] == pytest.approx(0.4)
+    assert row["responded"]["ci"] == pytest.approx([0.1682, 0.6873], abs=5e-4)
+    assert rows["0.2-0.4"]["responded"] == {"k": 5, "n": 5, "rate": None, "ci": None}
+
+
+@pytest.mark.parametrize(
+    ("top", "bottom", "said", "ending"),
+    [
+        ((20, 20), (0, 20), ("100.0% [83.9%-100.0%] of 20", "0.0% [0.0%-16.1%] of 20"),
+         "; the top band responded higher."),
+        ((19, 19), (0, 20), ("100.0% [83.2%-100.0%] of 19", "0.0% [0.0%-16.1%] of 20"),
+         "; not distinguishable at this n."),
+        ((12, 20), (8, 20), ("60.0% [38.7%-78.1%] of 20", "40.0% [21.9%-61.3%] of 20"),
+         "; not distinguishable at this n."),
+    ],
+)
+def test_the_rendered_headline_states_both_rates_and_the_verdict(
+    top: tuple[int, int], bottom: tuple[int, int], said: tuple[str, str], ending: str
+) -> None:
+    """Top band 0.8-1.0 and bottom 0.2-0.4, every application resolved. The intervals are the
+    Wilson bounds for 20/20, 19/19, 0/20, 12/20 and 8/20 computed by hand. Mutations watched
+    failing: comparing point estimates (12/20 reads "higher"); a comparison floor of 10 (19/19
+    reads "higher")."""
+    def band(start: int, score: float, k: int, n: int) -> list[Record]:
+        return [_record(start + i, age_days=30, score=score,
+                        path=(("rejected", 3),) if i < k else ()) for i in range(n)]
+
+    records = band(0, 0.9, *top) + band(100, 0.3, *bottom)
+    text = outcomes_report(records, NOW)["headline"]["text"]
+    assert text == (
+        "Top score band (0.8-1.0) vs bottom (0.2-0.4), among resolved applications: responded "
+        f"{said[0]}, 0 in flight vs {said[1]}, 0 in flight{ending}"
+    )
+
+
 # ------------------------------------------------------------------------- the store read
 
 
@@ -275,6 +363,45 @@ def test_load_records_reads_the_ledger_and_leaves_other_statuses_out(
     assert [e.to_status for e in records[0].events] == ["applied", "interviewing", "rejected"]
     assert records[0].sent is None
     assert oc.fold(records[0], utcnow() + timedelta(days=1)).interviewed
+
+
+def test_an_import_without_a_date_has_an_unknown_start(_scratch: None, tmp_path: Path) -> None:
+    """Two imports answered by a rejection: one dated 30 days back (8 days to the answer), one
+    with no date, so its start is the import time. Only the dated one is in the median.
+    Mutation watched failing: reading the import time as the submission (a 0-day answer enters
+    the median and it falls to 4.0)."""
+    from sqlalchemy import insert
+
+    from boardwatch.core.clock import utcnow
+    from boardwatch.store.applications import create_application, set_application_status
+    from boardwatch.store.db import ensure_schema, get_engine
+    from boardwatch.store.tables import jobs
+
+    now = utcnow()
+    engine = get_engine(tmp_path / "data")
+    ensure_schema(engine)
+    with engine.begin() as conn:
+        def job() -> int:
+            return int(conn.execute(insert(jobs).values(created_at=NOW)).inserted_primary_key[0])
+
+        dated = create_application(conn, job_id=job(), posting_version_id=None,
+                                   status="applied", source="import",
+                                   occurred_at=now - timedelta(days=30))
+        set_application_status(conn, application_id=dated, to_status="rejected", source="user",
+                               occurred_at=now - timedelta(days=22))
+        undated = create_application(conn, job_id=job(), posting_version_id=None,
+                                     status="applied", source="import")
+        set_application_status(conn, application_id=undated, to_status="rejected", source="user")
+    with engine.connect() as conn:
+        records = oc.load_records(conn)
+    engine.dispose()
+    assert [(r.application_id, r.undated_import) for r in records] == [
+        (dated, False), (undated, True),
+    ]
+    report = outcomes_report(records, now)
+    assert report["overall"]["responded"]["k"] == 2
+    assert report["days_to_answer"]["median_days"] == pytest.approx(8.0)
+    assert (report["days_to_answer"]["n"], report["days_to_answer"]["timing_unknown"]) == (1, 1)
 
 
 def test_stats_outcomes_reads_without_writing_and_stats_alone_still_runs(
