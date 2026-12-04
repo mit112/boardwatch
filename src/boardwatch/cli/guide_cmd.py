@@ -152,7 +152,8 @@ Every command whose entry says `reads store` or `writes store` opens the SQLite 
 `(default context: applies pending schema migrations first)` on a command's effect line is the
 only thing that says it migrates UP FRONT; a command without that note either migrates later
 (`scan` and `run`, inside the scan lock) or not at all (`doctor`, `coverage`, `arming`, `gaps`,
-`seeds`, `companies discover`, `companies discover-grnh`, `companies discover-crawl`, `web`).
+`seeds`, `companies discover`, `companies discover-grnh`, `companies discover-crawl`, `web`,
+`mcp`).
 `show`, `stats` and `export` backfill extractions and eligibility verdicts on the way to their
 readout. `top` backfills the same way, and marks what it surfaced `seen` only when given `--record`.
 `doctor` writes board health. So there is no boardwatch command that inspects a store and leaves
@@ -365,7 +366,9 @@ Takes `--json` and `--limit`. Opens the store without migrating (no migration)."
         ("pure",),
         """These instructions. `boardwatch guide <command...>` prints one command's part, or one
 section by name (overview, journey, store, json, unattended). `--skill <n>` opens with a notice
-when your saved skill file is older than the one this program ships.""",
+when your saved skill file is older than the one this program ships. `--agent` prints the setup
+walk for an agent a person pasted one line into: each step's command and effects, what never to
+invent, privacy, and every command that writes the store.""",
     ),
     "skill": Entry(
         ("pure",),
@@ -931,6 +934,101 @@ def render_guide(app: typer.Typer, parts: list[str] | None = None) -> str:
     return "\n\n".join(blocks)
 
 
+# `guide --agent`: the setup walk for a coding agent a person pasted one line into (T391). Each
+# step names a command; its usage line and effects are rendered from the command tree and
+# `ENTRIES`, never restated here, so the brief cannot drift from what the command does.
+AGENT_STEPS: tuple[tuple[str, str], ...] = (
+    (
+        "init",
+        """First check the install: `boardwatch --version`. If `boardwatch` is not found,
+install it with `pipx install boardwatch` (or `uv tool install boardwatch`). Then this step,
+which is interactive and the person's to answer. Run it in a terminal they can type into, or
+ask them each question it asks and type exactly what they answer. Never invent a profile
+fact, a target role, a location, a seniority, or a work-authorization or sponsorship answer:
+when they do not know, leave it unset. A rule that cannot read a field abstains rather than
+guessing, and an invented answer would clear or reject jobs on the strength of something
+untrue.""",
+    ),
+    (
+        "doctor",
+        """Check the install with `--offline`: the schema, and the tectonic and poppler that
+résumé PDFs need. It stops at "schema: ABSENT" before `init` has run, which is why it comes
+second.""",
+    ),
+    (
+        "scan",
+        """Fetch the boards they picked. The first scan on the starter set takes about a
+minute.""",
+    ),
+    (
+        "top",
+        """Show them the ranked shortlist and read every hidden bucket's count back to them.
+`show <#>` gives one posting's evidence.""",
+    ),
+    (
+        "tailor init",
+        """Only if they want tailored résumé PDFs. This scaffolds `resume.yaml` in the
+config dir; the person writes its content. Never write a bullet, a skill, a date or an
+employer they did not give you, and run `boardwatch tailor validate` once they have.""",
+    ),
+    (
+        "run",
+        """The whole pipeline in one pass, which is what a scheduler runs each morning. Ask
+before the first one: it can spend model calls and send notifications, as its effects say.""",
+    ),
+    (
+        "web",
+        """The page the person reviews and marks leads on. Leave it running only while they
+use it.""",
+    ),
+    (
+        "mcp",
+        """Lets their own assistant read the leads. In Claude Code: `claude mcp add
+boardwatch -- boardwatch mcp`. Add it only if they ask.""",
+    ),
+)
+
+AGENT_PRIVACY = """Privacy. The profile, the résumé, the answers file and the store are the
+person's own and stay on this machine. Never paste their text, or a screenshot of it, into a
+public place: an issue, a pull request, a forum post, a gist or a shared document. When you
+report a problem upstream, describe it with made-up data."""
+
+
+def _writes_store(name: str, command: TyperCommand | TyperGroup) -> bool:
+    """`writes store` in the entry's effects, or a migration on open, which writes the schema."""
+    entry = ENTRIES[name]
+    migrating = migrates(command) if entry.migrates is None else entry.migrates
+    return "writes store" in entry.effects or migrating
+
+
+def render_agent_brief(app: typer.Typer) -> str:
+    """The brief `guide --agent` prints: the steps, privacy, and every command that writes."""
+    leaves = dict(leaf_commands(app))
+    lines = [
+        "BOARDWATCH SETUP, FOR A CODING AGENT",
+        "",
+        "A person asked you to set up boardwatch, a job radar that runs on their machine. Walk",
+        "them through these steps in order. You type the commands; they answer every question.",
+        "",
+    ]
+    for number, (name, note) in enumerate(AGENT_STEPS, start=1):
+        command = leaves[name]
+        effects = ENTRIES[name].effects
+        lines.append(f"{number}. {_usage(name, command)}")
+        lines.append(f"   effect: {', '.join(effects)}")
+        lines.extend(f"   {line}" for line in note.splitlines())
+        lines.append("")
+    lines.extend([*AGENT_PRIVACY.splitlines(), ""])
+    writers = [name for name, command in leaves.items() if _writes_store(name, command)]
+    lines.append(
+        "These commands write the store, so never run one to look at a store the person must "
+        "keep unchanged:"
+    )
+    lines.extend(f"  boardwatch {name}" for name in writers)
+    lines.extend(["", "`boardwatch guide` prints every command in full."])
+    return "\n".join(lines)
+
+
 def stale_skill_notice(saved: int, newest: int) -> str:
     return (
         f"The copy of the boardwatch skill file you have saved is out of date: you hold version "
@@ -946,10 +1044,16 @@ def guide(
     skill_version: int | None = typer.Option(
         None, "--skill", help="The version of the skill file you have saved."
     ),
+    agent: bool = typer.Option(
+        False, "--agent", help="Print the setup walk for a coding agent instead."
+    ),
 ) -> None:
     """Print the agent-facing instructions, generated from this copy's command tree."""
     from boardwatch.cli.app import app
 
+    if agent:
+        typer.echo(render_agent_brief(app))
+        return
     if skill_version is not None and skill_version < SKILL_VERSION:
         typer.echo(stale_skill_notice(skill_version, SKILL_VERSION) + "\n")
     try:

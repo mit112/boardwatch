@@ -133,6 +133,42 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         ),
         pin="sha256:03bdd0f3025ac01d08b9f05e0c9584a23ce00639f50b780dce9e668072cfcb80",
     ),
+    ".claude-plugin/marketplace.json": DataEntry(
+        kind="template",
+        reason=(
+            "The Claude Code marketplace that lists the one boardwatch plugin under "
+            "integrations/claude-code/ (T391, D-740). Names the plugin and its folder; no person "
+            "beyond the package's own author, no employer, posting or metric. Pinned because it "
+            "decides what a user installs."
+        ),
+        pin="sha256:69a083ee0d7c9adda8a7de0c62a8f97d31e30577df93e21eb6f6ac3aa34a0f9b",
+    ),
+    "integrations/claude-code/.claude-plugin/plugin.json": DataEntry(
+        kind="template",
+        reason=(
+            "The Claude Code plugin manifest (T391, D-740): name, version, description and links. "
+            "Its version follows pyproject's, which a test asserts. Pinned because it decides "
+            "what a user installs."
+        ),
+        pin="sha256:cd7f0f160fe73f5efbbe10e34e83e99b74bd39bede7eb9e8cce3d8a7d8454aee",
+    ),
+    "integrations/claude-code/.mcp.json": DataEntry(
+        kind="template",
+        reason=(
+            "The plugin's MCP server declaration (T391, D-740): it starts `boardwatch mcp` and "
+            "nothing else. Pinned because a change here changes what runs on a user's machine."
+        ),
+        pin="sha256:49b40ba92bdc00a85cf5f8e1452ae8c3e69b9b48db4b5f89a0d9871fcf322d1a",
+    ),
+    "server.json": DataEntry(
+        kind="template",
+        reason=(
+            "The official MCP registry entry (T391, D-740): the PyPI package, its version and the "
+            "`mcp` argument, on the 2025-12-11 schema. Publishing it is an owner step at launch "
+            "(T395). Pinned so a release changes it deliberately."
+        ),
+        pin="sha256:45af9bc958e53320cad2eecdd5f1e9ce1b7f08177995c0c68fa170c228667df3",
+    ),
     "src/boardwatch/delivery/answers.example.yaml": DataEntry(
         kind="template",
         reason="Placeholder-only schema for the read-and-copy answers panel served by "

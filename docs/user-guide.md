@@ -356,6 +356,14 @@ claude mcp add boardwatch -- boardwatch mcp
 claude mcp add boardwatch -- boardwatch --data-dir ~/elsewhere mcp   # a store outside the default
 ```
 
+Or install the Claude Code plugin, which adds the same server and a skill that tells Claude how to
+answer from it (quote the posting, keep `uncertain` apart, never claim a skill your résumé lacks):
+
+```bash
+claude plugin marketplace add mit112/boardwatch
+claude plugin install boardwatch@boardwatch
+```
+
 It offers five tools, all read-only:
 
 | Tool | What it returns |

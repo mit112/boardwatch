@@ -1,0 +1,12 @@
+{
+  "name": "boardwatch",
+  "owner": { "name": "Mit Sheth" },
+  "description": "The boardwatch plugin for Claude Code.",
+  "plugins": [
+    {
+      "name": "boardwatch",
+      "source": "./integrations/claude-code",
+      "description": "The read-only boardwatch MCP server and a skill for answering from it."
+    }
+  ]
+}

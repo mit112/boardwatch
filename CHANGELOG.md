@@ -251,6 +251,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Agent-first onboarding, a Claude Code plugin and an MCP registry entry (T391, D-740).** `boardwatch guide
+  --agent` prints the setup walk for a coding agent: `init` (after a `--version` install check), `doctor --offline`,
+  `scan`, `top`, `tailor init`, `run`, `web` and `mcp`, each with its usage and effects rendered from the guide's own
+  entries; what the agent must never invent (a profile fact or a work-authorization answer) or write (résumé
+  content); privacy; and every command that writes the store, computed from the entries. The README carries the one
+  line to paste into an agent. `integrations/claude-code/` is a Claude Code plugin (the `boardwatch mcp` server and a
+  skill for answering gap, interview-prep and "why was this flagged" questions without inventing a qualification),
+  listed by `.claude-plugin/marketplace.json`: `claude plugin marketplace add mit112/boardwatch`, then `claude plugin
+  install boardwatch@boardwatch`. `server.json` is the entry for the official MCP registry (2025-12-11 schema, PyPI
+  package `boardwatch`, argument `mcp`), and the README carries the `mcp-name` line the registry checks. Publishing
+  it is an owner step at launch (T395).
 - **`boardwatch mcp`: your own assistant reads boardwatch over MCP (T390, D-739).** A stdio server with no new
   dependency, for an assistant to start (`claude mcp add boardwatch -- boardwatch mcp`). It serves T389's five tools,
   each annotated read-only and closed-world, and never creates, migrates or changes the store. It speaks the

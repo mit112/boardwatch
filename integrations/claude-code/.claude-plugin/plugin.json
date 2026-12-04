@@ -1,0 +1,10 @@
+{
+  "name": "boardwatch",
+  "version": "0.7.0",
+  "description": "Ask Claude about your boardwatch leads: the read-only boardwatch MCP server and a skill for answering from it without inventing qualifications.",
+  "author": { "name": "Mit Sheth" },
+  "homepage": "https://github.com/mit112/boardwatch",
+  "repository": "https://github.com/mit112/boardwatch",
+  "license": "MIT",
+  "keywords": ["jobs", "job-search", "mcp", "resume"]
+}
