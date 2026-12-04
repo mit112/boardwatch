@@ -8,20 +8,35 @@ single aggregation surface. Read-only; keyless; no network.
 from __future__ import annotations
 
 from dataclasses import asdict
+from typing import Any
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from boardwatch.cli._json_out import emit_json, narrative
 from boardwatch.cli._profile_row import refuse_unusable_profile_row
 from boardwatch.cli.context import build_context
+from boardwatch.core.clock import utcnow
+from boardwatch.core.settings import load_settings
 from boardwatch.eligibility.facts import ProfileRowInvalid
+from boardwatch.reports.outcomes import load_records, outcomes_report
 from boardwatch.reports.stats import compute_stats
+from boardwatch.store.db import (
+    StoreNeedsMigrationError,
+    get_readonly_engine,
+    require_current_schema,
+    schema_chain,
+)
 
 console = Console()
 
+#: `stats` alone is the readout below; `stats outcomes` is T398's report.
+stats_app = typer.Typer(invoke_without_command=True, help="Counts from your local DB.")
 
+
+@stats_app.callback(invoke_without_command=True)
 def stats(
     ctx: typer.Context,
     days: int = typer.Option(7, "--days", help="Trailing window for qualified/week."),
@@ -30,6 +45,8 @@ def stats(
     ),
 ) -> None:
     """Qualified-opportunities/week and the discovery pipeline, from your local DB."""
+    if ctx.invoked_subcommand is not None:
+        return
     out = narrative(as_json, console)
     app_ctx = build_context(ctx.obj)
     try:
@@ -66,3 +83,80 @@ def stats(
     pipe.add_row("not ineligible", str(report.not_ineligible))
     pipe.add_row("tracked (submitted)", str(report.tracked))
     console.print(pipe)
+
+
+@stats_app.command("outcomes")
+def outcomes(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json", help="Emit one JSON object."),
+) -> None:
+    """Whether your applications' responses follow boardwatch's score: response, interview
+    and offer rates by score band and other segments, with their intervals."""
+    settings = load_settings(data_dir=ctx.obj)
+    out = narrative(as_json, console)
+    try:
+        require_current_schema(
+            settings.data_dir, schema_chain(), busy_timeout_ms=settings.busy_timeout_ms
+        )
+        engine = get_readonly_engine(settings.data_dir, busy_timeout_ms=settings.busy_timeout_ms)
+    except FileNotFoundError:
+        out.print("schema: ABSENT — run `boardwatch init` first")
+        raise typer.Exit(code=1) from None
+    except StoreNeedsMigrationError as exc:
+        out.print(str(exc))
+        raise typer.Exit(code=1) from None
+    try:
+        with engine.connect() as conn:
+            report = outcomes_report(load_records(conn), utcnow())
+    finally:
+        engine.dispose()
+    if as_json:
+        emit_json(report)
+        return
+    _print_outcomes(report)
+
+
+def _said(r: dict[str, Any]) -> str:
+    if r["n"] == 0:
+        return "—"
+    if r["rate"] is None:
+        return f"{r['k']} of {r['n']}"
+    lo, hi = r["ci"]
+    return f"{r['rate']:.0%} [{lo:.0%}–{hi:.0%}]"
+
+
+def _print_outcomes(report: dict[str, Any]) -> None:
+    rules = report["rules"]
+    console.print(
+        f"{report['applications']} applications: {report['resolved']} resolved, "
+        f"{report['in_flight']} in flight (no answer yet, under {rules['no_response_after_days']} "
+        f"days; in no rate), {report['no_snapshot']} with no record of what was sent (segment "
+        "`unknown`)."
+    )
+    console.print(report["headline"]["text"])
+    overall = report["overall"]
+    console.print(
+        f"Overall: responded {_said(overall['responded'])}, interviewed "
+        f"{_said(overall['interviewed'])}, offer {_said(overall['offer'])}."
+    )
+    d = report["days_to_answer"]
+    median = "—" if d["median_days"] is None else f"{d['median_days']:.1f} days"
+    console.print(
+        f"Median days to an answer: {median} (n={d['n']}; {d['still_waiting']} still waiting, "
+        f"excluded; {d['catch_up_excluded']} same-day catch-up entries excluded)."
+    )
+    console.print(
+        f"Rates need {rules['rate_floor']} resolved applications (below that, k of n); a "
+        f"comparison needs {rules['compare_floor']} a side and intervals that do not overlap. "
+        "Intervals are Wilson 95%."
+    )
+    for name, rows in report["segments"].items():
+        table = Table(title=name.capitalize(), title_justify="left", header_style="bold")
+        for column in ("segment", "resolved", "in flight", "responded", "interviewed", "offer"):
+            table.add_column(column, justify="left" if column == "segment" else "right")
+        for row in rows:
+            table.add_row(
+                escape(row["segment"]), str(row["resolved"]), str(row["in_flight"]),
+                _said(row["responded"]), _said(row["interviewed"]), _said(row["offer"]),
+            )
+        console.print(table)

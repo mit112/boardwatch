@@ -1,0 +1,344 @@
+"""Whether boardwatch's ranking predicts employer responses (T398, D-743).
+
+A pure report over the applications the person recorded. `stats outcomes` and `GET /api/outcomes`
+both call `outcomes_report`, so the CLI and the page cannot disagree. Nothing here feeds ranking,
+the final gate or the value model (T366): using outcomes as a label is a separate, future
+decision.
+
+**Population.** Applications whose current status is in `APPLIED_STATUSES`, each segmented by the
+`sent` snapshot taken when it was marked applied (T385). One without a snapshot (an import, a mark
+before T385) is in the `unknown` segment of every snapshot dimension: counted, never dropped.
+
+**Tiers** are folded from the whole event history, not the current status, so a rejection after
+an interview still reached the interview tier:
+
+- responded: any move to `interviewing`, `offer` or `rejected`;
+- interviewed: `interviewing` or `offer`, ever;
+- offer: `offer`, ever;
+- no response: never responded, and submitted `NO_RESPONSE_AFTER_DAYS` or more days ago;
+- in flight: never responded, and younger than that. In flight is left out of every rate (it is
+  neither a yes nor a no yet) and reported on its own.
+
+**Honesty rules** (career-ops `calibrate.mjs` in substance), each pinned by a test:
+
+- no rate on fewer than `RATE_FLOOR` resolved applications: n only;
+- every rate carries a Wilson 95% interval;
+- the median days to an answer names how many are still waiting (right-censored, left out);
+- a same-day catch-up entry (an answer dated on the submission day but recorded more than
+  `CATCH_UP_DAYS` later) is left out of the median and counted;
+- no comparison unless both sides have `COMPARE_FLOOR` resolved applications and their intervals
+  do not overlap; otherwise "not distinguishable at this n".
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import Connection, select
+
+from boardwatch.core.clock import to_naive_utc
+from boardwatch.store.applications import APPLIED_STATUSES, latest_sent_by_application
+from boardwatch.store.tables import application_events, applications
+
+#: Days without an answer after which an application counts as "no response". The Applied page's
+#: `QUIET_AFTER_DAYS` (delivery/api.py), held equal by a test rather than imported, so this
+#: report does not load the web payload module.
+NO_RESPONSE_AFTER_DAYS = 21
+RATE_FLOOR = 10
+COMPARE_FLOOR = 20
+CATCH_UP_DAYS = 7
+#: The two-sided 95% normal quantile.
+Z95 = 1.959963984540054
+
+RESPONSE_STATUSES = frozenset({"interviewing", "offer", "rejected"})
+INTERVIEW_STATUSES = frozenset({"interviewing", "offer"})
+
+#: The ranker's score is a weighted mean of components on 0-1, so it is on 0-1 too: five bands of
+#: 0.2. The last is closed at 1.0.
+SCORE_BANDS: tuple[tuple[float, float, str], ...] = (
+    (0.0, 0.2, "0.0-0.2"), (0.2, 0.4, "0.2-0.4"), (0.4, 0.6, "0.4-0.6"),
+    (0.6, 0.8, "0.6-0.8"), (0.8, 1.0, "0.8-1.0"),
+)
+COVERAGE_BANDS: tuple[tuple[float, float, str], ...] = (
+    (0.0, 0.25, "0-25%"), (0.25, 0.5, "25-50%"), (0.5, 0.75, "50-75%"), (0.75, 1.0, "75-100%"),
+)
+#: Days from boardwatch first seeing the posting to the application.
+LEAD_TIME_BANDS: tuple[tuple[int, int, str], ...] = (
+    (0, 2, "0-2 days"), (3, 7, "3-7 days"), (8, 30, "8-30 days"), (31, 10**9, "over 30 days"),
+)
+UNKNOWN = "unknown"
+NONE = "none"
+
+
+@dataclass(frozen=True)
+class Event:
+    to_status: str | None
+    occurred_at: datetime
+    recorded_at: datetime
+
+
+@dataclass(frozen=True)
+class Record:
+    """One application as the report reads it. Timestamps are naive UTC."""
+
+    application_id: int
+    status: str
+    submitted_at: datetime | None
+    events: tuple[Event, ...]
+    sent: Mapping[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Fold:
+    """One application's tiers, from its whole history."""
+
+    record: Record
+    responded: bool
+    interviewed: bool
+    offer: bool
+    resolved: bool
+    days_to_answer: float | None
+    catch_up: bool
+
+
+# --------------------------------------------------------------------------------- the reading
+
+
+def load_records(conn: Connection) -> list[Record]:
+    """Every application in `APPLIED_STATUSES` with its ledger and its newest `sent` snapshot."""
+    apps = conn.execute(
+        select(applications.c.id, applications.c.status, applications.c.submitted_at)
+        .where(applications.c.status.in_(APPLIED_STATUSES))
+        .order_by(applications.c.id)
+    ).all()
+    ids = [a.id for a in apps]
+    events: dict[int, list[Event]] = {i: [] for i in ids}
+    if ids:
+        for row in conn.execute(
+            select(application_events.c.application_id, application_events.c.to_status,
+                   application_events.c.occurred_at, application_events.c.recorded_at)
+            .where(application_events.c.application_id.in_(ids))
+            .order_by(application_events.c.id)
+        ):
+            events[row.application_id].append(Event(
+                row.to_status, to_naive_utc(row.occurred_at), to_naive_utc(row.recorded_at)
+            ))
+    sent = latest_sent_by_application(conn)
+    return [
+        Record(
+            application_id=a.id, status=str(a.status),
+            submitted_at=None if a.submitted_at is None else to_naive_utc(a.submitted_at),
+            events=tuple(events[a.id]), sent=sent.get(a.id),
+        )
+        for a in apps
+    ]
+
+
+def _local_day(moment: datetime) -> Any:
+    return moment.replace(tzinfo=UTC).astimezone().date()
+
+
+def fold(record: Record, now: datetime) -> Fold:
+    """The tiers of one application as of `now` (naive UTC)."""
+    responses = sorted(
+        (e for e in record.events if e.to_status in RESPONSE_STATUSES),
+        key=lambda e: e.occurred_at,
+    )
+    reached = {e.to_status for e in record.events}
+    # The submission, else the first thing recorded (an import may carry no `submitted_at`).
+    start = record.submitted_at or min((e.occurred_at for e in record.events), default=now)
+    responded = bool(responses)
+    days: float | None = None
+    catch_up = False
+    if responses:
+        first = responses[0]
+        days = max(0.0, (first.occurred_at - start).total_seconds() / 86_400)
+        catch_up = (
+            _local_day(first.occurred_at) == _local_day(start)
+            and first.recorded_at - first.occurred_at > timedelta(days=CATCH_UP_DAYS)
+        )
+    return Fold(
+        record=record,
+        responded=responded,
+        interviewed=bool(reached & INTERVIEW_STATUSES),
+        offer="offer" in reached,
+        resolved=responded or now - start >= timedelta(days=NO_RESPONSE_AFTER_DAYS),
+        days_to_answer=days,
+        catch_up=catch_up,
+    )
+
+
+# ------------------------------------------------------------------------------- the numbers
+
+
+def wilson(k: int, n: int) -> tuple[float, float]:
+    """The Wilson score interval at 95% for k successes in n trials."""
+    if n <= 0:
+        raise ValueError("an interval needs at least one trial")
+    p = k / n
+    z2 = Z95 * Z95
+    centre = (p + z2 / (2 * n)) / (1 + z2 / n)
+    half = (Z95 / (1 + z2 / n)) * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n))
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def rate(k: int, n: int) -> dict[str, Any]:
+    """k of n, with the rate and its interval only from `RATE_FLOOR` resolved applications."""
+    if n < RATE_FLOOR:
+        return {"k": k, "n": n, "rate": None, "ci": None}
+    lo, hi = wilson(k, n)
+    return {"k": k, "n": n, "rate": k / n, "ci": [lo, hi]}
+
+
+def compare(a: Mapping[str, Any], b: Mapping[str, Any]) -> str:
+    """"higher", "lower", or "not distinguishable at this n", for rate `a` against rate `b`."""
+    if a["n"] < COMPARE_FLOOR or b["n"] < COMPARE_FLOOR or a["ci"] is None or b["ci"] is None:
+        return "not distinguishable at this n"
+    if a["ci"][0] > b["ci"][1]:
+        return "higher"
+    if a["ci"][1] < b["ci"][0]:
+        return "lower"
+    return "not distinguishable at this n"
+
+
+def _band(value: Any, bands: Sequence[tuple[float, float, str]], *, closed_top: bool) -> str:
+    if not isinstance(value, int | float) or isinstance(value, bool) or math.isnan(value):
+        return NONE
+    for i, (lo, hi, label) in enumerate(bands):
+        last = i == len(bands) - 1
+        if lo <= value < hi or (last and closed_top and value == hi):
+            return label
+    return NONE
+
+
+def _lead_time(sent: Mapping[str, Any], record: Record) -> str:
+    seen = sent.get("first_seen")
+    if not isinstance(seen, str) or record.submitted_at is None:
+        return NONE
+    try:
+        first = to_naive_utc(datetime.fromisoformat(seen))
+    except ValueError:
+        return NONE
+    days = (record.submitted_at - first).days
+    for lo, hi, label in LEAD_TIME_BANDS:
+        if lo <= days <= hi:
+            return label
+    return NONE
+
+
+def _text(sent: Mapping[str, Any], key: str) -> str:
+    value = sent.get(key)
+    return value if isinstance(value, str) and value else NONE
+
+
+#: Each segment dimension: its name and how it reads a record. A record without a snapshot is
+#: `unknown` on every one of them.
+DIMENSIONS: tuple[tuple[str, Callable[[Mapping[str, Any], Record], str]], ...] = (
+    ("score band", lambda s, _r: _band(s.get("score"), SCORE_BANDS, closed_top=True)),
+    ("lane", lambda s, _r: _text(s, "lane")),
+    ("provider", lambda s, _r: _text(s, "provider")),
+    ("persona", lambda s, _r: _text(s, "persona")),
+    ("coverage band",
+     lambda s, _r: _band(s.get("coverage_fraction"), COVERAGE_BANDS, closed_top=True)),
+    ("first seen to applied", _lead_time),
+    ("judge verdict", lambda s, _r: _text(s, "judge_verdict")),
+)
+
+
+def _segment_rows(folds: Sequence[Fold], key: Callable[[Fold], str]) -> list[dict[str, Any]]:
+    groups: dict[str, list[Fold]] = {}
+    for f in folds:
+        groups.setdefault(key(f), []).append(f)
+    rows = []
+    for name in sorted(groups):
+        group = groups[name]
+        resolved = [f for f in group if f.resolved]
+        n = len(resolved)
+        rows.append({
+            "segment": name,
+            "applications": len(group),
+            "in_flight": len(group) - n,
+            "resolved": n,
+            "responded": rate(sum(f.responded for f in resolved), n),
+            "interviewed": rate(sum(f.interviewed for f in resolved), n),
+            "offer": rate(sum(f.offer for f in resolved), n),
+        })
+    return rows
+
+
+def _key(name: str) -> Callable[[Fold], str]:
+    reader = dict(DIMENSIONS)[name]
+    return lambda f: UNKNOWN if f.record.sent is None else reader(f.record.sent, f.record)
+
+
+def _median(folds: Sequence[Fold]) -> dict[str, Any]:
+    answered = [f for f in folds if f.responded and not f.catch_up]
+    days = [f.days_to_answer for f in answered if f.days_to_answer is not None]
+    return {
+        "median_days": statistics.median(days) if days else None,
+        "n": len(days),
+        "still_waiting": sum(not f.responded for f in folds),
+        "catch_up_excluded": sum(f.responded and f.catch_up for f in folds),
+    }
+
+
+def _headline(score_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    order = [label for _lo, _hi, label in SCORE_BANDS]
+    held = sorted(
+        (r for r in score_rows if r["segment"] in order and r["resolved"] > 0),
+        key=lambda r: order.index(r["segment"]),
+    )
+    if len(held) < 2:
+        return {"top": None, "bottom": None, "verdict": "fewer than two score bands have "
+                "resolved applications", "text": "Not enough resolved applications in two "
+                "score bands to compare."}
+    top, bottom = held[-1], held[0]
+    verdict = compare(top["responded"], bottom["responded"])
+
+    def said(row: Mapping[str, Any]) -> str:
+        r = row["responded"]
+        if r["rate"] is None:
+            return f"{r['k']} of {r['n']} (too few for a rate)"
+        lo, hi = r["ci"]
+        return f"{r['rate']:.0%} [{lo:.0%}-{hi:.0%}] of {r['n']}"
+
+    text = (
+        f"Top score band ({top['segment']}) vs bottom ({bottom['segment']}): responded "
+        f"{said(top)} vs {said(bottom)}"
+    )
+    text += (
+        "; not distinguishable at this n." if verdict == "not distinguishable at this n"
+        else f"; the top band responded {verdict}."
+    )
+    return {"top": top["segment"], "bottom": bottom["segment"], "verdict": verdict, "text": text}
+
+
+def outcomes_report(records: Iterable[Record], now: datetime) -> dict[str, Any]:
+    """The whole report as a JSON-ready dict. `now` is naive UTC."""
+    folds = [fold(r, now) for r in records]
+    resolved = [f for f in folds if f.resolved]
+    segments = {name: _segment_rows(folds, _key(name)) for name, _reader in DIMENSIONS}
+    return {
+        "applications": len(folds),
+        "in_flight": len(folds) - len(resolved),
+        "resolved": len(resolved),
+        "no_snapshot": sum(f.record.sent is None for f in folds),
+        "overall": {
+            "responded": rate(sum(f.responded for f in resolved), len(resolved)),
+            "interviewed": rate(sum(f.interviewed for f in resolved), len(resolved)),
+            "offer": rate(sum(f.offer for f in resolved), len(resolved)),
+        },
+        "days_to_answer": _median(folds),
+        "segments": segments,
+        "headline": _headline(segments["score band"]),
+        "rules": {
+            "no_response_after_days": NO_RESPONSE_AFTER_DAYS, "rate_floor": RATE_FLOOR,
+            "compare_floor": COMPARE_FLOOR, "catch_up_days": CATCH_UP_DAYS,
+            "score_bands": [label for _lo, _hi, label in SCORE_BANDS],
+        },
+    }

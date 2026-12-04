@@ -316,6 +316,20 @@ and the discovery pipeline with each hidden bucket. Takes `--json`. Runs the ext
 AND eligibility first so the verdicts are current, which writes extraction and evaluation rows on
 the way to the readout.""",
     ),
+    "stats outcomes": Entry(
+        ("reads store",),
+        # T398 (D-743).
+        """Whether your applications' answers follow boardwatch's score: responded, interviewed
+and offer rates by score band, lane, provider, persona, coverage band, days from first seen to
+applied, and judge verdict, each read from what was recorded when you marked it applied. Tiers
+come from the whole history (a rejection after an interview reached the interview tier); an
+application under 21 days old with no answer is in flight and in no rate. A rate needs 10
+resolved applications and carries a Wilson 95% interval; a comparison needs 20 a side and
+intervals that do not overlap, else "not distinguishable at this n". Takes `--json`. It opens the
+store read-only (`get_readonly_engine`) and writes nothing, which nothing in its own body would
+tell you.""",
+        migrates=False,
+    ),
     "verify": Entry(
         ("reads store",),
         """Asserts that a run's store rows and its on-disk artifacts agree — every delivered lead

@@ -308,6 +308,30 @@ find afterwards. Nothing is dropped silently: every row is counted as matched, a
 unmatched, malformed or ambiguous, and `--report` writes each one out with the key that matched
 it and the jobs it covered. Re-running the same file writes nothing.
 
+## Does the score predict answers?
+
+```bash
+boardwatch stats outcomes          # the tables
+boardwatch stats outcomes --json
+```
+
+`stats outcomes` asks whether employers answered the applications boardwatch scored higher more
+often. It reads each application's whole history and what was recorded when you marked it applied
+(score, lane, provider, persona, coverage, judge verdict, when the posting was first seen), and
+reports, per segment, how many applications responded (any move to interviewing, offer or
+rejected), reached an interview, and got an offer. A rejection after an interview still counts as
+an interview. An application under 21 days old with no answer is **in flight** and counted apart:
+it is not yet a yes or a no, so it is in no rate.
+
+The report is careful about small numbers, because yours will be small: a rate needs 10 resolved
+applications (below that it prints "k of n"), every rate carries a Wilson 95% interval, and two
+segments are called different only when each has 20 resolved applications and their intervals do
+not overlap; otherwise it says "not distinguishable at this n". The median days to an answer says
+how many are still waiting, and leaves out answers you logged on the submission day more than a
+week later. Applications imported or marked before boardwatch recorded what was sent are in the
+`unknown` segment. Nothing here changes the ranking. The Applied page's data comes from the same
+report (`/api/outcomes`).
+
 ## Where you stand
 
 `boardwatch stats` is a one-screen, read-only readout over your local database — no network,
