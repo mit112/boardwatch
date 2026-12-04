@@ -368,7 +368,9 @@ same-day pass and each [companion](companions.md) as green, amber or red, with t
   A lead opens in Jobs.
 - **Applied**: every application you have recorded, with its status history, whether the posting
   is still open and which résumé went out, plus your application pace and the withdrawals with
-  their reasons.
+  their reasons. A row marked applied from the review app names the résumé it sent (a short hash),
+  its persona and the JD version. Its History panel opens the `_applied/` copy of that résumé, and
+  says when that copy, the résumé on file or the JD has changed since you applied.
 - **Filtered out**: the jobs the automatic rules turned away, each with the rule and the sentence
   it quoted, so a wrong call is easy to catch. You can record that you applied anyway, or flag the
   call as wrong.

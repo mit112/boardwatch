@@ -76,6 +76,7 @@ from boardwatch.delivery.api import (
     ApiContext,
     PdfFile,
     PdfIssue,
+    SentCopyFile,
     answers_payload,
     application_events_payload,
     applied_payload,
@@ -92,6 +93,8 @@ from boardwatch.delivery.api import (
     reveal,
     run_trends_payload,
     runs_payload,
+    sent_check_payload,
+    sent_copy_file,
     sent_snapshot,
 )
 from boardwatch.delivery.companions import read_companions
@@ -246,6 +249,9 @@ _APPLIED_ACTION = re.compile(r"^/api/applied/(\d{1,18})/(followup|unfollowup)$")
 _INVALID = object()
 
 _APPLICATION = re.compile(r"^/api/applications/(\d{1,18})/(events|status|note)$")
+#: T386. GET only, and its own pattern rather than a fourth `_APPLICATION` verb: that pattern's POST
+#: branch sends every verb but `status` to the note writer.
+_APPLICATION_SENT = re.compile(r"^/api/applications/(\d{1,18})/sent(/pdf)?$")
 _PDF = re.compile(r"^/api/pdf/(\d{1,18})$")
 _POSTING_DIFF = re.compile(r"^/api/postings/(\d{1,18})/diff$")
 _RUN = re.compile(r"^/api/runs/(\d{1,18})$")
@@ -651,6 +657,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 return
             if (app := _APPLICATION.match(path)) is not None and app.group(2) == "events":
                 self._application_events(int(app.group(1)))
+                return
+            if (sent := _APPLICATION_SENT.match(path)) is not None:
+                if sent.group(2) is None:
+                    self._application_sent(int(sent.group(1)))
+                else:
+                    self._application_sent_pdf(int(sent.group(1)))
                 return
             if (run := _RUN.match(path)) is not None:
                 payload = funnel_payload(deps.ctx, int(run.group(1)))
@@ -1109,6 +1121,34 @@ class ReviewHandler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, "no such application")
             return
         self._json(HTTPStatus.OK, payload)
+
+    def _application_sent(self, application_id: int) -> None:
+        payload = self._read(
+            lambda conn, ctx: {"sent": sent_check_payload(conn, ctx, application_id)}
+        )["sent"]
+        if payload is None:
+            self._error(HTTPStatus.NOT_FOUND, "no such application")
+            return
+        self._json(HTTPStatus.OK, payload)
+
+    def _application_sent_pdf(self, application_id: int) -> None:
+        """The `_applied/` copy, only when it hashes equal to the record (T386). Every other case
+        is a 404 naming why, and never the canonical file in its place."""
+        resolved = self._read(
+            lambda conn, ctx: {"file": sent_copy_file(conn, ctx, application_id)}
+        )["file"]
+        if not isinstance(resolved, SentCopyFile):
+            self._error(
+                HTTPStatus.NOT_FOUND,
+                "no record of what was sent" if resolved is None else f"sent copy {resolved}",
+            )
+            return
+        self._send(
+            HTTPStatus.OK,
+            resolved.data,
+            "application/pdf",
+            extra={"Content-Disposition": _disposition(resolved.filename)},
+        )
 
     def _application_status(self, application_id: int) -> None:
         """Move one application through its lifecycle: `{"status": ..., "note": ...}`.

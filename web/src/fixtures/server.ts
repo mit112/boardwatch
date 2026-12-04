@@ -557,6 +557,14 @@ function route(method: string, path: string, body: unknown): unknown {
   if (method === "GET" && path === "/api/runs/trends") return TRENDS;
   if (method === "GET" && path === "/api/board-health") return BOARD_HEALTH;
 
+  // T386. The fixture holds no PDF files, so it has no record to compare: every application
+  // answers "not recorded", the shape an import has on the real server.
+  const sentMatch = /^\/api\/applications\/(\d+)\/sent$/.exec(path);
+  if (method === "GET" && sentMatch) {
+    if (!statusByJob.has(Number(sentMatch[1]))) throw new FixtureError(404, "no such application");
+    return { sent: null, posting_id: null, copy: null, current: null, jd_changed: null };
+  }
+
   // The fixture's `application_id` IS the job id (one attempt per job), so the two maps above
   // answer for it directly.
   const appMatch = /^\/api\/applications\/(\d+)\/(events|status|note)$/.exec(path);

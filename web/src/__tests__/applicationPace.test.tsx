@@ -25,6 +25,7 @@ vi.mock("../api/client", () => ({
   setApplicationStatus: vi.fn(),
   addApplicationNote: vi.fn(),
   getApplicationEvents: vi.fn(),
+  getApplicationSent: vi.fn(),
   markApplied: vi.fn(),
   markSkipped: vi.fn(),
   unskip: vi.fn(),

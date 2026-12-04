@@ -52,6 +52,7 @@ import type {
   RunStatusResponse,
   SourceYieldResponse,
   RunTrends,
+  SentCheck,
   SkipResponse,
   VersionResponse,
   Withdrawal,
@@ -222,6 +223,9 @@ export const addApplicationNote = (
 export const getApplicationEvents = (applicationId: number): Promise<ApplicationEventsResponse> =>
   request<ApplicationEventsResponse>(`/api/applications/${String(applicationId)}/events`);
 
+export const getApplicationSent = (applicationId: number): Promise<SentCheck> =>
+  request<SentCheck>(`/api/applications/${String(applicationId)}/sent`);
+
 export const revealFolder = (postingId: number): Promise<RevealResponse> =>
   request<RevealResponse>(`/api/queue/${String(postingId)}/reveal`, "POST");
 
@@ -301,11 +305,24 @@ export const getFunnel =(runId: number): Promise<RunFunnel> =>
  * a blob URL and opened in a new tab, which is what "inline, new tab" means once the endpoint is
  * authenticated.
  */
-export async function openPdf(postingId: number): Promise<void> {
+export function openPdf(postingId: number): Promise<void> {
+  return openPdfAt(`/api/pdf/${String(postingId)}`, "could not fetch the PDF");
+}
+
+/** T386. The `_applied/` copy, which the server sends only when its bytes are the ones recorded
+ *  as sent; any other answer is an error here, never the current file in its place. */
+export function openSentPdf(applicationId: number): Promise<void> {
+  return openPdfAt(
+    `/api/applications/${String(applicationId)}/sent/pdf`,
+    "could not fetch the sent copy",
+  );
+}
+
+async function openPdfAt(path: string, failure: string): Promise<void> {
   if (import.meta.env.DEV && FIXTURE_MODE) {
     throw new ApiError(501, "Fixture mode holds no PDF bytes. Run against the API to open it.");
   }
-  const response = await fetch(`/api/pdf/${String(postingId)}`, {
+  const response = await fetch(path, {
     headers: authHeaders(),
     credentials: "omit",
     mode: "same-origin",
@@ -313,7 +330,7 @@ export async function openPdf(postingId: number): Promise<void> {
   });
   if (!response.ok) {
     if (response.status === 401) forgetToken();
-    throw new ApiError(response.status, `could not fetch the PDF`);
+    throw new ApiError(response.status, failure);
   }
   const url = URL.createObjectURL(await response.blob());
   window.open(url, "_blank", "noopener,noreferrer");

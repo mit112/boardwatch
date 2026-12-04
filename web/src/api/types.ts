@@ -458,6 +458,43 @@ export interface AppliedRow {
   /** Still `applied` with nothing logged for three weeks. The SERVER decides, so the row and the
    *  band's `quiet` count can never disagree. */
   quiet?: boolean;
+  /**
+   * T386. Three facts from the record T385 wrote when the attempt moved into applied, or `null`
+   * when there is none: an import, a mark before T385, a failed snapshot. `null` (or absent, from
+   * an older server) is "not recorded", never "nothing was sent".
+   */
+  sent?: SentSummary | null;
+}
+
+/** What the applied row names from the `sent` record. Each field is `null` when unknown. */
+export interface SentSummary {
+  pdf_sha256: string | null;
+  persona: string | null;
+  posting_version_id: number | null;
+}
+
+/**
+ * `GET /api/applications/<id>/sent` (T386): the record, and whether the files still hold it.
+ *
+ * `copy` is the `_applied/` copy against the recorded hash: `not_filed` means the record names no
+ * folder, `unverifiable` that the PDF could not be read when it was marked. `current` is the file
+ * `/api/pdf/<posting_id>` serves now. Every field is `null` when `sent` is.
+ */
+export interface SentCheck {
+  sent: SentRecordData | null;
+  posting_id: number | null;
+  copy: "match" | "altered" | "missing" | "not_filed" | "unverifiable" | null;
+  current: "same" | "differs" | "missing" | "unverifiable" | null;
+  jd_changed: boolean | null;
+}
+
+/** The parts of T385's `sent` object this page reads. The server sends the whole closed set. */
+export interface SentRecordData {
+  pdf_sha256: string | null;
+  pdf_missing_reason: string | null;
+  persona: string | null;
+  posting_version_id: number | null;
+  queue_folder: string | null;
 }
 
 /**
