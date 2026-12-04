@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import gzip
 import json
+from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -52,3 +54,50 @@ def load_board_catalog(path: Path | None = None) -> dict[str, Any]:
     it is large, and only a search needs it."""
     data: dict[str, Any] = json.loads(gzip.decompress((path or _BOARD_CATALOG).read_bytes()))
     return data
+
+
+@dataclass(frozen=True)
+class RegistryHit:
+    """One search result. `curated` is a `companies.yaml` entry; otherwise it is a catalog board,
+    with the open postings it listed when probed and the probe date."""
+
+    name: str
+    provider: str
+    slug: str
+    curated: bool
+    starter: bool = False
+    postings: int | None = None
+    checked: str | None = None
+
+
+@cache
+def _catalog_boards() -> dict[tuple[str, str], dict[str, Any]]:
+    """The catalog's boards by (provider, slug), read once per process and only when asked."""
+    return {(b["provider"], b["slug"]): b for b in load_board_catalog()["boards"]}
+
+
+def catalog_board(provider: str, slug: str) -> dict[str, Any] | None:
+    """The catalog's entry for one board, or None. Reads the catalog: call it only on a path
+    that needs a catalog board's name."""
+    return _catalog_boards().get((provider, slug))
+
+
+def search_registry(query: str) -> list[RegistryHit]:
+    """Case-insensitive substring search over the name and slug: the curated entries first, then
+    the catalog's boards (T393). A board in both is the curated entry, once."""
+    q = query.casefold()
+    entries = load_catalog()
+    curated = [
+        RegistryHit(e.name, e.provider, e.slug, curated=True, starter="starter" in e.tags)
+        for e in entries
+        if q in e.name.casefold() or q in e.slug.casefold()
+    ]
+    seen = {(str(e.provider), e.slug) for e in entries}
+    catalog = [
+        RegistryHit(b["name"], b["provider"], b["slug"], curated=False,
+                    postings=b["postings"], checked=b["checked"])
+        for key, b in _catalog_boards().items()
+        if key not in seen and (q in b["name"].casefold() or q in b["slug"].casefold())
+    ]
+    catalog.sort(key=lambda h: (-(h.postings or 0), h.name.casefold()))
+    return curated + catalog

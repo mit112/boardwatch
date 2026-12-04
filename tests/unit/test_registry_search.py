@@ -1,0 +1,136 @@
+"""T393: `init` and `companies search` search the curated registry, then the probed catalog.
+
+The catalog here is a synthetic file written per test; the curated entries are the shipped
+`companies.yaml`, read for what it holds. Each test that defends a rule names the mutation it was
+watched failing against.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from typer.testing import CliRunner
+
+from boardwatch.cli.app import app
+from boardwatch.registry import loader
+from boardwatch.registry.loader import load_board_catalog, load_catalog, search_registry
+from boardwatch.store import tables
+from boardwatch.store.db import get_engine
+
+ROOT = Path(__file__).resolve().parents[2]
+runner = CliRunner()
+
+#: sha256 of the starter set's sorted `provider:slug:name` lines, read off `companies.yaml` on
+#: 2026-12-04. The catalog must never change it.
+STARTER_FINGERPRINT = "b4a916be00469b89b9305c8b9bd0c84bb05f1aea658ff3f86d69d80f203d899c"
+
+
+def _a_curated() -> tuple[str, str, str]:
+    entry = load_catalog()[0]
+    return str(entry.provider), entry.slug, entry.name
+
+
+@pytest.fixture()
+def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    provider, slug, _name = _a_curated()
+    boards = [
+        {"name": "Zorblax Robotics", "provider": "greenhouse", "slug": "zorblax", "postings": 12,
+         "checked": "2026-12-04"},
+        {"name": "Zorblax Labs", "provider": "ashby", "slug": "zorblaxlabs", "postings": 40,
+         "checked": "2026-12-04"},
+        # A board the curated file also holds, under another name: the curated entry must win.
+        {"name": "Impostor Name", "provider": provider, "slug": slug, "postings": 3,
+         "checked": "2026-12-04"},
+    ]
+    path = tmp_path / "catalog.json.gz"
+    path.write_bytes(gzip.compress(json.dumps({
+        "generated_at": "2026-12-04", "source": "test", "source_sha256": "x", "boards": boards,
+    }).encode()))
+    monkeypatch.setattr(loader, "_BOARD_CATALOG", path)
+    loader._catalog_boards.cache_clear()
+    yield path
+    loader._catalog_boards.cache_clear()
+
+
+def test_a_catalog_board_is_found_after_the_curated_ones(catalog: Path) -> None:
+    del catalog
+    hits = search_registry("zorblax")
+    # Most postings first among catalog boards.
+    assert [(h.provider, h.slug, h.curated) for h in hits] == [
+        ("ashby", "zorblaxlabs", False), ("greenhouse", "zorblax", False),
+    ]
+    assert hits[0].postings == 40 and hits[0].checked == "2026-12-04"
+
+
+def test_a_board_in_both_is_the_curated_entry_once(catalog: Path) -> None:
+    """Mutation watched failing: catalog hits not filtered by the curated keys (the board
+    appears twice, once as "Impostor Name")."""
+    del catalog
+    provider, slug, name = _a_curated()
+    hits = [h for h in search_registry(slug) if (h.provider, h.slug) == (provider, slug)]
+    assert [(h.name, h.curated) for h in hits] == [(name, True)]
+    assert not [h for h in search_registry("impostor") if h.slug == slug]
+
+
+def test_the_starter_set_is_unchanged() -> None:
+    lines = sorted(
+        f"{e.provider}:{e.slug}:{e.name}" for e in load_catalog() if "starter" in e.tags
+    )
+    assert hashlib.sha256("\n".join(lines).encode()).hexdigest() == STARTER_FINGERPRINT
+
+
+def test_the_catalog_is_read_only_on_a_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lazy load: with the catalog file gone, everything but a search still works.
+    Mutation watched failing: reading the catalog at import or in `load_catalog`."""
+    monkeypatch.setattr(loader, "_BOARD_CATALOG", tmp_path / "absent.json.gz")
+    loader._catalog_boards.cache_clear()
+    try:
+        assert load_catalog()
+        assert loader.starter_entries(load_catalog())
+        with pytest.raises(FileNotFoundError):
+            search_registry("anything")
+    finally:
+        loader._catalog_boards.cache_clear()
+
+
+def test_companies_search_shows_provider_slug_postings_and_date(
+    catalog: Path, tmp_path: Path
+) -> None:
+    del catalog
+    result = runner.invoke(app, ["--data-dir", str(tmp_path / "data"), "companies", "search",
+                                 "zorblax"])
+    assert result.exit_code == 0, result.output
+    for text in ("Zorblax Labs", "ashby", "zorblaxlabs", "40", "2026-12-04", "--verify"):
+        assert text in result.output, text
+
+
+def test_adding_a_catalog_board_stores_the_catalog_name_as_a_user_board(
+    catalog: Path, tmp_path: Path
+) -> None:
+    """Mutation watched failing: `companies add` naming a catalog board after its slug."""
+    del catalog
+    data = tmp_path / "data"
+    result = runner.invoke(app, ["--data-dir", str(data), "companies", "add", "ashby:zorblaxlabs"])
+    assert result.exit_code == 0, result.output
+    with get_engine(data).connect() as conn:
+        row = conn.execute(select(tables.companies.c.name, tables.companies.c.source).where(
+            tables.companies.c.slug == "zorblaxlabs")).one()
+    assert (row.name, row.source) == ("Zorblax Labs", "user")
+
+
+def test_the_readme_count_comes_from_the_shipped_files() -> None:
+    """"About N boards" is the curated entries plus the catalog's, to the nearest thousand."""
+    total = len(load_catalog()) + len(load_board_catalog()["boards"])
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    match = re.search(r"search of about ([\d,]+) boards", readme)
+    assert match is not None
+    assert match.group(1) == f"{round(total, -3):,}"
