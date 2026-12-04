@@ -609,12 +609,89 @@ describe("the application lifecycle", () => {
     await settle();
 
     // Keyed on the APPLICATION, the row's own key — not the posting or the job.
-    expect(vi.mocked(setApplicationStatus)).toHaveBeenCalledWith(row.application_id, "interviewing");
+    // An untouched date sends none, so the server stamps the moment (T397): a page left open
+    // past midnight never back-dates a move.
+    expect(vi.mocked(setApplicationStatus)).toHaveBeenCalledWith(
+      row.application_id,
+      "interviewing",
+      undefined,
+      {},
+    );
     expect(screen.getByText("Acme Corp — Backend Engineer: applied → interviewing")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await settle();
     expect(vi.mocked(setApplicationStatus)).toHaveBeenLastCalledWith(row.application_id, "applied");
+  });
+
+  it("sends the chosen day, and the stage only with a move to interviewing", async () => {
+    const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    await renderApplied(appliedResponse([row]));
+    vi.mocked(setApplicationStatus).mockResolvedValue({
+      outcome: "transitioned",
+      status: "interviewing",
+      from_status: "applied",
+    });
+    const named = "Acme Corp — Backend Engineer";
+    fireEvent.change(screen.getByLabelText(`Dated: the next status change for ${named}`), {
+      target: { value: "2026-11-30" },
+    });
+    fireEvent.change(
+      screen.getByLabelText(`Interview stage, if ${named} moves to interviewing`),
+      { target: { value: "technical" } },
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: `Status of ${named}` }), {
+      target: { value: "interviewing" },
+    });
+    await settle();
+    expect(vi.mocked(setApplicationStatus)).toHaveBeenLastCalledWith(
+      row.application_id,
+      "interviewing",
+      undefined,
+      { occurred_at: "2026-11-30", stage: "technical" },
+    );
+    // Both reset after the move, so the next one is not dated Nov 30 by accident.
+    expect(
+      screen.getByLabelText<HTMLInputElement>(`Dated: the next status change for ${named}`).value,
+    ).not.toBe("2026-11-30");
+  });
+
+  it("keeps the typed date when the server refuses the move", async () => {
+    const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    await renderApplied(appliedResponse([row]));
+    vi.mocked(setApplicationStatus).mockRejectedValue(
+      new Error("2026-11-02 is before this application's last recorded change (2026-11-20)"),
+    );
+    const named = "Acme Corp — Backend Engineer";
+    const field = screen.getByLabelText<HTMLInputElement>(`Dated: the next status change for ${named}`);
+    fireEvent.change(field, { target: { value: "2026-11-02" } });
+    fireEvent.change(screen.getByRole("combobox", { name: `Status of ${named}` }), {
+      target: { value: "rejected" },
+    });
+    await settle();
+    expect(field.value).toBe("2026-11-02");
+    expect(screen.getByText(/before this application's last recorded change/)).toBeTruthy();
+  });
+
+  it("leaves the stage off a move that is not to interviewing", async () => {
+    const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    await renderApplied(appliedResponse([row]));
+    vi.mocked(setApplicationStatus).mockResolvedValue({
+      outcome: "transitioned",
+      status: "rejected",
+      from_status: "applied",
+    });
+    const named = "Acme Corp — Backend Engineer";
+    fireEvent.change(
+      screen.getByLabelText(`Interview stage, if ${named} moves to interviewing`),
+      { target: { value: "onsite" } },
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: `Status of ${named}` }), {
+      target: { value: "rejected" },
+    });
+    await settle();
+    const sent = vi.mocked(setApplicationStatus).mock.lastCall?.[3];
+    expect(sent).not.toHaveProperty("stage");
   });
 
   it("puts the select back and says so when the write fails", async () => {

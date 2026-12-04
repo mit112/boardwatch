@@ -1,5 +1,6 @@
 """track is the funnel surface. It records what the user did; it never applies for them."""
 
+from datetime import UTC, date, timedelta
 from pathlib import Path
 
 import pytest
@@ -139,6 +140,26 @@ def test_status_records_a_note(env: Path, seeded_events) -> None:
     # The note is rendered in full; the boxed table wraps it across lines at 80 columns.
     assert "phone screen" in log.stdout
     assert "booked" in log.stdout
+
+
+def test_status_at_dates_the_move_and_refuses_a_future_day(env: Path, seeded_events) -> None:
+    """T397: `--at` dates the event; a day after today is refused and writes nothing."""
+    posting_id = _first_posting_id(env, seeded_events)
+    assert _run(env, ["track", "add", str(posting_id)]).exit_code == 0
+    app_id = _funnel(env)[0].application_id
+    today = date.today()
+    future = _run(env, ["track", "status", str(app_id), "applied", "--at",
+                        (today + timedelta(days=3)).isoformat()])
+    assert future.exit_code == 1 and "in the future" in future.stdout
+    assert _funnel(env)[0].status == "interested"
+    bad_stage = _run(env, ["track", "status", str(app_id), "interviewing", "--stage", "lunch"])
+    assert bad_stage.exit_code == 1 and "stage must be one of" in bad_stage.stdout
+
+    earlier = (today - timedelta(days=4)).isoformat()
+    assert _run(env, ["track", "status", str(app_id), "applied", "--at", earlier]).exit_code == 0
+    row = _funnel(env)[0]
+    assert row.status == "applied"
+    assert row.submitted_at.replace(tzinfo=UTC).astimezone().date().isoformat() == earlier
 
 
 def test_list_filters_by_status(env: Path, seeded_events) -> None:

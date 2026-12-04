@@ -107,12 +107,15 @@ from boardwatch.store.applications import (
     ApplicationStatus,
     MarkOutcome,
     MarkResult,
+    StatusChangeError,
     add_application_note,
     get_application,
     get_applications,
+    latest_event_at,
     mark_job_applied,
     mark_job_unapplied,
     set_application_status,
+    status_change_fields,
 )
 from boardwatch.store.board_health_queries import load_board_health
 from boardwatch.store.company_hiring_queries import company_hiring
@@ -1151,7 +1154,10 @@ class ReviewHandler(BaseHTTPRequestHandler):
         )
 
     def _application_status(self, application_id: int) -> None:
-        """Move one application through its lifecycle: `{"status": ..., "note": ...}`.
+        """Move one application through its lifecycle: `{"status": ..., "note": ...}`, and
+        optionally `"occurred_at"` (an ISO date, default today) and, for a move to
+        `interviewing`, a `"stage"` (T397). A date in the future or before the application was
+        submitted, or a stage outside the catalog or on another move, is refused (400).
 
         The writer is `set_application_status`, the one `track status` uses, so the web and the
         CLI append the same `status_change` event. A move to the status the application already
@@ -1180,11 +1186,22 @@ class ReviewHandler(BaseHTTPRequestHandler):
             return
         to_status = cast("ApplicationStatus", status)
         text_note = cast("str | None", note)
+        day, stage = body.get("occurred_at"), body.get("stage")
+        if not isinstance(day, str | None) or not isinstance(stage, str | None):
+            self._error(HTTPStatus.BAD_REQUEST, "occurred_at and stage must be strings")
+            return
 
         def work(conn: Connection) -> tuple[str, str | None]:
             current = get_application(conn, application_id)
             if current is None:
                 return "missing", None
+            try:
+                occurred_at, detail = status_change_fields(
+                    to_status=to_status, day=day, stage=stage,
+                    not_before=latest_event_at(conn, application_id),
+                )
+            except StatusChangeError as exc:
+                return "invalid", str(exc)
             if current.status == to_status:
                 return ("conflict" if text_note is not None else "unchanged"), str(current.status)
             set_application_status(
@@ -1193,6 +1210,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 to_status=to_status,
                 source="web",
                 note=text_note,
+                occurred_at=occurred_at,
+                detail=detail,
             )
             return "transitioned", str(current.status)
 
@@ -1202,6 +1221,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
         outcome, from_status = result
         if outcome == "missing":
             self._error(HTTPStatus.NOT_FOUND, "no such application")
+            return
+        if outcome == "invalid":
+            self._error(HTTPStatus.BAD_REQUEST, from_status or "invalid status change")
             return
         if outcome == "conflict":
             self._error(

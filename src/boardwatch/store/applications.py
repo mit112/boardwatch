@@ -8,13 +8,13 @@ Functions take the caller's open Connection.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Any, Literal
 
 from sqlalchemy import Connection, Row, func, insert, select, update
 
-from boardwatch.core.clock import utcnow
+from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.normalize import content_hash
 from boardwatch.store.funnel_queries import job_id_for_posting
 from boardwatch.store.queries import current_posting_versions
@@ -249,6 +249,90 @@ def applied_identical_jds(conn: Connection) -> dict[int, list[AppliedTwin]]:
             )
         )
     return twins
+
+
+#: The interview stages a move into `interviewing` may name (T397, after JobOps' stages). Closed:
+#: a stage outside it is refused, never stored. The status stays `interviewing` whatever the stage.
+INTERVIEW_STAGES = ("recruiter_screen", "assessment", "technical", "onsite", "final")
+
+
+class StatusChangeError(ValueError):
+    """A status change's date or stage the ledger cannot hold (T397)."""
+
+
+def status_change_fields(
+    *,
+    to_status: str,
+    day: str | None,
+    stage: str | None,
+    not_before: datetime | None,
+    now: datetime | None = None,
+) -> tuple[datetime | None, dict[str, Any] | None]:
+    """`occurred_at` and `detail` for a status change the person dates `day` (an ISO date, read
+    in this machine's local time zone) and, for a move into `interviewing`, gives a `stage`.
+
+    `not_before` is `latest_event_at`: the newest status change, else the submission. The ledger
+    is read in `occurred_at` order, so a change may not be dated before what it follows (an
+    answer before its application, a re-apply before the withdrawal it undoes).
+
+    No day is now, as before (None, so the writer stamps it). Today is now too. An earlier day is
+    that day's local noon, moved up to `not_before` when both fall on one day. A day after today,
+    a day before `not_before`'s, a stage outside `INTERVIEW_STAGES`, and a stage on any other
+    move are refused with `StatusChangeError`. A response logged a week late then reads as on
+    time.
+    """
+    detail: dict[str, Any] | None = None
+    if stage is not None:
+        if stage not in INTERVIEW_STAGES:
+            raise StatusChangeError(f"stage must be one of: {', '.join(INTERVIEW_STAGES)}")
+        if to_status != "interviewing":
+            raise StatusChangeError("a stage goes only with a move to interviewing")
+        detail = {"stage": stage}
+    if day is None:
+        return None, detail
+    try:
+        on = date.fromisoformat(day)
+    except ValueError as exc:
+        raise StatusChangeError(f"{day!r} is not a date (YYYY-MM-DD)") from exc
+    current = now or utcnow()
+    today = current.replace(tzinfo=UTC).astimezone().date()
+    if on > today:
+        raise StatusChangeError(f"{on} is in the future")
+    if not_before is not None:
+        floor_on = not_before.replace(tzinfo=UTC).astimezone().date()
+        if on < floor_on:
+            raise StatusChangeError(
+                f"{on} is before this application's last recorded change ({floor_on})"
+            )
+    if on == today:
+        return current, detail
+    noon = datetime(on.year, on.month, on.day, 12).astimezone().astimezone(UTC)
+    moment = noon.replace(tzinfo=None)
+    return (moment if not_before is None else max(moment, not_before)), detail
+
+
+def latest_event_at(conn: Connection, application_id: int) -> datetime | None:
+    """The floor for dating the next status change: the newest `status_change`, else the
+    submission. A `created` event is bookkeeping (`track add` records a lead you may have
+    applied to days earlier), so it bounds nothing."""
+    # In Python, not `MAX()`: stored timestamps mix naive-UTC and offset-carrying text, and SQL
+    # would compare the text (`withdrawal_queries` says the same of `occurred_at`).
+    changes = [
+        to_naive_utc(at)
+        for at in conn.execute(
+            select(application_events.c.occurred_at).where(
+                application_events.c.application_id == application_id,
+                application_events.c.event_type == "status_change",
+            )
+        ).scalars()
+        if at is not None
+    ]
+    if changes:
+        return max(changes)
+    submitted: datetime | None = conn.execute(
+        select(applications.c.submitted_at).where(applications.c.id == application_id)
+    ).scalar_one_or_none()
+    return None if submitted is None else to_naive_utc(submitted)
 
 
 def set_application_status(
