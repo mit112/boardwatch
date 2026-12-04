@@ -805,7 +805,7 @@ def test_a_store_on_an_older_revision_is_refused_and_not_migrated(
     result = call_tool(ctx, "list_leads", {})
     assert _snapshot(tmp_path / "data") == before
     assert _error(result) == ToolErrorCode.STORE_NEEDS_MIGRATION
-    assert "run any boardwatch command" in result["error"]["message"]
+    assert "run `boardwatch stats` once" in result["error"]["message"]
     assert "to update the store" in result["error"]["message"]
 
 

@@ -37897,3 +37897,9 @@ entries in `SHIPPED_DATA`, so a release changes them deliberately.
 JSON Schema library: no validator is a dependency, and the test checks the fields the schema requires by hand. A
 `runtimeHint` in `server.json`: the schema wants one only beside `runtimeArguments`, and there are none. An icon for
 the plugin: only the plugin directory's listing asks for one, and it does not change validation.
+
+**From the group A checkpoint (same PR).** D-738's migration refusal said "run any boardwatch command that writes the
+store once"; `web` and `doctor` write but never migrate, so the message, the user guide and the skill now name
+`boardwatch stats`. The server's `instructions` carry the three-verdict rule, because a client added with `claude mcp
+add` or from the registry never sees the plugin's skill. The user guide says that a lead's eligibility evidence can
+state the user's work-authorization status, since that is why a rule decided; saved answers stay unserved (D-731).

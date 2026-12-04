@@ -430,8 +430,8 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
 #: The refusal for a store an older boardwatch wrote. Read-only commands refuse it too, so the
 #: message names one that upgrades it.
 MIGRATION_MESSAGE = (
-    "the store is older than this boardwatch: run any boardwatch command that writes the store "
-    "once (`boardwatch stats` does) to update the store, then ask again"
+    "the store is older than this boardwatch: run `boardwatch stats` once to update the store, "
+    "then ask again"
 )
 
 

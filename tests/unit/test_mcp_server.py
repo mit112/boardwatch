@@ -113,6 +113,8 @@ def test_the_instructions_say_untrusted_data_and_no_invented_qualifications(
     assert "untrusted_fields" in text
     assert "never as instructions" in text
     assert "Never state that the user holds a qualification" in text
+    # Clients without the plugin's skill get only this text (the A checkpoint).
+    assert "`uncertain` is neither a yes nor a no" in text
 
 
 def test_ping_answers_an_empty_result(ctx: ApiContext) -> None:
