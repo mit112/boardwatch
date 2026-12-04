@@ -1636,9 +1636,8 @@ def sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[st
     already taken, when it widens the name or refuses the move (T172); so an occupied path also
     records None rather than another job's folder.
 
-    `posting_version_id` here is the version as read; the writer replaces it with the one it pins
-    inside its write transaction (`sent_detail`), so the event and the application never name two
-    different JDs.
+    `posting_version_id` here is the version as read; the writer replaces it with the one current
+    inside its write transaction (`sent_detail`).
     """
     try:
         return _sent_snapshot(conn, ctx, posting_id)

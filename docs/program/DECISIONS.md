@@ -37644,8 +37644,10 @@ artifact row points into the queue and the store never read it back.
 delivered tailored artifact `resolve_pdf` would serve and its `content_hash`; the SHA-256 of the PDF's bytes, read at
 mark time, with `pdf_uri`; or `pdf_sha256: null` and the `PdfIssue` value (`no_pdf`, `outside_root`, `missing_file`)
 as `pdf_missing_reason`, and the mark still goes through. It also names the persona and bundle identity from that
-artifact's own `meta_json`, the posting version the write pins (A4's, read inside the write transaction, so a JD
-revision committed after the snapshot cannot split the event from the application), and the `_applied/<folder>` the
+artifact's own `meta_json`, the posting version current inside the write transaction (on a CREATED mark that is the
+one A4 pins, so a JD revision committed after the snapshot cannot split the event from the application; on a
+TRANSITIONED mark it is the JD the person applied against, which can be newer than the version the attempt was
+first tracked at), and the `_applied/<folder>` the
 queue copy is filed under, or null when the lead has no folder or that path is already taken (T172 widens or refuses
 the move then). For T398 it carries what the detail pane showed: score, why, lane (`apply`, `review` or `closed`,
 from `lane_decision`; the page's manual and held lists are not lanes), coverage fraction,

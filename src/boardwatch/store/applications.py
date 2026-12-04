@@ -324,10 +324,11 @@ def sent_detail(
     """The `detail_json` for an event that records a move into applied, or None without `sent`.
 
     `mark_job_applied` and `track add --status applied` both write through here, and both have
-    called `check_sent` before writing anything. `posting_version_id` is the version the writer
-    reads INSIDE its write transaction, and it replaces the snapshot's: the snapshot is read
-    before that transaction, and a scan committing a JD revision in between would otherwise
-    leave the event and the application's pinned version (A4) naming two different JDs.
+    called `check_sent` before writing anything. `posting_version_id` is the version current
+    INSIDE the write transaction, and it replaces the snapshot's, which was read before it. On a
+    CREATED mark that is the version A4 pins, so a JD revision committed in between cannot split
+    the event from the application. On a TRANSITIONED mark it is the JD the person applied
+    against, which can be newer than the version the attempt was first tracked at.
     """
     check_sent(sent)
     if sent is None:
