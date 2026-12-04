@@ -309,20 +309,30 @@ def get_application_events(conn: Connection, application_id: int) -> list[Row[An
     )
 
 
-def sent_detail(sent: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The `detail_json` for an event that records a move into applied, or None without `sent`.
-
-    The one place the closed set is enforced: `mark_job_applied` and `track add --status
-    applied` both write through here, before anything is written.
-    """
-    if sent is None:
-        return None
-    if set(sent) != SENT_KEYS:
+def check_sent(sent: dict[str, Any] | None) -> None:
+    """Refuse a `sent` object whose keys are not exactly `SENT_KEYS`. Called before any write."""
+    if sent is not None and set(sent) != SENT_KEYS:
         raise UnknownSentKeysError(
             f"sent keys differ from SENT_KEYS: extra {sorted(set(sent) - SENT_KEYS)}, "
             f"missing {sorted(SENT_KEYS - set(sent))}"
         )
-    return {"sent": sent}
+
+
+def sent_detail(
+    sent: dict[str, Any] | None, *, posting_version_id: int | None
+) -> dict[str, Any] | None:
+    """The `detail_json` for an event that records a move into applied, or None without `sent`.
+
+    `mark_job_applied` and `track add --status applied` both write through here, and both have
+    called `check_sent` before writing anything. `posting_version_id` is the version the writer
+    reads INSIDE its write transaction, and it replaces the snapshot's: the snapshot is read
+    before that transaction, and a scan committing a JD revision in between would otherwise
+    leave the event and the application's pinned version (A4) naming two different JDs.
+    """
+    check_sent(sent)
+    if sent is None:
+        return None
+    return {"sent": {**sent, "posting_version_id": posting_version_id}}
 
 
 class MarkOutcome(StrEnum):
@@ -380,7 +390,7 @@ def mark_job_applied(
 
     Runs entirely in the caller's transaction; it never begins or commits.
     """
-    detail = sent_detail(sent)
+    check_sent(sent)
     job_id = job_id_for_posting(conn, posting_id)
     if job_id is None:
         # job_id_for_posting returns None for both "no such posting" and "posting has no job",
@@ -397,24 +407,31 @@ def mark_job_applied(
         application_id = int(latest.id)
         if latest.status in APPLIED_STATUSES:
             return MarkResult(MarkOutcome.UNCHANGED, job_id=job_id, application_id=application_id)
+        now_version = current_posting_versions(conn, [posting_id]).get(posting_id)
         set_application_status(
             conn, application_id=application_id, to_status="applied", source=source,
-            detail=detail,
+            detail=sent_detail(
+                sent,
+                posting_version_id=(
+                    now_version.posting_version_id if now_version is not None else None
+                ),
+            ),
         )
         return MarkResult(MarkOutcome.TRANSITIONED, job_id=job_id, application_id=application_id)
     # A4: link the version the application was made against. A posting with no version row
     # links nothing rather than failing.
     current = current_posting_versions(conn, [posting_id]).get(posting_id)
+    pinned = current.posting_version_id if current is not None else None
     return MarkResult(
         MarkOutcome.CREATED,
         job_id=job_id,
         application_id=create_application(
             conn,
             job_id=job_id,
-            posting_version_id=current.posting_version_id if current is not None else None,
+            posting_version_id=pinned,
             status="applied",
             source=source,
-            detail=detail,
+            detail=sent_detail(sent, posting_version_id=pinned),
         ),
     )
 

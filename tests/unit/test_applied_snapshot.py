@@ -25,6 +25,7 @@ from typer.testing import CliRunner
 from boardwatch.cli import track_cmd
 from boardwatch.cli.app import app
 from boardwatch.core.settings import load_settings
+from boardwatch.delivery import api as api_mod
 from boardwatch.delivery.api import ApiContext, application_events_payload, detail_payload
 from boardwatch.store.applications import (
     SENT_KEYS,
@@ -33,9 +34,16 @@ from boardwatch.store.applications import (
     mark_job_applied,
 )
 from boardwatch.store.db import ensure_schema, get_engine
-from boardwatch.store.tables import application_events, applications, artifacts
+from boardwatch.store.tables import (
+    application_events,
+    applications,
+    artifacts,
+    posting_versions,
+    postings,
+)
+from boardwatch.tailor.load import scaffold_template
 from tests.conftest import write_bundled_role_taxonomy
-from tests.unit.test_web_server import NOW, _deliver, call, serving
+from tests.unit.test_web_server import JD_ELIGIBLE, NOW, _deliver, _gate, call, serving
 
 SENT_BYTES = b"%PDF-1.7 the resume that was actually sent"
 RETAILORED_BYTES = b"%PDF-1.7 a later re-tailor of the same lead"
@@ -110,9 +118,11 @@ def _only_artifact_id(engine: Engine) -> int:
 
 def _retailor(engine: Engine, pdf: Path) -> int:
     """What a re-tailor does (step 0): a NEW `artifacts` row, a later `created_at`, the SAME
-    `pdf_uri` path, whose bytes it overwrites."""
+    `pdf_uri` path, whose bytes it overwrites. Pass a different `pdf` for a re-tailor into
+    another folder (a later day's run)."""
+    pdf.parent.mkdir(parents=True, exist_ok=True)
     with engine.begin() as conn:
-        first = conn.execute(select(artifacts)).one()
+        first = conn.execute(select(artifacts).order_by(artifacts.c.id).limit(1)).one()
         new_id = int(
             conn.execute(
                 insert(artifacts).values(
@@ -174,9 +184,15 @@ def test_the_web_mark_records_the_bytes_it_would_serve(
 def test_what_boardwatch_knew_is_the_panes_own_row(ctx: ApiContext, engine: Engine) -> None:
     """T398 reads these as "what boardwatch showed when you applied". They are the detail pane's
     row for this lead, read before the mark, not a second computation that could disagree."""
+    # A master résumé, so coverage is measured, and a final-gate verdict, so neither field is the
+    # `None` an implementation that never read them would also produce.
+    resume = ctx.settings.config_dir / "resume.yaml"
+    resume.parent.mkdir(parents=True, exist_ok=True)
+    resume.write_text(scaffold_template(), encoding="utf-8")
     pdf = _pdf(ctx)
     with engine.begin() as conn:
         posting_id, _job = _deliver(conn, "one", pdf_uri=str(pdf))
+        _gate(conn, posting_id, JD_ELIGIBLE, "eligible")
     with engine.connect() as conn:
         pane = detail_payload(conn, ctx, posting_id)
     assert pane is not None
@@ -190,8 +206,10 @@ def test_what_boardwatch_knew_is_the_panes_own_row(ctx: ApiContext, engine: Engi
     assert row["score"] is not None
     assert sent["score"] == pytest.approx(row["score"], rel=1e-6)
     assert sent["why"] == row["why"] is not None
-    assert sent["coverage_fraction"] == row["coverage"]
-    assert sent["judge_verdict"] == row["judge_verdict"]
+    # Spec values: the scaffold résumé covers this JD's one recognised term (test_web_server's
+    # own measured case), and the gate said `eligible`.
+    assert sent["coverage_fraction"] == row["coverage"] == 1.0
+    assert sent["judge_verdict"] == row["judge_verdict"] == "eligible"
     assert sent["first_seen"] == row["first_seen"] is not None
 
 
@@ -284,16 +302,24 @@ def test_a_mark_after_an_undo_records_the_bytes_sent_this_time(
     with engine.begin() as conn:
         posting_id, _job = _deliver(conn, "one", pdf_uri=str(pdf))
 
+    first_artifact = _only_artifact_id(engine)
+    later_pdf = ctx.out_root / "2026-08-27" / "acme" / "tailored.pdf"
+
     with serving(ctx) as live:
         _mark(live, posting_id)
         undo = call(live, f"/api/queue/{posting_id}/unapplied", method="POST", bearer=live.token)
         assert undo.status == 200
-        _retailor(engine, pdf)
+        # A re-tailor into a later day's folder: a different path, so selecting the OLD artifact
+        # would hash the old file and name the old row, and both assertions below would fail.
+        second_artifact = _retailor(engine, later_pdf)
         assert _mark(live, posting_id)["outcome"] == "transitioned"
 
     first, second = _applied_events(engine)
     assert first.detail_json["sent"]["pdf_sha256"] == _sha(SENT_BYTES)
+    assert first.detail_json["sent"]["artifact_id"] == first_artifact
     assert second.detail_json["sent"]["pdf_sha256"] == _sha(RETAILORED_BYTES)
+    assert second.detail_json["sent"]["artifact_id"] == second_artifact != first_artifact
+    assert second.detail_json["sent"]["pdf_uri"] == str(later_pdf)
     # The withdrawn move in between is not a submission and carries nothing.
     [withdrawn] = [e for e in _all_events(engine) if e.to_status == "withdrawn"]
     assert withdrawn.detail_json is None
@@ -346,6 +372,77 @@ def test_the_queue_folder_is_the_applied_destination(ctx: ApiContext, engine: En
     assert sent["queue_folder"] == f"{APPLIED_DIR}/{folder.name}"
     # The control: the folder really did move there, so the recorded name is where it is.
     assert (ctx.queue_root / APPLIED_DIR / folder.name).is_dir()
+
+
+@pytest.mark.parametrize(("change", "lane"), [("unjudged", "review"), ("closed", "closed")])
+def test_the_lane_is_the_one_the_lead_was_in(
+    ctx: ApiContext, engine: Engine, change: str, lane: str
+) -> None:
+    """An unevaluated lead routes to `_review` (A3), and a closed one to `_closed`; the pane still
+    serves both, so both can be marked."""
+    pdf = _pdf(ctx)
+    with engine.begin() as conn:
+        posting_id, _job = _deliver(conn, "one", pdf_uri=str(pdf), judge=change != "unjudged")
+        if change == "closed":
+            conn.execute(update(postings).values(status="closed", closed_at=NOW))
+    with serving(ctx) as live:
+        _mark(live, posting_id)
+    assert _applied_events(engine)[0].detail_json["sent"]["lane"] == lane
+
+
+def test_a_snapshot_that_fails_still_marks(
+    ctx: ApiContext, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A malformed taxonomy, an unreadable drain or a symlink loop raises inside the read. The
+    owner's mark is the record that matters, so it is written, without a `sent`."""
+    pdf = _pdf(ctx)
+    with engine.begin() as conn:
+        posting_id, _job = _deliver(conn, "one", pdf_uri=str(pdf))
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("unreadable drain")
+
+    monkeypatch.setattr(api_mod, "lead_folder", broken)
+    with serving(ctx) as live:
+        assert _mark(live, posting_id)["outcome"] == "created"
+    [event] = _applied_events(engine)
+    assert event.detail_json is None
+
+
+def test_an_occupied_applied_destination_records_no_folder(
+    ctx: ApiContext, engine: Engine
+) -> None:
+    """T172: a different job's folder already holds `_applied/<name>`, so reconcile widens the
+    name or refuses. The snapshot records None rather than the other job's folder."""
+    from boardwatch.delivery.queue import APPLIED_DIR, sync_queue
+
+    pdf = _pdf(ctx)
+    with engine.begin() as conn:
+        posting_id, _job = _deliver(conn, "one", pdf_uri=str(pdf))
+    with engine.begin() as conn:
+        sync_queue(conn, root=ctx.queue_root, owner_name=ctx.owner_name)
+    [details] = list(ctx.queue_root.glob("*/details.json"))
+    (ctx.queue_root / APPLIED_DIR / details.parent.name).mkdir(parents=True)
+
+    with serving(ctx) as live:
+        _mark(live, posting_id)
+    assert _applied_events(engine)[0].detail_json["sent"]["queue_folder"] is None
+
+
+def test_the_recorded_version_is_the_one_the_write_pins(engine: Engine) -> None:
+    """The snapshot is read before the write transaction; a JD revision committed in between must
+    not leave the event and the application naming different versions."""
+    with engine.begin() as conn:
+        posting_id, _job = _deliver(conn, "one")
+    stale: dict[str, Any] = dict.fromkeys(SPEC_KEYS)
+    stale["posting_version_id"] = 999_999
+    with engine.begin() as conn:
+        mark_job_applied(conn, posting_id=posting_id, source="web", sent=stale)
+    with engine.connect() as conn:
+        pinned = conn.execute(select(applications.c.posting_version_id)).scalar_one()
+        current = conn.execute(select(posting_versions.c.id)).scalar_one()
+    assert pinned == current
+    assert _applied_events(engine)[0].detail_json["sent"]["posting_version_id"] == current
 
 
 # ------------------------------------------------------------------------- the store's contract

@@ -106,7 +106,7 @@ def add(
             posting_version_id=version_id,
             status=status,  # type: ignore[arg-type]
             source="user",
-            detail=sent_detail(sent),
+            detail=sent_detail(sent, posting_version_id=version_id),
         )
     console.print(f"tracking posting {posting_id} as application {application_id} ({status})")
 

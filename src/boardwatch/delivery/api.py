@@ -1610,6 +1610,11 @@ def _pdf_for(row: QueueRow, ctx: ApiContext) -> PdfFile | PdfIssue:
 def sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[str, Any] | None:
     """What a mark-applied records as sent (T385, D-734), or None when nothing was delivered.
 
+    **It never raises.** The owner saying they applied is the record that matters, and this read
+    touches config, the store, the PDF and every queue folder: a malformed taxonomy, an
+    unreadable drain or a symlink loop must cost the snapshot, not the mark. Any failure returns
+    None, and the event then carries no `sent`, as an imported one does.
+
     Read on the caller's READ connection before its write transaction: a detail read and a hash
     of the PDF's bytes are too slow to hold the write lock for (F6). The keys are exactly
     `SENT_KEYS`, which `mark_job_applied` enforces.
@@ -1627,9 +1632,26 @@ def sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[st
     reads None: unknown, never a guess from today's config.
 
     `queue_folder` is where reconcile will file the lead's queue copy, `_applied/<its folder
-    name>`, or None when the lead has no folder. Reconcile keeps the name, bar the rare widening
-    for a different job already holding it (T172).
+    name>`, or None when the lead has no folder. Reconcile keeps the name unless that path is
+    already taken, when it widens the name or refuses the move (T172); so an occupied path also
+    records None rather than another job's folder.
+
+    `posting_version_id` here is the version as read; the writer replaces it with the one it pins
+    inside its write transaction (`sent_detail`), so the event and the application never name two
+    different JDs.
     """
+    try:
+        return _sent_snapshot(conn, ctx, posting_id)
+    except Exception:  # the mark goes ahead without a snapshot; see above
+        return None
+
+
+#: `lane_decision`'s three drains as the words the snapshot records. A lane outside this map is a
+#: new drain nobody named here, and `_sent_snapshot` fails on it rather than guess.
+_SENT_LANES = {"": "apply", REVIEW_DIR: "review", CLOSED_DIR: "closed"}
+
+
+def _sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[str, Any] | None:
     detail = queue_detail(conn, posting_id)
     if detail is None:
         return None
@@ -1660,6 +1682,7 @@ def sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[st
         missing = str(pdf)
     version = current_posting_versions(conn, [posting_id]).get(posting_id)
     folder = lead_folder(ctx, posting_id)
+    destination = None if folder is None else ctx.queue_root / APPLIED_DIR / folder.name
     return {
         "artifact_id": detail.artifact_id,
         "artifact_content_hash": artifact.content_hash,
@@ -1671,10 +1694,14 @@ def sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[st
             identity if any(value is not None for value in identity.values()) else None
         ),
         "posting_version_id": None if version is None else version.posting_version_id,
-        "queue_folder": None if folder is None else f"{APPLIED_DIR}/{folder.name}",
+        "queue_folder": (
+            None
+            if folder is None or destination is None or destination.exists()
+            else f"{APPLIED_DIR}/{folder.name}"
+        ),
         "score": shown["score"],
         "why": shown["why"],
-        "lane": "apply" if lane_decision(row).lane == "" else "review",
+        "lane": _SENT_LANES[lane_decision(row).lane],
         "coverage_fraction": shown["coverage"],
         "judge_verdict": row.judge_verdict,
         "provider": row.provider,

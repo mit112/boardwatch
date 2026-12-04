@@ -37644,15 +37644,20 @@ artifact row points into the queue and the store never read it back.
 delivered tailored artifact `resolve_pdf` would serve and its `content_hash`; the SHA-256 of the PDF's bytes, read at
 mark time, with `pdf_uri`; or `pdf_sha256: null` and the `PdfIssue` value (`no_pdf`, `outside_root`, `missing_file`)
 as `pdf_missing_reason`, and the mark still goes through. It also names the persona and bundle identity from that
-artifact's own `meta_json`, the current posting version (A4's), and the `_applied/<folder>` the queue copy is filed
-under. For T398 it carries what the detail pane showed: score, why, lane (`apply` or `review`), coverage fraction,
+artifact's own `meta_json`, the posting version the write pins (A4's, read inside the write transaction, so a JD
+revision committed after the snapshot cannot split the event from the application), and the `_applied/<folder>` the
+queue copy is filed under, or null when the lead has no folder or that path is already taken (T172 widens or refuses
+the move then). For T398 it carries what the detail pane showed: score, why, lane (`apply`, `review` or `closed`,
+from `lane_decision`; the page's manual and held lists are not lanes), coverage fraction,
 both verdicts, provider, first seen and posted at. `delivery.api.sent_snapshot` builds it from `queue_detail`,
 `_live_facts` and `_row_json`, the pane's own reads, on a READ connection before the write transaction (F6), and
-`mark_job_applied` writes it on CREATED and TRANSITIONED only. An `unchanged` re-POST writes nothing: a snapshot
+`mark_job_applied` writes it on CREATED and TRANSITIONED only. `sent_snapshot` never raises: any failure in the read
+(a malformed config file, an unreadable queue drain, a symlink loop) records no `sent` and the mark still goes
+through, because the owner's statement is the record that matters. An `unchanged` re-POST writes nothing: a snapshot
 taken then would name whatever the path holds now. A mark after an undo is a new submission and records the bytes
 sent that time. `track add --status applied` records the same object against the default roots. A status move by
 application id (`track status`, the Applied page's status control) names no posting and records none; neither does
-`track import`, nor any mark before this. Readers treat a missing `sent` as absent: `/api/applications/<id>/events`
+`track import`, nor any mark before this, nor a posting that was never delivered (nothing was sent). Readers treat a missing `sent` as absent: `/api/applications/<id>/events`
 returns `sent: null`, and `track log --json` shows the raw `detail_json`. Build step 1 needed no code: the tailor
 has written `persona_id` and `master_content_hash` into every tailored row's `meta_json` since P4 item 7, and the
 projection lineage (`projection_*`) on every projected one. A row without them reads `null`, never a guess. No
