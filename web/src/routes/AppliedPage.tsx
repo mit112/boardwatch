@@ -226,7 +226,7 @@ function StatusCell({
 }: {
   row: AppliedRow;
   busy: boolean;
-  onChange: (row: AppliedRow, next: string, when: StatusWhen) => void;
+  onChange: (row: AppliedRow, next: string, when: StatusWhen) => Promise<boolean>;
 }) {
   const named = `${text(row.company)} — ${text(row.title)}`;
   const known = (SETTABLE_STATUSES as readonly string[]).includes(row.status);
@@ -252,12 +252,17 @@ function StatusCell({
         aria-label={`Status of ${named}`}
         onChange={(event) => {
           const next = event.target.value;
-          onChange(row, next, {
+          /* Cleared only once the move is written: a refused date keeps what was typed, so
+             the person corrects one field rather than re-entering both. */
+          void onChange(row, next, {
             ...(day === "" ? {} : { occurred_at: day }),
             ...(next === "interviewing" && stage !== "" ? { stage } : {}),
+          }).then((moved) => {
+            if (moved) {
+              setDay("");
+              setStage("");
+            }
           });
-          setDay("");
-          setStage("");
         }}
         className="min-h-11 rounded-sm border border-control bg-surface px-2 text-sm text-fg"
       >
@@ -801,9 +806,9 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
    * every undo on this page is — and is offered only when that status is one the route accepts.
    */
   const onStatus = useCallback(
-    (row: AppliedRow, next: string, when?: StatusWhen) => {
+    (row: AppliedRow, next: string, when?: StatusWhen): Promise<boolean> => {
       const previous = row.status;
-      if (next === previous) return;
+      if (next === previous) return Promise.resolve(false);
       const named = `${text(row.company)} — ${text(row.title)}`;
       const patch = (status: string) => {
         setRows((current) =>
@@ -818,7 +823,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
       };
       patch(next);
       mark(row.application_id, true);
-      void setApplicationStatus(row.application_id, next, undefined, when)
+      return setApplicationStatus(row.application_id, next, undefined, when)
         .then((result) => {
           if (result.outcome === "unchanged") {
             push({ message: `${named} was already ${next}.` });
@@ -848,7 +853,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
                 : {}),
             });
           }
-          return load();
+          return load().then(() => true);
         })
         .catch((caught: unknown) => {
           patch(previous);
@@ -857,6 +862,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
               caught instanceof Error ? caught.message : "Could not change that status.",
             tone: "error",
           });
+          return false;
         })
         .finally(() => {
           mark(row.application_id, false);

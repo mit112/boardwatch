@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from sqlalchemy import Connection, Row, func, insert, select, update
 
-from boardwatch.core.clock import utcnow
+from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.normalize import content_hash
 from boardwatch.store.funnel_queries import job_id_for_posting
 from boardwatch.store.queries import current_posting_versions
@@ -315,18 +315,24 @@ def latest_event_at(conn: Connection, application_id: int) -> datetime | None:
     """The floor for dating the next status change: the newest `status_change`, else the
     submission. A `created` event is bookkeeping (`track add` records a lead you may have
     applied to days earlier), so it bounds nothing."""
-    found: datetime | None = conn.execute(
-        select(func.max(application_events.c.occurred_at)).where(
-            application_events.c.application_id == application_id,
-            application_events.c.event_type == "status_change",
-        )
-    ).scalar_one()
-    if found is not None:
-        return found
+    # In Python, not `MAX()`: stored timestamps mix naive-UTC and offset-carrying text, and SQL
+    # would compare the text (`withdrawal_queries` says the same of `occurred_at`).
+    changes = [
+        to_naive_utc(at)
+        for at in conn.execute(
+            select(application_events.c.occurred_at).where(
+                application_events.c.application_id == application_id,
+                application_events.c.event_type == "status_change",
+            )
+        ).scalars()
+        if at is not None
+    ]
+    if changes:
+        return max(changes)
     submitted: datetime | None = conn.execute(
         select(applications.c.submitted_at).where(applications.c.id == application_id)
     ).scalar_one_or_none()
-    return submitted
+    return None if submitted is None else to_naive_utc(submitted)
 
 
 def set_application_status(

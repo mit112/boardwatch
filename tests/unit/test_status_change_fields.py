@@ -5,6 +5,7 @@ in two of them, whatever zone the machine running the suite is in."""
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -24,10 +25,15 @@ NOW = datetime(2026, 12, 4, 17, 0)  # naive UTC, as the store keeps it
 def _zone(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     if not hasattr(time, "tzset"):
         pytest.skip("time.tzset is POSIX-only; the zone cannot be pinned here")
-    monkeypatch.setenv("TZ", request.param)
+    del monkeypatch
+    before = os.environ.get("TZ")
+    os.environ["TZ"] = request.param
     time.tzset()
     yield
-    monkeypatch.delenv("TZ")
+    if before is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = before
     time.tzset()
 
 

@@ -656,6 +656,23 @@ describe("the application lifecycle", () => {
     ).not.toBe("2026-11-30");
   });
 
+  it("keeps the typed date when the server refuses the move", async () => {
+    const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    await renderApplied(appliedResponse([row]));
+    vi.mocked(setApplicationStatus).mockRejectedValue(
+      new Error("2026-11-02 is before this application's last recorded change (2026-11-20)"),
+    );
+    const named = "Acme Corp — Backend Engineer";
+    const field = screen.getByLabelText<HTMLInputElement>(`Dated: the next status change for ${named}`);
+    fireEvent.change(field, { target: { value: "2026-11-02" } });
+    fireEvent.change(screen.getByRole("combobox", { name: `Status of ${named}` }), {
+      target: { value: "rejected" },
+    });
+    await settle();
+    expect(field.value).toBe("2026-11-02");
+    expect(screen.getByText(/before this application's last recorded change/)).toBeTruthy();
+  });
+
   it("leaves the stage off a move that is not to interviewing", async () => {
     const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
     await renderApplied(appliedResponse([row]));
