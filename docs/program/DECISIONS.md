@@ -37804,13 +37804,16 @@ of one payload: `list_leads` (`queue_payload`), `get_lead` (`detail_payload` and
 (`applied_payload`), `get_application` (`application_events_payload` plus `latest_sent`) and `skill_gaps`
 (`gaps_payload`). Saved answers and form questions stay out (D-731). `call_tool(ctx, name, arguments)` is the one way
 in: it runs `require_current_schema`, opens `get_readonly_engine`, and hands the tool that connection, so a tool cannot
-write. It never raises. A failure is `{"error": {"code", "message"}}` with a code from the closed `ToolErrorCode`
+write. It never raises an exception (a process interrupt still propagates). A failure is `{"error": {"code", "message"}}` with a code from the closed `ToolErrorCode`
 (`unknown_tool`, `invalid_arguments`, `not_found`, `no_store`, `store_needs_migration`, `store_unreadable`,
-`internal`), so the server answers a failure by its code and survives a tool that crashed. Every result lists, under
+`internal`), so the server answers a failure by its code and survives a tool that crashed. A store that is there but
+cannot be read (a corrupt file, a permission fault, a lock held past the busy timeout) is `store_unreadable`. Every result lists, under
 `untrusted_fields`, the paths that hold third-party text (`leads[].title` walks the list `leads`): titles, companies,
-locations, URLs, the JD, the quoted spans and requirement texts, and an application note, which can quote an email.
+locations, URLs, the JD, the quoted spans and requirement texts, the PDF path and the `sent` record (their folder
+and file names are planned from the company and title), and an application note, which can quote an email.
 Arguments are checked by hand against the published schema; unknown keys, a bool where an integer belongs, and
-out-of-range values are refused. Bounds are constants, not settings: `limit` defaults to 50 and stops at 200,
+out-of-range values are refused. A whole-number float is an integer, as JSON Schema says, an explicit `null` reads as
+absent, and an id stops at 2^63 - 1, the largest SQLite stores. Bounds are constants, not settings: `limit` defaults to 50 and stops at 200,
 `since_days` stops at 365 (an unbounded count overflows `timedelta`), `days` follows `GAPS_MAX_DAYS`, and the JD is
 cut at 6,000 characters with `truncated` and `jd_chars` beside it. `since_days` reads `first_seen`, the date the page
 shows; a lead with none is left out under it. Under `all`, the lanes come apply, review, manual. The migration refusal

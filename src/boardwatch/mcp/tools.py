@@ -10,9 +10,10 @@ migration (`require_current_schema`) and opens the rest through `get_readonly_en
 `query_only`), so a tool is handed a connection that cannot write. `cli.context.build_context` is
 never used here: it migrates.
 
-**Never raises.** Every failure is a typed tool error, `{"error": {"code", "message"}}`, with a
-`ToolErrorCode` member as its code, so the server (T390) answers it without classifying prose and
-survives a tool that crashed.
+**Never raises an exception.** Every failure is a typed tool error, `{"error": {"code",
+"message"}}`, with a `ToolErrorCode` member as its code, so the server (T390) answers it without
+classifying prose and survives a tool that crashed. A process interrupt (`KeyboardInterrupt`,
+`SystemExit`) is not a tool failure and still propagates.
 
 **Untrusted text.** Every result names, under `untrusted_fields`, the paths that hold text from a
 job posting or another third party ("leads[].title" walks the list `leads`). The server's
@@ -30,6 +31,7 @@ from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import Connection
+from sqlalchemy.exc import DBAPIError
 
 from boardwatch.core.clock import utcnow
 from boardwatch.delivery.api import (
@@ -61,6 +63,10 @@ JD_MAX_CHARS = 6_000
 #: `list_leads`'s `limit`: its default and its ceiling.
 LEADS_DEFAULT = 50
 LEADS_MAX = 200
+
+#: The largest id SQLite stores. A larger one would reach the driver and overflow there, which is
+#: an internal error where a typed refusal belongs.
+ID_MAX = 2**63 - 1
 
 #: `list_leads`'s `since_days` ceiling: a year. A bound at all because an unbounded day count
 #: overflows `timedelta`, which would be an internal error where a typed refusal belongs.
@@ -106,22 +112,26 @@ def _check_keys(args: Mapping[str, Any], allowed: set[str]) -> None:
         raise ToolError(ToolErrorCode.INVALID_ARGUMENTS, f"unknown argument(s): {unknown}")
 
 
-def _int_arg(args: Mapping[str, Any], key: str, low: int, high: int | None) -> int | None:
-    """`args[key]` as an int in [low, high], or None when absent. A bool is not an int here,
-    though Python says it is: `{"limit": true}` is a client bug, not the number 1."""
+def _int_arg(args: Mapping[str, Any], key: str, low: int, high: int) -> int | None:
+    """`args[key]` as an int in [low, high], or None when absent. An explicit `null` reads as
+    absent: some clients send one for an optional argument they were not given.
+
+    A whole-number float counts, as JSON Schema's `integer` says (`2.0` is 2). A bool does not,
+    though Python says it is an int: `{"limit": true}` is a client bug, not the number 1."""
     value = args.get(key)
     if value is None:
         return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
     if isinstance(value, bool) or not isinstance(value, int):
         raise ToolError(ToolErrorCode.INVALID_ARGUMENTS, f"{key} must be an integer")
-    if value < low or (high is not None and value > high):
-        bound = f"at least {low}" if high is None else f"from {low} to {high}"
-        raise ToolError(ToolErrorCode.INVALID_ARGUMENTS, f"{key} must be {bound}")
+    if not low <= value <= high:
+        raise ToolError(ToolErrorCode.INVALID_ARGUMENTS, f"{key} must be from {low} to {high}")
     return value
 
 
 def _required_id(args: Mapping[str, Any], key: str) -> int:
-    value = _int_arg(args, key, 1, None)
+    value = _int_arg(args, key, 1, ID_MAX)
     if value is None:
         raise ToolError(ToolErrorCode.INVALID_ARGUMENTS, f"{key} is required")
     return value
@@ -251,7 +261,8 @@ def get_lead(conn: Connection, ctx: ApiContext, args: dict[str, Any]) -> dict[st
             "lead.title", "lead.company", "lead.locations", "lead.apply_url",
             "lead.off_target_reason", "eligibility.requirements[].requirement",
             "eligibility.requirements[].quote", "eligibility.requirements[].rationale",
-            "jd_text",
+            # The PDF's folder and file names are planned from the company and the title.
+            "jd_text", "pdf_path",
         ],
     }
 
@@ -299,8 +310,10 @@ def get_application(
         "application_id": application_id,
         "events": payload["events"],
         "sent": latest_sent(get_application_events(conn, application_id)),
-        # A note is the owner's own line, but it can quote a recruiter's email.
-        "untrusted_fields": ["events[].note"],
+        # A note is the owner's own line, but it can quote a recruiter's email. A `sent` record
+        # holds paths (`pdf_uri`, `queue_folder`) whose names are planned from the posting's
+        # company and title.
+        "untrusted_fields": ["events[].note", "events[].sent", "sent"],
     }
 
 
@@ -362,7 +375,7 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"posting_id": {"type": "integer", "minimum": 1}},
+            "properties": {"posting_id": {"type": "integer", "minimum": 1, "maximum": ID_MAX}},
             "required": ["posting_id"],
             "additionalProperties": False,
         },
@@ -389,7 +402,8 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
         ),
         "inputSchema": {
             "type": "object",
-            "properties": {"application_id": {"type": "integer", "minimum": 1}},
+            "properties": {"application_id": {"type": "integer", "minimum": 1,
+                                                "maximum": ID_MAX}},
             "required": ["application_id"],
             "additionalProperties": False,
         },
@@ -452,8 +466,12 @@ def call_tool(ctx: ApiContext, name: str, arguments: object) -> dict[str, Any]:
             ) from exc
         except StoreNeedsMigrationError as exc:
             raise ToolError(ToolErrorCode.STORE_NEEDS_MIGRATION, MIGRATION_MESSAGE) from exc
-        except WalUnsafeFilesystemError as exc:
-            raise ToolError(ToolErrorCode.STORE_UNREADABLE, str(exc)) from exc
+        except (WalUnsafeFilesystemError, OSError, DBAPIError) as exc:
+            # A corrupt file, a permission fault or a lock held past the busy timeout: the store
+            # is there and cannot be read, which is not a crash in a tool.
+            raise ToolError(
+                ToolErrorCode.STORE_UNREADABLE, f"the store cannot be read: {exc}"
+            ) from exc
         try:
             with engine.connect() as conn:
                 return tool(conn, ctx, args)
