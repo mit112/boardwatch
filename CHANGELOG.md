@@ -458,6 +458,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A closed lead's eligibility evidence is its own rules' again, not the final gate's.** `load_audit` falls back to
+  the newest evaluation when a lead has no current one (closed, applied, or after an engine change), and that fallback
+  took any engine kind. When the newest row was the final gate's, `show`, the web detail pane and `get_lead` showed
+  its empty chain under the rules verdict, so a named abstain vanished; an advisory extract row put posting text
+  under the coverage gaps. The fallback now reads deterministic rows only, as the current-evaluation query always
+  did. Found by the group A checkpoint.
+
 - **Following a dead board's move no longer stalls on a throttled Workable (T381).** Workable answers 429 once a
   client asks for a few accounts that do not exist, and that one error used to cancel the board's whole move check,
   even when Greenhouse, Lever or Ashby had already answered with the live board. The check now stops at the first

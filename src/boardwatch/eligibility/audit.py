@@ -175,9 +175,15 @@ def load_audit(
         if newest is not None:
             is_historical = False
     if newest is None:
+        # Deterministic rows only, as above: a final-gate or advisory row is `engine_kind='llm'`
+        # and is read by `load_llm_view`, never here. Without this a closed lead whose newest row
+        # is the gate's showed that row's empty chain, and its named abstains vanished.
         newest = conn.execute(
             _eval_base()
-            .where(posting_versions.c.posting_id == posting_id)
+            .where(
+                posting_versions.c.posting_id == posting_id,
+                eligibility_evaluations.c.engine_kind == ENGINE_KIND,
+            )
             .order_by(eligibility_evaluations.c.id.desc())
             .limit(1)
         ).one_or_none()
