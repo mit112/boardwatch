@@ -115,10 +115,26 @@ async function request<T>(
       response.status,
       response.status === 401
         ? "Not authorised. Re-open the URL the CLI printed — it carries the token."
-        : `${String(response.status)} from ${path}`,
+        : ((response.status === 400 ? await refusalReason(response) : null) ??
+            `${String(response.status)} from ${path}`),
     );
   }
   return (await response.json()) as T;
+}
+
+/** A 400 is a refusal of what the person sent (a date in the future, say), and the server's
+ *  `{"error": ...}` says what to change; any other failure keeps the status and path. */
+async function refusalReason(response: Response): Promise<string | null> {
+  try {
+    const body: unknown = await response.json();
+    if (typeof body === "object" && body !== null && "error" in body) {
+      const reason = body.error;
+      if (typeof reason === "string" && reason.trim() !== "") return reason;
+    }
+  } catch {
+    // Not JSON: fall back to the status and path.
+  }
+  return null;
 }
 
 export const getQueue = (): Promise<QueueResponse> => request<QueueResponse>("/api/queue");
@@ -205,11 +221,12 @@ export const setApplicationStatus = (
   applicationId: number,
   status: string,
   note?: string,
+  when?: { occurred_at?: string; stage?: string },
 ): Promise<ApplicationStatusResponse> =>
   request<ApplicationStatusResponse>(
     `/api/applications/${String(applicationId)}/status`,
     "POST",
-    note === undefined ? { status } : { status, note },
+    { status, ...(note === undefined ? {} : { note }), ...(when ?? {}) },
   );
 
 export const addApplicationNote = (

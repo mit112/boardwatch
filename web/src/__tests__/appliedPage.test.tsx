@@ -609,12 +609,70 @@ describe("the application lifecycle", () => {
     await settle();
 
     // Keyed on the APPLICATION, the row's own key — not the posting or the job.
-    expect(vi.mocked(setApplicationStatus)).toHaveBeenCalledWith(row.application_id, "interviewing");
+    // Dated today by default (T397), the day the date field shows.
+    const today = screen.getByLabelText<HTMLInputElement>(
+      "Date of the next status change for Acme Corp — Backend Engineer",
+    ).value;
+    expect(vi.mocked(setApplicationStatus)).toHaveBeenCalledWith(
+      row.application_id,
+      "interviewing",
+      undefined,
+      { occurred_at: today },
+    );
     expect(screen.getByText("Acme Corp — Backend Engineer: applied → interviewing")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await settle();
     expect(vi.mocked(setApplicationStatus)).toHaveBeenLastCalledWith(row.application_id, "applied");
+  });
+
+  it("sends the chosen day, and the stage only with a move to interviewing", async () => {
+    const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    await renderApplied(appliedResponse([row]));
+    vi.mocked(setApplicationStatus).mockResolvedValue({
+      outcome: "transitioned",
+      status: "interviewing",
+      from_status: "applied",
+    });
+    const named = "Acme Corp — Backend Engineer";
+    fireEvent.change(screen.getByLabelText(`Date of the next status change for ${named}`), {
+      target: { value: "2026-11-30" },
+    });
+    fireEvent.change(
+      screen.getByLabelText(`Interview stage, if ${named} moves to interviewing`),
+      { target: { value: "technical" } },
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: `Status of ${named}` }), {
+      target: { value: "interviewing" },
+    });
+    await settle();
+    expect(vi.mocked(setApplicationStatus)).toHaveBeenLastCalledWith(
+      row.application_id,
+      "interviewing",
+      undefined,
+      { occurred_at: "2026-11-30", stage: "technical" },
+    );
+  });
+
+  it("leaves the stage off a move that is not to interviewing", async () => {
+    const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    await renderApplied(appliedResponse([row]));
+    vi.mocked(setApplicationStatus).mockResolvedValue({
+      outcome: "transitioned",
+      status: "rejected",
+      from_status: "applied",
+    });
+    const named = "Acme Corp — Backend Engineer";
+    fireEvent.change(
+      screen.getByLabelText(`Interview stage, if ${named} moves to interviewing`),
+      { target: { value: "onsite" } },
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: `Status of ${named}` }), {
+      target: { value: "rejected" },
+    });
+    await settle();
+    const sent = vi.mocked(setApplicationStatus).mock.lastCall?.[3];
+    expect(sent).not.toHaveProperty("stage");
   });
 
   it("puts the select back and says so when the write fails", async () => {

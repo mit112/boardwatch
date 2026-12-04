@@ -267,6 +267,8 @@ boardwatch never applies for you. It records what you did, so the state stays yo
 boardwatch track add 42                    # start tracking a posting
 boardwatch track status 1 applied          # move it, with an immutable ledger entry
 boardwatch track status 1 interviewing --note "phone screen booked"
+boardwatch track status 1 rejected --at 2026-11-28   # dated when the answer came, not today
+boardwatch track status 1 interviewing --stage technical
 boardwatch track list --status applied
 boardwatch track log 1                     # the full history for one application
 ```
@@ -276,7 +278,13 @@ was sent on that ledger entry: which tailored résumé was delivered, the SHA-25
 was at that moment, the persona and profile bundle that rendered it, and what boardwatch showed
 for the lead (score, verdicts, lane, coverage). A later re-tailor of the same lead writes a new
 résumé and can overwrite the PDF in place, so this entry is how you tell which file went out.
-`track log <id> --json` shows it as `detail_json.sent`. Applications imported from another tool,
+`track log <id> --json` shows it as `detail_json.sent`.
+
+A status change is dated today unless you say otherwise. Log an answer that came last week with
+`--at`, or with the **Dated** field beside the status on the Applied page, so the time it took
+reads true; a day after today, or before the application was sent, is refused. A move to
+`interviewing` can name its stage (`--stage`, or **Stage** on the page): recruiter_screen,
+assessment, technical, onsite or final. The status stays `interviewing`. Applications imported from another tool,
 and anything marked before this was recorded, have no `sent`. A PDF that could not be read is
 recorded with the reason, and the mark still goes through.
 

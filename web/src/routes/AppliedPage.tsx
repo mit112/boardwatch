@@ -182,6 +182,29 @@ function PostingStanding({ row }: { row: AppliedRow }) {
 }
 
 /** Whole days since an ISO timestamp, on this machine's clock. */
+/** Interview stages a move to `interviewing` may name (T397); the server's closed catalog. */
+const INTERVIEW_STAGES = [
+  ["recruiter_screen", "Recruiter screen"],
+  ["assessment", "Assessment"],
+  ["technical", "Technical"],
+  ["onsite", "Onsite"],
+  ["final", "Final round"],
+] as const;
+
+/** A moment as a local calendar day, YYYY-MM-DD: the form `<input type="date">` reads. */
+function localDay(at: number): string {
+  const d = new Date(at);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** What a status change carries besides the status: the day it happened and, for a move to
+ *  `interviewing`, the stage (T397). */
+export interface StatusWhen {
+  occurred_at: string;
+  stage?: string;
+}
+
 function daysSince(iso: string | null | undefined): number | null {
   if (iso == null) return null;
   const at = Date.parse(iso);
@@ -203,11 +226,22 @@ function StatusCell({
 }: {
   row: AppliedRow;
   busy: boolean;
-  onChange: (row: AppliedRow, next: string) => void;
+  onChange: (row: AppliedRow, next: string, when: StatusWhen) => void;
 }) {
   const named = `${text(row.company)} — ${text(row.title)}`;
   const known = (SETTABLE_STATUSES as readonly string[]).includes(row.status);
   const quietDays = row.quiet === true ? daysSince(row.last_activity_at) : null;
+  // Read once, when the row first renders: a date field whose default moved under the user's
+  // hand at midnight would be worse than one a day stale.
+  const [today] = useState(() => localDay(Date.now()));
+  const submittedAt = row.submitted_at == null ? Number.NaN : Date.parse(row.submitted_at);
+  const earliest = Number.isNaN(submittedAt) ? undefined : localDay(submittedAt);
+  /* The day and stage the NEXT move carries. A late-logged answer is dated when it came, so
+     the page's response times read true; the server refuses a day after today or before the
+     application was sent, and names why. */
+  const [day, setDay] = useState(today);
+  const [stage, setStage] = useState("");
+  const control = "min-h-11 rounded-sm border border-control bg-surface px-2 text-sm text-fg";
   return (
     <span className="flex flex-wrap items-center gap-2">
       <select
@@ -216,7 +250,11 @@ function StatusCell({
         aria-busy={busy}
         aria-label={`Status of ${named}`}
         onChange={(event) => {
-          onChange(row, event.target.value);
+          const next = event.target.value;
+          onChange(row, next, {
+            occurred_at: day,
+            ...(next === "interviewing" && stage !== "" ? { stage } : {}),
+          });
         }}
         className="min-h-11 rounded-sm border border-control bg-surface px-2 text-sm text-fg"
       >
@@ -233,6 +271,42 @@ function StatusCell({
           </option>
         ))}
       </select>
+      <label className="flex items-center gap-1 text-sm text-fg-2">
+        Dated
+        <input
+          type="date"
+          value={day}
+          max={today}
+          min={earliest}
+          disabled={busy}
+          aria-label={`Date of the next status change for ${named}`}
+          onChange={(event) => {
+            setDay(event.target.value === "" ? today : event.target.value);
+          }}
+          className={control}
+        />
+      </label>
+      {row.status === "interviewing" ? null : (
+        <label className="flex items-center gap-1 text-sm text-fg-2">
+          Stage
+          <select
+            value={stage}
+            disabled={busy}
+            aria-label={`Interview stage, if ${named} moves to interviewing`}
+            onChange={(event) => {
+              setStage(event.target.value);
+            }}
+            className={control}
+          >
+            <option value="">—</option>
+            {INTERVIEW_STAGES.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {row.quiet === true ? (
         <Badge
           label={
@@ -724,7 +798,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
    * every undo on this page is — and is offered only when that status is one the route accepts.
    */
   const onStatus = useCallback(
-    (row: AppliedRow, next: string) => {
+    (row: AppliedRow, next: string, when?: StatusWhen) => {
       const previous = row.status;
       if (next === previous) return;
       const named = `${text(row.company)} — ${text(row.title)}`;
@@ -741,7 +815,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
       };
       patch(next);
       mark(row.application_id, true);
-      void setApplicationStatus(row.application_id, next)
+      void setApplicationStatus(row.application_id, next, undefined, when)
         .then((result) => {
           if (result.outcome === "unchanged") {
             push({ message: `${named} was already ${next}.` });

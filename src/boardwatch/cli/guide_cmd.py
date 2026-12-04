@@ -252,7 +252,9 @@ applied.""",
     "track status": Entry(
         ("writes store",),
         """Moves one application to a new status, with an optional `--note`, appending to its
-ledger.""",
+ledger. `--at YYYY-MM-DD` dates it when it happened rather than when it was typed (a day after
+today, or before the application was submitted, is refused); with `interviewing`, `--stage` names
+one of recruiter_screen, assessment, technical, onsite, final.""",
     ),
     "track list": Entry(
         ("reads store",),
