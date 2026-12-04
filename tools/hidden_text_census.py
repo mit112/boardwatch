@@ -467,7 +467,9 @@ def _report(result: dict[str, Any]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--data-dir", type=Path, default=None)
-    parser.add_argument("--workers", type=int, default=max(1, (os.process_cpu_count() or 2) - 2))
+    # `os.process_cpu_count` is 3.13+; the package supports 3.11.
+    cpus: int | None = getattr(os, "process_cpu_count", os.cpu_count)()
+    parser.add_argument("--workers", type=int, default=max(1, (cpus or 2) - 2))
     parser.add_argument("--batch", type=int, default=500)
     parser.add_argument("--seed", type=int, default=387)
     parser.add_argument("--sample", type=int, default=40)
