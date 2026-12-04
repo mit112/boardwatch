@@ -174,11 +174,15 @@ def probe(
     *,
     limit: int | None = None,
     today: date | None = None,
+    retry_failed: bool = False,
 ) -> list[Probe]:
     """Probe every queued board not already in `checkpoint`, one worker per provider, appending
-    each result as it lands. `limit` caps the boards probed per provider in this call."""
+    each result as it lands. `limit` caps the boards probed per provider in this call.
+    `retry_failed` probes again a board whose latest result is `failed` (a throttled host);
+    the newer line wins when the catalog is built."""
     day = today or datetime.now(UTC).date()
-    done = {(p.provider, p.slug) for p in read_checkpoint(checkpoint)}
+    latest = {(p.provider, p.slug): p.outcome for p in read_checkpoint(checkpoint)}
+    done = {key for key, outcome in latest.items() if not (retry_failed and outcome == "failed")}
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
     lock = threading.Lock()
     results: list[Probe] = []
@@ -277,6 +281,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--limit", type=int, default=None, help="Boards per provider this call.")
     run.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     run.add_argument("--source", type=Path, default=None, help="A local copy of slugs.json.")
+    run.add_argument("--retry-failed", action="store_true", help="Probe failed boards again.")
+    run.add_argument("--provider", action="append", choices=PROVIDERS, default=None,
+                     help="Only these providers (repeatable).")
+    run.add_argument("--delay", type=float, default=None,
+                     help="Seconds between requests to one host (default: the setting).")
     write = sub.add_parser("write", help="Write the catalog from the checkpoint.")
     write.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     write.add_argument("--out", type=Path, default=CATALOG_PATH)
@@ -298,10 +307,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     raw = args.source.read_bytes() if args.source else fetch_source()
     queues = load_source(raw, _curated())
+    if args.provider:
+        queues = {p: q for p, q in queues.items() if p in args.provider}
     print({p: len(q) for p, q in queues.items()}, flush=True)
+    settings = load_settings()
+    if args.delay is not None:
+        settings = settings.model_copy(update={"per_host_delay_seconds": args.delay})
     started = time.monotonic()
     results = probe(
-        queues, default_providers(), Fetcher(load_settings()), args.checkpoint, limit=args.limit
+        queues, default_providers(), Fetcher(settings), args.checkpoint, limit=args.limit,
+        retry_failed=args.retry_failed,
     )
     elapsed = time.monotonic() - started
     for provider, counts in sorted(census(results).items()):

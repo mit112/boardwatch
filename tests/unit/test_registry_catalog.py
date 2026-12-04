@@ -139,6 +139,29 @@ def test_the_probe_resumes_from_its_checkpoint(tmp_path: Path) -> None:
     assert [p.slug for p in rc.read_checkpoint(checkpoint)] == ["eta", "theta"]
 
 
+def test_a_failed_board_is_probed_again_only_when_asked(tmp_path: Path) -> None:
+    """A throttled host fails boards in bursts; `retry_failed` asks them again, and only them.
+    Mutation watched failing: `retry_failed` ignored (the failed board is skipped)."""
+    asked: list[str] = []
+
+    class _Counting(_Provider):
+        def fetch_board(self, fetcher: object, request: BoardRequest) -> BoardSnapshot:
+            asked.append(request.slug)
+            return super().fetch_board(fetcher, request)
+
+    providers = {"workable": _Counting("workable", {"a": _snapshot(1), "b": _snapshot(2)})}
+    checkpoint = tmp_path / "probes.jsonl"
+    checkpoint.write_text("".join(json.dumps(
+        {"provider": "workable", "slug": slug, "outcome": outcome, "postings": 0, "name": None,
+         "checked": "2026-12-04"}) + "\n" for slug, outcome in (("a", "failed"), ("b", "empty"))))
+    rc.probe({"workable": ["a", "b"]}, providers, object(), checkpoint,  # type: ignore[arg-type]
+             today=TODAY)
+    assert asked == []
+    rc.probe({"workable": ["a", "b"]}, providers, object(), checkpoint,  # type: ignore[arg-type]
+             today=TODAY, retry_failed=True)
+    assert asked == ["a"]
+
+
 # ---------------------------------------------------------------------------------- the catalog
 
 
