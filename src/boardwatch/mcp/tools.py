@@ -439,7 +439,8 @@ MIGRATION_MESSAGE = (
 
 
 def call_tool(ctx: ApiContext, name: str, arguments: object) -> dict[str, Any]:
-    """Run tool `name` on a read-only connection to `ctx`'s store. Never raises.
+    """Run tool `name` on a read-only connection to `ctx`'s store. Never raises an exception;
+    a process interrupt (`KeyboardInterrupt`, `SystemExit`) still propagates.
 
     `arguments` is whatever the client sent: None (MCP lets a client omit it) is an empty
     object, and anything else that is not an object is a typed refusal.

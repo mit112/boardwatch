@@ -37807,7 +37807,8 @@ in: it runs `require_current_schema`, opens `get_readonly_engine`, and hands the
 write. It never raises an exception (a process interrupt still propagates). A failure is `{"error": {"code", "message"}}` with a code from the closed `ToolErrorCode`
 (`unknown_tool`, `invalid_arguments`, `not_found`, `no_store`, `store_needs_migration`, `store_unreadable`,
 `internal`), so the server answers a failure by its code and survives a tool that crashed. A store that is there but
-cannot be read (a corrupt file, a permission fault, a lock held past the busy timeout) is `store_unreadable`. Every result lists, under
+cannot be opened (a corrupt file, a permission fault, a lock held past the busy timeout while it is opened) is
+`store_unreadable`; a failure while a tool reads is `internal`. Every result lists, under
 `untrusted_fields`, the paths that hold third-party text (`leads[].title` walks the list `leads`): titles, companies,
 locations, URLs, the JD, the quoted spans and requirement texts, the PDF path and the `sent` record (their folder
 and file names are planned from the company and title), and an application note, which can quote an email.
