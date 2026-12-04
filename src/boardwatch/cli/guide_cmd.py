@@ -942,13 +942,13 @@ AGENT_STEPS: tuple[tuple[str, str], ...] = (
         "init",
         """First check the install: `boardwatch --version`. If `boardwatch` is not found,
 install it with `pipx install boardwatch` (or `uv tool install boardwatch`). Then this step,
-which is interactive and the person's to answer: have them run it in their own terminal (in
-Claude Code they can type `! boardwatch init`). Never pipe answers into it. A question it
-asks again takes the next line, and every answer after that lands on the question before it,
-a work-authorization answer included. Never invent a profile fact, a target role, a
-location, a seniority, or a work-authorization or sponsorship answer: when they do not know,
-leave it unset. A rule that cannot read a field abstains rather than guessing, and an
-invented answer would clear or reject jobs on the strength of something untrue.""",
+which is interactive and the person's to answer: have them run it in their own terminal.
+Never pipe answers into it. A question it asks again takes the next line, and every answer
+after that lands on the question before it, a work-authorization answer included. Never
+invent a profile fact, a target role, a location, a seniority, or a work-authorization or
+sponsorship answer: when they do not know, leave it unset. A rule that cannot read a field
+abstains rather than guessing, and an invented answer would clear or reject jobs on the
+strength of something untrue.""",
     ),
     (
         "doctor",
