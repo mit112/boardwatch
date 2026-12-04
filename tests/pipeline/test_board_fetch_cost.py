@@ -112,6 +112,7 @@ _SLOW = 0.3
 #: This test's per-host pacing, wider than the default so a clock that counted it reads far past
 #: the bound below, whatever the thread handoff after the first send's stamp costs.
 _PACE = 0.5
+_TICK = 0.02  # one coarse OS clock tick, with margin
 
 
 def test_a_board_queued_behind_a_sibling_shows_the_wait_outside_its_request_seconds(
@@ -159,7 +160,8 @@ def test_a_board_queued_behind_a_sibling_shows_the_wait_outside_its_request_seco
     assert queued.request_seconds is not None and queued.fetch_seconds is not None
     # its own send only: the lock wait (most of _SLOW) and the pacing are outside it. A busy
     # runner's overhead gets 0.25 s; a clock that counted the pacing reads about _SLOW + _PACE.
-    assert _SLOW <= queued.request_seconds < _SLOW + 0.25, queued
+    # Windows' timer ticks at about 15.6 ms, so a 0.3 s sleep can read 0.297 s: allow one tick.
+    assert _SLOW - _TICK <= queued.request_seconds < _SLOW + 0.25, queued
     assert queued.fetch_seconds - queued.request_seconds >= _PACE, queued
 
 
