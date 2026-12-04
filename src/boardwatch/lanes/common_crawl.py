@@ -300,6 +300,14 @@ def _clean_name(value: object) -> str | None:
     return name if 0 < len(name) <= 120 else None
 
 
+#: Providers whose API states no employer name, and the board page whose title does (T392 for
+#: Lever). The title is kept only when it spells the slug's employer; see `employer_name`.
+_TITLE_PAGES = {
+    "ashby": "https://jobs.ashbyhq.com/{slug}",
+    "lever": "https://jobs.lever.co/{slug}",
+}
+
+
 def employer_name(
     provider: str, slug: str, postings: Sequence[RawPosting], fetcher: Fetcher
 ) -> str | None:
@@ -308,10 +316,10 @@ def employer_name(
     ("abnormalsecurity") normalizes to a different company than "Abnormal Security" does.
 
     Greenhouse and SmartRecruiters carry it on every posting the probe already read. Workable
-    states it on the account and Ashby only in its board page's title, so those cost one GET,
-    and only for an admitted board. An Ashby title is kept only when it spells the slug's
-    employer ("Artificial Analysis" for `artificialanalysis`), so a challenge page never names
-    a board. Any failure is `None`, never an exception: the name is a
+    states it on the account, and Ashby and Lever only in their board page's title, so those
+    cost one GET, and only for an admitted board. A page title is kept only when it spells the
+    slug's employer ("Artificial Analysis" for `artificialanalysis`), so a challenge page never
+    names a board. Any failure is `None`, never an exception: the name is a
     convenience for the reviewer, and the slug fallback is what the file held before.
     """
     if provider == "greenhouse":
@@ -329,8 +337,8 @@ def employer_name(
             body = fetcher.get(f"https://apply.workable.com/api/v1/widget/accounts/{slug}").content
             payload = json.loads(body)
             return _clean_name(payload.get("name")) if isinstance(payload, dict) else None
-        if provider == "ashby":
-            page = fetcher.get(f"https://jobs.ashbyhq.com/{slug}").content
+        if provider in _TITLE_PAGES:
+            page = fetcher.get(_TITLE_PAGES[provider].format(slug=slug)).content
             found = _TITLE.search(page.decode("utf-8", "replace"))
             if found is None:
                 return None

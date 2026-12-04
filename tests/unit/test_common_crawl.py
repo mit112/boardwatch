@@ -448,6 +448,25 @@ def test_workable_and_ashby_names_cost_one_request_each(tmp_path) -> None:  # ty
     ]
 
 
+def test_a_lever_board_is_named_from_its_page_title_when_it_spells_the_slug(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Lever's API states no employer name (T392). Mutation watched failing: Lever left out of
+    the page-title providers (both names read None)."""
+    seen: list[str] = []
+    titles = {"15five": "15Five", "21hhs": "21st Century Home Health Services Inc."}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        slug = request.url.path.strip("/")
+        return httpx.Response(200, text=f"<html><head><title>{titles[slug]}</title></head></html>")
+
+    fetcher = _fetcher(tmp_path, httpx.MockTransport(handler))
+
+    assert employer_name("lever", "15five", [], fetcher) == "15Five"
+    # An abbreviated slug does not spell the title's employer, so the guard leaves it unnamed.
+    assert employer_name("lever", "21hhs", [], fetcher) is None
+    assert seen == ["https://jobs.lever.co/15five", "https://jobs.lever.co/21hhs"]
+
+
 def test_a_failed_name_lookup_is_none_never_an_exception(tmp_path) -> None:  # type: ignore[no-untyped-def]
     broken = _fetcher(tmp_path, httpx.MockTransport(lambda r: httpx.Response(200, text="not json")))
     untitled = _fetcher(tmp_path, httpx.MockTransport(lambda r: httpx.Response(200, text="<html/>")))
