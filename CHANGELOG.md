@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Job bodies no longer carry text a reader is never shown (T388, D-737).** `html_to_text` drops `<noscript>`,
+  `<template>`, the `hidden` attribute, and inline styles that hide an element (`display:none`, `opacity:0`, a zero
+  clip, off-page positioning, zero height with `overflow:hidden`). `visibility:hidden`, `font-size:0` and
+  `color:transparent` drop only the text that no descendant shows again. After the text is assembled it removes
+  zero-width characters, bidi embeddings, overrides and isolates, and tag characters. A joiner stays between two
+  emoji, and a joiner or non-joiner stays between letters of a script that spells with it (Arabic, Persian, Indic). This removes browser-extension detectors, tracking tags, invisible list items and instructions aimed at
+  AI tools from what the detectors, the judge and tailoring read. It also lets hard-stop patterns match phrases that
+  a zero-width space used to split. `aria-hidden` text is kept, because a browser shows it. A body without any of this
+  keeps its exact bytes and its `content_hash`. A changed body takes the revision path on the next scan of a board
+  that lists bodies. Detail-fetched providers keep their stored bodies until T408's drain. `hidden_report(html)`
+  counts what is dropped, by class. `tools.hidden_text_census` now reads elements with the same classifier.
 - **The gate backlog can be sent in the value model's order, with a random exploration share as its control (T367 step 1,
   D-730).** With the new `gate.backlog_value_order` on (off by default), the backlog sends, in this order: every
   candidate a judge ever read `eligible` (the re-key recovery, as before), then `gate.backlog_exploration_share` (default
