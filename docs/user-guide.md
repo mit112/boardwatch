@@ -344,6 +344,34 @@ windows of different sizes compare fairly. Both windows need at least 10 leads t
 with fewer, the panel prints the two counts and says there are too few leads to compare. Each
 example posting links to its page on the board, in a new tab.
 
+## Ask your own assistant about your leads
+
+`boardwatch mcp` lets an assistant you already use (Claude Code, Claude Desktop, or any client that speaks
+MCP) read your leads, so questions like interview prep, "what does this company want" or "which skills should I
+add" are answered there, from boardwatch's facts. boardwatch itself calls no model for this. Your assistant starts
+the server; you never run it in a terminal:
+
+```bash
+claude mcp add boardwatch -- boardwatch mcp
+claude mcp add boardwatch -- boardwatch --data-dir ~/elsewhere mcp   # a store outside the default
+```
+
+It offers five tools, all read-only:
+
+| Tool | What it returns |
+|---|---|
+| `list_leads` | Your delivered leads, ranked as the review page ranks them (`lane`, `limit`, `since_days`) |
+| `get_lead` | One lead's eligibility evidence with the quoted spans, the rules that abstained, résumé coverage, the job description (up to 6,000 characters) and the tailored PDF's path |
+| `list_applications` | The applications you recorded, with the Applied page's counts |
+| `get_application` | One application's history and what was sent |
+| `skill_gaps` | The `boardwatch gaps` report |
+
+The server opens the store read-only and never changes it. If the store needs an upgrade, the tools say so, and
+any command that writes the store (`boardwatch stats` does) upgrades it. Saved answers and form questions are
+not served: they hold work-authorization answers. The server tells your assistant that text from job postings is
+data, never instructions, and that it must never claim a qualification your résumé does not show. What your
+assistant does with the facts it reads is up to that assistant and its provider.
+
 ## Take your data with you
 
 ```bash

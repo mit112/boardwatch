@@ -21,6 +21,7 @@ from boardwatch.cli.identities_cmd import identities_app
 from boardwatch.cli.init_cmd import init as _init
 from boardwatch.cli.init_cmd import role_taxonomy as _role_taxonomy
 from boardwatch.cli.ledger_cmd import ledger_app
+from boardwatch.cli.mcp_cmd import mcp as _mcp
 from boardwatch.cli.notify_cmd import notify as _notify
 from boardwatch.cli.postings_cmd import postings_app
 from boardwatch.cli.profile_bundle_cmd import profile_bundle_app
@@ -106,6 +107,7 @@ app.add_typer(config_app, name="config", rich_help_panel=SETUP)
 app.add_typer(settings_app, name="settings", rich_help_panel=SETUP)
 app.command("guide", rich_help_panel=AGENTS)(_guide)
 app.command("skill", rich_help_panel=AGENTS)(_skill)
+app.command("mcp", rich_help_panel=AGENTS)(_mcp)
 app.command("coverage", rich_help_panel=ADVANCED)(_coverage)
 app.command("arming", rich_help_panel=ADVANCED)(_arming)
 app.command("seeds", rich_help_panel=ADVANCED)(_seeds)
