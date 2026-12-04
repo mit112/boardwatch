@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { getJdChanges, getVersionDiff } from "../api/client";
 import type { JdChangeRow, JdChanges as JdChangesData, VersionDiff } from "../api/types";
 import { formatCount, isSafeHttpUrl } from "../lib/format";
+import { JD_CHANGES_ID } from "./SentRecord";
 
 /*
  * T309: postings whose JD changed after a résumé was built, and after an application was sent. The
@@ -146,7 +147,12 @@ export function JdChanges({ refresh }: { refresh?: unknown }) {
 
   if (failed) {
     return (
-      <section aria-label="JD changes" className="rounded-md bg-surface p-4 text-sm text-fg-2">
+      <section
+        id={JD_CHANGES_ID}
+        tabIndex={-1}
+        aria-label="JD changes"
+        className="rounded-md bg-surface p-4 text-sm text-fg-2"
+      >
         JD changes could not be loaded.
       </section>
     );
@@ -155,7 +161,7 @@ export function JdChanges({ refresh }: { refresh?: unknown }) {
   const { built, applied } = data;
 
   return (
-    <section aria-label="JD changes" className="rounded-md bg-surface p-4">
+    <section id={JD_CHANGES_ID} tabIndex={-1} aria-label="JD changes" className="rounded-md bg-surface p-4">
       <h2 className="text-base text-fg">JD changed after building or applying</h2>
 
       <h3 className="mt-3 text-sm text-fg">Changed after the résumé was built</h3>

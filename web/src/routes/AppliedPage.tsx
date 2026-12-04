@@ -17,6 +17,7 @@ import { ApplyReadiness } from "../components/ApplyReadiness";
 import { LeadAging } from "../components/LeadAging";
 import { Withdrawals } from "../components/Withdrawals";
 import { JdChanges } from "../components/JdChanges";
+import { SentRecord, sentLine } from "../components/SentRecord";
 import { PostingLifetime } from "../components/PostingLifetime";
 import { Badge } from "../components/Badge";
 import { FollowUpBadge } from "../components/FollowUpBadge";
@@ -955,6 +956,11 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
                     <td className="px-3 py-1.5 text-fg">{text(row.company)}</td>
                     <td className="px-3 py-1.5 text-fg-2">
                       <TitleCell row={row} />
+                      {/* T386. Only where a record exists: an absent one is not "nothing sent",
+                          and the History panel says which applications have none. */}
+                      {row.sent == null ? null : (
+                        <span className="block text-xs text-fg-3">{sentLine(row.sent)}</span>
+                      )}
                     </td>
                     <td className="px-3 py-1.5 text-fg-3">{text(row.location)}</td>
                     <td className="px-3 py-1.5">
@@ -1042,6 +1048,13 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
                   {historyOpen ? (
                     <tr id={historyId} className="bg-surface-2">
                       <td colSpan={9}>
+                        <div className="px-3 pt-3">
+                          <SentRecord
+                            applicationId={row.application_id}
+                            revision={row.last_activity_at ?? null}
+                            onError={onHistoryError}
+                          />
+                        </div>
                         <ApplicationHistory
                           applicationId={row.application_id}
                           revision={row.last_activity_at ?? null}

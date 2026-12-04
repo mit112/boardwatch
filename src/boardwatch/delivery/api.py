@@ -90,7 +90,14 @@ from boardwatch.delivery.answers import (
 )
 from boardwatch.delivery.apply_routes import ApplyRoute, load_apply_routes
 from boardwatch.delivery.names import NameBudgetError, plan_lead_names
-from boardwatch.delivery.queue import APPLIED_DIR, _file_sha256, _identity_hash, _index
+from boardwatch.delivery.queue import (
+    APPLIED_DIR,
+    _as_int,
+    _file_sha256,
+    _identity_hash,
+    _index,
+    _read_details,
+)
 from boardwatch.delivery.review_gate import CLOSED_DIR, REVIEW_DIR
 from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.engine import ENGINE_KIND, engine_version
@@ -118,6 +125,8 @@ from boardwatch.store.applications import (
     applied_job_ids,
     get_application,
     get_application_events,
+    latest_sent,
+    latest_sent_by_application,
 )
 from boardwatch.store.build_economics_queries import built_per_run, lead_outcomes
 from boardwatch.store.delivery_queries import (
@@ -145,7 +154,7 @@ from boardwatch.store.queue_state import (
     skipped_job_ids,
 )
 from boardwatch.store.run_funnel_queries import TAILORED_KIND, count_tailored_artifacts
-from boardwatch.store.tables import artifacts, extractions, postings, runs
+from boardwatch.store.tables import artifacts, extractions, posting_versions, postings, runs
 from boardwatch.tailor.coverage import (
     CoverageReport,
     coverage_report,
@@ -1431,14 +1440,23 @@ def applied_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     follow_ups = followup_job_dates(conn)
     # One clock read for the whole page, so a row and the band can never disagree about "quiet".
     now = utcnow()
+    # T386: what each attempt's latest move into applied recorded as sent, in one statement.
+    sent = latest_sent_by_application(conn)
     return {
-        "rows": [_applied_json(row, ctx, follow_ups.get(row.job_id), now) for row in rows],
+        "rows": [
+            _applied_json(row, ctx, follow_ups.get(row.job_id), now, sent.get(row.application_id))
+            for row in rows
+        ],
         "counts": _applied_counts(rows, follow_ups, now),
     }
 
 
 def _applied_json(
-    row: AppliedRow, ctx: ApiContext, follow_up: str | None, now: datetime
+    row: AppliedRow,
+    ctx: ApiContext,
+    follow_up: str | None,
+    now: datetime,
+    sent: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """One application as the frontend's `AppliedRow` interface.
 
@@ -1481,6 +1499,18 @@ def _applied_json(
         "follow_up": follow_up,
         "last_activity_at": _iso_utc(row.last_activity_at),
         "quiet": _is_quiet(row, now),
+        # T386. The three facts the row names from the record T385 wrote, or None when there is
+        # none (absent, never "nothing was sent"). Whether the files still match is a hash of
+        # two files per attempt, so it is read in the detail (`sent_check_payload`), not here.
+        "sent": (
+            None
+            if sent is None
+            else {
+                "pdf_sha256": sent.get("pdf_sha256"),
+                "persona": sent.get("persona"),
+                "posting_version_id": sent.get("posting_version_id"),
+            }
+        ),
     }
 
 
@@ -1572,6 +1602,170 @@ def application_events_payload(conn: Connection, application_id: int) -> dict[st
             for event in get_application_events(conn, application_id)
         ]
     }
+
+
+class SentCopy(StrEnum):
+    """Whether the `_applied/` copy still holds the bytes recorded as sent (T386)."""
+
+    MATCH = "match"
+    ALTERED = "altered"
+    #: Gone, unreadable, or the recorded path holds another job's folder or escapes `_applied/`.
+    MISSING = "missing"
+    #: The record names no `_applied/` folder: the lead had none, or its path was taken (T172).
+    NOT_FILED = "not_filed"
+    #: The record holds no hash: the PDF could not be read at mark time.
+    UNVERIFIABLE = "unverifiable"
+
+
+class SentCurrent(StrEnum):
+    """Whether the PDF `/api/pdf/<posting>` serves now hashes equal to the one sent (T386)."""
+
+    SAME = "same"
+    DIFFERS = "differs"
+    MISSING = "missing"
+    UNVERIFIABLE = "unverifiable"
+
+
+@dataclass(frozen=True)
+class SentCopyFile:
+    """The `_applied/` copy, read once: `data` is the exact bytes that were hashed."""
+
+    data: bytes
+    filename: str
+
+
+def sent_check_payload(
+    conn: Connection, ctx: ApiContext, application_id: int
+) -> dict[str, Any] | None:
+    """`GET /api/applications/<id>/sent`: what was sent and whether the files still hold it (T386).
+
+    None when there is no such application. An application with no `sent` (an import, a mark
+    before T385, a failed snapshot) answers every key null: absent, never "nothing was sent".
+
+    `copy` compares the recorded hash with the `_applied/` copy, `current` with the file the
+    existing PDF route serves now, and `jd_changed` the recorded posting version with the current
+    one. The page says which differs; the JD's own diff stays in `JdChanges` (T309).
+
+    `posting_id` is the posting the record was taken for, read off its own `posting_version_id`
+    (the marked posting's version, D-734), so the page's "current PDF" link opens the file this
+    check compared and not a sibling the applied row resolved by another rule.
+    """
+    application = get_application(conn, application_id)
+    if application is None:
+        return None
+    sent = latest_sent(get_application_events(conn, application_id))
+    if sent is None:
+        return {
+            "sent": None, "posting_id": None, "copy": None, "current": None, "jd_changed": None
+        }
+    copy, _file = _sent_copy(ctx, sent, int(application.job_id))
+    posting_id = _sent_posting(conn, sent)
+    return {
+        "sent": sent,
+        "posting_id": posting_id,
+        "copy": str(copy),
+        "current": str(_sent_current(conn, ctx, sent, posting_id)),
+        "jd_changed": _jd_changed(conn, sent, posting_id),
+    }
+
+
+def sent_copy_file(
+    conn: Connection, ctx: ApiContext, application_id: int
+) -> SentCopyFile | SentCopy | None:
+    """`GET /api/applications/<id>/sent/pdf`: the `_applied/` copy, ONLY when its bytes hash equal
+    to the recorded `pdf_sha256`; otherwise the `SentCopy` that says why. None when there is no
+    such application or it holds no `sent`.
+
+    Never a fallback to the canonical file: after a re-tailor that file is a résumé that was never
+    sent, and serving it under "the sent PDF" is the exact error this route exists to prevent.
+    """
+    application = get_application(conn, application_id)
+    if application is None:
+        return None
+    sent = latest_sent(get_application_events(conn, application_id))
+    if sent is None:
+        return None
+    copy, file = _sent_copy(ctx, sent, int(application.job_id))
+    return file if copy is SentCopy.MATCH and file is not None else copy
+
+
+def _sent_copy(
+    ctx: ApiContext, sent: dict[str, Any], job_id: int
+) -> tuple[SentCopy, SentCopyFile | None]:
+    """The copy's state, and its bytes when they match.
+
+    The folder is the one the record names, and it must resolve inside `<queue>/_applied/` and
+    identify itself (its `details.json`) as this job's: a path T172 later gave to another job is
+    not this application's copy. The PDF is the `pdf_filename` that `details.json` names, a plain
+    name that must resolve inside the folder. The bytes are read ONCE and hashed, so a match is
+    a statement about exactly the bytes the route sends, not a file re-read after the check.
+    """
+    expected = sent.get("pdf_sha256")
+    if not isinstance(expected, str):
+        return SentCopy.UNVERIFIABLE, None
+    recorded = sent.get("queue_folder")
+    if not isinstance(recorded, str):
+        return SentCopy.NOT_FILED, None
+    applied_root = ctx.queue_root / APPLIED_DIR
+    folder = (ctx.queue_root / recorded).resolve()
+    if not _contained(folder, applied_root) or folder == applied_root.resolve():
+        return SentCopy.MISSING, None
+    details = _read_details(folder)
+    if details is None or _as_int(details.get("job_id")) != job_id:
+        return SentCopy.MISSING, None
+    name = details.get("pdf_filename")
+    if not isinstance(name, str) or not name or Path(name).name != name:
+        return SentCopy.MISSING, None
+    candidate = (folder / name).resolve()
+    if not _contained(candidate, folder):
+        return SentCopy.MISSING, None
+    try:
+        data = candidate.read_bytes()
+    except OSError:
+        return SentCopy.MISSING, None
+    if hashlib.sha256(data).hexdigest() != expected:
+        return SentCopy.ALTERED, None
+    return SentCopy.MATCH, SentCopyFile(data=data, filename=name)
+
+
+def _sent_posting(conn: Connection, sent: dict[str, Any]) -> int | None:
+    """The posting whose version the record names, or None when it names none."""
+    version = sent.get("posting_version_id")
+    if not isinstance(version, int):
+        return None
+    posting_id = conn.execute(
+        select(posting_versions.c.posting_id).where(posting_versions.c.id == version)
+    ).scalar_one_or_none()
+    return None if posting_id is None else int(posting_id)
+
+
+def _sent_current(
+    conn: Connection, ctx: ApiContext, sent: dict[str, Any], posting_id: int | None
+) -> SentCurrent:
+    """The file `/api/pdf/<posting_id>` serves now, hashed, against the recorded hash."""
+    expected = sent.get("pdf_sha256")
+    if not isinstance(expected, str):
+        return SentCurrent.UNVERIFIABLE
+    if posting_id is None:
+        return SentCurrent.MISSING
+    pdf = resolve_pdf(conn, ctx, posting_id)
+    if not isinstance(pdf, PdfFile):
+        return SentCurrent.MISSING
+    try:
+        actual = _file_sha256(pdf.path)
+    except OSError:
+        return SentCurrent.MISSING
+    return SentCurrent.SAME if actual == expected else SentCurrent.DIFFERS
+
+
+def _jd_changed(conn: Connection, sent: dict[str, Any], posting_id: int | None) -> bool | None:
+    """Whether the posting's current version is a later one than the record names; None when
+    either side is unknown."""
+    recorded = sent.get("posting_version_id")
+    if not isinstance(recorded, int) or posting_id is None:
+        return None
+    current = current_posting_versions(conn, [posting_id]).get(posting_id)
+    return None if current is None else current.posting_version_id != recorded
 
 
 # ---------------------------------------------------------------------------------------- the PDF
@@ -2128,6 +2322,9 @@ __all__ = [
     "PdfFile",
     "PdfIssue",
     "Runner",
+    "SentCopy",
+    "SentCopyFile",
+    "SentCurrent",
     "answers_payload",
     "application_events_payload",
     "build_economics_payload",
@@ -2144,4 +2341,6 @@ __all__ = [
     "reveal_supported",
     "run_trends_payload",
     "runs_payload",
+    "sent_check_payload",
+    "sent_copy_file",
 ]

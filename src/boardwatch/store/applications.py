@@ -309,6 +309,36 @@ def get_application_events(conn: Connection, application_id: int) -> list[Row[An
     )
 
 
+def latest_sent(events: list[Row[Any]]) -> dict[str, Any] | None:
+    """The `sent` object of the newest event that carries one (T386), or None.
+
+    The newest, because a mark after an undo is a new submission that records the bytes sent that
+    time (D-734). None is absent (an import, a mark before T385, a failed snapshot), never "nothing
+    was sent".
+    """
+    for event in reversed(events):
+        sent = (event.detail_json or {}).get("sent")
+        if isinstance(sent, dict):
+            return sent
+    return None
+
+
+def latest_sent_by_application(conn: Connection) -> dict[int, dict[str, Any]]:
+    """`latest_sent` for every application at once, keyed by application id: one statement for
+    the applied page rather than one ledger read per row."""
+    rows = conn.execute(
+        select(application_events.c.application_id, application_events.c.detail_json)
+        .where(func.json_extract(application_events.c.detail_json, "$.sent").is_not(None))
+        .order_by(application_events.c.id)
+    ).all()
+    latest: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        sent = (row.detail_json or {}).get("sent")
+        if isinstance(sent, dict):
+            latest[int(row.application_id)] = sent
+    return latest
+
+
 def check_sent(sent: dict[str, Any] | None) -> None:
     """Refuse a `sent` object whose keys are not exactly `SENT_KEYS`. Called before any write."""
     if sent is not None and set(sent) != SENT_KEYS:

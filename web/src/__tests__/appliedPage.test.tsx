@@ -27,6 +27,7 @@ vi.mock("../api/client", () => ({
   setApplicationStatus: vi.fn(),
   addApplicationNote: vi.fn(),
   getApplicationEvents: vi.fn(),
+  getApplicationSent: vi.fn(),
   markApplied: vi.fn(),
   markSkipped: vi.fn(),
   unskip: vi.fn(),
@@ -921,5 +922,25 @@ describe("the application lifecycle", () => {
 
     const ledger = screen.getByRole("list", { name: "History of Acme Corp — Backend Engineer" });
     expect(within(ledger).getByText("applied → interviewing")).toBeTruthy();
+  });
+});
+
+describe("what was sent (T386)", () => {
+  it("names the recorded résumé on its row, and says nothing on a row with no record", async () => {
+    const recorded = appliedRow({
+      application_id: 1,
+      job_id: 1,
+      company: "Acme Corp",
+      sent: { pdf_sha256: "fedcba98".repeat(8), persona: "backend", posting_version_id: 812 },
+    });
+    const imported = appliedRow({ application_id: 2, job_id: 2, company: "Initech", sent: null });
+    await renderApplied(appliedResponse([recorded, imported]));
+    const [first, second] = dataRows();
+    expect(
+      within(first as HTMLElement).getByText(
+        "Sent: résumé fedcba98, persona backend, JD version 812",
+      ),
+    ).toBeTruthy();
+    expect(within(second as HTMLElement).queryByText(/^Sent:/)).toBeNull();
   });
 });

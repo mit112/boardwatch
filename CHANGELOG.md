@@ -240,6 +240,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The Applied page shows what was sent, and says when a file on record has changed since (T386, D-736).** Each row
+  that has a record names it: "Sent: résumé `<first 8 of the PDF's SHA-256>`, persona `<id>`, JD version `<n>`". The
+  History panel re-hashes the files: "Open the sent PDF" serves the `_applied/` copy only when its bytes are the ones
+  recorded; otherwise it says "The sent copy is missing or changed" and never serves the current file in its place.
+  When the PDF on file now differs (a re-tailor), it says so and offers both. A JD revised after applying links to
+  "JD changed after building or applying". New read-only routes `GET /api/applications/<id>/sent` and
+  `/sent/pdf`. `artifacts.application_id` stays unwritten (D-735).
 - **Marking a lead applied records what was sent (T385, D-734).** The ledger event that moves an application into
   `applied`, from the review app or from `track add --status applied`, now carries a `sent` object in its
   `detail_json`: the delivered tailored artifact and its content hash, the SHA-256 of the PDF's bytes at that moment
