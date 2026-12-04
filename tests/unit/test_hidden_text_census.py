@@ -5,6 +5,10 @@ counted exactly once per class, and a clean body with look-alike markup must cou
 store test runs the whole apparatus against a synthetic store whose answer is known, so a
 misconfigured read (wrong provider filter, wrong version, wrong span offsets) reads differently.
 Every expected value below is written from the HTML and spans in this file, not from the tool.
+
+T387 measured bodies `html_to_text` made before T388 dropped hidden text, so these tests build
+bodies, and run the census, with that function (`html_text_v0`). The last test runs the census
+with the T388 function: every class it drops must then reach no body (D-737).
 """
 
 from __future__ import annotations
@@ -16,7 +20,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import Connection, insert
 
-from boardwatch.core.html_text import html_to_text
+from boardwatch.core.html_text import html_to_text as html_to_text_t388
+from boardwatch.core.html_text import style_classes
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.ledger_queries import record_disposition
 from boardwatch.store.posting_blobs import insert_posting
@@ -28,15 +33,22 @@ from boardwatch.store.tables import (
     jobs,
     posting_versions,
 )
+from tests.unit.html_text_v0 import html_to_text_v0 as html_to_text
+from tools import hidden_text_census
 from tools.hidden_text_census import (
     HIDDEN_CLASSES,
     census_posting,
     hidden_spans,
     run,
     scan_html,
-    style_classes,
     unicode_counts,
 )
+
+
+@pytest.fixture(autouse=True)
+def _census_reads_the_pre_t388_function(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hidden_text_census, "html_to_text", html_to_text)
+
 
 # One known hidden span per class, each with its own text, between two visible paragraphs.
 NULL_CONTROL = (
@@ -112,9 +124,9 @@ def test_a_clean_body_counts_nothing_and_keeps_every_styled_element() -> None:
         ("opacity:.0", {"opacity_0"}),
         ("opacity:0%", {"opacity_0"}),
         ("font-size:0em", {"font_size_0"}),
-        ("clip: rect(0 0 0 0)", {"zero_clip"}),
+        ("position:absolute; clip: rect(0 0 0 0)", {"zero_clip"}),
         ("clip-path: inset(50%)", {"zero_clip"}),
-        ("text-indent:-9999px", {"off_page"}),
+        ("position:fixed; top:-9999px", {"off_page"}),
         ("max-height:0; overflow-y: hidden", {"zero_height_overflow"}),
         ("height:0;overflow:visible", set()),
         ("left:-20px", set()),
@@ -333,3 +345,12 @@ def test_the_store_census_reads_the_synthetic_answer(tmp_path: Path) -> None:
     assert "linkedin" not in report["providers"]
     assert [s["text"] for s in report["sample"]] == [HIDDEN_QUOTE]
     assert [s["quote"] for s in report["hidden_spans"]] == [HIDDEN_QUOTE]
+
+
+def test_after_t388_no_dropped_class_reaches_a_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The census's own reach check, run with the production function: the body it makes and
+    # the text it emits both lose every dropped class, and keep `aria-hidden` (D-737).
+    monkeypatch.setattr(hidden_text_census, "html_to_text", html_to_text_t388)
+    census = census_posting({"descriptionHtml": NULL_CONTROL}, html_to_text_t388(NULL_CONTROL))
+    assert census.raw_classes == frozenset(HIDDEN_CLASSES)
+    assert census.reach_classes == {"aria_hidden"}

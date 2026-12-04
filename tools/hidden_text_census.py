@@ -1,8 +1,9 @@
 """T387: count the text postings hide from their readers. Read-only; changes no verdict or rank.
 
-`core/html_text.py` drops only `<script>` and `<style>`, so text a browser never shows reaches the
-eligibility detectors, the judge and tailoring. This census measures how much, so T388 can decide
-which hidden classes `html_to_text` should drop.
+Before T388, `core/html_text.py` dropped only `<script>` and `<style>`, so text no reader sees
+reached the eligibility detectors, the judge and tailoring. This census measured how much, so T388
+could decide which hidden classes `html_to_text` should drop. It reads each element with T388's own
+`element_classes`, so after T388 every class `html_to_text` drops reads 0 in its `reach:` counts.
 
 For every open posting from an HTML-bodied provider it walks the stored provider payload
 (`posting_blobs.raw`, T364), parses every string that holds markup, and records each outermost
@@ -40,7 +41,13 @@ from typing import Any
 from selectolax.parser import HTMLParser, Node
 from sqlalchemy import Connection, Engine, bindparam, text
 
-from boardwatch.core.html_text import _BLOCK_TAGS, _DROP_TAGS, html_to_text
+from boardwatch.core.html_text import (
+    _BLOCK_TAGS,
+    _DROP_TAGS,
+    STYLE_CLASSES,
+    element_classes,
+    html_to_text,
+)
 from boardwatch.core.settings import load_settings
 from boardwatch.store.db import get_readonly_engine, require_current_schema, schema_chain
 
@@ -48,10 +55,6 @@ from boardwatch.store.db import get_readonly_engine, require_current_schema, sch
 PROVIDERS = (
     "greenhouse", "ashby", "lever", "workable", "smartrecruiters", "workday", "eightfold",
     "oraclehcm", "phenom", "jibe", "apple", "amazon", "indeed",
-)
-STYLE_CLASSES = (
-    "display_none", "visibility_hidden", "opacity_0", "font_size_0", "color_transparent",
-    "zero_clip", "off_page", "zero_height_overflow",
 )
 HIDDEN_CLASSES = (
     "hidden_attr", "aria_hidden", *STYLE_CLASSES, "noscript", "template", "comment",
@@ -64,8 +67,6 @@ _UNICODE = {
     "bidi_control": re.compile(r"[‪-‮⁦-⁩]"),
     "tag_character": re.compile(r"[\U000e0000-\U000e007f]"),
 }
-_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-_NUMBER = re.compile(r"^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$")
 _TAG = re.compile(r"<[a-zA-Z!/][^>]*>")
 _EXCERPT_CHARS = 400
 
@@ -91,69 +92,6 @@ class PostingCensus:
 
 def _normalize(value: str) -> str:
     return " ".join(value.split())
-
-
-def _length(value: str) -> float | None:
-    """A CSS number with an optional unit, in its own unit; None when it is not one."""
-    match = _NUMBER.match(value.strip())
-    return float(match.group(1)) if match else None
-
-
-def _declarations(style: str) -> dict[str, str]:
-    """Property -> value, read the way a browser does: comments out, case folded, last wins."""
-    out: dict[str, str] = {}
-    for declaration in _CSS_COMMENT.sub("", style).lower().split(";"):
-        name, sep, value = declaration.partition(":")
-        if sep:
-            out[name.strip()] = value.replace("!important", "").strip()
-    return out
-
-
-def style_classes(style: str) -> frozenset[str]:
-    d = _declarations(style)
-    found: set[str] = set()
-    if d.get("display") == "none":
-        found.add("display_none")
-    if d.get("visibility") in ("hidden", "collapse"):
-        found.add("visibility_hidden")
-    if _length(d.get("opacity", "")) == 0:
-        found.add("opacity_0")
-    if _length(d.get("font-size", "")) == 0:
-        found.add("font_size_0")
-    if d.get("color") == "transparent":
-        found.add("color_transparent")
-    clip = d.get("clip", "")
-    if clip.startswith("rect(") and all(
-        _length(v) == 0 for v in re.split(r"[\s,]+", clip[5:].rstrip(")").strip())
-    ):
-        found.add("zero_clip")
-    clip_path = d.get("clip-path", "")
-    inset = _length(clip_path[6:].rstrip(")")) if clip_path.startswith("inset(") else None
-    if clip_path.endswith("%)") and inset is not None and inset >= 50:
-        found.add("zero_clip")
-    if any(
-        (n := _length(d.get(prop, ""))) is not None and n <= -999
-        for prop in ("left", "top", "right", "text-indent", "margin-left")
-    ):
-        found.add("off_page")
-    zero_height = any(_length(d.get(p, "")) == 0 for p in ("height", "max-height"))
-    if zero_height and "hidden" in (d.get("overflow"), d.get("overflow-y")):
-        found.add("zero_height_overflow")
-    return frozenset(found)
-
-
-def _element_classes(node: Node) -> tuple[str, ...]:
-    if node.tag in ("noscript", "template"):
-        return (str(node.tag),)
-    attrs = node.attributes
-    found: list[str] = []
-    if "hidden" in attrs:
-        found.append("hidden_attr")
-    if (attrs.get("aria-hidden") or "").strip().lower() == "true":
-        found.append("aria_hidden")
-    styled = style_classes(attrs.get("style") or "")
-    found.extend(c for c in STYLE_CLASSES if c in styled)
-    return tuple(found)
 
 
 def _opening_tag(node: Node) -> str:
@@ -186,7 +124,7 @@ def _walk(node: Node, excerpts: list[Excerpt], visible: list[str]) -> None:
             if comment:
                 excerpts.append(Excerpt(("comment",), "<!--", comment))
         elif tag not in _DROP_TAGS:
-            classes = _element_classes(child)
+            classes = element_classes(child)
             if classes:
                 parts: list[str] = []
                 _text(child, parts)
