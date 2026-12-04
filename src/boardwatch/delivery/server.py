@@ -92,6 +92,7 @@ from boardwatch.delivery.api import (
     reveal,
     run_trends_payload,
     runs_payload,
+    sent_snapshot,
 )
 from boardwatch.delivery.companions import read_companions
 from boardwatch.delivery.queue import reconcile_queue, refresh_queue
@@ -821,9 +822,17 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if action in ("disputed", "undispute"):
             self._dispute(posting_id, dispute=action == "disputed")
             return
+        # T385. What is being sent, read BEFORE the write transaction on a read connection: a
+        # detail read and a PDF hash must not hold the write lock. `mark_job_applied` writes it
+        # only when the mark records a move into applied, never on an `unchanged` re-POST.
+        sent = (
+            self._read(lambda conn, ctx: {"sent": sent_snapshot(conn, ctx, posting_id)})["sent"]
+            if action == "applied"
+            else None
+        )
         result = self._write(
             lambda conn: (
-                mark_job_applied(conn, posting_id=posting_id, source="web")
+                mark_job_applied(conn, posting_id=posting_id, source="web", sent=sent)
                 if action == "applied"
                 else mark_job_unapplied(conn, posting_id=posting_id, source="web")
             )

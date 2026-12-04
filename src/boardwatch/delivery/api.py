@@ -78,6 +78,7 @@ from typing import Any, get_args
 from sqlalchemy import Connection, Row, and_, func, select
 
 from boardwatch.core.clock import to_naive_utc, utcnow
+from boardwatch.core.lineage import META_PREFIX
 from boardwatch.core.settings import Settings
 from boardwatch.delivery.answers import (
     IDENTITY_FIELDS,
@@ -89,7 +90,7 @@ from boardwatch.delivery.answers import (
 )
 from boardwatch.delivery.apply_routes import ApplyRoute, load_apply_routes
 from boardwatch.delivery.names import NameBudgetError, plan_lead_names
-from boardwatch.delivery.queue import _identity_hash, _index
+from boardwatch.delivery.queue import APPLIED_DIR, _file_sha256, _identity_hash, _index
 from boardwatch.delivery.review_gate import CLOSED_DIR, REVIEW_DIR
 from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.engine import ENGINE_KIND, engine_version
@@ -1563,6 +1564,10 @@ def application_events_payload(conn: Connection, application_id: int) -> dict[st
                 "occurred_at": _iso_utc(event.occurred_at),
                 "source": str(event.source),
                 "note": event.note,
+                # T385. What was sent, on the event that moved the application into applied.
+                # None on every other event, on an imported application, and on any mark made
+                # before T385: absent, never an empty object.
+                "sent": (event.detail_json or {}).get("sent"),
             }
             for event in get_application_events(conn, application_id)
         ]
@@ -1587,14 +1592,122 @@ def resolve_pdf(conn: Connection, ctx: ApiContext, posting_id: int) -> PdfFile |
     detail = queue_detail(conn, posting_id)
     if detail is None:
         return PdfIssue.NO_LEAD
-    if detail.row.pdf_uri is None:
+    return _pdf_for(detail.row, ctx)
+
+
+def _pdf_for(row: QueueRow, ctx: ApiContext) -> PdfFile | PdfIssue:
+    """`resolve_pdf` past the lead lookup, so `sent_snapshot` hashes the file this route serves."""
+    if row.pdf_uri is None:
         return PdfIssue.NO_PDF
-    candidate = Path(detail.row.pdf_uri).resolve()
+    candidate = Path(row.pdf_uri).resolve()
     if not _contained(candidate, ctx.out_root):
         return PdfIssue.OUTSIDE_ROOT
     if not candidate.is_file():
         return PdfIssue.MISSING_FILE
-    return PdfFile(path=candidate, filename=_pdf_filename(detail.row, ctx))
+    return PdfFile(path=candidate, filename=_pdf_filename(row, ctx))
+
+
+def sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[str, Any] | None:
+    """What a mark-applied records as sent (T385, D-734), or None when nothing was delivered.
+
+    **It never raises.** The owner saying they applied is the record that matters, and this read
+    touches config, the store, the PDF and every queue folder: a malformed taxonomy, an
+    unreadable drain or a symlink loop must cost the snapshot, not the mark. Any failure returns
+    None, and the event then carries no `sent`, as an imported one does.
+
+    Read on the caller's READ connection before its write transaction: a detail read and a hash
+    of the PDF's bytes are too slow to hold the write lock for (F6). The keys are exactly
+    `SENT_KEYS`, which `mark_job_applied` enforces.
+
+    **One source for each fact.** The artifact and the PDF are the ones `resolve_pdf` serves
+    (`queue_detail`'s newest delivery, through `_pdf_for`), so the recorded hash is of the file
+    the owner downloaded. The score, why, coverage, verdicts and provider are the detail pane's
+    own row (`_row_json` over `_live_facts`), so T398 reads what the page showed and not a second
+    computation. A PDF that cannot be read records `pdf_sha256: None` and the `PdfIssue` that
+    says why; the mark still goes ahead, because the owner's statement that they applied is worth
+    more than the hash.
+
+    `persona` and `bundle_identity` come from the artifact's own `meta_json` (written by
+    `reports/tailor.py` since P4 item 7 and the projection lineage). An older row without them
+    reads None: unknown, never a guess from today's config.
+
+    `queue_folder` is where reconcile will file the lead's queue copy, `_applied/<its folder
+    name>`, or None when the lead has no folder. Reconcile keeps the name unless that path is
+    already taken, when it widens the name or refuses the move (T172); so an occupied path also
+    records None rather than another job's folder.
+
+    `posting_version_id` here is the version as read; the writer replaces it with the one current
+    inside its write transaction (`sent_detail`).
+    """
+    try:
+        return _sent_snapshot(conn, ctx, posting_id)
+    except Exception:  # the mark goes ahead without a snapshot; see above
+        return None
+
+
+#: `lane_decision`'s three drains as the words the snapshot records. A lane outside this map is a
+#: new drain nobody named here, and `_sent_snapshot` fails on it rather than guess.
+_SENT_LANES = {"": "apply", REVIEW_DIR: "review", CLOSED_DIR: "closed"}
+
+
+def _sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[str, Any] | None:
+    detail = queue_detail(conn, posting_id)
+    if detail is None:
+        return None
+    row = detail.row
+    facts = _live_facts(conn, ctx, [row])[row.posting_id]
+    # No follow-up and no twins: neither is a key here, and both cost a read.
+    shown = _row_json(row, facts, ctx, None, ())
+    artifact = conn.execute(
+        select(artifacts.c.content_hash, artifacts.c.meta_json).where(
+            artifacts.c.id == detail.artifact_id
+        )
+    ).one()
+    meta: dict[str, Any] = artifact.meta_json or {}
+    identity = {
+        "master_content_hash": meta.get("master_content_hash"),
+        "projection_bundle_digest": meta.get(f"{META_PREFIX}bundle_digest"),
+        "projection_digest": meta.get(f"{META_PREFIX}projection_digest"),
+    }
+    pdf = _pdf_for(row, ctx)
+    sha: str | None = None
+    missing: str | None = None
+    if isinstance(pdf, PdfFile):
+        try:
+            sha = _file_sha256(pdf.path)
+        except OSError:  # removed between the check and the read
+            missing = str(PdfIssue.MISSING_FILE)
+    else:
+        missing = str(pdf)
+    version = current_posting_versions(conn, [posting_id]).get(posting_id)
+    folder = lead_folder(ctx, posting_id)
+    destination = None if folder is None else ctx.queue_root / APPLIED_DIR / folder.name
+    return {
+        "artifact_id": detail.artifact_id,
+        "artifact_content_hash": artifact.content_hash,
+        "pdf_sha256": sha,
+        "pdf_uri": row.pdf_uri,
+        "pdf_missing_reason": missing,
+        "persona": meta.get("persona_id"),
+        "bundle_identity": (
+            identity if any(value is not None for value in identity.values()) else None
+        ),
+        "posting_version_id": None if version is None else version.posting_version_id,
+        "queue_folder": (
+            None
+            if folder is None or destination is None or destination.exists()
+            else f"{APPLIED_DIR}/{folder.name}"
+        ),
+        "score": shown["score"],
+        "why": shown["why"],
+        "lane": _SENT_LANES[lane_decision(row).lane],
+        "coverage_fraction": shown["coverage"],
+        "judge_verdict": row.judge_verdict,
+        "provider": row.provider,
+        "first_seen": shown["first_seen"],
+        "posted_at": _iso_utc(detail.posted_at),
+        "verdict": row.verdict,
+    }
 
 
 def _pdf_filename(row: QueueRow, ctx: ApiContext) -> str:

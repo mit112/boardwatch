@@ -41,6 +41,27 @@ APPLIED_STATUSES = ("applied", "interviewing", "offer", "rejected")
 STATE_EVENTS = ("created", "status_change")
 NOTE_EVENT = "note"
 
+#: The keys of the `sent` object a move into `applied` records in its event's `detail_json`
+#: (T385, D-734): what was sent and what boardwatch knew when it was. A CLOSED set, held by the
+#: writer: `mark_job_applied` refuses any other shape, so a reader never meets a key it was not
+#: built for and a missing key is never read as a null fact. `delivery.api.sent_snapshot` builds it.
+SENT_KEYS = frozenset({
+    # The delivered tailored artifact the PDF route would serve, and the bytes it pointed at.
+    "artifact_id", "artifact_content_hash", "pdf_sha256", "pdf_uri", "pdf_missing_reason",
+    # What rendered it, from that artifact's own `meta_json`; null on a row written before either.
+    "persona", "bundle_identity",
+    "posting_version_id",
+    # Where the queue copy is filed once the mark is reconciled.
+    "queue_folder",
+    # What boardwatch showed for the lead at that moment (the detail pane's row), for T398.
+    "score", "why", "lane", "coverage_fraction", "judge_verdict", "provider", "first_seen",
+    "posted_at", "verdict",
+})
+
+
+class UnknownSentKeysError(ValueError):
+    """A `sent` object whose keys are not exactly `SENT_KEYS`. Raised before anything is written."""
+
 
 def append_application_event(
     conn: Connection,
@@ -73,6 +94,7 @@ def create_application(
     status: ApplicationStatus = "interested",
     source: str = "user",
     occurred_at: datetime | None = None,
+    detail: dict[str, Any] | None = None,
 ) -> int:
     """Create attempt N+1 for a job.
 
@@ -102,7 +124,7 @@ def create_application(
     )
     append_application_event(
         conn, application_id=app_id, event_type="created", to_status=status,
-        source=source, occurred_at=occurred,
+        source=source, occurred_at=occurred, detail=detail,
     )
     return app_id
 
@@ -237,6 +259,7 @@ def set_application_status(
     source: str,
     note: str | None = None,
     occurred_at: datetime | None = None,
+    detail: dict[str, Any] | None = None,
 ) -> None:
     current = conn.execute(
         select(applications.c.status, applications.c.submitted_at).where(
@@ -259,7 +282,7 @@ def set_application_status(
     append_application_event(
         conn, application_id=application_id, event_type="status_change",
         from_status=current.status, to_status=to_status, source=source, note=note,
-        occurred_at=occurred,
+        occurred_at=occurred, detail=detail,
     )
 
 
@@ -284,6 +307,33 @@ def get_application_events(conn: Connection, application_id: int) -> list[Row[An
             .order_by(application_events.c.id)
         ).all()
     )
+
+
+def check_sent(sent: dict[str, Any] | None) -> None:
+    """Refuse a `sent` object whose keys are not exactly `SENT_KEYS`. Called before any write."""
+    if sent is not None and set(sent) != SENT_KEYS:
+        raise UnknownSentKeysError(
+            f"sent keys differ from SENT_KEYS: extra {sorted(set(sent) - SENT_KEYS)}, "
+            f"missing {sorted(SENT_KEYS - set(sent))}"
+        )
+
+
+def sent_detail(
+    sent: dict[str, Any] | None, *, posting_version_id: int | None
+) -> dict[str, Any] | None:
+    """The `detail_json` for an event that records a move into applied, or None without `sent`.
+
+    `mark_job_applied` and `track add --status applied` both write through here, and both have
+    called `check_sent` before writing anything. `posting_version_id` is the version current
+    INSIDE the write transaction, and it replaces the snapshot's, which was read before it. On a
+    CREATED mark that is the version A4 pins, so a JD revision committed in between cannot split
+    the event from the application. On a TRANSITIONED mark it is the JD the person applied
+    against, which can be newer than the version the attempt was first tracked at.
+    """
+    check_sent(sent)
+    if sent is None:
+        return None
+    return {"sent": {**sent, "posting_version_id": posting_version_id}}
 
 
 class MarkOutcome(StrEnum):
@@ -312,7 +362,9 @@ class MarkResult:
     application_id: int | None = None
 
 
-def mark_job_applied(conn: Connection, *, posting_id: int, source: str) -> MarkResult:
+def mark_job_applied(
+    conn: Connection, *, posting_id: int, source: str, sent: dict[str, Any] | None = None
+) -> MarkResult:
     """Record "I applied to this" for the job behind `posting_id`, idempotently.
 
     The single writer for that intent: `track add` returns early when the job carries ANY
@@ -330,8 +382,16 @@ def mark_job_applied(conn: Connection, *, posting_id: int, source: str) -> MarkR
     `APPLIED_STATUSES`, and a repeat mark never re-stamps it, because the `UNCHANGED` path never
     writes. Re-marking an attempt that was undone does re-stamp it: that is a new submission.
 
+    `sent` (T385) is what was sent, built by the caller BEFORE its write transaction
+    (`delivery.api.sent_snapshot`: a detail read and a PDF hash are too slow to hold the write
+    lock for). It goes into the `detail_json` of the event that records the move into applied,
+    on both the CREATED and the TRANSITIONED path, and nowhere on `UNCHANGED`: the snapshot of a
+    re-POST would name whatever the PDF path holds NOW, which after a re-tailor is a résumé that
+    was never sent. Its keys must be exactly `SENT_KEYS`, checked before any write.
+
     Runs entirely in the caller's transaction; it never begins or commits.
     """
+    check_sent(sent)
     job_id = job_id_for_posting(conn, posting_id)
     if job_id is None:
         # job_id_for_posting returns None for both "no such posting" and "posting has no job",
@@ -348,22 +408,31 @@ def mark_job_applied(conn: Connection, *, posting_id: int, source: str) -> MarkR
         application_id = int(latest.id)
         if latest.status in APPLIED_STATUSES:
             return MarkResult(MarkOutcome.UNCHANGED, job_id=job_id, application_id=application_id)
+        now_version = current_posting_versions(conn, [posting_id]).get(posting_id)
         set_application_status(
-            conn, application_id=application_id, to_status="applied", source=source
+            conn, application_id=application_id, to_status="applied", source=source,
+            detail=sent_detail(
+                sent,
+                posting_version_id=(
+                    now_version.posting_version_id if now_version is not None else None
+                ),
+            ),
         )
         return MarkResult(MarkOutcome.TRANSITIONED, job_id=job_id, application_id=application_id)
     # A4: link the version the application was made against. A posting with no version row
     # links nothing rather than failing.
     current = current_posting_versions(conn, [posting_id]).get(posting_id)
+    pinned = current.posting_version_id if current is not None else None
     return MarkResult(
         MarkOutcome.CREATED,
         job_id=job_id,
         application_id=create_application(
             conn,
             job_id=job_id,
-            posting_version_id=current.posting_version_id if current is not None else None,
+            posting_version_id=pinned,
             status="applied",
             source=source,
+            detail=sent_detail(sent, posting_version_id=pinned),
         ),
     )
 

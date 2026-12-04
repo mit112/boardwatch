@@ -240,6 +240,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Marking a lead applied records what was sent (T385, D-734).** The ledger event that moves an application into
+  `applied`, from the review app or from `track add --status applied`, now carries a `sent` object in its
+  `detail_json`: the delivered tailored artifact and its content hash, the SHA-256 of the PDF's bytes at that moment
+  with its path (or why the file could not be read; the mark still goes through), the persona and profile-bundle
+  identity that rendered it, the posting version, the `_applied/` folder its queue copy goes to, and what the page
+  showed for the lead (score, why, lane, coverage, both verdicts, provider, first seen, posted at). A later re-tailor
+  writes a new artifact and can overwrite the PDF in place, so this is the record of which file went out. A re-POST
+  that changes nothing writes nothing, as before. `/api/applications/<id>/events` returns it as `sent`, and
+  `track log --json` shows it; imported applications and earlier marks have none. No migration.
 - **A "Skill gaps" panel in the web app, with the terms that rose since the previous window (T384, D-733).** The Runs
   page has a new "Your leads" section. It shows `boardwatch gaps` for the last 7, 14 or 30 days: a table of term,
   leads, share, lanes, and whether the term is on your résumé. You can sort the table by any of its headers. Terms

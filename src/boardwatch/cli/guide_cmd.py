@@ -243,7 +243,10 @@ SUPPRESSED: the default is `interested`, which records the lead and suppresses n
 Only `applied`, `interviewing`, `offer` and `rejected` remove the job and its duplicates from
 `top`, so type `--status applied` when the person applied; `track status <id> withdrawn` is the
 drain that puts the job back. `--new-attempt` opens a second application to the same posting
-instead of refusing. Do this only when the person says they applied.""",
+instead of refusing. With `--status applied` it also records, in the ledger, what was sent: the
+delivered résumé artifact and the SHA-256 of its PDF under the default applications root, as the
+review app's mark does (`track log --json` shows it). Do this only when the person says they
+applied.""",
     ),
     "track status": Entry(
         ("writes store",),
