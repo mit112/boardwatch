@@ -219,7 +219,11 @@ def test_the_written_file_is_stable_and_loads(tmp_path: Path) -> None:
 # ------------------------------------------------------------------------- the shipped catalog
 
 
-@pytest.mark.skipif(not rc.CATALOG_PATH.exists(), reason="the catalog has not been built yet")
+def test_the_census_counts_a_retried_board_once() -> None:
+    probes = [Probe("workable", "a", "failed"), Probe("workable", "a", "live", 2, "A", "x")]
+    assert rc.census(probes)["workable"] == {"live": 1}
+
+
 def test_the_shipped_catalog_parses_and_holds_no_curated_board() -> None:
     catalog = load_board_catalog()
     curated = {(e.provider, e.slug) for e in load_catalog()}

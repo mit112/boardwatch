@@ -38013,3 +38013,10 @@ guessed board can be another organisation's.
 the same employer's lane rows (D-711). Merging the catalog into `companies.yaml`: the curated file carries the starter
 rules and a weekly health check that 15,000 boards would swamp. The common-crawl admission rules (in-field, in band):
 the catalog is for every user's field, not the maintainer's.
+
+**The 2026-12-04 build.** 18,813 boards probed (11:46-15:49, one worker per provider, the scan's pacing; the hourly
+intraday scan was paused for it on the owner's go). 10,638 entered: Greenhouse 4,445, Ashby 2,471, Lever 1,340, Workable
+1,290, SmartRecruiters 1,092. Workable answered with throttling in bursts across the run: 3,956 of its boards failed; a
+retry at 2.5 s per request still failed about half, so it was stopped and 3,670 Workable boards stay unprobed. A later
+build retries them (`probe --retry-failed --provider workable`). 30 random entries were checked against their own board
+pages: 29 show the catalog's name, and one page did not load.

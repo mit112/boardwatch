@@ -65,7 +65,7 @@ def test_scope_covers_data_files_repo_wide() -> None:
     # the group `Job_Family_Group` and nests three location groups, 126 -> 127; D-684 added three
     # liveness-control fixtures, 127 -> 130; the tiktok provider added its three, 130 -> 133; T391
     # added the Claude Code plugin's manifest, MCP config and marketplace and the MCP registry's
-    # server.json, 133 -> 137. The count is
+    # server.json, 133 -> 137; T392 added the probed board catalog, 137 -> 138. The count is
     # pinned so a data file cannot enter the wheel without someone acknowledging it here;
     # bumping this line IS that acknowledgement, and an addition must be paired with a
     # SHIPPED_DATA entry in allowlists.py.
@@ -85,7 +85,7 @@ def test_scope_covers_data_files_repo_wide() -> None:
     assert "tests/fixtures/phenom/list_normal.json" in scope
     assert "tests/fixtures/amazon/facets_category.json" in scope
     assert "tests/fixtures/apple/search_normal.json" in scope
-    assert len(scope) == 137
+    assert len(scope) == 138
 
 
 def test_every_bundle_example_file_is_pinned_and_synthetic() -> None:
@@ -338,9 +338,11 @@ def test_real_tree_registry_invariants_hold() -> None:
     assert check_registry_invariants(discover(REPO_ROOT)) == []
 
 
-def test_exactly_one_canonical_company_enumeration() -> None:
-    designated = [p for p, e in al.SHIPPED_DATA.items() if e.kind == "company_enumeration"]
-    assert designated == [al.CANONICAL_REGISTRY_PATH]
+def test_exactly_the_two_named_company_enumerations() -> None:
+    designated = sorted(p for p, e in al.SHIPPED_DATA.items() if e.kind == "company_enumeration")
+    assert designated == [
+        "src/boardwatch/registry/catalog.json.gz", "src/boardwatch/registry/companies.yaml",
+    ]
 
 
 def test_a_second_company_enumeration_is_rejected() -> None:
@@ -349,7 +351,7 @@ def test_a_second_company_enumeration_is_rejected() -> None:
         kind="company_enumeration", reason="sneaked in"
     )
     try:
-        found = [v for v in check_registry_invariants(repo) if "exactly one" in v.detail]
+        found = [v for v in check_registry_invariants(repo) if "exactly these" in v.detail]
         assert [v.rule for v in found] == ["R8"]
     finally:
         del al.SHIPPED_DATA["docs/other_companies.yaml"]
@@ -358,11 +360,11 @@ def test_a_second_company_enumeration_is_rejected() -> None:
 def test_the_real_loader_references_exactly_the_canonical_filename() -> None:
     loader = discover(REPO_ROOT).by_path(al.REGISTRY_LOADER_PATH)
     assert loader is not None
-    assert _data_literals(loader.text) == {"companies.yaml"}
+    assert _data_literals(loader.text) == {"companies.yaml", "catalog.json.gz"}
 
 
 def test_loader_reading_a_second_data_file_is_rejected(tmp_path: Path) -> None:
-    source = 'X = "companies.yaml"\nY = "extra_companies.yaml"\n'
+    source = 'X = "companies.yaml"\nZ = "catalog.json.gz"\nY = "extra_companies.yaml"\n'
     found = [
         v
         for v in check_registry_invariants(_repo_with(al.REGISTRY_LOADER_PATH, source, tmp_path))
@@ -459,6 +461,7 @@ def test_loader_prose_naming_the_registry_is_not_a_reference(tmp_path: Path) -> 
         '"""Loads companies.yaml"""\n'
         "from pathlib import Path\n"
         'PATH = Path(__file__).parent / "companies.yaml"\n'
+        'CATALOG = Path(__file__).parent / "catalog.json.gz"\n'
         'def read() -> None:\n    raise OSError("cannot read companies.yaml")\n'
     )
     assert check_registry_invariants(_repo_with(al.REGISTRY_LOADER_PATH, source, tmp_path)) == []

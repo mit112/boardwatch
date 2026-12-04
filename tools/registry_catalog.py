@@ -91,6 +91,10 @@ class Probe:
 # ------------------------------------------------------------------------------- the source
 
 
+def _as_is(slug: str) -> str:
+    return slug
+
+
 def load_source(
     raw: bytes, curated: Iterable[tuple[str, str]], *, sha256: str = SOURCE_SHA256
 ) -> dict[str, list[str]]:
@@ -103,7 +107,7 @@ def load_source(
     skip = set(curated)
     queues: dict[str, list[str]] = {}
     for provider in PROVIDERS:
-        normalize = normalizers.get(provider, lambda slug: slug)
+        normalize = normalizers.get(provider, _as_is)
         seen: set[str] = set()
         queue: list[str] = []
         for value in ats.get(provider, []):
@@ -228,12 +232,9 @@ def build_catalog(
 ) -> dict[str, Any]:
     """The file's content. The latest probe of a board wins; a curated board never appears."""
     skip = set(curated)
-    latest: dict[tuple[str, str], Probe] = {}
-    for result in probes:
-        latest[(result.provider, result.slug)] = result
     entries = [
-        entry for key, result in latest.items()
-        if key not in skip and (entry := entry_for(result)) is not None
+        entry for result in latest_probes(probes)
+        if (result.provider, result.slug) not in skip and (entry := entry_for(result)) is not None
     ]
     entries.sort(key=lambda e: (e["name"].casefold(), e["provider"], e["slug"]))
     return {
@@ -251,10 +252,19 @@ def write_catalog(path: Path, catalog: Mapping[str, Any]) -> None:
     path.write_bytes(gzip.compress(body.encode("utf-8"), compresslevel=9, mtime=0))
 
 
-def census(probes: Iterable[Probe]) -> dict[str, Counter[str]]:
-    """Per provider: each outcome, and live boards left out for having no stated name."""
-    out: dict[str, Counter[str]] = {}
+def latest_probes(probes: Iterable[Probe]) -> list[Probe]:
+    """Each board's newest probe: a retried board counts once, as its retry read it."""
+    latest: dict[tuple[str, str], Probe] = {}
     for result in probes:
+        latest[(result.provider, result.slug)] = result
+    return list(latest.values())
+
+
+def census(probes: Iterable[Probe]) -> dict[str, Counter[str]]:
+    """Per provider, over each board's newest probe: each outcome, and live boards left out for
+    having no stated name."""
+    out: dict[str, Counter[str]] = {}
+    for result in latest_probes(probes):
         counts = out.setdefault(result.provider, Counter())
         counts[result.outcome] += 1
         if result.outcome == "live" and not result.name:

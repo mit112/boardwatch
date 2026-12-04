@@ -99,6 +99,22 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         "{config_dir}/leveling-bindings.yaml (D-246)",
         pin="sha256:40710570f0b0cbd5d6381aa776a63fd75a99cda4d03240a563cd3f24ebe8001c",
     ),
+    "src/boardwatch/registry/catalog.json.gz": DataEntry(
+        kind="company_enumeration",
+        reason=(
+            "The probed board catalog a search reaches beyond the curated companies.yaml (T392, "
+            "D-741): live boards on five providers, each named as its own ATS states it, with "
+            "its posting count and probe date. Built from a public list, never from anyone's "
+            "targets. No person, posting text or metric."
+        ),
+        provenance="licensed",
+        source=(
+            "open-jobs slugs.json (github.com/elliottdehn/open-jobs @ 6f47bc0), probed "
+            "2026-12-04 by tools/registry_catalog.py"
+        ),
+        license_="CC0-1.0",
+        pin="sha256:d479631e07ac6eb04a53a388d4a43e1d853341b60538e70f5eae2a40fea9ab76",
+    ),
     "src/boardwatch/registry/companies.yaml": DataEntry(
         kind="company_enumeration",
         reason="The one public starter registry of company job boards. Schema-validated, "
@@ -771,6 +787,10 @@ SHIPPED_DATA.update(
 # never sees it either. The residual gate there is R7's diff-visible entry plus review, which
 # is the honest limit rather than a hole nobody wrote down.
 CANONICAL_REGISTRY_PATH = "src/boardwatch/registry/companies.yaml"
+#: The probed board catalog (T392, D-741): the ONE other company enumeration, named here by path
+#: and pinned in SHIPPED_DATA. Built from a public CC0 list by `tools/registry_catalog.py`, never
+#: from anyone's targets; any other company list still fails R8.
+BOARD_CATALOG_PATH = "src/boardwatch/registry/catalog.json.gz"
 REGISTRY_LOADER_PATH = "src/boardwatch/registry/loader.py"
 
 # Public, product-meaningful tags only. CompanyEntry(extra="forbid") blocks unknown
