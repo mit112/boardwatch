@@ -36,6 +36,9 @@ DROPPED = {
     "zero_clip": '<p style="position:absolute;clip:rect(0,0,0,0)">SECRET</p>',
     "clip_path": '<p style="clip-path:inset(50%)">SECRET</p>',
     "off_page": '<p style="position:absolute;left:-9999px">SECRET</p>',
+    "off_page_right": '<p style="position:absolute;right:-9999px">SECRET</p>',
+    "font_shorthand_zero": '<p style="font:0/0 a">SECRET</p>',
+    "shorthand_after_longhand": '<p style="font-size:14px;font:0/0 a">SECRET</p>',
     "zero_height_overflow": '<div style="height:0;overflow:hidden">SECRET</div>',
     "noscript": "<noscript><p>SECRET</p></noscript>",
     "template": "<template><p>SECRET</p></template>",
@@ -64,6 +67,24 @@ KEPT = {
     "until_found": '<div hidden="until-found">SHOWN</div>',
     "hidden_overridden": '<div hidden style="display:block">SHOWN</div>',
     "aria_false": '<span aria-hidden="false">SHOWN</span>',
+    # Review round (Codex, diff-reviewer): each was dropped by the first version.
+    "quoted_semicolon": """<p style='font-family:"x;display:none;"'>SHOWN</p>""",
+    "unclosed_comment": '<p style="color:red /* ; display:none">SHOWN</p>',
+    "paren_semicolon": '<p style="background:url(data:a;display:none;b)">SHOWN</p>',
+    "duplicate_style": '<p style="display:block" style="display:none">SHOWN</p>',
+    "inline_zero_height": '<span style="height:0;overflow:hidden">SHOWN</span>',
+    "min_height": '<div style="height:0;min-height:2em;overflow:hidden">SHOWN</div>',
+    "left_wins_over_right": '<p style="position:relative;left:0;right:-999px">SHOWN</p>',
+    "unitless_offset": '<p style="position:absolute;left:-9999">SHOWN</p>',
+    "opacity_with_unit": '<p style="opacity:0px">SHOWN</p>',
+    "longhand_after_shorthand": '<p style="font:0/0 a;font-size:14px">SHOWN</p>',
+    "gradient_text": (
+        '<h2 style="background:linear-gradient(90deg,#f00,#00f);'
+        '-webkit-background-clip:text;color:transparent">SHOWN</h2>'
+    ),
+    "text_stroke": '<p style="color:transparent;-webkit-text-stroke:1px #000">SHOWN</p>',
+    "text_fill": '<p style="color:transparent;-webkit-text-fill-color:#000">SHOWN</p>',
+    "text_shadow": '<p style="color:transparent;text-shadow:0 0 2px #000">SHOWN</p>',
 }
 
 
@@ -78,6 +99,10 @@ def test_markup_a_browser_shows_is_kept(markup: str) -> None:
         ("font-size:0", "font-size:14px"),  # the inline-block whitespace idiom
         ("font-size:0", "font-size:1rem"),
         ("font-size:0", "font-size:medium"),
+        ("font-size:0", "font-size:initial"),
+        ("font-size:0", "font-size:calc(1rem + 2px)"),
+        ("font-size:0", "font:16px Arial"),
+        ("color:transparent", "-webkit-text-fill-color:#222"),
         ("visibility:hidden", "visibility:visible"),
         ("color:transparent", "color:#222"),
     ],
@@ -128,6 +153,10 @@ def test_a_tag_character_instruction_is_gone() -> None:
     assert html_to_text(page) == "Requirements: Go."
 
 
+PERSIAN = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"  # "I want", with a ZWNJ
+DEVANAGARI = "\u0915\u094d\u200d\u0937"  # a half form, with a ZWJ
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -138,6 +167,11 @@ def test_a_tag_character_instruction_is_gone() -> None:
         ("\u2066Go\u2069", "Go"),
         ("Engineer \U0001f469\u200d\U0001f4bb", "Engineer \U0001f469\u200d\U0001f4bb"),
         ("a \u200b b", "a b"),
+        ("US \u202dcitizen\u202c", "US citizen"),
+        # Persian and Devanagari spell with the (non-)joiner; it stays between their letters.
+        (PERSIAN, PERSIAN),
+        (DEVANAGARI, DEVANAGARI),
+        ("Go\u200c\u0645", "Go\u0645"),
     ],
 )
 def test_invisible_characters_are_removed(text: str, expected: str) -> None:
@@ -151,12 +185,13 @@ def test_hidden_report_counts_what_is_dropped_by_class() -> None:
         '<div style="font-size:0"><span style="font-size:0">d</span></div>'
         '<div aria-hidden="true">kept</div>'
         "<p>spon\u200bsor\u200bship\u202e</p>"
+        "<p>Go\U000e0041\U000e0042</p>"
     )
     report = hidden_report(page)
     assert dict(report.elements) == {
         "hidden_attr": 2, "display_none": 1, "opacity_0": 1, "font_size_0": 1,
     }
-    assert dict(report.characters) == {"zero_width": 2, "bidi_control": 1, "tag_character": 0}
+    assert dict(report.characters) == {"zero_width": 2, "bidi_control": 1, "tag_character": 2}
     assert dict(report.kept) == {"aria_hidden": 1}
 
 
