@@ -2504,6 +2504,8 @@ def _local_day(moment: datetime) -> str:
 
 
 def _submitted_days_ago(engine: Engine, application_id: int, days: int) -> datetime:
+    """Move the submission `days` into the past. Marking applied writes only a `created` event,
+    which bounds nothing, so the submission is the floor (`latest_event_at`)."""
     submitted = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days)
     with engine.begin() as conn:
         conn.execute(update(applications).where(applications.c.id == application_id)
@@ -2543,7 +2545,7 @@ def test_a_status_move_dated_in_the_past_is_stamped_on_that_day(
     ("body", "why"),
     [
         ({"status": "rejected", "occurred_at": "FUTURE"}, "in the future"),
-        ({"status": "rejected", "occurred_at": "BEFORE"}, "before the application"),
+        ({"status": "rejected", "occurred_at": "BEFORE"}, "last recorded change"),
         ({"status": "rejected", "occurred_at": "2026-13-40"}, "not a date"),
         ({"status": "interviewing", "stage": "vibes_check"}, "stage must be one of"),
         ({"status": "rejected", "stage": "onsite"}, "only with a move to interviewing"),
@@ -2573,6 +2575,29 @@ def test_a_status_date_or_stage_the_ledger_cannot_hold_is_refused_and_writes_not
     assert refused.status == 400, refused.body[:200]
     assert why in refused.body.decode()
     assert len(_events(engine)) == before
+
+
+def test_a_re_apply_cannot_be_dated_before_the_withdrawal_it_undoes(
+    live: Live, engine: Engine
+) -> None:
+    """The ledger reads in `occurred_at` order. Mutation watched failing: bounding by
+    `submitted_at` (the first application's), which accepts a re-apply dated before the
+    withdrawal."""
+    with engine.begin() as conn:
+        posting_id, job_id = _deliver(conn, "one")
+    call(live, f"/api/queue/{posting_id}/applied", method="POST", bearer=live.token)
+    application_id = _application_id(engine, job_id)
+    submitted = _submitted_days_ago(engine, application_id, 10)
+    withdrawn = call(live, f"/api/applications/{application_id}/status", method="POST",
+                     bearer=live.token, body={"status": "withdrawn",
+                                              "occurred_at": _local_day(submitted + timedelta(days=5))})
+    assert withdrawn.status == 200, withdrawn.body[:200]
+
+    refused = call(live, f"/api/applications/{application_id}/status", method="POST",
+                   bearer=live.token, body={"status": "applied",
+                                            "occurred_at": _local_day(submitted + timedelta(days=2))})
+    assert refused.status == 400
+    assert "last recorded change" in refused.body.decode()
 
 
 def test_a_move_to_interviewing_carries_its_stage(live: Live, engine: Engine) -> None:

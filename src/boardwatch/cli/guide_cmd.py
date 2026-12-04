@@ -253,8 +253,10 @@ applied.""",
         ("writes store",),
         """Moves one application to a new status, with an optional `--note`, appending to its
 ledger. `--at YYYY-MM-DD` dates it when it happened rather than when it was typed (a day after
-today, or before the application was submitted, is refused); with `interviewing`, `--stage` names
-one of recruiter_screen, assessment, technical, onsite, final.""",
+today, or before the application's last status change or submission, is refused); with
+`interviewing`, `--stage` names one of recruiter_screen, assessment, technical, onsite, final.
+Unlike the page, it writes a move to the status already held, so `interviewing --stage onsite`
+records the next round.""",
     ),
     "track list": Entry(
         ("reads store",),

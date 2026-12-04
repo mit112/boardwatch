@@ -37911,13 +37911,17 @@ state the user's work-authorization status, since that is why a rule decided; sa
 response logged late read as late. T398 will read response times from these events.
 
 **Choice.** `store/applications.status_change_fields` is the one reading, shared by the route and the CLI. A day is an
-ISO date in the machine's local time zone. Today is now; an earlier day is that day's local noon, raised to the
-submission when both fall on one day, so an answer never sorts before the application it answers. A day after today
-or before the submission's local day is refused (`StatusChangeError`, a 400 on the route). A stage comes from the
+ISO date in the machine's local time zone. Today is now; an earlier day is that day's local noon, raised to the floor
+when both fall on one day. The floor (`latest_event_at`) is the newest `status_change`, else the submission: the ledger
+reads in `occurred_at` order, so nothing may be dated before what it follows (an answer before its application, a
+re-apply before the withdrawal it undoes). A `created` event bounds nothing, because `track add` records a lead the
+person may have applied to days before. A day after today or before the floor's local day is refused
+(`StatusChangeError`, a 400 on the route). The page's date field sends nothing until the person sets it, so a tab left
+open past midnight never back-dates a move, and it resets after each move. A stage comes from the
 closed `INTERVIEW_STAGES` (`recruiter_screen`, `assessment`, `technical`, `onsite`, `final`) and is stored as
 `detail_json.stage` on a move into `interviewing`; the status and its CHECK constraint are unchanged. A stage on any
-other move, or outside the list, is refused. A move to the status already held is still no event (the ticket keeps
-idempotency), so a stage change within `interviewing` is not recorded in this version. The page's client now shows the
+other move, or outside the list, is refused. On the route a move to the status already held is still no event (the
+ticket keeps idempotency); `track status` has always written one, and that is how a later round is recorded. The page's client now shows the
 server's `error` text for a 400, the one class of failure the person can correct; every other failure keeps
 "<status> from <path>".
 

@@ -265,17 +265,21 @@ def status_change_fields(
     to_status: str,
     day: str | None,
     stage: str | None,
-    submitted_at: datetime | None,
+    not_before: datetime | None,
     now: datetime | None = None,
 ) -> tuple[datetime | None, dict[str, Any] | None]:
     """`occurred_at` and `detail` for a status change the person dates `day` (an ISO date, read
     in this machine's local time zone) and, for a move into `interviewing`, gives a `stage`.
 
+    `not_before` is `latest_event_at`: the newest status change, else the submission. The ledger
+    is read in `occurred_at` order, so a change may not be dated before what it follows (an
+    answer before its application, a re-apply before the withdrawal it undoes).
+
     No day is now, as before (None, so the writer stamps it). Today is now too. An earlier day is
-    that day's local noon, moved up to the submission when both fall on one day, so the ledger
-    never shows an answer before the application it answers. A day after today, a day before the
-    application was submitted, a stage outside `INTERVIEW_STAGES`, and a stage on any other move
-    are refused with `StatusChangeError`. A response logged a week late then reads as on time.
+    that day's local noon, moved up to `not_before` when both fall on one day. A day after today,
+    a day before `not_before`'s, a stage outside `INTERVIEW_STAGES`, and a stage on any other
+    move are refused with `StatusChangeError`. A response logged a week late then reads as on
+    time.
     """
     detail: dict[str, Any] | None = None
     if stage is not None:
@@ -294,17 +298,35 @@ def status_change_fields(
     today = current.replace(tzinfo=UTC).astimezone().date()
     if on > today:
         raise StatusChangeError(f"{on} is in the future")
-    if submitted_at is not None:
-        submitted_on = submitted_at.replace(tzinfo=UTC).astimezone().date()
-        if on < submitted_on:
+    if not_before is not None:
+        floor_on = not_before.replace(tzinfo=UTC).astimezone().date()
+        if on < floor_on:
             raise StatusChangeError(
-                f"{on} is before the application was submitted ({submitted_on})"
+                f"{on} is before this application's last recorded change ({floor_on})"
             )
     if on == today:
         return current, detail
     noon = datetime(on.year, on.month, on.day, 12).astimezone().astimezone(UTC)
     moment = noon.replace(tzinfo=None)
-    return (moment if submitted_at is None else max(moment, submitted_at)), detail
+    return (moment if not_before is None else max(moment, not_before)), detail
+
+
+def latest_event_at(conn: Connection, application_id: int) -> datetime | None:
+    """The floor for dating the next status change: the newest `status_change`, else the
+    submission. A `created` event is bookkeeping (`track add` records a lead you may have
+    applied to days earlier), so it bounds nothing."""
+    found: datetime | None = conn.execute(
+        select(func.max(application_events.c.occurred_at)).where(
+            application_events.c.application_id == application_id,
+            application_events.c.event_type == "status_change",
+        )
+    ).scalar_one()
+    if found is not None:
+        return found
+    submitted: datetime | None = conn.execute(
+        select(applications.c.submitted_at).where(applications.c.id == application_id)
+    ).scalar_one_or_none()
+    return submitted
 
 
 def set_application_status(

@@ -111,6 +111,7 @@ from boardwatch.store.applications import (
     add_application_note,
     get_application,
     get_applications,
+    latest_event_at,
     mark_job_applied,
     mark_job_unapplied,
     set_application_status,
@@ -1196,7 +1197,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 return "missing", None
             try:
                 occurred_at, detail = status_change_fields(
-                    to_status=to_status, day=day, stage=stage, submitted_at=current.submitted_at
+                    to_status=to_status, day=day, stage=stage,
+                    not_before=latest_event_at(conn, application_id),
                 )
             except StatusChangeError as exc:
                 return "invalid", str(exc)

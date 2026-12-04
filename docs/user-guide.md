@@ -280,11 +280,14 @@ for the lead (score, verdicts, lane, coverage). A later re-tailor of the same le
 résumé and can overwrite the PDF in place, so this entry is how you tell which file went out.
 `track log <id> --json` shows it as `detail_json.sent`.
 
-A status change is dated today unless you say otherwise. Log an answer that came last week with
-`--at`, or with the **Dated** field beside the status on the Applied page, so the time it took
-reads true; a day after today, or before the application was sent, is refused. A move to
+A status change is dated the moment you make it unless you say otherwise. Log an answer that came
+last week with `--at`, or by setting the **Dated** field beside the status on the Applied page
+before you change it, so the time it took reads true. A day after today, or before the
+application's last status change (or its submission), is refused, with the reason. A move to
 `interviewing` can name its stage (`--stage`, or **Stage** on the page): recruiter_screen,
-assessment, technical, onsite or final. The status stays `interviewing`. Applications imported from another tool,
+assessment, technical, onsite or final. The status stays `interviewing`. To record a later round,
+use `track status <id> interviewing --stage onsite`; the page records a stage only with the move
+into `interviewing`. Applications imported from another tool,
 and anything marked before this was recorded, have no `sent`. A PDF that could not be read is
 recorded with the reason, and the mark still goes through.
 

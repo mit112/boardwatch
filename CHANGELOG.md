@@ -252,12 +252,14 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - **Date a status change, and name the interview stage (T397, D-742).** `track status --at YYYY-MM-DD` and a **Dated**
-  field beside the status on the Applied page (today by default) stamp the change on the day it happened, so a
-  rejection logged a week late no longer reads a week slower. A past day is stamped at local noon, never before the
-  application's submission; a day after today, or before the submission, is refused with the reason, which the page
-  now shows on any refused request. A move to `interviewing` can carry a `stage` (`recruiter_screen`, `assessment`,
-  `technical`, `onsite`, `final`; `--stage` or the page's **Stage**), stored on the event; one outside the list, or
-  on another move, is refused. A repeat to the status already held is still no event, with or without a stage.
+  field beside the status on the Applied page stamp the change on the day it happened, so a rejection logged a week
+  late no longer reads a week slower. Left untouched, the field sends nothing and the change is stamped the moment it
+  is made, as before. A past day is stamped at local noon, never before the application's last status change (or its
+  submission); a later day, or an earlier one, is refused with the reason, which the page now shows on any refused
+  request. A move to `interviewing` can carry a `stage` (`recruiter_screen`, `assessment`, `technical`, `onsite`,
+  `final`; `--stage` or the page's **Stage**), stored on the event; one outside the list, or on another move, is
+  refused. On the page a repeat to the status already held is still no event; `track status` writes one, as it always
+  did, which is how a later round is recorded.
 - **Agent-first onboarding, a Claude Code plugin and an MCP registry entry (T391, D-740).** `boardwatch guide
   --agent` prints the setup walk for a coding agent: `init` (after a `--version` install check), `doctor --offline`,
   `scan`, `top`, `tailor init`, `run`, `web` and `mcp`, each with its usage and effects rendered from the guide's own

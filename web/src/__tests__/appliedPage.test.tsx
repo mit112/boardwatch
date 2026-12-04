@@ -609,15 +609,13 @@ describe("the application lifecycle", () => {
     await settle();
 
     // Keyed on the APPLICATION, the row's own key — not the posting or the job.
-    // Dated today by default (T397), the day the date field shows.
-    const today = screen.getByLabelText<HTMLInputElement>(
-      "Date of the next status change for Acme Corp — Backend Engineer",
-    ).value;
+    // An untouched date sends none, so the server stamps the moment (T397): a page left open
+    // past midnight never back-dates a move.
     expect(vi.mocked(setApplicationStatus)).toHaveBeenCalledWith(
       row.application_id,
       "interviewing",
       undefined,
-      { occurred_at: today },
+      {},
     );
     expect(screen.getByText("Acme Corp — Backend Engineer: applied → interviewing")).toBeTruthy();
 
@@ -635,7 +633,7 @@ describe("the application lifecycle", () => {
       from_status: "applied",
     });
     const named = "Acme Corp — Backend Engineer";
-    fireEvent.change(screen.getByLabelText(`Date of the next status change for ${named}`), {
+    fireEvent.change(screen.getByLabelText(`Dated: the next status change for ${named}`), {
       target: { value: "2026-11-30" },
     });
     fireEvent.change(
@@ -652,6 +650,10 @@ describe("the application lifecycle", () => {
       undefined,
       { occurred_at: "2026-11-30", stage: "technical" },
     );
+    // Both reset after the move, so the next one is not dated Nov 30 by accident.
+    expect(
+      screen.getByLabelText<HTMLInputElement>(`Dated: the next status change for ${named}`).value,
+    ).not.toBe("2026-11-30");
   });
 
   it("leaves the stage off a move that is not to interviewing", async () => {

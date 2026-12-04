@@ -201,7 +201,7 @@ function localDay(at: number): string {
 /** What a status change carries besides the status: the day it happened and, for a move to
  *  `interviewing`, the stage (T397). */
 export interface StatusWhen {
-  occurred_at: string;
+  occurred_at?: string;
   stage?: string;
 }
 
@@ -236,10 +236,11 @@ function StatusCell({
   const [today] = useState(() => localDay(Date.now()));
   const submittedAt = row.submitted_at == null ? Number.NaN : Date.parse(row.submitted_at);
   const earliest = Number.isNaN(submittedAt) ? undefined : localDay(submittedAt);
-  /* The day and stage the NEXT move carries. A late-logged answer is dated when it came, so
-     the page's response times read true; the server refuses a day after today or before the
-     application was sent, and names why. */
-  const [day, setDay] = useState(today);
+  /* The day and stage the NEXT move carries. Empty means untouched: no date is sent and the
+     server stamps the moment, so a tab left open past midnight never back-dates a move. A
+     late-logged answer is dated when it came, so response times read true; the server refuses a
+     day after today or before the last recorded change, and says why. Both reset after a move. */
+  const [day, setDay] = useState("");
   const [stage, setStage] = useState("");
   const control = "min-h-11 rounded-sm border border-control bg-surface px-2 text-sm text-fg";
   return (
@@ -252,9 +253,11 @@ function StatusCell({
         onChange={(event) => {
           const next = event.target.value;
           onChange(row, next, {
-            occurred_at: day,
+            ...(day === "" ? {} : { occurred_at: day }),
             ...(next === "interviewing" && stage !== "" ? { stage } : {}),
           });
+          setDay("");
+          setStage("");
         }}
         className="min-h-11 rounded-sm border border-control bg-surface px-2 text-sm text-fg"
       >
@@ -275,13 +278,13 @@ function StatusCell({
         Dated
         <input
           type="date"
-          value={day}
+          value={day === "" ? today : day}
           max={today}
           min={earliest}
           disabled={busy}
-          aria-label={`Date of the next status change for ${named}`}
+          aria-label={`Dated: the next status change for ${named}`}
           onChange={(event) => {
-            setDay(event.target.value === "" ? today : event.target.value);
+            setDay(event.target.value);
           }}
           className={control}
         />

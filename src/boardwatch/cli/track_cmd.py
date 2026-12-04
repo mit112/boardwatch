@@ -38,6 +38,7 @@ from boardwatch.store.applications import (
     get_application,
     get_application_events,
     get_applications,
+    latest_event_at,
     sent_detail,
     set_application_status,
     status_change_fields,
@@ -137,7 +138,8 @@ def status_(
             raise typer.Exit(code=1)
         try:
             occurred_at, detail = status_change_fields(
-                to_status=status, day=at, stage=stage, submitted_at=current.submitted_at
+                to_status=status, day=at, stage=stage,
+                not_before=latest_event_at(conn, application_id),
             )
         except StatusChangeError as exc:
             console.print(str(exc))
