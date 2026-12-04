@@ -103,7 +103,7 @@ from boardwatch.eligibility.catalog import CatalogError
 from boardwatch.eligibility.facts import ProfileRowInvalid
 from boardwatch.eligibility.preflight import current_identity
 from boardwatch.pipeline.run_status import read_run_status
-from boardwatch.reports.outcomes import load_records, outcomes_report
+from boardwatch.reports.outcomes import count_withdrawn, load_records, outcomes_report
 from boardwatch.store.applications import (
     ApplicationStatus,
     MarkOutcome,
@@ -558,7 +558,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if path == "/api/outcomes":
                 # T398: the same report as `stats outcomes`, read-only like `/api/applied`.
                 self._json(HTTPStatus.OK, self._read(
-                    lambda conn, _ctx: outcomes_report(load_records(conn), utcnow())
+                    lambda conn, _ctx: outcomes_report(
+                        load_records(conn), utcnow(), withdrawn=count_withdrawn(conn)
+                    )
                 ))
                 return
             if path == "/api/version":

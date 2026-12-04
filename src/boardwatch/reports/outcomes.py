@@ -9,8 +9,13 @@ decision.
 `sent` snapshot taken when it was marked applied (T385). One without a snapshot (an import, a mark
 before T385) is in the `unknown` segment of every snapshot dimension: counted, never dropped.
 
-**Tiers** are folded from the whole event history, not the current status, so a rejection after
-an interview still reached the interview tier:
+**Tiers** are folded from the events of the application's current cycle, not its current status,
+so a rejection after an interview still reached the interview tier. A cycle starts at the latest
+move into the applied set (its creation as applied, or a re-apply after a withdrawal): a
+re-application does not inherit the answers of the attempt it replaced, and its segments read
+the `sent` snapshot taken in that cycle. When the cycle starts with an answer (an import or
+`track add --status rejected`), the tiers count but the timing is unknown: it is left out of the
+median and counted apart.
 
 - responded: any move to `interviewing`, `offer` or `rejected`;
 - interviewed: `interviewing` or `offer`, ever;
@@ -42,7 +47,7 @@ from typing import Any
 from sqlalchemy import Connection, select
 
 from boardwatch.core.clock import to_naive_utc
-from boardwatch.store.applications import APPLIED_STATUSES, latest_sent_by_application
+from boardwatch.store.applications import APPLIED_STATUSES
 from boardwatch.store.tables import application_events, applications
 
 #: Days without an answer after which an application counts as "no response". The Applied page's
@@ -80,11 +85,15 @@ class Event:
     to_status: str | None
     occurred_at: datetime
     recorded_at: datetime
+    event_type: str = "status_change"
+    from_status: str | None = None
+    sent: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
 class Record:
-    """One application as the report reads it. Timestamps are naive UTC."""
+    """One application as the report reads it: its CURRENT cycle's events (see `cycle`) and the
+    `sent` snapshot taken in that cycle, or None. Timestamps are naive UTC."""
 
     application_id: int
     status: str
@@ -104,13 +113,30 @@ class Fold:
     resolved: bool
     days_to_answer: float | None
     catch_up: bool
+    #: The cycle began with an answer, so when it was sent is not recorded.
+    timing_unknown: bool = False
 
 
 # --------------------------------------------------------------------------------- the reading
 
 
+def cycle(events: Sequence[Event]) -> tuple[Event, ...]:
+    """The events from the latest move into the applied set onward, in ledger order: the
+    creation as an applied status, or a move into one from outside it (a re-apply after a
+    withdrawal). With no such move, every event."""
+    start = 0
+    for i, e in enumerate(events):
+        entered = e.to_status in APPLIED_STATUSES and (
+            e.event_type == "created" or e.from_status not in APPLIED_STATUSES
+        )
+        if entered:
+            start = i
+    return tuple(events[start:])
+
+
 def load_records(conn: Connection) -> list[Record]:
-    """Every application in `APPLIED_STATUSES` with its ledger and its newest `sent` snapshot."""
+    """Every application in `APPLIED_STATUSES` with its current cycle's events and that cycle's
+    newest `sent` snapshot."""
     apps = conn.execute(
         select(applications.c.id, applications.c.status, applications.c.submitted_at)
         .where(applications.c.status.in_(APPLIED_STATUSES))
@@ -120,23 +146,37 @@ def load_records(conn: Connection) -> list[Record]:
     events: dict[int, list[Event]] = {i: [] for i in ids}
     if ids:
         for row in conn.execute(
-            select(application_events.c.application_id, application_events.c.to_status,
-                   application_events.c.occurred_at, application_events.c.recorded_at)
+            select(application_events.c.application_id, application_events.c.event_type,
+                   application_events.c.from_status, application_events.c.to_status,
+                   application_events.c.occurred_at, application_events.c.recorded_at,
+                   application_events.c.detail_json)
             .where(application_events.c.application_id.in_(ids))
             .order_by(application_events.c.id)
         ):
+            detail = row.detail_json if isinstance(row.detail_json, dict) else {}
+            sent = detail.get("sent")
             events[row.application_id].append(Event(
-                row.to_status, to_naive_utc(row.occurred_at), to_naive_utc(row.recorded_at)
+                row.to_status, to_naive_utc(row.occurred_at), to_naive_utc(row.recorded_at),
+                event_type=str(row.event_type), from_status=row.from_status,
+                sent=sent if isinstance(sent, dict) else None,
             ))
-    sent = latest_sent_by_application(conn)
-    return [
-        Record(
+    records = []
+    for a in apps:
+        current = cycle(events[a.id])
+        snapshot = next((e.sent for e in reversed(current) if e.sent is not None), None)
+        records.append(Record(
             application_id=a.id, status=str(a.status),
             submitted_at=None if a.submitted_at is None else to_naive_utc(a.submitted_at),
-            events=tuple(events[a.id]), sent=sent.get(a.id),
-        )
-        for a in apps
-    ]
+            events=current, sent=snapshot,
+        ))
+    return records
+
+
+def count_withdrawn(conn: Connection) -> int:
+    """Applications now `withdrawn`: outside the population, and said so rather than dropped."""
+    return len(conn.execute(
+        select(applications.c.id).where(applications.c.status == "withdrawn")
+    ).all())
 
 
 def _local_day(moment: datetime) -> Any:
@@ -144,18 +184,21 @@ def _local_day(moment: datetime) -> Any:
 
 
 def fold(record: Record, now: datetime) -> Fold:
-    """The tiers of one application as of `now` (naive UTC)."""
+    """The tiers of one application's current cycle as of `now` (naive UTC)."""
+    events = record.events
     responses = sorted(
-        (e for e in record.events if e.to_status in RESPONSE_STATUSES),
-        key=lambda e: e.occurred_at,
+        (e for e in events if e.to_status in RESPONSE_STATUSES), key=lambda e: e.occurred_at
     )
-    reached = {e.to_status for e in record.events}
-    # The submission, else the first thing recorded (an import may carry no `submitted_at`).
-    start = record.submitted_at or min((e.occurred_at for e in record.events), default=now)
+    reached = {e.to_status for e in events}
+    entry = events[0] if events else None
+    # The cycle's own entry is the submission when it entered as `applied`. One that entered as
+    # an answer (an import, `track add --status rejected`) has no submission time of its own.
+    timing_unknown = entry is None or entry.to_status != "applied"
+    start = entry.occurred_at if entry is not None else (record.submitted_at or now)
     responded = bool(responses)
     days: float | None = None
     catch_up = False
-    if responses:
+    if responses and not timing_unknown:
         first = responses[0]
         days = max(0.0, (first.occurred_at - start).total_seconds() / 86_400)
         catch_up = (
@@ -170,6 +213,7 @@ def fold(record: Record, now: datetime) -> Fold:
         resolved=responded or now - start >= timedelta(days=NO_RESPONSE_AFTER_DAYS),
         days_to_answer=days,
         catch_up=catch_up,
+        timing_unknown=responded and timing_unknown,
     )
 
 
@@ -277,13 +321,14 @@ def _key(name: str) -> Callable[[Fold], str]:
 
 
 def _median(folds: Sequence[Fold]) -> dict[str, Any]:
-    answered = [f for f in folds if f.responded and not f.catch_up]
+    answered = [f for f in folds if f.responded and not f.catch_up and not f.timing_unknown]
     days = [f.days_to_answer for f in answered if f.days_to_answer is not None]
     return {
         "median_days": statistics.median(days) if days else None,
         "n": len(days),
         "still_waiting": sum(not f.responded for f in folds),
         "catch_up_excluded": sum(f.responded and f.catch_up for f in folds),
+        "timing_unknown": sum(f.timing_unknown for f in folds),
     }
 
 
@@ -302,14 +347,16 @@ def _headline(score_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
     def said(row: Mapping[str, Any]) -> str:
         r = row["responded"]
+        waiting = f", {row['in_flight']} in flight"
         if r["rate"] is None:
-            return f"{r['k']} of {r['n']} (too few for a rate)"
+            return f"{r['k']} of {r['n']} (too few for a rate{waiting})"
         lo, hi = r["ci"]
-        return f"{r['rate']:.0%} [{lo:.0%}-{hi:.0%}] of {r['n']}"
+        # One decimal: two intervals that do not overlap must not print as touching.
+        return f"{r['rate']:.1%} [{lo:.1%}-{hi:.1%}] of {r['n']}{waiting}"
 
     text = (
-        f"Top score band ({top['segment']}) vs bottom ({bottom['segment']}): responded "
-        f"{said(top)} vs {said(bottom)}"
+        f"Top score band ({top['segment']}) vs bottom ({bottom['segment']}), among resolved "
+        f"applications: responded {said(top)} vs {said(bottom)}"
     )
     text += (
         "; not distinguishable at this n." if verdict == "not distinguishable at this n"
@@ -318,8 +365,11 @@ def _headline(score_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {"top": top["segment"], "bottom": bottom["segment"], "verdict": verdict, "text": text}
 
 
-def outcomes_report(records: Iterable[Record], now: datetime) -> dict[str, Any]:
-    """The whole report as a JSON-ready dict. `now` is naive UTC."""
+def outcomes_report(
+    records: Iterable[Record], now: datetime, *, withdrawn: int = 0
+) -> dict[str, Any]:
+    """The whole report as a JSON-ready dict. `now` is naive UTC. `withdrawn` counts the
+    applications outside the population because they were withdrawn."""
     folds = [fold(r, now) for r in records]
     resolved = [f for f in folds if f.resolved]
     segments = {name: _segment_rows(folds, _key(name)) for name, _reader in DIMENSIONS}
@@ -328,6 +378,7 @@ def outcomes_report(records: Iterable[Record], now: datetime) -> dict[str, Any]:
         "in_flight": len(folds) - len(resolved),
         "resolved": len(resolved),
         "no_snapshot": sum(f.record.sent is None for f in folds),
+        "withdrawn_left_out": withdrawn,
         "overall": {
             "responded": rate(sum(f.responded for f in resolved), len(resolved)),
             "interviewed": rate(sum(f.interviewed for f in resolved), len(resolved)),

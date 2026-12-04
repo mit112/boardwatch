@@ -21,7 +21,7 @@ from boardwatch.cli.context import build_context
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
 from boardwatch.eligibility.facts import ProfileRowInvalid
-from boardwatch.reports.outcomes import load_records, outcomes_report
+from boardwatch.reports.outcomes import count_withdrawn, load_records, outcomes_report
 from boardwatch.reports.stats import compute_stats
 from boardwatch.store.db import (
     StoreNeedsMigrationError,
@@ -33,7 +33,7 @@ from boardwatch.store.db import (
 console = Console()
 
 #: `stats` alone is the readout below; `stats outcomes` is T398's report.
-stats_app = typer.Typer(invoke_without_command=True, help="Counts from your local DB.")
+stats_app = typer.Typer(invoke_without_command=True)
 
 
 @stats_app.callback(invoke_without_command=True)
@@ -107,7 +107,9 @@ def outcomes(
         raise typer.Exit(code=1) from None
     try:
         with engine.connect() as conn:
-            report = outcomes_report(load_records(conn), utcnow())
+            report = outcomes_report(
+                load_records(conn), utcnow(), withdrawn=count_withdrawn(conn)
+            )
     finally:
         engine.dispose()
     if as_json:

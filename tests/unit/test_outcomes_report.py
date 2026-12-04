@@ -148,12 +148,42 @@ def test_the_median_names_who_is_still_waiting_and_drops_catch_ups() -> None:
     ]
     assert outcomes_report(records, NOW)["days_to_answer"] == {
         "median_days": pytest.approx(4.0), "n": 3, "still_waiting": 2, "catch_up_excluded": 1,
+        "timing_unknown": 0,
     }
 
 
 def test_a_same_day_answer_recorded_promptly_is_not_a_catch_up() -> None:
     f = oc.fold(_record(1, age_days=30, path=(("rejected", 0.01),), recorded_late_days=1), NOW)
     assert not f.catch_up
+
+
+def test_a_re_application_does_not_inherit_the_cycle_it_replaced() -> None:
+    """Applied at 0.2, offer, withdrawn, re-applied yesterday: only the new cycle counts, and it is
+    in flight. Mutation watched failing: folding every event (the old offer is credited)."""
+    t0 = NOW - timedelta(days=60)
+    events = (
+        oc.Event("applied", t0, t0, event_type="created", sent={"score": 0.2}),
+        oc.Event("offer", t0 + timedelta(days=9), t0 + timedelta(days=9), from_status="applied"),
+        oc.Event("withdrawn", t0 + timedelta(days=20), t0 + timedelta(days=20), from_status="offer"),
+        oc.Event("applied", NOW - timedelta(days=1), NOW - timedelta(days=1),
+                 from_status="withdrawn", sent={"score": 0.9}),
+    )
+    current = oc.cycle(events)
+    assert [e.to_status for e in current] == ["applied"]
+    f = oc.fold(oc.Record(1, "applied", NOW - timedelta(days=1), current, current[0].sent), NOW)
+    assert (f.responded, f.offer, f.resolved, f.days_to_answer) == (False, False, False, None)
+
+
+def test_an_answer_on_the_creation_event_counts_but_has_no_timing() -> None:
+    """An import created as `rejected`: responded, but no submission time, so it is out of the
+    median and counted. Mutation watched failing: timing from the creation event (a 0-day
+    answer enters the median)."""
+    at = NOW - timedelta(days=5)
+    rec = oc.Record(1, "rejected", None, (oc.Event("rejected", at, at, event_type="created"),), None)
+    report = outcomes_report([rec], NOW)
+    assert report["overall"]["responded"]["k"] == 1
+    assert report["days_to_answer"]["n"] == 0
+    assert report["days_to_answer"]["timing_unknown"] == 1
 
 
 # --------------------------------------------------------------------------- the segments
