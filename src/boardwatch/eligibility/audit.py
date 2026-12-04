@@ -12,8 +12,8 @@ render-ready view from it. Two rules make the view honest rather than merely pre
   rule_id is shown with an explicit note instead.
 
 A closed posting is the one deliberate exception: it renders its newest historical evaluation
-and is never freshly evaluated (D-P2-9), so this reader falls back to the newest stored row
-rather than expecting a current-version, current-engine one.
+and is never freshly evaluated (D-P2-9), so this reader falls back to the newest stored
+deterministic row rather than expecting a current-version, current-engine one.
 
 `load_llm_audit` is a separate, additive read for the opt-in LLM lane (D-P3-13): it looks up
 the newest `engine_kind='llm'` row for the posting's current version and reuses the same
@@ -127,9 +127,10 @@ def load_audit(
     When the caller passes the current profile's (profile_hash, rules_hash), an OPEN posting
     renders the evaluation THAT identity produced for its current version, so `show` agrees
     with `top` after a fact or policy change. Otherwise, and for closed postings, it falls
-    back to the newest stored evaluation, flagged historical whenever it is not the current
-    profile's current-version, current-engine row. Closed postings are never re-evaluated
-    (D-P2-9); this reader is read-only, so that exception is honoured by construction.
+    back to the newest stored deterministic evaluation, flagged historical whenever it is not
+    the current profile's current-version, current-engine row. Closed postings are never
+    re-evaluated (D-P2-9); this reader is read-only, so that exception is honoured by
+    construction.
     """
     status = conn.execute(
         select(postings.c.status).where(postings.c.id == posting_id)
@@ -176,7 +177,7 @@ def load_audit(
             is_historical = False
     if newest is None:
         # Deterministic rows only, as above: a final-gate or advisory row is `engine_kind='llm'`
-        # and is read by `load_llm_view`, never here. Without this a closed lead whose newest row
+        # and is read by `load_llm_audit`, never here. Without this a closed lead whose newest row
         # is the gate's showed that row's empty chain, and its named abstains vanished.
         newest = conn.execute(
             _eval_base()
