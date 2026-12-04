@@ -8,7 +8,7 @@ Functions take the caller's open Connection.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Any, Literal
 
@@ -249,6 +249,62 @@ def applied_identical_jds(conn: Connection) -> dict[int, list[AppliedTwin]]:
             )
         )
     return twins
+
+
+#: The interview stages a move into `interviewing` may name (T397, after JobOps' stages). Closed:
+#: a stage outside it is refused, never stored. The status stays `interviewing` whatever the stage.
+INTERVIEW_STAGES = ("recruiter_screen", "assessment", "technical", "onsite", "final")
+
+
+class StatusChangeError(ValueError):
+    """A status change's date or stage the ledger cannot hold (T397)."""
+
+
+def status_change_fields(
+    *,
+    to_status: str,
+    day: str | None,
+    stage: str | None,
+    submitted_at: datetime | None,
+    now: datetime | None = None,
+) -> tuple[datetime | None, dict[str, Any] | None]:
+    """`occurred_at` and `detail` for a status change the person dates `day` (an ISO date, read
+    in this machine's local time zone) and, for a move into `interviewing`, gives a `stage`.
+
+    No day is now, as before (None, so the writer stamps it). Today is now too. An earlier day is
+    that day's local noon, moved up to the submission when both fall on one day, so the ledger
+    never shows an answer before the application it answers. A day after today, a day before the
+    application was submitted, a stage outside `INTERVIEW_STAGES`, and a stage on any other move
+    are refused with `StatusChangeError`. A response logged a week late then reads as on time.
+    """
+    detail: dict[str, Any] | None = None
+    if stage is not None:
+        if stage not in INTERVIEW_STAGES:
+            raise StatusChangeError(f"stage must be one of: {', '.join(INTERVIEW_STAGES)}")
+        if to_status != "interviewing":
+            raise StatusChangeError("a stage goes only with a move to interviewing")
+        detail = {"stage": stage}
+    if day is None:
+        return None, detail
+    try:
+        on = date.fromisoformat(day)
+    except ValueError as exc:
+        raise StatusChangeError(f"{day!r} is not a date (YYYY-MM-DD)") from exc
+    current = now or utcnow()
+    today = current.replace(tzinfo=UTC).astimezone().date()
+    if on > today:
+        raise StatusChangeError(f"{on} is in the future")
+    if submitted_at is not None:
+        submitted_on = submitted_at.replace(tzinfo=UTC).astimezone().date()
+        if on < submitted_on:
+            raise StatusChangeError(
+                f"{on} is before the application was submitted ({submitted_on})"
+            )
+    if on == today:
+        return current, detail
+    noon = datetime(on.year, on.month, on.day, 12).astimezone().astimezone(UTC)
+    moment = noon.replace(tzinfo=None)
+    return (moment if submitted_at is None else max(moment, submitted_at)), detail
 
 
 def set_application_status(

@@ -2498,6 +2498,101 @@ def test_a_note_sent_with_a_move_to_the_held_status_is_refused_not_dropped(
     assert len(_events(engine)) == 1
 
 
+def _local_day(moment: datetime) -> str:
+    """The local calendar day a naive-UTC stamp falls on, as the page and `--at` read days."""
+    return moment.replace(tzinfo=UTC).astimezone().date().isoformat()
+
+
+def _submitted_days_ago(engine: Engine, application_id: int, days: int) -> datetime:
+    submitted = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=days)
+    with engine.begin() as conn:
+        conn.execute(update(applications).where(applications.c.id == application_id)
+                     .values(submitted_at=submitted))
+    return submitted
+
+
+def _last_event(engine: Engine) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(application_events.c.to_status, application_events.c.occurred_at,
+                   application_events.c.detail_json)
+            .order_by(application_events.c.id.desc()).limit(1)
+        ).one()
+
+
+def test_a_status_move_dated_in_the_past_is_stamped_on_that_day(
+    live: Live, engine: Engine
+) -> None:
+    """T397: a rejection logged late is dated when it came, not when it was clicked."""
+    with engine.begin() as conn:
+        posting_id, job_id = _deliver(conn, "one")
+    call(live, f"/api/queue/{posting_id}/applied", method="POST", bearer=live.token)
+    application_id = _application_id(engine, job_id)
+    submitted = _submitted_days_ago(engine, application_id, 10)
+    day = _local_day(submitted + timedelta(days=7))
+
+    moved = call(live, f"/api/applications/{application_id}/status", method="POST",
+                 bearer=live.token, body={"status": "rejected", "occurred_at": day})
+    assert moved.status == 200, moved.body[:200]
+    event_row = _last_event(engine)
+    assert event_row.to_status == "rejected"
+    assert _local_day(event_row.occurred_at) == day
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        ({"status": "rejected", "occurred_at": "FUTURE"}, "in the future"),
+        ({"status": "rejected", "occurred_at": "BEFORE"}, "before the application"),
+        ({"status": "rejected", "occurred_at": "2026-13-40"}, "not a date"),
+        ({"status": "interviewing", "stage": "vibes_check"}, "stage must be one of"),
+        ({"status": "rejected", "stage": "onsite"}, "only with a move to interviewing"),
+        ({"status": "rejected", "occurred_at": 20261201}, "must be strings"),
+    ],
+)
+def test_a_status_date_or_stage_the_ledger_cannot_hold_is_refused_and_writes_nothing(
+    live: Live, engine: Engine, body: dict[str, Any], why: str
+) -> None:
+    """Mutation watched failing: the route passing `occurred_at` and `stage` through unchecked
+    (a future date and an unknown stage are stored, 200)."""
+    with engine.begin() as conn:
+        posting_id, job_id = _deliver(conn, "one")
+    call(live, f"/api/queue/{posting_id}/applied", method="POST", bearer=live.token)
+    application_id = _application_id(engine, job_id)
+    submitted = _submitted_days_ago(engine, application_id, 3)
+    sent = dict(body)
+    if sent.get("occurred_at") == "FUTURE":
+        sent["occurred_at"] = _local_day(datetime.now(UTC).replace(tzinfo=None)
+                                         + timedelta(days=2))
+    if sent.get("occurred_at") == "BEFORE":
+        sent["occurred_at"] = _local_day(submitted - timedelta(days=2))
+    before = len(_events(engine))
+
+    refused = call(live, f"/api/applications/{application_id}/status", method="POST",
+                   bearer=live.token, body=sent)
+    assert refused.status == 400, refused.body[:200]
+    assert why in refused.body.decode()
+    assert len(_events(engine)) == before
+
+
+def test_a_move_to_interviewing_carries_its_stage(live: Live, engine: Engine) -> None:
+    with engine.begin() as conn:
+        posting_id, job_id = _deliver(conn, "one")
+    call(live, f"/api/queue/{posting_id}/applied", method="POST", bearer=live.token)
+    application_id = _application_id(engine, job_id)
+
+    moved = call(live, f"/api/applications/{application_id}/status", method="POST",
+                 bearer=live.token, body={"status": "interviewing", "stage": "technical"})
+    assert moved.status == 200
+    event_row = _last_event(engine)
+    assert (event_row.to_status, event_row.detail_json) == ("interviewing", {"stage": "technical"})
+    # Idempotency is unchanged: the same status again, with a date or a stage, is no event.
+    again = call(live, f"/api/applications/{application_id}/status", method="POST",
+                 bearer=live.token, body={"status": "interviewing", "stage": "onsite"})
+    assert again.json()["outcome"] == "unchanged"
+    assert _last_event(engine).detail_json == {"stage": "technical"}
+
+
 @pytest.mark.parametrize(
     "body",
     [

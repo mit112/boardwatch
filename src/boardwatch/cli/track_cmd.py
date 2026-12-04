@@ -31,13 +31,16 @@ from boardwatch.store.application_history import (
     write_import_report,
 )
 from boardwatch.store.applications import (
+    INTERVIEW_STAGES,
     ApplicationStatus,
+    StatusChangeError,
     create_application,
     get_application,
     get_application_events,
     get_applications,
     sent_detail,
     set_application_status,
+    status_change_fields,
 )
 from boardwatch.store.db import write_connection
 from boardwatch.store.funnel_queries import job_id_for_posting, list_funnel
@@ -117,20 +120,36 @@ def status_(
     application_id: int = typer.Argument(..., help="Application id from `track list`."),
     status: str = typer.Argument(..., help="New status."),
     note: str | None = typer.Option(None, "--note", help="Free-text note for the ledger."),
+    at: str | None = typer.Option(
+        None, "--at", help="When it happened, YYYY-MM-DD (default: now)."
+    ),
+    stage: str | None = typer.Option(
+        None, "--stage", help=f"With interviewing: one of {', '.join(INTERVIEW_STAGES)}."
+    ),
 ) -> None:
     """Move an application to a new status."""
     _validate_status(status)
     app_ctx = build_context(ctx.obj)
     with write_connection(app_ctx.engine) as conn, conn.begin():  # T134: read-then-write
-        if get_application(conn, application_id) is None:
+        current = get_application(conn, application_id)
+        if current is None:
             console.print(f"no application {application_id}. Run `boardwatch track list`.")
             raise typer.Exit(code=1)
+        try:
+            occurred_at, detail = status_change_fields(
+                to_status=status, day=at, stage=stage, submitted_at=current.submitted_at
+            )
+        except StatusChangeError as exc:
+            console.print(str(exc))
+            raise typer.Exit(code=1) from None
         set_application_status(
             conn,
             application_id=application_id,
             to_status=status,  # type: ignore[arg-type]
             source="user",
             note=note,
+            occurred_at=occurred_at,
+            detail=detail,
         )
     console.print(f"application {application_id} is now {status}")
 
