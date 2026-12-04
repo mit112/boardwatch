@@ -240,6 +240,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`python -m tools.hidden_text_census` counts the text postings hide from their readers (T387).** Read-only
+  (`get_readonly_engine` after `require_current_schema`), and it refuses to run from 02:00 to 05:30. For each open
+  posting from an HTML-bodied provider it parses every string in the stored payload that holds markup and records each
+  outermost element a browser does not show, by class: the `hidden` attribute, `aria-hidden="true"`, eight inline-style
+  classes (`display:none`, `visibility:hidden`, `opacity:0`, `font-size:0`, `color:transparent`, a zero clip, off-page
+  positioning, zero height with `overflow:hidden`), `<noscript>`, `<template>` and comments with text. An excerpt
+  counts as reaching the body only when its leaf is part of the stored body and `html_to_text` itself emits the text
+  more often than the page shows it. It also counts zero-width characters inside a word, bidi controls and Unicode tag
+  characters in the stored body, and the eligibility requirement spans on a posting's current version that quote text
+  no reader sees. It prints a per-provider table, and `--json` writes the table, a 40-excerpt sample stratified by
+  provider and class, and each hidden span. On the maintainer's store, hidden text reached about 0.03% of open
+  HTML-bodied postings. Comments never reach the body, because `html_to_text` already skips them. No collapsed
+  "read more" content was found behind `display:none`, and no requirement span on a delivered lead quotes hidden text.
+  `aria-hidden` text, however, is shown on screen and carries real job descriptions, so T388 should keep it. The tool
+  changes no verdict, rank or body.
 - **The Applied page shows what was sent, and says when a file on record has changed since (T386, D-736).** Each row
   that has a record names it: "Sent: résumé `<first 8 of the PDF's SHA-256>`, persona `<id>`, JD version `<n>`". The
   History panel re-hashes the files: "Open the sent PDF" serves the `_applied/` copy only when its bytes are the ones
