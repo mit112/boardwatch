@@ -37842,7 +37842,9 @@ answers `initialize`, `ping` (an empty result), `tools/list` and `tools/call`. I
 `PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")`: a requested version on the list is
 echoed, any other is answered with the newest, and the client decides. A batch (a JSON array) is answered with one
 array without the notifications' entries, because 2025-03-26 added batching (2025-06-18 removed it). A notification
-gets no reply, and neither does a response from the client. A line that is not JSON or not UTF-8 is `-32700`, a
+gets no reply, and neither does a response from the client. A line that is not JSON is `-32700`: bad UTF-8, `NaN` or `Infinity`, an
+integer past Python's 4,300-digit limit and nesting past the recursion limit included, since the last two are not
+`JSONDecodeError`s and would otherwise end the process. A
 malformed request `-32600` (MCP ids are strings or integers, never null or a bool), params that are not an object
 `-32602`, an unknown method `-32601` (`server/discover` included), and an unknown tool `-32602`, as the spec says. A
 tool's typed refusal is a result with `isError: true` and the refusal in `structuredContent`, so the assistant reads

@@ -168,11 +168,25 @@ def test_a_notification_gets_no_reply(ctx: ApiContext) -> None:
     assert _ask(ctx, {"jsonrpc": "2.0", "method": "tools/list"}) is None
 
 
-def test_a_line_that_is_not_json_is_a_parse_error(ctx: ApiContext) -> None:
-    for line in (b"{not json", b"\xff\xfe"):
-        reply = json.loads(handle_line(ctx, line) or "")
-        assert reply == {"jsonrpc": "2.0", "id": None,
-                         "error": {"code": -32700, "message": reply["error"]["message"]}}
+def test_a_line_that_is_not_json_is_a_parse_error_and_the_server_reads_on(
+    ctx: ApiContext,
+) -> None:
+    """Including what Python's decoder raises outside `JSONDecodeError`: an integer past its
+    4,300-digit limit (`ValueError`) and nesting past the recursion limit. Mutation "catch
+    `JSONDecodeError` only" fails here: `serve` raises and the ping is never answered."""
+    garbage = [
+        b"{not json",
+        b"\xff\xfe",
+        b'{"jsonrpc":"2.0","id":' + b"9" * 5000 + b',"method":"ping"}',
+        b"[" * 100_000,
+        b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":NaN}}',
+    ]
+    out = StringIO()
+    serve(ctx, [*garbage, json.dumps(_request("ping", rid=9)).encode()], out)
+    replies = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert [r.get("error", {}).get("code") for r in replies[:-1]] == [-32700] * len(garbage)
+    assert all(r["id"] is None for r in replies[:-1])
+    assert replies[-1] == {"jsonrpc": "2.0", "id": 9, "result": {}}
 
 
 def test_an_unknown_method_is_method_not_found(ctx: ApiContext) -> None:
@@ -271,12 +285,15 @@ class _NoEngine:
 def test_every_reply_is_one_line(engine: Engine, ctx: ApiContext) -> None:
     """A JD full of line breaks still travels as one line (the stdio transport's rule)."""
     with engine.begin() as conn:
-        posting_id = _deliver(conn, "nl", body="Line one.\nLine two.\r\n Line three.")
+        posting_id = _deliver(conn, "nl", body="Line one.\nLine two.\r\n\u2028Line three.")
     line = handle_line(ctx, json.dumps(_request("tools/call", {
         "name": "get_lead", "arguments": {"posting_id": posting_id},
     })).encode())
     assert line is not None
-    assert "\n" not in line and "\r" not in line and " " not in line
+    assert "\n" not in line and "\r" not in line and "\u2028" not in line
+    result = json.loads(line)["result"]
+    assert result["isError"] is False
+    assert result["structuredContent"]["jd_text"] == "Line one.\nLine two.\r\n\u2028Line three."
 
 
 # ------------------------------------------------------------------------------------ stdout

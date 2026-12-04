@@ -353,7 +353,7 @@ the server; you never run it in a terminal:
 
 ```bash
 claude mcp add boardwatch -- boardwatch mcp
-claude mcp add boardwatch -- boardwatch mcp --data-dir ~/elsewhere   # a store outside the default
+claude mcp add boardwatch -- boardwatch --data-dir ~/elsewhere mcp   # a store outside the default
 ```
 
 It offers five tools, all read-only:

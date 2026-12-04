@@ -141,8 +141,10 @@ def handle_message(ctx: ApiContext, message: object) -> dict[str, Any] | None:
 def handle_line(ctx: ApiContext, line: bytes) -> str | None:
     """One line in, at most one line out (without its newline)."""
     try:
-        message = json.loads(line.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        message = json.loads(line.decode("utf-8"), parse_constant=_reject_constant)
+    except (ValueError, RecursionError) as exc:
+        # `ValueError` covers a malformed line, bad UTF-8, `NaN`, and an integer past Python's
+        # digit limit (which is not a `JSONDecodeError`); `RecursionError`, nesting too deep.
         return _encode(_error(None, PARSE_ERROR, f"not JSON: {exc}"))
     if isinstance(message, list):
         if not message:
@@ -151,6 +153,11 @@ def handle_line(ctx: ApiContext, line: bytes) -> str | None:
         return _encode(replies) if replies else None
     reply = handle_message(ctx, message)
     return None if reply is None else _encode(reply)
+
+
+def _reject_constant(name: str) -> object:
+    """`NaN` and `Infinity` are not JSON, though Python's decoder accepts them."""
+    raise ValueError(f"{name} is not JSON")
 
 
 def _encode(reply: object) -> str:
