@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "boardwatch": {
+      "command": "boardwatch",
+      "args": ["mcp"]
+    }
+  }
+}

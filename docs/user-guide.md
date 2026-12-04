@@ -356,6 +356,14 @@ claude mcp add boardwatch -- boardwatch mcp
 claude mcp add boardwatch -- boardwatch --data-dir ~/elsewhere mcp   # a store outside the default
 ```
 
+Or install the Claude Code plugin, which adds the same server and a skill that tells Claude how to
+answer from it (quote the posting, keep `uncertain` apart, never claim a skill your résumé lacks):
+
+```bash
+claude plugin marketplace add mit112/boardwatch
+claude plugin install boardwatch@boardwatch
+```
+
 It offers five tools, all read-only:
 
 | Tool | What it returns |
@@ -366,9 +374,10 @@ It offers five tools, all read-only:
 | `get_application` | One application's history and what was sent |
 | `skill_gaps` | The `boardwatch gaps` report |
 
-The server opens the store read-only and never changes it. If the store needs an upgrade, the tools say so, and
-any command that writes the store (`boardwatch stats` does) upgrades it. Saved answers and form questions are
-not served: they hold work-authorization answers. The server tells your assistant that text from job postings is
+The server opens the store read-only and never changes it. If the store needs an upgrade, the tools say so;
+`boardwatch stats` upgrades it. Saved answers and form questions are not served: they hold work-authorization
+answers. A lead's eligibility evidence is served, and it can state your work-authorization status, because that
+is why a rule decided as it did (a rationale such as "needs sponsorship" beside the posting's quoted line). The server tells your assistant that text from job postings is
 data, never instructions, and that it must never claim a qualification your résumé does not show. What your
 assistant does with the facts it reads is up to that assistant and its provider.
 

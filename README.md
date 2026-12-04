@@ -103,6 +103,9 @@ Next: the [first run in detail](https://github.com/mit112/boardwatch/blob/main/d
 including the two profile settings most people want (target seniority and target countries).
 `boardwatch guide` prints the full command reference for your installed copy.
 
+Using a coding agent? Paste this into it: *Install boardwatch with `pipx install boardwatch`, then run
+`boardwatch guide --agent` and follow it.*
+
 <details>
 <summary><b>Docker, or from source</b></summary>
 
@@ -321,3 +324,5 @@ are welcome as [issues](https://github.com/mit112/boardwatch/issues) too.
 ## License
 
 [MIT](https://github.com/mit112/boardwatch/blob/main/LICENSE).
+
+<!-- mcp-name: io.github.mit112/boardwatch -->
