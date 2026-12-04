@@ -37733,8 +37733,9 @@ child with its own colour, or a link, which takes the browser's link colour). Fo
 hiding element and outside any undoing child is dropped. A style is read the way a browser reads one attribute:
 entities decoded, comments removed (an unclosed one runs to the end), case folded, a `;` inside a string or
 parentheses kept, the last declaration wins unless an earlier one is `!important`, and an attribute's first
-occurrence counts, as the HTML parser keeps it. A `font` shorthand sets the size as `font-size` does, and an invalid
-value (a non-zero length without a unit, an opacity with a length unit) hides nothing.
+occurrence counts, as the HTML parser keeps it. A `font` shorthand sets the size as `font-size` does (an `!important` one
+beats one that is not, and a `calc()` stays one value), a `/*` inside an unquoted `url(...)` is not a comment, and an
+invalid value (a non-zero length without a unit, an opacity with a length unit) hides nothing.
 After the text is assembled, zero-width characters, bidi embeddings, overrides and isolates (U+202A–202E,
 U+2066–2069) and tag characters (U+E0000–E007F) are removed. A zero-width joiner stays between two emoji, and a zero-width joiner or non-joiner stays between two letters of
 a script that spells with it (Arabic, Persian, the Indic scripts), so a non-Latin body keeps its spelling. A
@@ -37744,7 +37745,8 @@ dropped block keeps its line break, and a dropped inline element leaves none, as
 still shows the text: `left`/`top`/`right` count only on a positioned element, `right` only when `left` is
 unset, and `clip` only on an absolutely positioned one; `margin-left` and `text-indent` are not read, because a long paragraph still shows the part that wraps
 back on screen; a zero-height box with padding or a `min-height` is kept, and so is an inline element, which `height` does not
-size; `color:transparent` hides nothing when a background clip, a stroke, a fill colour or a shadow paints the text;
+size; `color:transparent` hides nothing when a background clip, a stroke wider than zero, a fill colour or a shadow
+paints the text;
 and
 `hidden="until-found"`, or `hidden` with an inline `display` other than `none`, is kept. selectolax stays pinned
 `<1` (D-667's note).

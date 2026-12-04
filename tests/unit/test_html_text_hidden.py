@@ -39,6 +39,8 @@ DROPPED = {
     "off_page_right": '<p style="position:absolute;right:-9999px">SECRET</p>',
     "font_shorthand_zero": '<p style="font:0/0 a">SECRET</p>',
     "shorthand_after_longhand": '<p style="font-size:14px;font:0/0 a">SECRET</p>',
+    "zero_stroke": '<p style="color:transparent;-webkit-text-stroke-width:0">SECRET</p>',
+    "zero_stroke_shorthand": '<p style="color:transparent;-webkit-text-stroke:0 #000">SECRET</p>',
     "zero_height_overflow": '<div style="height:0;overflow:hidden">SECRET</div>',
     "noscript": "<noscript><p>SECRET</p></noscript>",
     "template": "<template><p>SECRET</p></template>",
@@ -70,6 +72,10 @@ KEPT = {
     # Review round (Codex, diff-reviewer): each was dropped by the first version.
     "quoted_semicolon": """<p style='font-family:"x;display:none;"'>SHOWN</p>""",
     "unclosed_comment": '<p style="color:red /* ; display:none">SHOWN</p>',
+    # Verification round (Codex): each was dropped by the review round's version.
+    "important_longhand": '<p style="font-size:16px!important;font:0 Arial">SHOWN</p>',
+    "calc_in_shorthand": '<p style="font:calc(1rem + 0px + 2px) Arial">SHOWN</p>',
+    "comment_in_url": '<p style="display:none;background:url(/icons/*/hero.svg);display:block">SHOWN</p>',
     "paren_semicolon": '<p style="background:url(data:a;display:none;b)">SHOWN</p>',
     "duplicate_style": '<p style="display:block" style="display:none">SHOWN</p>',
     "inline_zero_height": '<span style="height:0;overflow:hidden">SHOWN</span>',

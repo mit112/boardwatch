@@ -42,13 +42,17 @@ _INHERITED = frozenset({"visibility_hidden", "font_size_0", "color_transparent"}
 #: Reported by `element_classes`, never dropped: a browser shows it (the owner's ruling, D-737).
 _KEPT = frozenset({"aria_hidden"})
 
-# One CSS token at a time: a comment (an unclosed one runs to the end), a string (likewise), a
-# parenthesis, a semicolon, or a run of anything else. A `;` inside a string or `(...)` is not a
-# declaration's end.
+# One CSS token at a time: an unquoted `url(...)` (a `/*` inside it is not a comment), a comment
+# (an unclosed one runs to the end), a string (likewise), a parenthesis, a semicolon, or a run of
+# anything else. A `;` inside a string or `(...)` is not a declaration's end.
 _CSS_TOKEN = re.compile(
-    r"""/\*.*?(?:\*/|$)|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[();]|[^"'();/]+|/""", re.DOTALL
+    r"""url\(\s*[^\s"'()]*\s*\)|/\*.*?(?:\*/|$)|"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?"""
+    r"""|[();]|(?:(?!url\()[^"'();/])+|.""",
+    re.DOTALL | re.IGNORECASE,
 )
 _IMPORTANT = re.compile(r"!\s*important\s*$")
+#: Where `_declarations` lists its `!important` properties; no property name holds a `!`.
+_IMPORTANT_KEY = "!important"
 _NUMBER = re.compile(r"^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$")
 _POSITIONED = frozenset({"absolute", "fixed", "relative"})
 _LENGTH_UNITS = frozenset(
@@ -216,18 +220,49 @@ def _declarations(style: str) -> dict[str, str]:
         out[name] = _IMPORTANT.sub("", value).strip()
         if is_important:
             important.add(name)
+    if important:
+        out[_IMPORTANT_KEY] = " ".join(sorted(important))
     return out
 
 
+def _top_level_tokens(value: str) -> list[str]:
+    """`value` split at whitespace outside parentheses, so `calc(1rem + 0px)` stays one token."""
+    tokens: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for char in value:
+        if char.isspace() and depth == 0:
+            if current:
+                tokens.append("".join(current))
+                current = []
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")" and depth:
+            depth -= 1
+        current.append(char)
+    if current:
+        tokens.append("".join(current))
+    return tokens
+
+
 def _font_size(d: dict[str, str]) -> str | None:
-    """The font size the declarations set: `font-size` or the `font` shorthand, the later one."""
+    """The font size the declarations set: `font-size` or the `font` shorthand.
+
+    An `!important` one beats one that is not; otherwise the later one wins. A function in the
+    shorthand (`calc()`, `var()`) is returned whole, so it never reads as a zero size.
+    """
     names = [name for name in d if name in ("font-size", "font")]
     if not names:
         return None
-    if names[-1] == "font-size":
+    important = set(d.get(_IMPORTANT_KEY, "").split()).intersection(names)
+    winner = important.pop() if len(important) == 1 else names[-1]
+    if winner == "font-size":
         return d["font-size"]
-    for token in d["font"].split():
+    for token in _top_level_tokens(d["font"]):
         size = token.split("/")[0]
+        if "(" in size:
+            return size
         if size in _FONT_KEYWORDS or size in _FONT_SIZE_INHERITS or _length(size) is not None:
             return size
     return d["font"]
@@ -238,11 +273,19 @@ def _paints_text(d: dict[str, str]) -> bool:
     return (
         "text" in d.get("background-clip", "")
         or "text" in d.get("-webkit-background-clip", "")
-        or "-webkit-text-stroke" in d
-        or "-webkit-text-stroke-width" in d
+        or _strokes(d)
         or d.get("-webkit-text-fill-color", "currentcolor") not in ("transparent", "currentcolor")
         or d.get("text-shadow", "none") != "none"
     )
+
+
+def _strokes(d: dict[str, str]) -> bool:
+    """A `-webkit-text-stroke` wider than zero; an unreadable width counts as one."""
+    width = d.get("-webkit-text-stroke-width")
+    if width is None and "-webkit-text-stroke" in d:
+        tokens = _top_level_tokens(d["-webkit-text-stroke"])
+        width = next((t for t in tokens if _length(t) is not None), tokens[0] if tokens else "")
+    return width is not None and _length(width) != 0
 
 
 def style_classes(style: str, *, inline: bool = False) -> frozenset[str]:
