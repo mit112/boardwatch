@@ -7,6 +7,7 @@ there is no edit or delete verb.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import asdict
 from pathlib import Path
 from typing import get_args
@@ -17,6 +18,9 @@ from rich.table import Table
 
 from boardwatch.cli._json_out import emit_json, narrative
 from boardwatch.cli.context import build_context
+from boardwatch.cli.run_cmd import DEFAULT_OUT_ROOT
+from boardwatch.delivery.api import ApiContext, sent_snapshot
+from boardwatch.delivery.queue import DEFAULT_QUEUE_ROOT
 from boardwatch.store.application_history import (
     COLUMNS,
     DEFAULT_STATUS,
@@ -32,6 +36,7 @@ from boardwatch.store.applications import (
     get_application,
     get_application_events,
     get_applications,
+    sent_detail,
     set_application_status,
 )
 from boardwatch.store.db import write_connection
@@ -65,6 +70,20 @@ def add(
     """Start tracking a posting."""
     _validate_status(status)
     app_ctx = build_context(ctx.obj)
+    # T385: the same snapshot of what was sent that the web mark records, read before the write
+    # transaction as the web does. Against the default roots, the ones `boardwatch web` and
+    # `boardwatch run` use unless told otherwise; a PDF elsewhere records why it was not read.
+    sent = None
+    if status == "applied":
+        api_ctx = ApiContext(
+            settings=app_ctx.settings,
+            out_root=DEFAULT_OUT_ROOT.expanduser().resolve(),
+            queue_root=DEFAULT_QUEUE_ROOT.expanduser().resolve(),
+            owner_name="",
+            platform=sys.platform,
+        )
+        with app_ctx.engine.connect() as conn:
+            sent = sent_snapshot(conn, api_ctx, posting_id)
     with write_connection(app_ctx.engine) as conn, conn.begin():  # T134: read-then-write
         job_id = job_id_for_posting(conn, posting_id)
         if job_id is None:
@@ -87,6 +106,7 @@ def add(
             posting_version_id=version_id,
             status=status,  # type: ignore[arg-type]
             source="user",
+            detail=sent_detail(sent),
         )
     console.print(f"tracking posting {posting_id} as application {application_id} ({status})")
 

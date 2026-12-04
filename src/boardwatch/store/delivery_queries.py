@@ -322,6 +322,11 @@ class QueueDetail:
     jd_absent_reason: str | None
     requirements: list[RequirementView]
     board_target: str | None
+    #: The tailored artifact this detail was read from: the newest delivery for the posting, the
+    #: row whose `pdf_uri` the PDF route serves. T385 names it in the `sent` snapshot.
+    artifact_id: int | None = None
+    #: `postings.posted_at`, which `QueueRow` carries only as a whole-day age relative to now.
+    posted_at: datetime | None = None
 
 
 def _board_ever_complete() -> Subquery:
@@ -2005,6 +2010,8 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
         jd_absent_reason=_jd_absent_reason(version, quarantined=quarantined),
         requirements=[] if audit is None else list(audit.requirements),
         board_target=_board_target(provenance),
+        artifact_id=int(row.artifact_id),
+        posted_at=row.posted_at,
     )
 
 

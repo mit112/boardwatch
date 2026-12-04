@@ -271,6 +271,15 @@ boardwatch track list --status applied
 boardwatch track log 1                     # the full history for one application
 ```
 
+Marking a lead applied, in the review app or with `track add <#> --status applied`, records what
+was sent on that ledger entry: which tailored résumé was delivered, the SHA-256 of its PDF as it
+was at that moment, the persona and profile bundle that rendered it, and what boardwatch showed
+for the lead (score, verdicts, lane, coverage). A later re-tailor of the same lead writes a new
+résumé and can overwrite the PDF in place, so this entry is how you tell which file went out.
+`track log <id> --json` shows it as `detail_json.sent`. Applications imported from another tool,
+and anything marked before this was recorded, have no `sent`. A PDF that could not be read is
+recorded with the reason, and the mark still goes through.
+
 Already applied to some of these through another tool? Import that history once and those roles
 stop re-surfacing. The file is a plain CSV or JSONL with the columns `company`, `title`, `url`,
 `applied_at`, `status` — whatever you are migrating from, you can produce it:
