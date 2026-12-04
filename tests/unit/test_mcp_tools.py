@@ -1,0 +1,667 @@
+"""`boardwatch.mcp.tools` (T389): five read-only tools over the review page's own payloads.
+
+Every store here is synthetic and lives under `tmp_path`, with `HOME` moved there too, so a tool
+that wrote anywhere would write into the test's own directory, where the no-write tests look.
+Expected values come from the fixtures and the ticket (T389), never from re-running the payloads.
+Each test that defends a rule names the mutation it was watched failing against.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import Connection, Engine, func, insert, select, text
+
+from boardwatch.core.clock import utcnow
+from boardwatch.core.settings import load_settings
+from boardwatch.delivery.api import _TERM_CACHE, ApiContext
+from boardwatch.eligibility.catalog import load_rules
+from boardwatch.eligibility.engine import evaluate, write_evaluation
+from boardwatch.eligibility.facts import Facts, Policy
+from boardwatch.eligibility.hashing import build_identity
+from boardwatch.eligibility.resolve import declared_fields
+from boardwatch.mcp import tools
+from boardwatch.mcp.tools import JD_MAX_CHARS, TOOL_DEFINITIONS, ToolErrorCode, call_tool
+from boardwatch.store.applications import (
+    SENT_KEYS,
+    create_application,
+    mark_job_applied,
+    set_application_status,
+)
+from boardwatch.store.db import ensure_schema, get_engine, schema_chain
+from boardwatch.store.posting_blobs import insert_posting
+from boardwatch.store.queries import save_profile
+from boardwatch.store.tables import (
+    artifacts,
+    board_scans,
+    companies,
+    jobs,
+    posting_versions,
+    runs,
+)
+from tests.conftest import as_engine_reads, write_bundled_role_taxonomy
+
+SNAPSHOT = Path(__file__).parents[1] / "fixtures" / "mcp" / "tool_definitions.json"
+
+# The bodies `test_web_server.py` pins against the bundled catalog under `Facts()`/`Policy()`:
+# the first clears into the apply lane with a degree row, the second fires no family and is held
+# for review, the third makes `student_status` abstain while still reaching the apply lane.
+JD_ELIGIBLE = "Bachelor's degree preferred. We build lovely software in Python."
+JD_UNCERTAIN = "We build lovely software."
+JD_ABSTAINS = "Candidates must be currently enrolled in a degree program. We build lovely software."
+
+RESUME = """\
+header:
+  - "Test Owner"
+  - "owner@example.com"
+education:
+  - "BSc Computer Science — thesis written in Rust"
+skill_groups:
+  - label: "Languages"
+    items: ["Python"]
+entries:
+  - entry_id: "one"
+    heading: "Engineer — Example Co — 2021"
+    bullets:
+      - bullet_id: "one-1"
+        text: "Shipped internal tooling used by the whole team"
+"""
+
+
+# ------------------------------------------------------------------------------------- fixtures
+
+
+@pytest.fixture(autouse=True)
+def _scratch_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(config))
+    monkeypatch.setenv("BOARDWATCH_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    write_bundled_role_taxonomy(config)
+    (config / "resume.yaml").write_text(RESUME, encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def _clean_memo() -> Iterator[None]:
+    _TERM_CACHE.clear()
+    yield
+    _TERM_CACHE.clear()
+
+
+@pytest.fixture()
+def engine(tmp_path: Path) -> Iterator[Engine]:
+    eng = get_engine(tmp_path / "data")
+    ensure_schema(eng)
+    yield eng
+    eng.dispose()
+
+
+@pytest.fixture()
+def ctx(tmp_path: Path) -> ApiContext:
+    out_root = tmp_path / "out"
+    queue_root = tmp_path / "queue"
+    out_root.mkdir()
+    queue_root.mkdir()
+    return ApiContext(
+        settings=load_settings(),
+        out_root=out_root.resolve(),
+        queue_root=queue_root.resolve(),
+        owner_name="Example Owner",
+        platform="darwin",
+    )
+
+
+# -------------------------------------------------------------------------------------- seeding
+
+
+def _profile(conn: Connection) -> None:
+    save_profile(
+        conn, text="resume", target_titles=["software engineer"], exclude_titles=[],
+        locations=["Boston, MA"], remote_only=False, skills=["python"], taxonomy_version="v1",
+        resume_max_pages=1, target_countries=["USA"],
+    )
+
+
+def _deliver(
+    conn: Connection,
+    key: str,
+    *,
+    body: str = JD_ELIGIBLE,
+    first_seen: datetime | None = None,
+    pdf_uri: str | None = None,
+    title: str = "Software Engineer",
+) -> int:
+    """One delivered, evaluated lead: company, complete scan, job, posting, frozen version,
+    tailored artifact, and a real deterministic evaluation of `body`. Returns the posting id."""
+    seen = first_seen or utcnow() - timedelta(hours=1)
+    company_id = int(conn.execute(insert(companies).values(
+        name=f"Acme {key}", provider="greenhouse", slug=f"acme-{key}", source="user", watched=True,
+    )).inserted_primary_key[0])
+    run_id = int(conn.execute(
+        insert(runs).values(started_at=seen, boards_attempted=0)
+    ).inserted_primary_key[0])
+    conn.execute(insert(board_scans).values(
+        run_id=run_id, company_id=company_id, started_at=seen, finished_at=seen,
+        status="complete", postings_listed=1,
+    ))
+    job_id = int(conn.execute(insert(jobs).values(created_at=seen)).inserted_primary_key[0])
+    posting_id = int(insert_posting(
+        conn, company_id=company_id, job_id=job_id, provider_posting_id=key, title=title,
+        normalized_title=title.casefold(), url=f"https://boards.test/{key}",
+        locations_json=["Boston, MA"], remote_policy="remote", posted_at=seen - timedelta(days=2),
+        first_seen_at=seen, last_seen_at=seen, status="open", consecutive_missing=0,
+        content_hash=f"hash-{key}", body_text=body,
+    ))
+    version_id = int(conn.execute(insert(posting_versions).values(
+        posting_id=posting_id, content_hash=f"v-{key}", body_text=body, captured_at=seen,
+        capture_reason="new",
+    )).inserted_primary_key[0])
+    conn.execute(insert(artifacts).values(
+        posting_version_id=version_id, kind="resume_tailored", uri=f"/out/{key}/tailored.typ",
+        generator="boardwatch.tailor", media_type="text/x-tex", meta_json={"pdf_uri": pdf_uri},
+        created_at=seen, run_id=run_id,
+    ))
+    _profile(conn)
+    config_dir = load_settings().config_dir
+    catalog = load_rules(config_dir)
+    facts = as_engine_reads(Facts(), config_dir)
+    result = evaluate(body, facts, Policy(), catalog)
+    write_evaluation(
+        conn,
+        posting_version_id=version_id,
+        identity=build_identity(
+            posting_version_id=version_id, facts=facts, policy=Policy(), catalog=catalog,
+            declared_fields=declared_fields(),
+        ),
+        result=result,
+    )
+    return posting_id
+
+
+def _job_of(conn: Connection, posting_id: int) -> int:
+    return int(conn.execute(
+        text("SELECT job_id FROM postings WHERE id = :p"), {"p": posting_id}
+    ).scalar_one())
+
+
+def _snapshot(data_dir: Path) -> dict[str, str]:
+    """`alembic_version` plus a checksum of every table's rows, read through `mode=ro` on a
+    connection of the test's own, never through the code under test."""
+    conn = sqlite3.connect(f"file:{data_dir / 'boardwatch.db'}?mode=ro", uri=True)
+    try:
+        names = [r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+        )]
+        out = {"alembic_version": str(conn.execute(
+            "SELECT version_num FROM alembic_version"
+        ).fetchall())}
+        for name in names:
+            rows = conn.execute(f'SELECT * FROM "{name}" ORDER BY 1').fetchall()  # noqa: S608
+            out[name] = hashlib.sha256(repr(rows).encode()).hexdigest()
+        return out
+    finally:
+        conn.close()
+
+
+def _tree(root: Path, *, skip: Path) -> dict[str, bytes]:
+    """Every file under `root` except the store's own directory, with its bytes."""
+    return {
+        str(p.relative_to(root)): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and skip not in p.parents
+    }
+
+
+def _ok(result: dict[str, Any]) -> dict[str, Any]:
+    assert "error" not in result, result
+    return result
+
+
+def _error(result: dict[str, Any]) -> str:
+    assert set(result) == {"error"}, result
+    assert set(result["error"]) == {"code", "message"}
+    assert isinstance(result["error"]["message"], str) and result["error"]["message"]
+    return str(result["error"]["code"])
+
+
+def _resolve(result: dict[str, Any], path: str) -> list[Any]:
+    """Every value at `path` ("a[].b" walks list `a` and takes `b` from each item)."""
+    values: list[Any] = [result]
+    for part in path.split("."):
+        key, many = (part[:-2], True) if part.endswith("[]") else (part, False)
+        nxt: list[Any] = []
+        for value in values:
+            assert isinstance(value, dict) and key in value, f"{path}: no {key!r} in {value!r}"
+            nxt.extend(value[key] if many else [value[key]])
+        values = nxt
+    return values
+
+
+# ------------------------------------------------------------------------------- the definitions
+
+
+def test_the_tool_definitions_match_the_snapshot() -> None:
+    """A changed name, description, argument or bound is a change to what an assistant sees, so
+    it must show up as a diff to this file. The snapshot was written by hand from the ticket.
+
+    Mutation watched failing: `limit`'s maximum 200 -> 500."""
+    assert list(TOOL_DEFINITIONS) == json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+
+
+def test_exactly_the_five_version_one_tools_exist() -> None:
+    """D-731: saved answers and form questions stay out of version 1."""
+    assert sorted(tools.TOOLS) == sorted(
+        ["list_leads", "get_lead", "list_applications", "get_application", "skill_gaps"]
+    )
+    assert [d["name"] for d in TOOL_DEFINITIONS] == list(tools.TOOLS)
+
+
+# ------------------------------------------------------------------------------------ list_leads
+
+
+LEAD_KEYS = {
+    "posting_id", "lane", "title", "company", "locations", "score", "why", "verdict",
+    "judge_verdict", "coverage", "first_seen", "posted_days", "apply_url", "pdf_available",
+}
+
+
+def test_list_leads_projects_both_lanes(engine: Engine, ctx: ApiContext) -> None:
+    with engine.begin() as conn:
+        apply_id = _deliver(conn, "a", body=JD_ELIGIBLE, title="Backend Engineer")
+        review_id = _deliver(conn, "r", body=JD_UNCERTAIN)
+
+    result = _ok(call_tool(ctx, "list_leads", {}))
+    by_id = {lead["posting_id"]: lead for lead in result["leads"]}
+    assert set(by_id) == {apply_id, review_id}
+    for lead in result["leads"]:
+        assert set(lead) == LEAD_KEYS
+    assert by_id[apply_id]["lane"] == "apply"
+    assert by_id[review_id]["lane"] == "review"
+    assert by_id[apply_id]["title"] == "Backend Engineer"
+    assert by_id[apply_id]["company"] == "Acme a"
+    assert by_id[apply_id]["locations"] == ["Boston, MA"]
+    assert by_id[apply_id]["apply_url"] == "https://boards.test/a"
+    assert by_id[apply_id]["verdict"] == "eligible"
+    assert by_id[apply_id]["posted_days"] == 2
+    assert by_id[apply_id]["pdf_available"] is False
+    # The apply lane comes first under `all`, as the ticket orders the lanes.
+    assert [lead["lane"] for lead in result["leads"]] == ["apply", "review"]
+    assert (result["matched"], result["truncated"]) == (2, False)
+
+
+def test_list_leads_filters_by_lane(engine: Engine, ctx: ApiContext) -> None:
+    """Mutation watched failing: ignoring `lane` (returning every lane)."""
+    with engine.begin() as conn:
+        _deliver(conn, "a", body=JD_ELIGIBLE)
+        review_id = _deliver(conn, "r", body=JD_UNCERTAIN)
+
+    result = _ok(call_tool(ctx, "list_leads", {"lane": "review"}))
+    assert [lead["posting_id"] for lead in result["leads"]] == [review_id]
+    assert _ok(call_tool(ctx, "list_leads", {"lane": "manual"}))["leads"] == []
+
+
+def test_list_leads_limit_cuts_and_says_so(engine: Engine, ctx: ApiContext) -> None:
+    """Mutation watched failing: `truncated` computed as `len(kept) >= limit`."""
+    with engine.begin() as conn:
+        for key in ("a", "b", "c"):
+            _deliver(conn, key)
+
+    cut = _ok(call_tool(ctx, "list_leads", {"limit": 2}))
+    assert (len(cut["leads"]), cut["matched"], cut["truncated"]) == (2, 3, True)
+    whole = _ok(call_tool(ctx, "list_leads", {"limit": 3}))
+    assert (len(whole["leads"]), whole["matched"], whole["truncated"]) == (3, 3, False)
+
+
+def test_list_leads_since_days_keeps_recent_first_sightings(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """Mutation watched failing: comparing the cut-off the wrong way (`<`)."""
+    now = utcnow()
+    with engine.begin() as conn:
+        recent = _deliver(conn, "new", first_seen=now - timedelta(days=1))
+        _deliver(conn, "old", first_seen=now - timedelta(days=10))
+
+    result = _ok(call_tool(ctx, "list_leads", {"since_days": 3}))
+    assert [lead["posting_id"] for lead in result["leads"]] == [recent]
+    assert _ok(call_tool(ctx, "list_leads", {"since_days": 30}))["matched"] == 2
+
+
+# -------------------------------------------------------------------------------------- get_lead
+
+
+def test_get_lead_returns_the_chain_coverage_jd_and_pdf(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    pdf = ctx.out_root / "a" / "resume.pdf"
+    pdf.parent.mkdir()
+    pdf.write_bytes(b"%PDF-1.7 synthetic")
+    with engine.begin() as conn:
+        posting_id = _deliver(conn, "a", body=JD_ELIGIBLE, pdf_uri=str(pdf))
+
+    result = _ok(call_tool(ctx, "get_lead", {"posting_id": posting_id}))
+    assert result["lead"]["posting_id"] == posting_id
+    assert result["lead"]["title"] == "Software Engineer"
+    assert result["eligibility"]["verdict"] == "eligible"
+    chain = result["eligibility"]["requirements"]
+    assert chain, "the evaluation's requirement rows did not reach the tool"
+    for row in chain:
+        assert row["rule"] is not None
+        assert row["quote"] is None or row["quote"] in JD_ELIGIBLE
+    assert any(row["rule"].startswith("degree:") for row in chain)
+    # The résumé names Python as a skill; the JD names Python.
+    assert "Python" in result["coverage"]["covered"]
+    assert result["jd_text"] == JD_ELIGIBLE
+    assert (result["truncated"], result["jd_chars"]) == (False, len(JD_ELIGIBLE))
+    assert result["pdf_path"] == str(pdf.resolve())
+
+
+def test_get_lead_lists_the_rules_that_abstained(engine: Engine, ctx: ApiContext) -> None:
+    """ABSTAIN is never folded: an abstaining rule is named, not dropped or counted as met.
+
+    Mutation watched failing: building `abstains` from `unmet` rows instead of `unknown` ones."""
+    with engine.begin() as conn:
+        posting_id = _deliver(conn, "s", body=JD_ABSTAINS)
+
+    result = _ok(call_tool(ctx, "get_lead", {"posting_id": posting_id}))
+    abstains = result["eligibility"]["abstains"]
+    assert any(rule.startswith("student_status:") for rule in abstains)
+    rows = result["eligibility"]["requirements"]
+    for rule in abstains:
+        assert any(r["rule"] == rule and r["disposition"] == "unknown" for r in rows)
+
+
+@pytest.mark.parametrize(
+    ("length", "truncated"), [(JD_MAX_CHARS - 1, False), (JD_MAX_CHARS, False),
+                              (JD_MAX_CHARS + 1, True)],
+)
+def test_get_lead_caps_the_jd_and_flags_the_cut(
+    engine: Engine, ctx: ApiContext, length: int, truncated: bool
+) -> None:
+    """Mutation watched failing: `truncated = len(body) >= JD_MAX_CHARS` (the exact-length
+    case), and slicing to `JD_MAX_CHARS - 1`."""
+    body = ("Python " * (length // 7 + 1))[:length]
+    with engine.begin() as conn:
+        posting_id = _deliver(conn, "long", body=body)
+
+    result = _ok(call_tool(ctx, "get_lead", {"posting_id": posting_id}))
+    assert JD_MAX_CHARS == 6_000
+    assert result["jd_text"] == body[:6_000]
+    assert result["truncated"] is truncated
+    assert result["jd_chars"] == length
+
+
+def test_get_lead_on_an_unknown_id_is_a_not_found_tool_error(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    with engine.begin() as conn:
+        posting_id = _deliver(conn, "a")
+    assert _error(call_tool(ctx, "get_lead", {"posting_id": posting_id + 1000})) == "not_found"
+
+
+# -------------------------------------------------------------------------- the applications
+
+
+def _sent(posting_version_id: int | None) -> dict[str, Any]:
+    sent: dict[str, Any] = dict.fromkeys(SENT_KEYS)
+    sent.update({"pdf_sha256": "ab" * 32, "persona": "backend", "lane": "apply"})
+    sent["posting_version_id"] = posting_version_id
+    return sent
+
+
+def test_list_applications_projects_rows_and_counts(engine: Engine, ctx: ApiContext) -> None:
+    """Mutation watched failing: ignoring `status`."""
+    with engine.begin() as conn:
+        applied_posting = _deliver(conn, "a")
+        interested_posting = _deliver(conn, "b")
+        applied = mark_job_applied(conn, posting_id=applied_posting, source="user")
+        interested = create_application(
+            conn, job_id=_job_of(conn, interested_posting), status="interested"
+        )
+
+    every = _ok(call_tool(ctx, "list_applications", {}))
+    assert {row["application_id"] for row in every["rows"]} == {
+        applied.application_id, interested
+    }
+    assert every["counts"]["total"] == 2
+    assert every["counts"]["by_status"]["applied"] == 1
+    assert every["counts"]["by_status"]["interested"] == 1
+
+    only = _ok(call_tool(ctx, "list_applications", {"status": "applied"}))
+    assert [row["application_id"] for row in only["rows"]] == [applied.application_id]
+    assert only["rows"][0]["company"] == "Acme a"
+    assert only["rows"][0]["status"] == "applied"
+
+
+def test_get_application_returns_the_ledger_and_what_was_sent(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """Mutation watched failing: `sent` read from the FIRST event carrying one, not the latest."""
+    with engine.begin() as conn:
+        posting_id = _deliver(conn, "a")
+        version_id = int(conn.execute(
+            select(func.max(posting_versions.c.id)).where(
+                posting_versions.c.posting_id == posting_id
+            )
+        ).scalar_one())
+        first = mark_job_applied(
+            conn, posting_id=posting_id, source="user", sent=_sent(version_id)
+        )
+        assert first.application_id is not None
+        # Undo, then mark again with a different résumé: the newest `sent` is the one that counts.
+        set_application_status(
+            conn, application_id=first.application_id, to_status="withdrawn", source="user"
+        )
+        again = _sent(version_id)
+        again["persona"] = "platform"
+        mark_job_applied(conn, posting_id=posting_id, source="user", sent=again)
+
+    result = _ok(call_tool(ctx, "get_application", {"application_id": first.application_id}))
+    assert result["application_id"] == first.application_id
+    assert [event["to_status"] for event in result["events"]] == [
+        "applied", "withdrawn", "applied"
+    ]
+    assert result["sent"]["persona"] == "platform"
+    assert result["sent"]["posting_version_id"] == version_id
+
+
+def test_get_application_without_a_record_says_null(engine: Engine, ctx: ApiContext) -> None:
+    with engine.begin() as conn:
+        posting_id = _deliver(conn, "a")
+        app_id = create_application(conn, job_id=_job_of(conn, posting_id), status="applied")
+    result = _ok(call_tool(ctx, "get_application", {"application_id": app_id}))
+    assert result["sent"] is None
+    assert _error(call_tool(ctx, "get_application", {"application_id": app_id + 1})) == (
+        "not_found"
+    )
+
+
+# ------------------------------------------------------------------------------------ skill_gaps
+
+
+def test_skill_gaps_projects_the_gaps_report(engine: Engine, ctx: ApiContext) -> None:
+    """Counted by hand: the résumé claims Python as a skill and names Rust only in education, so
+    of "Python and Kubernetes" and "Rust", Kubernetes is a gap and Rust is mentioned."""
+    with engine.begin() as conn:
+        _deliver(conn, "a", body="We work in Python and Kubernetes.")
+        _deliver(conn, "b", body="We work in Rust.")
+
+    result = _ok(call_tool(ctx, "skill_gaps", {"days": 7}))
+    assert result["window_days"] == 7
+    assert (result["leads"], result["measured"]) == (2, 2)
+    assert {t["term"]: t["bucket"] for t in result["terms"]} == {
+        "Kubernetes": "gap", "Rust": "mentioned"
+    }
+    assert {p["company"] for p in result["postings"]} == {"Acme a", "Acme b"}
+
+
+# ----------------------------------------------------------------------- arguments and errors
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("list_leads", {"limit": 0}),
+        ("list_leads", {"limit": 201}),
+        ("list_leads", {"limit": True}),
+        ("list_leads", {"limit": "5"}),
+        ("list_leads", {"lane": "closed"}),
+        ("list_leads", {"since_days": 366}),
+        ("list_leads", {"surprise": 1}),
+        ("get_lead", {}),
+        ("get_lead", {"posting_id": 0}),
+        ("get_lead", {"posting_id": 1.5}),
+        ("list_applications", {"status": "ghosted"}),
+        ("get_application", {"application_id": "1"}),
+        ("skill_gaps", {"days": 31}),
+        ("skill_gaps", {"days": 0}),
+        ("list_leads", ["not", "an", "object"]),
+    ],
+)
+def test_bad_arguments_are_a_typed_tool_error(
+    engine: Engine, ctx: ApiContext, name: str, arguments: Any
+) -> None:
+    assert _error(call_tool(ctx, name, arguments)) == ToolErrorCode.INVALID_ARGUMENTS
+
+
+def test_absent_arguments_are_an_empty_object(engine: Engine, ctx: ApiContext) -> None:
+    """MCP lets a client omit `arguments`; a tool with no required argument still answers."""
+    _ok(call_tool(ctx, "list_leads", None))
+
+
+def test_an_unknown_tool_is_a_typed_tool_error(engine: Engine, ctx: ApiContext) -> None:
+    assert _error(call_tool(ctx, "saved_answers", {})) == ToolErrorCode.UNKNOWN_TOOL
+
+
+def test_a_payload_that_raises_is_an_internal_tool_error(
+    engine: Engine, ctx: ApiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tool never raises through the layer. Mutation watched failing: no catch-all in
+    `call_tool` (the RuntimeError escapes the call)."""
+    def boom(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(tools, "queue_payload", boom)
+    assert _error(call_tool(ctx, "list_leads", {})) == ToolErrorCode.INTERNAL
+
+
+# --------------------------------------------------------------------------- untrusted fields
+
+
+@pytest.mark.parametrize(
+    ("name", "must_name"),
+    [
+        ("list_leads", {"leads[].title", "leads[].company", "leads[].locations",
+                        "leads[].apply_url"}),
+        ("get_lead", {"jd_text", "lead.title", "lead.company",
+                      "eligibility.requirements[].quote"}),
+        ("list_applications", {"rows[].title", "rows[].company"}),
+        ("get_application", {"events[].note"}),
+        ("skill_gaps", {"postings[].title", "postings[].company", "postings[].url"}),
+    ],
+)
+def test_every_result_names_its_third_party_fields(
+    engine: Engine, ctx: ApiContext, name: str, must_name: set[str]
+) -> None:
+    """Each named path must exist in the result, so a renamed key cannot leave a stale name
+    behind, and the ticket's three kinds (JD text, titles, quoted spans) are always named.
+
+    Mutation watched failing: dropping `jd_text` from `get_lead`'s list, and renaming the
+    `leads` key to `rows` without touching the list."""
+    with engine.begin() as conn:
+        posting_id = _deliver(conn, "a", body="We work in Python and Kubernetes. " + JD_ELIGIBLE)
+        app_id = create_application(conn, job_id=_job_of(conn, posting_id), status="applied")
+        # An applied lead leaves the queue, so `list_leads` needs one that is not.
+        _deliver(conn, "q")
+    arguments = {"get_lead": {"posting_id": posting_id},
+                 "get_application": {"application_id": app_id}}.get(name, {})
+
+    result = _ok(call_tool(ctx, name, arguments))
+    named = result["untrusted_fields"]
+    assert must_name <= set(named)
+    for path in named:
+        assert _resolve(result, path), f"{path} names nothing in this result"
+
+
+# ------------------------------------------------------------------------------ read-only
+
+
+def test_a_write_through_the_tool_connection_raises(
+    engine: Engine, ctx: ApiContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The connection a tool is handed cannot write. A tool that tries gets a typed error and the
+    row is not there.
+
+    Mutation watched failing: opening the store with `cli.context.build_context` (a read-write
+    engine that migrates) instead of `get_readonly_engine` — the insert commits."""
+    def writer(conn: Connection, _ctx: ApiContext, _args: dict[str, Any]) -> dict[str, Any]:
+        conn.execute(insert(jobs).values(created_at=utcnow()))
+        conn.commit()
+        return {"untrusted_fields": []}
+
+    monkeypatch.setitem(tools.TOOLS, "writer", writer)
+    before = _snapshot(tmp_path / "data")
+    result = call_tool(ctx, "writer", {})
+    assert _snapshot(tmp_path / "data") == before
+    assert _error(result) == ToolErrorCode.INTERNAL
+
+
+def test_every_tool_leaves_the_store_and_the_disk_unchanged(
+    engine: Engine, ctx: ApiContext, tmp_path: Path
+) -> None:
+    """All five tools, each answering (so the check is not vacuous): every table's rows and the
+    revision are unchanged, and no file appeared or changed anywhere under the test's root —
+    `HOME`, the config dir, the applications root and the queue root included."""
+    pdf = ctx.out_root / "a.pdf"
+    pdf.write_bytes(b"%PDF-1.7 synthetic")
+    with engine.begin() as conn:
+        posting_id = _deliver(conn, "a", pdf_uri=str(pdf))
+        _deliver(conn, "r", body=JD_UNCERTAIN)
+        app = mark_job_applied(conn, posting_id=posting_id, source="user", sent=_sent(None))
+    engine.dispose()
+    data_dir = tmp_path / "data"
+    before, files = _snapshot(data_dir), _tree(tmp_path, skip=data_dir)
+
+    calls = [
+        ("list_leads", {}),
+        ("get_lead", {"posting_id": posting_id}),
+        ("list_applications", {}),
+        ("get_application", {"application_id": app.application_id}),
+        ("skill_gaps", {}),
+    ]
+    for name, arguments in calls:
+        _ok(call_tool(ctx, name, arguments))
+
+    assert _snapshot(data_dir) == before
+    assert _tree(tmp_path, skip=data_dir) == files
+
+
+def test_a_store_on_an_older_revision_is_refused_and_not_migrated(
+    engine: Engine, ctx: ApiContext, tmp_path: Path
+) -> None:
+    """Mutation watched failing: opening with `build_context`, which runs `ensure_schema` and
+    moves `alembic_version` to the head."""
+    with engine.begin() as conn:
+        _deliver(conn, "a")
+        conn.execute(text("UPDATE alembic_version SET version_num = :v"),
+                     {"v": schema_chain()[1]})
+    engine.dispose()
+    before = _snapshot(tmp_path / "data")
+
+    result = call_tool(ctx, "list_leads", {})
+    assert _snapshot(tmp_path / "data") == before
+    assert _error(result) == ToolErrorCode.STORE_NEEDS_MIGRATION
+    assert "run any boardwatch command" in result["error"]["message"]
+    assert "to update the store" in result["error"]["message"]
+
+
+def test_an_absent_store_is_refused_and_not_created(ctx: ApiContext, tmp_path: Path) -> None:
+    assert _error(call_tool(ctx, "list_leads", {})) == ToolErrorCode.NO_STORE
+    assert not (tmp_path / "data" / "boardwatch.db").exists()

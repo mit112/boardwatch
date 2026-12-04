@@ -251,6 +251,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A read-only tool layer an outside assistant reads boardwatch through (T389, D-738).** `boardwatch.mcp.tools` holds
+  five tools, each a projection of a payload the web app already reads: `list_leads` (the queue's lanes, ranked as the
+  page ranks them, with `lane`, `limit` up to 200 and `since_days`), `get_lead` (the eligibility evidence with quoted
+  spans and the rules that abstained, the coverage terms, the frozen JD cut at 6,000 characters with a `truncated`
+  flag, and the PDF's path), `list_applications` (rows and counts, with `status`), `get_application` (the ledger and
+  what was sent) and `skill_gaps` (the `boardwatch gaps` report). `call_tool` opens the store through
+  `get_readonly_engine` after `require_current_schema`, so it never migrates or writes; it never raises, and answers
+  every failure as a typed error. Each result names its third-party text under `untrusted_fields`. Saved answers and
+  form questions are not tools (D-731). There is no command yet: the MCP server is T390.
 - **`python -m tools.hidden_text_census` counts the text postings hide from their readers (T387).** Read-only
   (`get_readonly_engine` after `require_current_schema`), and it refuses to run from 02:00 to 05:30. For each open
   posting from an HTML-bodied provider it parses every string in the stored payload that holds markup and records each
