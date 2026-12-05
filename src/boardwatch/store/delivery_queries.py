@@ -251,6 +251,10 @@ class QueueRow:
     #: that cannot fire abstains) rather than silently defaulting to `fte_only`.
     employment_type_preference: str | None = None
     internship_preference: str | None = None
+    #: T402. `postings.posted_at` and `postings.normalized_title`, which the freshness cues read
+    #: (`store.freshness_queries`). Defaulted so a fixture built before them shows no cue.
+    posted_at: datetime | None = None
+    normalized_title: str = ""
 
     @property
     def closed(self) -> bool:
@@ -377,6 +381,7 @@ def _delivered_select() -> Select[Any]:
             postings.c.job_id,
             postings.c.company_id,
             postings.c.title,
+            postings.c.normalized_title,
             postings.c.locations_json,
             postings.c.remote_policy,
             postings.c.posted_at,
@@ -610,6 +615,8 @@ def _queue_row(
         target_countries=target_countries,
         employment_type_preference=employment_type_preference,
         internship_preference=internship_preference,
+        posted_at=row.posted_at,
+        normalized_title=str(row.normalized_title),
     )
 
 

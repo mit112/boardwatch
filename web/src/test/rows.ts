@@ -61,6 +61,7 @@ export function queueRow(overrides: Partial<QueueRow> = {}): QueueRow {
     follow_up: null,
     applied_identical_jd: [],
     company_recent_applications: [],
+    freshness: { employer_date_reset_days: null, reopened: 0, reposted_after_close: null },
     ...overrides,
   };
 }

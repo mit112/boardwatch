@@ -322,7 +322,8 @@ the way to the readout.""",
         # T398 (D-743); `--fast-rejections` is T400 (D-744).
         """Whether your applications' answers follow boardwatch's score: responded, interviewed
 and offer rates by score band, lane, provider, persona, coverage band, days from first seen to
-applied, and judge verdict, each read from what was recorded when you marked it applied. Tiers
+applied, judge verdict and whether the employer's date had been reset, each read from what was
+recorded when you marked it applied. Tiers
 come from the current application, since its latest move into applied (a rejection after an
 interview reached the interview tier; a re-application after a withdrawal starts fresh); an
 application under 21 days old with no answer is in flight and in no rate. A rate needs 10

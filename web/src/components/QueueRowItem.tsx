@@ -1,5 +1,6 @@
 import { applicationSite } from "../lib/applicationSite";
 import type { QueueRow } from "../api/types";
+import { freshnessLines } from "../lib/freshness";
 import { materialsMark, reviewsDiffer, rowNote } from "../lib/jobStatus";
 import { recentApplicationsLine } from "../lib/recentApplications";
 import { describeGroup } from "../lib/similar";
@@ -236,6 +237,11 @@ export function QueueRowItem({
                   {recentApplicationsLine(row.company_recent_applications ?? [])}
                 </span>
               ) : null}
+              {freshnessLines(row.freshness).map((line) => (
+                <span key={line} title="A fact about this posting's dates. It changes nothing about the job's rank or checks.">
+                  {line}
+                </span>
+              ))}
             </div>
           </div>
         </div>
