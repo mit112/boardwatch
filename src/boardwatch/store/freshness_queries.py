@@ -51,7 +51,8 @@ RESTAMP_SLACK = timedelta(days=1)
 #: The least time between the two first sightings for a repost: one sweep's siblings are parallel
 #: openings, not a repost.
 REPOST_MIN_SPAN = timedelta(days=7)
-#: How long after an earlier posting was last seen a new one with its title still reads as its repost.
+#: How long after an earlier posting was last seen a new one with its title still reads as its
+#: repost.
 REPOST_WINDOW = timedelta(days=90)
 
 
