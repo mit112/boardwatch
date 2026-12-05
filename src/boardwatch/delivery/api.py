@@ -133,12 +133,6 @@ from boardwatch.store.company_hiring_queries import (
     RecentApplication,
     recent_applications_by_company,
 )
-from boardwatch.store.freshness_queries import (
-    RepostProbe,
-    earlier_closures,
-    reopen_counts,
-    restamped_days,
-)
 from boardwatch.store.delivery_queries import (
     STATUS_CLOSED,
     AppliedRow,
@@ -152,6 +146,12 @@ from boardwatch.store.delivery_queries import (
     requisition_copy_posting_ids,
 )
 from boardwatch.store.form_question_bank_queries import form_question_bank
+from boardwatch.store.freshness_queries import (
+    RepostProbe,
+    earlier_closures,
+    reopen_counts,
+    restamped_days,
+)
 from boardwatch.store.near_miss_queries import near_misses
 from boardwatch.store.owner_holds import owner_holds
 from boardwatch.store.param_chunks import id_chunks
