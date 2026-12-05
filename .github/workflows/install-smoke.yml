@@ -29,6 +29,22 @@ jobs:
       # The wheel this commit would publish, with today's newest allowed dependencies.
       - run: uv build --wheel
       - run: uvx --no-cache --python ${{ matrix.python }} --from dist/boardwatch-*.whl boardwatch --help
+      # Past the import: the MCP server answers an assistant's tool listing, `gaps` loads, and the
+      # board catalog (package data a wheel can drop) is searchable. An empty data dir, so no store.
+      - name: mcp, gaps and the catalog, from the wheel
+        shell: bash
+        run: |
+          bw() { uvx --no-cache --python ${{ matrix.python }} --from dist/boardwatch-*.whl boardwatch --data-dir "$RUNNER_TEMP/bw" "$@"; }
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | bw mcp > "$RUNNER_TEMP/mcp.jsonl"
+          grep -q '"skill_gaps"' "$RUNNER_TEMP/mcp.jsonl"
+          bw gaps --help
+          # Plaid is a catalog board, not a curated one; the note prints only beside catalog hits.
+          # To a file, not a pipe: `grep -q` exiting early would break the second write.
+          bw companies search plaid > "$RUNNER_TEMP/search.txt"
+          grep -q "Catalog boards were live" "$RUNNER_TEMP/search.txt"
       # What `pipx install boardwatch` hands a new user right now. Not on a PR: the published
       # package's health is not the change under review.
       - if: github.event_name != 'pull_request'
