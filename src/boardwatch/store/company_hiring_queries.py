@@ -41,12 +41,14 @@ Read-only. `created_at` mixes naive-UTC and offset-carrying text, so the window 
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
 from typing import Any
 
 from sqlalchemy import Connection, func, select, text
 
+from boardwatch.core.clock import to_naive_utc
 from boardwatch.eligibility.engine import ENGINE_KIND, engine_version
 from boardwatch.eligibility.read import _posting_by_version
 from boardwatch.store.applications import APPLIED_STATUSES
@@ -173,6 +175,20 @@ def _cached_aggregate(
     return value
 
 
+def _newest_postings(conn: Connection, job_ids: Iterable[int]) -> dict[int, tuple[int, str]]:
+    """job id -> (company id, title) of the job's newest posting: the newest posting names the
+    company. A job with no posting is absent."""
+    newest: dict[int, tuple[int, str]] = {}
+    for chunk in id_chunks(sorted(job_ids)):
+        for p in conn.execute(
+            select(postings.c.job_id, postings.c.company_id, postings.c.title)
+            .where(postings.c.job_id.in_(chunk))
+            .order_by(postings.c.id)
+        ):
+            newest[int(p.job_id)] = (int(p.company_id), str(p.title))
+    return newest
+
+
 def _applications_by_company(conn: Connection) -> tuple[Counter[int], Counter[int]]:
     """(applied jobs, withdrawn jobs) per company, all time."""
     applied_jobs: set[int] = set()
@@ -182,17 +198,64 @@ def _applications_by_company(conn: Connection) -> tuple[Counter[int], Counter[in
             applied_jobs.add(int(r.job_id))
         elif r.status == "withdrawn":
             withdrawn_jobs.add(int(r.job_id))
-    company_of: dict[int, int] = {}
-    for chunk in id_chunks(sorted(applied_jobs | withdrawn_jobs)):
-        for p in conn.execute(
-            select(postings.c.job_id, postings.c.company_id)
-            .where(postings.c.job_id.in_(chunk))
-            .order_by(postings.c.id)
-        ):
-            company_of[int(p.job_id)] = int(p.company_id)  # the newest posting names the company
-    applied = Counter(company_of[j] for j in applied_jobs if j in company_of)
-    withdrawn = Counter(company_of[j] for j in withdrawn_jobs if j in company_of)
+    newest = _newest_postings(conn, applied_jobs | withdrawn_jobs)
+    applied = Counter(newest[j][0] for j in applied_jobs if j in newest)
+    withdrawn = Counter(newest[j][0] for j in withdrawn_jobs if j in newest)
     return applied, withdrawn
+
+
+#: How far back a lead names the other jobs at its employer the owner applied to (T401). A
+#: constant: the fortnight-to-month window both job seekers and recruiters work in.
+RECENT_APPLICATION_DAYS = 30
+
+
+@dataclass(frozen=True)
+class RecentApplication:
+    job_id: int
+    #: The job's newest posting's title.
+    title: str
+    #: The latest submission among the job's applications in `APPLIED_STATUSES`, naive UTC.
+    applied_at: datetime
+    #: That application's status.
+    status: str
+
+
+def recent_applications_by_company(
+    conn: Connection, now: datetime
+) -> dict[int, list[RecentApplication]]:
+    """company id -> the jobs applied to there in the last `RECENT_APPLICATION_DAYS`, most recent
+    first (T401). A job counts when one of its applications is in `APPLIED_STATUSES` with a
+    submission inside the window, so `interested` and an undone (`withdrawn`) attempt never do,
+    nor does an import with no submission date. A job belongs to the company of its newest
+    posting, as the applied counts above do. The window is cut with `julianday`, like every
+    window here, because the stored text mixes naive and offset-carrying stamps.
+    """
+    rows = conn.execute(
+        select(applications.c.job_id, applications.c.status, applications.c.submitted_at)
+        .where(applications.c.status.in_(APPLIED_STATUSES))
+        .where(applications.c.submitted_at.is_not(None))
+        .where(
+            func.julianday(applications.c.submitted_at)
+            >= func.julianday(now) - RECENT_APPLICATION_DAYS
+        )
+    )
+    latest: dict[int, tuple[datetime, str]] = {}
+    for r in rows:
+        at = to_naive_utc(r.submitted_at)
+        job = int(r.job_id)
+        if job not in latest or at > latest[job][0]:
+            latest[job] = (at, str(r.status))
+    newest = _newest_postings(conn, latest)
+    by_company: dict[int, list[RecentApplication]] = {}
+    for job, (at, status) in latest.items():
+        if job in newest:
+            company, title = newest[job]
+            by_company.setdefault(company, []).append(
+                RecentApplication(job_id=job, title=title, applied_at=at, status=status)
+            )
+    for entries in by_company.values():
+        entries.sort(key=lambda a: (a.applied_at, a.job_id), reverse=True)
+    return by_company
 
 
 def _newest_open_eligible(

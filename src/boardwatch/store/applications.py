@@ -182,6 +182,8 @@ class AppliedTwin:
     """A posting on ANOTHER job, already applied to, whose current body is byte-identical."""
 
     posting_id: int
+    #: The twin's own job, so a reader can tell it apart from the lead's other applications (T401).
+    job_id: int
     title: str
     locations: tuple[str, ...]
     #: The latest submitted attempt's `submitted_at`, naive UTC. `None` where an application was
@@ -223,6 +225,7 @@ def applied_identical_jds(conn: Connection) -> dict[int, list[AppliedTwin]]:
         select(
             lead.c.id.label("lead_id"),
             twin.c.id,
+            twin.c.job_id,
             twin.c.title,
             twin.c.locations_json,
             applied.c.applied_at,
@@ -243,6 +246,7 @@ def applied_identical_jds(conn: Connection) -> dict[int, list[AppliedTwin]]:
         twins.setdefault(int(row.lead_id), []).append(
             AppliedTwin(
                 posting_id=int(row.id),
+                job_id=int(row.job_id),
                 title=str(row.title),
                 locations=tuple(row.locations_json or ()),
                 applied_at=row.applied_at,

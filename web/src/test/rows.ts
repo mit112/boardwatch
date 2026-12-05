@@ -60,6 +60,7 @@ export function queueRow(overrides: Partial<QueueRow> = {}): QueueRow {
     // is modelled.
     follow_up: null,
     applied_identical_jd: [],
+    company_recent_applications: [],
     ...overrides,
   };
 }

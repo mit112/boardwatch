@@ -138,6 +138,9 @@ class QueueRow:
     job_id: int
     title: str
     company: str
+    #: `postings.company_id`: the employer the company hiring view (T308) and the recent
+    #: applications at the same employer (T401) group by.
+    company_id: int
     #: The ATS the posting SITS ON — `companies.provider`, the ROW, never `classify_host` over
     #: `apply_url`. The job-apps lane writes the employer's own apply URL, so URL classification
     #: reads a lane copy as the employer's board; the same fact `standing_board_cross_host_keys`
@@ -372,6 +375,7 @@ def _delivered_select() -> Select[Any]:
             func.json_extract(artifacts.c.meta_json, "$.pdf_uri").label("pdf_uri"),
             postings.c.id.label("posting_id"),
             postings.c.job_id,
+            postings.c.company_id,
             postings.c.title,
             postings.c.locations_json,
             postings.c.remote_policy,
@@ -570,6 +574,7 @@ def _queue_row(
         job_id=int(row.job_id),
         title=str(row.title),
         company=str(row.company),
+        company_id=int(row.company_id),
         provider=str(row.provider),
         location=_location(row.locations_json),
         locations=_locations_list(row.locations_json),

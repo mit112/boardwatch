@@ -70,6 +70,21 @@ const AUTHORED: QueueRow[] = [
         applied_at: "2026-09-02T10:05:00+00:00",
       },
     ],
+    // Two, so the row's count and the pane's list are both on screen in dev (T401).
+    company_recent_applications: [
+      {
+        job_id: 28810,
+        title: "Firmware Engineer",
+        applied_at: "2026-09-18T16:00:00+00:00",
+        status: "interviewing",
+      },
+      {
+        job_id: 28655,
+        title: "Software Engineer, Validation",
+        applied_at: "2026-09-05T14:20:00+00:00",
+        status: "rejected",
+      },
+    ],
   },
   {
     posting_id: 39820,
@@ -609,6 +624,7 @@ function generate(count: number, seed: number, idBase: number): QueueRow[] {
       coverage: thin ? null : Math.round(random() * 100) / 100,
       off_target_reason: spec.offTarget,
       applied_identical_jd: [],
+      company_recent_applications: [],
     });
   }
   return rows;

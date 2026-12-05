@@ -254,6 +254,7 @@ def _queue_row(posting_id: int, company: str, title: str) -> QueueRow:
         job_id=posting_id,
         title=title,
         company=company,
+        company_id=1,
         provider="greenhouse",
         location=None,
         locations=(),

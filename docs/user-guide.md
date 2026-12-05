@@ -424,7 +424,7 @@ It offers five tools, all read-only:
 | Tool | What it returns |
 |---|---|
 | `list_leads` | Your delivered leads, ranked as the review page ranks them (`lane`, `limit`, `since_days`) |
-| `get_lead` | One lead's eligibility evidence with the quoted spans, the rules that abstained, résumé coverage, the job description (up to 6,000 characters) and the tailored PDF's path |
+| `get_lead` | One lead's eligibility evidence with the quoted spans, the rules that abstained, résumé coverage, the job description (up to 6,000 characters), the tailored PDF's path, and the other jobs at the same employer you applied to in the last 30 days |
 | `list_applications` | The applications you recorded, with the Applied page's counts |
 | `get_application` | One application's history and what was sent |
 | `skill_gaps` | The `boardwatch gaps` report |

@@ -2093,7 +2093,7 @@ def test_the_refresh_order_is_promotable_then_apply_then_rest_newest_first_and_n
     def row(posting_id: int, **kw: object) -> QueueRow:
         base = QueueRow(
             posting_id=posting_id, job_id=posting_id, title="Backend Engineer", company="Acme",
-            provider="greenhouse", location=None, locations=("Remote",), remote_policy=None,
+            company_id=1, provider="greenhouse", location=None, locations=("Remote",), remote_policy=None,
             posted_days=None, first_seen=utcnow(), status="open", verdict="eligible",
             apply_url=None, delivered_run_id=1, tex_uri="file:///t.tex", pdf_uri=None,
             target_flag=None, role="in_field",

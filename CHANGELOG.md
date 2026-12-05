@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A lead says how many other roles at its employer you applied to in the last 30 days (T401).** The row reads
+  "Applied to N other roles here in 30 days", and the job's pane lists each one with its title, date and status. MCP's
+  `get_lead` returns the same list. "The same employer" is the grouping the company hiring view uses: a job belongs to
+  the company of its newest posting. A job with an identical description is left to the existing "Applied to an
+  identical posting" note, and the lead's own job is never listed. Only a submitted application counts, so `interested`
+  and an undone application do not. It is a note only: nothing is held, hidden or re-ranked because of it (D-731).
+
 ## [0.8.0] - 2026-12-05
 
 Catches the published package up to `main` (104 commits since 0.7.0). **Finding boards:** `init` and
