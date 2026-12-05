@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 
 import { getOutcomes } from "../api/client";
 import type { OutcomeRate, Outcomes } from "../api/types";
+import { FastRejections } from "./FastRejections";
 
 /*
  * T399: does the score predict employer answers? T398's report (`stats outcomes`, the same
@@ -171,6 +172,7 @@ export function OutcomesPanel({ refresh }: { refresh?: unknown }) {
       <p className="mt-2 max-w-[70ch] text-xs text-fg-3">
         {`Under ${String(rules.rate_floor)} resolved applications a cell shows k of n, not a rate; — means none is resolved yet. Each rate's range is its Wilson 95% interval. Two segments differ only when each has ${String(rules.compare_floor)} resolved and the ranges do not overlap.`}
       </p>
+      <FastRejections refresh={refresh} />
     </section>
   );
 }

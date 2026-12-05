@@ -2444,6 +2444,25 @@ def test_outcomes_route_serves_the_stats_outcomes_report(live: Live, engine: Eng
     assert call(live, "/api/outcomes").status == 401
 
 
+def test_fast_rejections_route_serves_the_stats_list(live: Live, engine: Engine) -> None:
+    """T400: a lead marked applied and rejected on the page minutes later is a fast rejection,
+    read through the same `fast_rejections_payload` as `stats outcomes --fast-rejections`."""
+    with engine.begin() as conn:
+        posting_id, job_id = _deliver(conn, "one")
+    call(live, f"/api/queue/{posting_id}/applied", method="POST", bearer=live.token)
+    application_id = _application_id(engine, job_id)
+    moved = call(live, f"/api/applications/{application_id}/status", method="POST",
+                 bearer=live.token, body={"status": "rejected"})
+    assert moved.status == 200, moved.body[:200]
+    got = call(live, "/api/fast-rejections", bearer=live.token)
+    assert got.status == 200, got.body[:200]
+    report = got.json()
+    assert report["listed"] == 1
+    assert [r["posting_id"] for r in report["rows"]] == [posting_id]
+    assert report["wording"] == "possible unstated requirement"
+    assert call(live, "/api/fast-rejections").status == 401
+
+
 def test_a_status_move_appends_one_event_and_a_repeat_appends_none(
     live: Live, engine: Engine
 ) -> None:

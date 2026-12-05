@@ -21,6 +21,7 @@ from boardwatch.cli.context import build_context
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
 from boardwatch.eligibility.facts import ProfileRowInvalid
+from boardwatch.reports.fast_rejections import fast_rejections_payload
 from boardwatch.reports.outcomes import count_withdrawn, load_records, outcomes_report
 from boardwatch.reports.stats import compute_stats
 from boardwatch.store.db import (
@@ -89,6 +90,11 @@ def stats(
 def outcomes(
     ctx: typer.Context,
     as_json: bool = typer.Option(False, "--json", help="Emit one JSON object."),
+    fast: bool = typer.Option(
+        False, "--fast-rejections",
+        help="Instead: rejections within 48 h of submitting, with the rules that abstained on "
+        "each posting (a possible unstated requirement, never a verdict).",
+    ),
 ) -> None:
     """Whether your applications' responses follow boardwatch's score: response, interview
     and offer rates by score band and other segments, with their intervals."""
@@ -107,15 +113,65 @@ def outcomes(
         raise typer.Exit(code=1) from None
     try:
         with engine.connect() as conn:
-            report = outcomes_report(
-                load_records(conn), utcnow(), withdrawn=count_withdrawn(conn)
-            )
+            if fast:
+                try:
+                    report = fast_rejections_payload(conn, settings)
+                except ProfileRowInvalid as exc:
+                    refuse_unusable_profile_row(exc, out)
+            else:
+                report = outcomes_report(
+                    load_records(conn), utcnow(), withdrawn=count_withdrawn(conn)
+                )
     finally:
         engine.dispose()
     if as_json:
         emit_json(report)
         return
+    if fast:
+        _print_fast_rejections(report)
+        return
     _print_outcomes(report)
+
+
+def _print_fast_rejections(report: dict[str, Any]) -> None:
+    console.print(
+        f"Fast rejections: {report['listed']} answered with a rejection within "
+        f"{report['window_hours']} h of submitting. Each lists the rules that could not decide on "
+        f"its posting: a {report['wording']}, never a verdict and never a rank change. You can "
+        "add the missing profile fact; a catalog pattern goes through the corpus process."
+    )
+    if report["without_evaluation"]:
+        console.print(
+            f"{report['without_evaluation']} have no stored eligibility evaluation, so nothing "
+            "is known about their rules; they are left out of the counts below."
+        )
+    for family in report["families"]:
+        console.print(
+            f"{escape(family['family'])} abstained on {family['rejections']} of "
+            f"{report['with_evaluation']}"
+        )
+    for row in report["rows"]:
+        where = (
+            "posting not recorded" if row["posting_id"] is None
+            else f"{row['company']} — {row['title']} (posting {row['posting_id']})"
+        )
+        console.print(
+            f"application {row['application_id']}: {escape(where)}, rejected after "
+            f"{row['hours_to_rejection']:.1f} h"
+        )
+        if row["evaluation"] is None:
+            console.print("  no stored evaluation")
+        elif not row["abstains"]:
+            console.print(f"  no rule abstained ({row['evaluation']} evaluation)")
+        for a in row["abstains"]:
+            fact = (
+                f"missing fact {a['missing_fact']}" if a["missing_fact"]
+                else f"reason {a['reason'] or 'not recorded'}"
+            )
+            console.print(
+                f"  {escape(a['rule_id'])} ({a['requiredness']}): {escape(fact)}"
+                f" [{row['evaluation']} evaluation]"
+            )
 
 
 def _said(r: dict[str, Any]) -> str:

@@ -313,6 +313,7 @@ it and the jobs it covered. Re-running the same file writes nothing.
 ```bash
 boardwatch stats outcomes          # the tables
 boardwatch stats outcomes --json
+boardwatch stats outcomes --fast-rejections   # rejections within 48 h, and the rules that abstained
 ```
 
 `stats outcomes` asks whether employers answered the applications boardwatch scored higher more
@@ -335,6 +336,20 @@ recorded what was sent are in the `unknown` segment. Nothing here changes the ra
 viewer shows the same report on the Applied page, in the **Outcomes** panel under Application
 analysis: the headline, the in-flight count, and a table per segment (pick the segment from
 **Segment by**) where a cell under the floor shows k of n and no percentage.
+
+### Fast rejections
+
+A rejection that comes within two days of submitting usually comes from an automated screen,
+often a knockout question the posting never states. `stats outcomes --fast-rejections` lists each
+application whose first answer was a rejection dated within 48 hours of when you sent it, with the
+rules of that posting's eligibility check that could not decide, and the profile fact each one
+lacked. It also counts, per rule family, how many fast rejections it abstained on ("work
+authorization abstained on 7 of 9"). Read it as a **possible unstated requirement**, never a
+verdict: a rule that found the requirement unmet is not listed, and nothing here changes a verdict
+or the ranking. If a rule names a fact you can state, add it to your profile. Imported rejections,
+undated imports, and a rejection after an interview are left out. A rejection you date with `--at`
+or the **Dated** field is stamped at local noon on that day, so one near the 48-hour line can fall
+on either side of it. The same list is at the bottom of the Outcomes panel.
 
 ## Where you stand
 
