@@ -322,7 +322,8 @@ the way to the readout.""",
         """Whether your applications' answers follow boardwatch's score: responded, interviewed
 and offer rates by score band, lane, provider, persona, coverage band, days from first seen to
 applied, and judge verdict, each read from what was recorded when you marked it applied. Tiers
-come from the whole history (a rejection after an interview reached the interview tier); an
+come from the current application, since its latest move into applied (a rejection after an
+interview reached the interview tier; a re-application after a withdrawal starts fresh); an
 application under 21 days old with no answer is in flight and in no rate. A rate needs 10
 resolved applications and carries a Wilson 95% interval; a comparison needs 20 a side and
 intervals that do not overlap, else "not distinguishable at this n". Takes `--json`. It opens the

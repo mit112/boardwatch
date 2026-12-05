@@ -254,12 +254,13 @@ All notable changes to this project are documented here. The format follows
 - **`boardwatch stats outcomes`: does the score predict answers? (T398, D-743).** For the applications you
   recorded as applied, the responded, interviewed and offer rates by score band, lane, provider, persona, coverage
   band, days from first seen to applied, and judge verdict, each read from the `sent` record taken when you marked
-  it applied (none: the `unknown` segment). Tiers come from the whole history, so a rejection after an interview
-  reached the interview tier. An application under 21 days old with no answer is in flight and in no rate. A rate
+  it applied (none: the `unknown` segment). Tiers come from the current application, from its latest move into
+  applied, so a rejection after an interview reached the interview tier and a re-application after a withdrawal
+  starts fresh. An application under 21 days old with no answer is in flight and in no rate. A rate
   needs 10 resolved applications and carries a Wilson 95% interval; a comparison needs 20 a side and intervals that
   do not overlap. The median days to an answer counts those still waiting, and leaves out same-day answers recorded
-  more than 7 days late and imports that gave no date. `GET /api/outcomes` serves the same report. Read-only.
-  `stats` alone is unchanged.
+  more than 7 days late, imports that gave no date, and applications recorded straight as an answer.
+  `GET /api/outcomes` serves the same report. Read-only. `stats` alone is unchanged.
 - **Date a status change, and name the interview stage (T397, D-742).** `track status --at YYYY-MM-DD` and a **Dated**
   field beside the status on the Applied page stamp the change on the day it happened, so a rejection logged a week
   late no longer reads a week slower. Left untouched, the field sends nothing and the change is stamped the moment it

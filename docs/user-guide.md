@@ -316,8 +316,9 @@ boardwatch stats outcomes --json
 ```
 
 `stats outcomes` asks whether employers answered the applications boardwatch scored higher more
-often. It reads each application's whole history and what was recorded when you marked it applied
-(score, lane, provider, persona, coverage, judge verdict, when the posting was first seen), and
+often. It reads each application's history since you last marked it applied (a re-application
+after a withdrawal starts fresh) and what was recorded when you marked it applied (score, lane,
+provider, persona, coverage, judge verdict, when the posting was first seen), and
 reports, per segment, how many applications responded (any move to interviewing, offer or
 rejected), reached an interview, and got an offer. A rejection after an interview still counts as
 an interview. An application under 21 days old with no answer is **in flight** and counted apart:
@@ -328,7 +329,8 @@ applications (below that it prints "k of n"), every rate carries a Wilson 95% in
 segments are called different only when each has 20 resolved applications and their intervals do
 not overlap; otherwise it says "not distinguishable at this n". The median days to an answer says
 how many are still waiting, and leaves out answers you logged on the submission day more than a
-week later and imports that gave no date. Applications imported or marked before boardwatch
+week later, imports that gave no date, and applications recorded straight as an answer (they
+have no submission time). Applications imported or marked before boardwatch
 recorded what was sent are in the `unknown` segment. Nothing here changes the ranking. The web
 viewer serves the same report as JSON at `/api/outcomes`; no page shows it yet.
 

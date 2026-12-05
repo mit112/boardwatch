@@ -108,7 +108,7 @@ class Record:
 
 @dataclass(frozen=True)
 class Fold:
-    """One application's tiers, from its whole history."""
+    """One application's tiers, from its current cycle."""
 
     record: Record
     responded: bool

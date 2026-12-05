@@ -362,7 +362,53 @@ def test_load_records_reads_the_ledger_and_leaves_other_statuses_out(
     assert [r.application_id for r in records] == [applied]
     assert [e.to_status for e in records[0].events] == ["applied", "interviewing", "rejected"]
     assert records[0].sent is None
+    # Undated, but not an import: its creation is when it was sent.
+    assert records[0].undated_import is False
     assert oc.fold(records[0], utcnow() + timedelta(days=1)).interviewed
+
+
+def test_the_text_output_names_every_count_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One answer with no submission time and 3 withdrawn: the text says both, as `--json`
+    does. Mutation watched failing: the median line without `timing_unknown`."""
+    from rich.console import Console
+
+    from boardwatch.cli import stats_cmd
+
+    at = NOW - timedelta(days=5)
+    imported = Record(1, "rejected", None, (Event("rejected", at, at, event_type="created"),), None)
+    out = Console(record=True, width=400)
+    monkeypatch.setattr(stats_cmd, "console", out)
+    stats_cmd._print_outcomes(outcomes_report([imported], NOW, withdrawn=3))
+    text = out.export_text()
+    assert "3 withdrawn, left out." in text
+    assert "1 with no submission time excluded" in text
+
+
+def test_a_re_application_reads_the_snapshot_of_its_own_cycle(
+    _scratch: None, tmp_path: Path
+) -> None:
+    """Applied with a 0.1 snapshot, withdrawn, re-applied with none: the record has no snapshot
+    (segment `unknown`), never the old one. Mutation watched failing: the newest snapshot over
+    every event (score band 0.0-0.2)."""
+    from sqlalchemy import insert
+
+    from boardwatch.store.applications import create_application, set_application_status
+    from boardwatch.store.db import ensure_schema, get_engine
+    from boardwatch.store.tables import jobs
+
+    engine = get_engine(tmp_path / "data")
+    ensure_schema(engine)
+    with engine.begin() as conn:
+        job = int(conn.execute(insert(jobs).values(created_at=NOW)).inserted_primary_key[0])
+        app = create_application(conn, job_id=job, posting_version_id=None, status="applied",
+                                 source="user", detail={"sent": {"score": 0.1}})
+        set_application_status(conn, application_id=app, to_status="withdrawn", source="user")
+        set_application_status(conn, application_id=app, to_status="applied", source="user")
+    with engine.connect() as conn:
+        records = oc.load_records(conn)
+    engine.dispose()
+    assert [e.to_status for e in records[0].events] == ["applied"]
+    assert records[0].sent is None
 
 
 def test_an_import_without_a_date_has_an_unknown_start(_scratch: None, tmp_path: Path) -> None:

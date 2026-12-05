@@ -133,7 +133,7 @@ def _print_outcomes(report: dict[str, Any]) -> None:
         f"{report['applications']} applications: {report['resolved']} resolved, "
         f"{report['in_flight']} in flight (no answer yet, under {rules['no_response_after_days']} "
         f"days; in no rate), {report['no_snapshot']} with no record of what was sent (segment "
-        "`unknown`)."
+        f"`unknown`). {report['withdrawn_left_out']} withdrawn, left out."
     )
     console.print(report["headline"]["text"])
     overall = report["overall"]
@@ -145,7 +145,8 @@ def _print_outcomes(report: dict[str, Any]) -> None:
     median = "—" if d["median_days"] is None else f"{d['median_days']:.1f} days"
     console.print(
         f"Median days to an answer: {median} (n={d['n']}; {d['still_waiting']} still waiting, "
-        f"excluded; {d['catch_up_excluded']} same-day catch-up entries excluded)."
+        f"excluded; {d['catch_up_excluded']} same-day catch-up entries excluded; "
+        f"{d['timing_unknown']} with no submission time excluded)."
     )
     console.print(
         f"Rates need {rules['rate_floor']} resolved applications (below that, k of n); a "
