@@ -135,6 +135,7 @@ from boardwatch.store.company_hiring_queries import (
 )
 from boardwatch.store.delivery_queries import (
     STATUS_CLOSED,
+    STATUS_UNVERIFIABLE,
     AppliedRow,
     QueueDetail,
     QueueRow,
@@ -757,11 +758,16 @@ def _freshness(conn: Connection, rows: Sequence[QueueRow]) -> dict[int, dict[str
     employer date (None when not a reset, or the provider's date is not a publish date), its
     reopen count, and when the earlier posting it re-posts closed (None when none)."""
     reopened = reopen_counts(conn, (row.posting_id for row in rows))
+    # A repost needs a board scanned whole: on one nothing enumerates (a lane's find), absence
+    # from a search is not the posting being gone.
     reposted = earlier_closures(
         conn,
         (
-            RepostProbe(row.posting_id, row.company_id, row.normalized_title, row.first_seen)
+            RepostProbe(
+                row.posting_id, row.company_id, row.provider, row.normalized_title, row.first_seen
+            )
             for row in rows
+            if row.status != STATUS_UNVERIFIABLE
         ),
     )
     return {

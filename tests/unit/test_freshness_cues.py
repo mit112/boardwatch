@@ -11,6 +11,7 @@ The provider names below are literals from the decision (D-745), never read from
 
 from __future__ import annotations
 
+import inspect
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -21,9 +22,11 @@ from sqlalchemy import Connection, Engine, insert, select, text, update
 from boardwatch.core.normalize import normalize_title
 from boardwatch.core.settings import load_settings
 from boardwatch.delivery.api import ApiContext, detail_payload, queue_payload
+from boardwatch.providers.registry import PROVIDER_CLASSES
 from boardwatch.reports.outcomes import DIMENSIONS, NONE, Record
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.events import append_event
+from boardwatch.store.freshness_queries import LISTED_WITHOUT_REFRESH
 from boardwatch.store.tables import postings, runs
 from tests.unit.test_web_server import NOW, _deliver, _undelivered
 
@@ -199,6 +202,40 @@ def test_an_instant_swap_is_a_repost_though_the_old_id_closes_after_the_new_one_
         lead = _lead(conn)
         _earlier(conn, lead, "swapped", first_seen_days=20, last_seen_days=1, closed_days=-1)
     assert _reposted(engine, ctx, lead) == NOW + timedelta(days=1)
+
+
+def test_no_repost_cue_where_a_listed_posting_keeps_an_old_last_sighting(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """The instant swap above, on Workday: its scan lists a known id without refreshing its
+    `last_seen_at`, so that column cannot say the two were never listed together."""
+    with engine.begin() as conn:
+        lead = _lead(conn, provider="workday")
+        _earlier(conn, lead, "swapped", first_seen_days=20, last_seen_days=1, closed_days=-1)
+    assert _reposted(engine, ctx, lead) is None
+
+
+def test_no_repost_cue_on_a_board_nothing_enumerates(engine: Engine, ctx: ApiContext) -> None:
+    """A lane's find on an unwatched board: dropping out of a search is not the posting gone."""
+    with engine.begin() as conn:
+        lead, _ = _deliver(conn, "lead", watched=False)
+        _set(conn, lead, normalized_title=normalize_title("Software Engineer"))
+        _earlier(conn, lead, "swapped", title="Software Engineer",
+                 first_seen_days=20, last_seen_days=1, closed_days=-1)
+    with engine.connect() as conn:
+        row = detail_payload(conn, ctx, lead)
+    assert row is not None and row["row"]["status"] == "unverifiable"
+    assert row["row"]["freshness"]["reposted_after_close"] is None
+
+
+def test_the_lagging_providers_are_exactly_those_that_pass_listed_ids() -> None:
+    """Derived from the sources, so a new provider that lists without refreshing joins the set or
+    fails here."""
+    lagging = {
+        cls.name for cls in PROVIDER_CLASSES
+        if "listed_ids=" in inspect.getsource(inspect.getmodule(cls))  # type: ignore[arg-type]
+    }
+    assert lagging == LISTED_WITHOUT_REFRESH
 
 
 def test_siblings_first_seen_in_one_sweep_are_not_a_repost(

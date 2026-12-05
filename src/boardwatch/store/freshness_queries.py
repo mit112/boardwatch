@@ -16,6 +16,8 @@ Three cues, each read from what the store already holds:
   (siblings from one sweep are parallel openings), and a title is matched by identity, never by
   similarity (per-city variants are different openings). The last sighting is within
   `REPOST_WINDOW` of this posting's first sighting. The date named is the earlier one's close.
+  Not computed on `LISTED_WITHOUT_REFRESH` boards, where `last_seen_at` lags, nor (the caller's
+  filter) on a board nothing enumerates, where absence from a search is not a posting gone.
 
 Stored instants mix naive-UTC and offset-carrying text, so every comparison here is made in Python
 on `to_naive_utc` values; no SQL compares a raw timestamp.
@@ -48,6 +50,14 @@ PUBLISHED_DATE_PROVIDERS = frozenset(
 #: How far the employer's date may sit after the first sighting before it reads as a reset. One day
 #: absorbs a date-only field and the gap between a board's publish and the next scan.
 RESTAMP_SLACK = timedelta(days=1)
+#: The providers that list a known posting without fetching it again (they pass `listed_ids`). The
+#: scan resets such a posting's miss counter but leaves its `last_seen_at` at its last fetch
+#: (`scan.apply._reset_listed_but_unrefreshed`), so it cannot say when the posting was last listed:
+#: on 2026-12-05, 97-99% of their open postings had a `last_seen_at` over 3 days old. No repost cue
+#: on these boards. A test derives this set from the provider sources.
+LISTED_WITHOUT_REFRESH = frozenset(
+    {"apple", "eightfold", "oraclehcm", "phenom", "smartrecruiters", "workday"}
+)
 #: The least time between the two first sightings for a repost: one sweep's siblings are parallel
 #: openings, not a repost.
 REPOST_MIN_SPAN = timedelta(days=7)
@@ -86,6 +96,7 @@ class RepostProbe:
 
     posting_id: int
     company_id: int
+    provider: str
     normalized_title: str
     first_seen: datetime
 
@@ -98,7 +109,8 @@ def earlier_closures(conn: Connection, leads: Iterable[RepostProbe]) -> dict[int
     their boards whose stored title is one of theirs."""
     by_key: dict[tuple[int, str], list[RepostProbe]] = {}
     for lead in leads:
-        if lead.normalized_title:  # a row built without one matches nothing
+        # a row built without a title matches nothing; a lagging `last_seen_at` decides nothing
+        if lead.normalized_title and lead.provider not in LISTED_WITHOUT_REFRESH:
             by_key.setdefault((lead.company_id, lead.normalized_title), []).append(lead)
     if not by_key:
         return {}

@@ -38054,13 +38054,21 @@ segment. Facts on the lead only: no hold, rank, verdict or gate reads them.
   never listed together) and no more than 90 days before it; first seen at least 7 days before this posting's first
   sighting. The most recent close among them is named. `last_seen_at`, not `closed_at`: a board closes a posting only
   after two missed scans, so the commonest repost, an instant swap, closes the old id a scan after the new one appears
-  (found in review; a `closed_at` rule found 284 of the 5,588 leads, this one 391). One read per chunk of the page's
-  boards (0.35 s warm for 5,588 leads on the live store).
+  (found in review). That needs a `last_seen_at` that says when the posting was last listed, so the cue is computed only
+  on a board scanned whole (not `unverifiable`: a lane's find on an unwatched board drops out of a search without being
+  gone) whose provider refreshes every listed posting. The six that pass `listed_ids` (Workday, Oracle HCM,
+  SmartRecruiters, Eightfold, Phenom, Apple) list a known posting without fetching it, and the scan resets its miss
+  counter without touching `last_seen_at`: 97-99% of their open postings had one over 3 days old on 2026-12-05.
+  `LISTED_WITHOUT_REFRESH` holds them, and a test derives the set from the provider sources. On the live store's open
+  tailored postings on watched boards, 168 of 5,588 have a repost (Greenhouse 70, Workable 60, Ashby 31). One read per
+  chunk of the page's boards (0.35 s warm).
 - **Outcomes:** the "employer date reset" segment reads the `sent` snapshot's provider, `posted_at` and `first_seen`,
   so it is the reading when the application was sent: `reset`, `not reset`, or `none`.
 - The wording never says "ghost" or "risk".
 
-**Rejected.** Deciding "gone before" on `closed_at`: it misses every instant swap. All providers for the date reset: on the five edit-date providers it would call every edit a reset.
+**Rejected.** Deciding "gone before" on `closed_at`: it misses every instant swap. Writing `last_seen_at` for every
+listed-but-unfetched posting in the scan: an UPDATE of hundreds of thousands of Workday rows a night, outside this
+ticket; a follow-up if the cue is wanted on those boards. All providers for the date reset: on the five edit-date providers it would call every edit a reset.
 Inferring the field's meaning from provider documentation instead of measuring. A fuzzy title match: it merges per-city
 variants (Jaccard 0.6 merges "Senior Software Engineer, Austin" with "..., Denver"). career-ops' 1-day minimum span: the
 ticket set 7, so a quick close-and-reopen of parallel openings in one week is not called a repost. The employer grouping

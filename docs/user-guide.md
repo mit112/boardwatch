@@ -499,7 +499,10 @@ ranking or any rule's call.
 - **Reopened N times.** The posting closed and later came back.
 - **A posting with this title here closed on (date).** An earlier posting on the same board had
   exactly the same title. It was gone from the board before this one appeared, no more than 90 days
-  before, and has closed since. boardwatch first saw it at least 7 days before this one. Two postings first seen in the same
+  before, and has closed since. boardwatch first saw it at least 7 days before this one. This shows
+  only for a board boardwatch scans whole and whose every listed posting it sees again each scan,
+  so not on Workday, Oracle HCM, SmartRecruiters, Eightfold, Phenom or Apple, and not for a
+  posting found only through a search. Two postings first seen in the same
   week are counted as separate openings. A title that differs only by a city is a different job.
 
 ## Configuration
