@@ -90,6 +90,8 @@ class Event:
     event_type: str = "status_change"
     from_status: str | None = None
     sent: Mapping[str, Any] | None = None
+    #: `application_events.source`: who wrote the event (`user`, `web`, `import`, ...).
+    source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -164,7 +166,7 @@ def load_records(conn: Connection) -> list[Record]:
             events[row.application_id].append(Event(
                 row.to_status, to_naive_utc(row.occurred_at), to_naive_utc(row.recorded_at),
                 event_type=str(row.event_type), from_status=row.from_status,
-                sent=sent if isinstance(sent, dict) else None,
+                sent=sent if isinstance(sent, dict) else None, source=row.source,
             ))
             if row.event_type == "created" and row.source == IMPORT_SOURCE:
                 undated.add(row.application_id)
