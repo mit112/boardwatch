@@ -20,10 +20,8 @@ from boardwatch.cli._profile_row import refuse_unusable_profile_row
 from boardwatch.cli.context import build_context
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
-from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.facts import ProfileRowInvalid
-from boardwatch.eligibility.preflight import current_identity
-from boardwatch.reports.fast_rejections import load_fast_rejections
+from boardwatch.reports.fast_rejections import fast_rejections_payload
 from boardwatch.reports.outcomes import count_withdrawn, load_records, outcomes_report
 from boardwatch.reports.stats import compute_stats
 from boardwatch.store.db import (
@@ -116,12 +114,10 @@ def outcomes(
     try:
         with engine.connect() as conn:
             if fast:
-                catalog = load_rules(settings.config_dir)
                 try:
-                    identity = current_identity(conn, settings, catalog=catalog)
+                    report = fast_rejections_payload(conn, settings)
                 except ProfileRowInvalid as exc:
                     refuse_unusable_profile_row(exc, out)
-                report = load_fast_rejections(conn, load_records(conn), catalog, identity)
             else:
                 report = outcomes_report(
                     load_records(conn), utcnow(), withdrawn=count_withdrawn(conn)

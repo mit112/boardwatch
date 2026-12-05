@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("../api/client", () => ({ getOutcomes: vi.fn() }));
+vi.mock("../api/client", () => ({ getOutcomes: vi.fn(), getFastRejections: vi.fn() }));
 
-import { getOutcomes } from "../api/client";
+import { getFastRejections, getOutcomes } from "../api/client";
 import type { OutcomeRate, OutcomeSegmentRow, Outcomes } from "../api/types";
 import { OutcomesPanel } from "../components/OutcomesPanel";
 
@@ -104,6 +104,22 @@ function cells(table: HTMLElement): string[][] {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getFastRejections).mockResolvedValue({
+    window_hours: 48,
+    wording: "possible unstated requirement",
+    listed: 0,
+    with_evaluation: 0,
+    without_evaluation: 0,
+    families: [],
+    rows: [],
+  });
+});
+
+it("holds the fast rejections inside the panel", async () => {
+  vi.mocked(getOutcomes).mockResolvedValue(report());
+  render(<OutcomesPanel />);
+  const panel = await screen.findByRole("region", { name: "Outcomes" });
+  expect(await within(panel).findByRole("region", { name: "Fast rejections" })).toBeDefined();
 });
 
 it("shows a rate and its interval over the floor, and only k of n under it", async () => {

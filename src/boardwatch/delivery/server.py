@@ -103,6 +103,7 @@ from boardwatch.eligibility.catalog import CatalogError
 from boardwatch.eligibility.facts import ProfileRowInvalid
 from boardwatch.eligibility.preflight import current_identity
 from boardwatch.pipeline.run_status import read_run_status
+from boardwatch.reports.fast_rejections import fast_rejections_payload
 from boardwatch.reports.outcomes import count_withdrawn, load_records, outcomes_report
 from boardwatch.store.applications import (
     ApplicationStatus,
@@ -561,6 +562,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     lambda conn, _ctx: outcomes_report(
                         load_records(conn), utcnow(), withdrawn=count_withdrawn(conn)
                     )
+                ))
+                return
+            if path == "/api/fast-rejections":
+                # T400: the same list as `stats outcomes --fast-rejections`, read-only.
+                self._json(HTTPStatus.OK, self._read(
+                    lambda conn, ctx: fast_rejections_payload(conn, ctx.settings)
                 ))
                 return
             if path == "/api/version":

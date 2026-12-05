@@ -40,6 +40,7 @@ import type {
   NearMissesResponse,
   LeadAging,
   Outcomes,
+  FastRejections,
   CompanyHiring,
   Gaps,
   PostingLifetime,
@@ -267,6 +268,9 @@ export const getAnswers = (): Promise<Answers> => request<Answers>("/api/answers
 export const getLeadAging = (): Promise<LeadAging> => request<LeadAging>("/api/lead-aging");
 
 export const getOutcomes = (): Promise<Outcomes> => request<Outcomes>("/api/outcomes");
+
+export const getFastRejections = (): Promise<FastRejections> =>
+  request<FastRejections>("/api/fast-rejections");
 
 export const getSourceYield = (): Promise<SourceYieldResponse> =>
   request<SourceYieldResponse>("/api/source-yield");

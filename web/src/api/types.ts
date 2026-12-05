@@ -817,6 +817,39 @@ export interface OutcomeSegmentRow {
   offer: OutcomeRate;
 }
 
+/* `GET /api/fast-rejections` (T400): rejections within `window_hours` of submitting, with the
+ * rules of each posting's eligibility chain that abstained. A possible unstated requirement,
+ * never a verdict: an `unmet` rule is never listed. */
+export interface FastRejectionAbstain {
+  rule_id: string;
+  family: string;
+  requiredness: string;
+  /** The profile field the rule lacked, from `missing_profile_field:<field>`; null otherwise. */
+  missing_fact: string | null;
+  reason: string | null;
+}
+
+export interface FastRejectionRow {
+  application_id: number;
+  posting_id: number | null;
+  title: string | null;
+  company: string | null;
+  hours_to_rejection: number;
+  /** "current", "historical", or null when no evaluation is stored for the posting. */
+  evaluation: "current" | "historical" | null;
+  abstains: FastRejectionAbstain[];
+}
+
+export interface FastRejections {
+  window_hours: number;
+  wording: string;
+  listed: number;
+  with_evaluation: number;
+  without_evaluation: number;
+  families: { family: string; rejections: number }[];
+  rows: FastRejectionRow[];
+}
+
 export interface Outcomes {
   applications: number;
   in_flight: number;

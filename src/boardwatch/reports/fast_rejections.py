@@ -33,9 +33,11 @@ from typing import Any
 
 from sqlalchemy import Connection, select
 
+from boardwatch.core.settings import Settings
 from boardwatch.eligibility.audit import AuditView, load_audit
-from boardwatch.eligibility.catalog import RulesCatalog
-from boardwatch.reports.outcomes import RESPONSE_STATUSES, Record
+from boardwatch.eligibility.catalog import RulesCatalog, load_rules
+from boardwatch.eligibility.preflight import current_identity
+from boardwatch.reports.outcomes import RESPONSE_STATUSES, Record, load_records
 from boardwatch.store.lead_aging_queries import IMPORT_SOURCE
 from boardwatch.store.tables import applications, companies, posting_versions, postings
 
@@ -157,3 +159,12 @@ def load_fast_rejections(
             abstains=[] if audit is None else abstains(audit),
         ))
     return fast_rejections_report(rows)
+
+
+def fast_rejections_payload(conn: Connection, settings: Settings) -> dict[str, Any]:
+    """The report as `stats outcomes --fast-rejections` and `GET /api/fast-rejections` serve it:
+    the catalog and the live profile's identity, as the detail pane loads them. Raises
+    `ProfileRowInvalid` on an unusable profile row, which each caller reports its own way."""
+    catalog = load_rules(settings.config_dir)
+    identity = current_identity(conn, settings, catalog=catalog)
+    return load_fast_rejections(conn, load_records(conn), catalog, identity)

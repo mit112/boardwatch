@@ -251,6 +251,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Fast rejections: a review list of possible unstated requirements (T400, D-744).**
+  `stats outcomes --fast-rejections`, `GET /api/fast-rejections` and the bottom of the Outcomes panel list each
+  application whose first answer was a rejection dated within 48 hours of a known submission, with the rules of
+  its posting's eligibility chain that abstained and the profile fact each lacked, and count the fast rejections
+  each rule family abstained on. Never a verdict: an `unmet` rule is not listed, and nothing changes a verdict or a
+  rank. Imported rejections, undated imports and rejections after an interview are left out.
 - **An Outcomes panel on the Applied page (T399).** The `stats outcomes` report under Application analysis:
   the headline comparing the top and bottom score bands, the in-flight count, what the median leaves out, and a
   table per segment (score band, lane, provider and the rest, chosen from **Segment by**) with each rate and its

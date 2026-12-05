@@ -432,6 +432,16 @@ function route(method: string, path: string, body: unknown): unknown {
       totals: { built: 0, applied: 0, closed: 0, skipped: 0, open: 0, apply_rate: null, settled_rate: null },
       boards: [],
     };
+  if (method === "GET" && path === "/api/fast-rejections")
+    return {
+      window_hours: 48,
+      wording: "possible unstated requirement",
+      listed: 0,
+      with_evaluation: 0,
+      without_evaluation: 0,
+      families: [],
+      rows: [],
+    };
   if (method === "GET" && path === "/api/outcomes") {
     const none = { k: 0, n: 0, rate: null, ci: null };
     return {
