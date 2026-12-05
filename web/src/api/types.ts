@@ -278,6 +278,13 @@ export interface QueueRow {
    * is — an older server omits the key — so every read is `?? []`.
    */
   applied_identical_jd?: AppliedIdenticalJd[];
+  /**
+   * T401. The OTHER jobs at this employer the owner applied to in the last 30 days, most recent
+   * first; never this lead's own job, and never a job already named in `applied_identical_jd`.
+   * `[]` when there are none. A note, never a hold: nothing reads it to hide or re-rank a lead.
+   * Optional on the wire for the reason `follow_up` is, so every read is `?? []`.
+   */
+  company_recent_applications?: CompanyRecentApplication[];
 }
 
 /** One applied posting whose job description is byte-identical to the lead's. */
@@ -288,6 +295,16 @@ export interface AppliedIdenticalJd {
   location: string | null;
   /** When the application was submitted, with an explicit UTC offset; `null` when never recorded. */
   applied_at: string | null;
+}
+
+export interface CompanyRecentApplication {
+  job_id: number;
+  /** The job's newest posting's title. */
+  title: string;
+  /** When the application was submitted, with an explicit UTC offset. */
+  applied_at: string;
+  /** The application's status: `applied`, `interviewing`, `offer` or `rejected`. */
+  status: string;
 }
 
 export interface QueueCounts {

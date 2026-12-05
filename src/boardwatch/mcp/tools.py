@@ -238,6 +238,8 @@ def get_lead(conn: Connection, ctx: ApiContext, args: dict[str, Any]) -> dict[st
         "status": row["status"],
         "review_reason": row["review_reason"],
         "off_target_reason": row["off_target_reason"],
+        # T401: the other jobs at this employer applied to in the last 30 days. A note, not a hold.
+        "company_recent_applications": row["company_recent_applications"],
     })
     return {
         "lead": lead,
@@ -263,6 +265,8 @@ def get_lead(conn: Connection, ctx: ApiContext, args: dict[str, Any]) -> dict[st
             "eligibility.requirements[].quote", "eligibility.requirements[].rationale",
             # The PDF's folder and file names are planned from the company and the title.
             "jd_text", "pdf_path",
+            # The newest posting's title of each other job.
+            "lead.company_recent_applications[].title",
         ],
     }
 
@@ -370,8 +374,9 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
             "One delivered lead in full: its eligibility evidence (which rule disposed of which "
             "requirement, the span it quotes from the frozen job description, and which rules "
             "abstained), the résumé coverage terms covered and missing, the frozen job "
-            "description text (at most 6,000 characters, with a `truncated` flag), and the "
-            "tailored PDF's path. " + _UNTRUSTED
+            "description text (at most 6,000 characters, with a `truncated` flag), the "
+            "tailored PDF's path, and the other jobs at the same employer applied to in the "
+            "last 30 days. " + _UNTRUSTED
         ),
         "inputSchema": {
             "type": "object",

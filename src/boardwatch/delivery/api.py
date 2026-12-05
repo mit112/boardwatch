@@ -129,6 +129,10 @@ from boardwatch.store.applications import (
     latest_sent_by_application,
 )
 from boardwatch.store.build_economics_queries import built_per_run, lead_outcomes
+from boardwatch.store.company_hiring_queries import (
+    RecentApplication,
+    recent_applications_by_company,
+)
 from boardwatch.store.delivery_queries import (
     STATUS_CLOSED,
     AppliedRow,
@@ -323,6 +327,8 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     follow_ups = followup_job_dates(conn)
     # One statement for the whole page, whatever its size (T125). A note, like the follow-up.
     twins = applied_identical_jds(conn)
+    # One read for the whole page too (T401): the jobs applied to per employer, last 30 days.
+    recent = recent_applications_by_company(conn, utcnow())
     every = delivered_unapplied(conn, skipped=excluded)
     # An ineligible lead is not work: it is drained to `_ineligible` on disk, so the page must
     # not list it either, or the folder tree and the page disagree about the same lead. It is
@@ -387,6 +393,7 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
                 ctx,
                 follow_ups.get(row.job_id),
                 twins.get(row.posting_id, []),
+                recent.get(row.company_id, []),
             )
             for row in apply_rows
         ],
@@ -402,6 +409,7 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
                 ctx,
                 follow_ups.get(row.job_id),
                 twins.get(row.posting_id, []),
+                recent.get(row.company_id, []),
             )
             for row in review_rows
         ],
@@ -412,6 +420,7 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
                 ctx,
                 follow_ups.get(row.job_id),
                 twins.get(row.posting_id, []),
+                recent.get(row.company_id, []),
             )
             for row in manual_rows
         ],
@@ -563,6 +572,7 @@ def detail_payload(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[s
         ctx,
         follow_up,
         applied_identical_jds(conn).get(detail.row.posting_id, []),
+        recent_applications_by_company(conn, utcnow()).get(detail.row.company_id, []),
     )
     _attach_sponsor_seen(conn, ctx, [row_json])
     return {
@@ -605,6 +615,7 @@ def _row_json(
     ctx: ApiContext,
     follow_up: str | None,
     twins: Sequence[AppliedTwin],
+    recent: Sequence[RecentApplication],
 ) -> dict[str, Any]:
     """One `QueueRow` as the frontend's `QueueRow` interface.
 
@@ -642,6 +653,8 @@ def _row_json(
     # published the reason a closed lead WOULD have had were it live, which is a hold the folder
     # tree disagrees with on the one surface where the reader decides whether to apply (T109).
     held = lane_decision(row).reason
+    # T401: the jobs `company_recent_applications` leaves out, the lead's own and its twins'.
+    not_another = {row.job_id, *(twin.job_id for twin in twins)}
     pdf = _pdf_path(row.pdf_uri, ctx.out_root)
     locations = _unique_locations(row.locations)
     return {
@@ -707,6 +720,19 @@ def _row_json(
                 "applied_at": _iso_utc(twin.applied_at),
             }
             for twin in twins
+        ],
+        # T401. The OTHER jobs at this employer applied to in the last 30 days, most recent first.
+        # A neutral note, never a hold (D-731). The lead's own job is not "another role", and a
+        # twin above is already named there, so both are left out. `[]` when none, never absent.
+        "company_recent_applications": [
+            {
+                "job_id": entry.job_id,
+                "title": entry.title,
+                "applied_at": _iso_utc(entry.applied_at),
+                "status": entry.status,
+            }
+            for entry in recent
+            if entry.job_id not in not_another
         ],
     }
 
@@ -1850,8 +1876,8 @@ def _sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[s
         return None
     row = detail.row
     facts = _live_facts(conn, ctx, [row])[row.posting_id]
-    # No follow-up and no twins: neither is a key here, and both cost a read.
-    shown = _row_json(row, facts, ctx, None, ())
+    # No follow-up, twins or recent applications: none is a key here, and each costs a read.
+    shown = _row_json(row, facts, ctx, None, (), ())
     artifact = conn.execute(
         select(artifacts.c.content_hash, artifacts.c.meta_json).where(
             artifacts.c.id == detail.artifact_id

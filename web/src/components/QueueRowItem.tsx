@@ -1,6 +1,7 @@
 import { applicationSite } from "../lib/applicationSite";
 import type { QueueRow } from "../api/types";
 import { materialsMark, reviewsDiffer, rowNote } from "../lib/jobStatus";
+import { recentApplicationsLine } from "../lib/recentApplications";
 import { describeGroup } from "../lib/similar";
 import type { SimilarGroup } from "../lib/similar";
 import { FollowUpBadge } from "./FollowUpBadge";
@@ -228,6 +229,11 @@ export function QueueRowItem({
               {(row.applied_identical_jd ?? []).length > 0 ? (
                 <span title="You applied to another posting at this company with an identical description. Open the job for where and when.">
                   Applied to an identical posting
+                </span>
+              ) : null}
+              {(row.company_recent_applications ?? []).length > 0 ? (
+                <span title="Other jobs at this company you applied to in the last 30 days. Open the job to see which.">
+                  {recentApplicationsLine(row.company_recent_applications ?? [])}
                 </span>
               ) : null}
             </div>

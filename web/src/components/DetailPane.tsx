@@ -3,7 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { openPdf, revealFolder } from "../api/client";
-import type { AppliedIdenticalJd, Answers, QueueDetail, QueueRow, RequirementView } from "../api/types";
+import type {
+  AppliedIdenticalJd,
+  Answers,
+  CompanyRecentApplication,
+  QueueDetail,
+  QueueRow,
+  RequirementView,
+} from "../api/types";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import {
   EM_DASH,
@@ -16,6 +23,7 @@ import {
   parentDirectory,
   pathFromFileUri,
 } from "../lib/format";
+import { recentApplicationEntry, recentApplicationsLine } from "../lib/recentApplications";
 import {
   availabilityMark,
   classifyRequirements,
@@ -445,6 +453,24 @@ function AppliedIdenticalJdLine({ twins }: { twins: AppliedIdenticalJd[] }) {
   );
 }
 
+/*
+ * T401. The other jobs at this employer applied to in the last 30 days, in a native disclosure like
+ * the twin line above, so every one is reachable. A note: it changes nothing about the lead.
+ */
+function RecentApplicationsLine({ entries }: { entries: CompanyRecentApplication[] }) {
+  if (entries.length === 0) return null;
+  return (
+    <details className="text-sm text-fg-2">
+      <summary className="cursor-pointer">{recentApplicationsLine(entries)}</summary>
+      <ul className="mt-1 flex flex-col gap-0.5 pl-4 text-xs">
+        {entries.map((entry) => (
+          <li key={entry.job_id}>{recentApplicationEntry(entry)}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 /**
  * Postings the list folds under this one — same company, same title once formatting is ignored.
  * They may be one job in several places or separate openings, so each is named with its place and
@@ -795,6 +821,7 @@ export function DetailPane({
                 </div>
                 <div className="mt-2">
                   <AppliedIdenticalJdLine twins={row.applied_identical_jd ?? []} />
+                  <RecentApplicationsLine entries={row.company_recent_applications ?? []} />
                 </div>
               </header>
 
