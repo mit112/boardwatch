@@ -4,16 +4,19 @@ At the tree root rather than under tests/unit/ because tests/cli/test_identities
 needs the same corpus.
 """
 
+import math
 import os
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import Engine, insert
 
+from boardwatch.core import politeness
 from boardwatch.eligibility.facts import Facts
 from boardwatch.store.db import FAST_SCHEMA_ENV, ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting
@@ -440,3 +443,33 @@ def backfill_identities() -> Callable[..., int]:
         return written
 
     return backfill
+
+
+#: Windows' default `time.monotonic` tick, 15.625 ms (T410).
+COARSE_TICK = 1 / 64
+
+
+def hold_on_fetcher_clock(seconds: float) -> None:
+    """Wait until the FETCHER's own clock has moved `seconds` (T410).
+
+    The meter reads that clock before the handler starts and after it ends, so a send held this
+    way reads at least `seconds` at any clock resolution. A plain `time.sleep` is timed by another
+    clock: on Windows its high-resolution timer ran a full 0.300 s that the 15.6 ms `monotonic`
+    tick read as 0.297 s, under the floor, five nights running. `politeness.time` is looked up at
+    each call, so a clock a test substitutes there is the one held on."""
+    clock = politeness.time
+    end = clock.monotonic() + seconds
+    while (left := end - clock.monotonic()) > 0:
+        time.sleep(left)
+
+
+@pytest.fixture(params=["real", "coarse"])
+def fetcher_clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The fetcher's clock as this machine has it, and as Windows has it: floored to 1/64 s."""
+    if request.param == "coarse":
+        coarse = SimpleNamespace(
+            monotonic=lambda: math.floor(time.monotonic() / COARSE_TICK) * COARSE_TICK,
+            sleep=time.sleep,
+        )
+        monkeypatch.setattr(politeness, "time", coarse)
+    return str(request.param)
