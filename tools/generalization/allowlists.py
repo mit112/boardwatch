@@ -113,7 +113,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
             "2026-12-04 by tools/registry_catalog.py"
         ),
         license_="CC0-1.0",
-        pin="sha256:5360be794a330ee116a4910a56833b6706ae99afdadc2ba3485c70a360253a68",
+        pin="sha256:e2a4fc3061ec0581cf8de69c573f998fece547d0ebf18df549df8c79169f8bd4",
     ),
     "src/boardwatch/registry/companies.yaml": DataEntry(
         kind="company_enumeration",

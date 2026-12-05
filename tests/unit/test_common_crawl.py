@@ -519,7 +519,8 @@ def test_an_ashby_title_that_does_not_spell_the_slug_is_not_a_name(tmp_path) -> 
 
 def test_a_page_title_names_a_board_only_as_a_prefix_of_the_slug_or_a_narrow_variant(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """A substring either way let a challenge page name a board: `moment` is inside "Just a
-    moment...". Mutation watched failing: the old `key in slug_key or slug_key in key`."""
+    moment...". Mutations watched failing: the old `key in slug_key or slug_key in key`; only the
+    name without its "The" compared (`theblacktux` unnamed)."""
     titles = {
         "moment": "Just a moment...",  # a challenge page's title, not the employer
         "humanetech": "Center For Humane Technology",  # the slug is mid-name: left unnamed
@@ -527,6 +528,7 @@ def test_a_page_title_names_a_board_only_as_a_prefix_of_the_slug_or_a_narrow_var
         "bagsfm": "Bags",  # the name is the slug's prefix
         "goteleport": "Teleport",  # a marketing prefix on the slug
         "engine": "The Engine",  # a leading "The" on the name
+        "theblacktux": "The Black Tux",  # ... which the slug may keep
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -541,6 +543,7 @@ def test_a_page_title_names_a_board_only_as_a_prefix_of_the_slug_or_a_narrow_var
         "bagsfm": "Bags",
         "goteleport": "Teleport",
         "engine": "The Engine",
+        "theblacktux": "The Black Tux",
     }
 
 

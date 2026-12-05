@@ -38021,8 +38021,8 @@ rules and a weekly health check that 15,000 boards would swamp. The common-crawl
 the catalog is for every user's field, not the maintainer's.
 
 **The 2026-12-04 build.** 18,813 boards probed (11:46-15:49, one worker per provider, the scan's pacing; the hourly
-intraday scan was paused for it on the owner's go). 10,472 entered: Greenhouse 4,442, Ashby 2,331, Lever 1,317, Workable
-1,290, SmartRecruiters 1,092 (a first write had 10,638: 122 boards twice under case, and 44 Ashby and Lever names the
+intraday scan was paused for it on the owner's go). 10,487 entered: Greenhouse 4,442, Ashby 2,338, Lever 1,325, Workable
+1,290, SmartRecruiters 1,092 (a first write had 10,638: 122 boards twice under case, and 29 Ashby and Lever names the
 tightened title guard rejects). Workable answered with throttling in bursts across the run: 3,956 of its boards failed; a
 retry at 2.5 s per request still failed about half, so it was stopped and 3,670 Workable boards stay failed. A later
 build retries them (`probe --retry-failed --provider workable`). 30 random entries were checked against their own board

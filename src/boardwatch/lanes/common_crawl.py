@@ -318,12 +318,13 @@ _INTERSTITIALS = ("justamoment", "attentionrequired", "accessdenied", "toomanyre
 def title_names_slug(name: str, slug: str) -> bool:
     """Whether a board page's title names the slug's employer: compacted, one is a prefix of
     the other ("Bags" for `bagsfm`, "Artificial Analysis" for `artificialanalysis`), after a
-    leading "The" on the name or a marketing word on the slug. Never a match in the middle: a
+    leading "The" on the name (kept too: `theblacktux` is "The Black Tux") or a marketing word on
+    the slug. Never a match in the middle: a
     substring let "Just a moment..." name `moment`. The shorter side needs three characters,
     unless the two are equal."""
-    key = _compact(re.sub(r"^the\s+", "", name, flags=re.IGNORECASE))
+    keys = {_compact(name), _compact(re.sub(r"^the\s+", "", name, flags=re.IGNORECASE))} - {""}
     slug_key = _compact(slug)
-    if not key or not slug_key or _compact(name).startswith(_INTERSTITIALS):
+    if not keys or not slug_key or _compact(name).startswith(_INTERSTITIALS):
         return False
     stems = {slug_key} | {
         slug_key[len(word):] for word in _SLUG_PREFIXES
@@ -332,7 +333,7 @@ def title_names_slug(name: str, slug: str) -> bool:
     return any(
         key == stem or (min(len(key), len(stem)) >= 3
                         and (key.startswith(stem) or stem.startswith(key)))
-        for stem in stems
+        for key in keys for stem in stems
     )
 
 
