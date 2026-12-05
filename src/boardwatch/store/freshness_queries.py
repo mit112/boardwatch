@@ -8,17 +8,20 @@ Three cues, each read from what the store already holds:
   provider whose date moves with every edit, a newer date says only that the posting was edited.
 - **Reopened:** the posting's `reopened` events.
 - **Re-posted under a new id:** an earlier posting on the same board (`company_id`) with the same
-  stored `normalized_title`, exactly, closed when this one was first seen. Both of career-ops
+  stored `normalized_title`, exactly, closed now and last seen before this one was first seen, so
+  the two were never listed together. Its `last_seen_at` says that, not its `closed_at`: a board
+  closes a posting only after two missed scans (`scan.apply.CLOSE_AFTER_MISSES`), so an instant
+  swap closes the old id a scan AFTER the new one appears. Both of career-ops
   `detect-reposts.mjs`'s rules hold: the two first sightings are at least `REPOST_MIN_SPAN` apart
   (siblings from one sweep are parallel openings), and a title is matched by identity, never by
-  similarity (per-city variants are different openings). The close is within `REPOST_WINDOW` of
-  this posting's first sighting.
+  similarity (per-city variants are different openings). The last sighting is within
+  `REPOST_WINDOW` of this posting's first sighting. The date named is the earlier one's close.
 
 Stored instants mix naive-UTC and offset-carrying text, so every comparison here is made in Python
 on `to_naive_utc` values; no SQL compares a raw timestamp.
 
 Read-only. The `posting_events` table has no `posting_id` index, so the reopen counts are one pass
-over its `reopened` rows (about 0.6 s on the 2.1M-row live table, measured 2026-12-05).
+over the table (on the 2.1M-row live table, 2026-12-05: 0.6 s the first time, 0.07 s warm).
 """
 
 from __future__ import annotations
@@ -48,7 +51,7 @@ RESTAMP_SLACK = timedelta(days=1)
 #: The least time between the two first sightings for a repost: one sweep's siblings are parallel
 #: openings, not a repost.
 REPOST_MIN_SPAN = timedelta(days=7)
-#: How long after an earlier posting closed a new one with its title still reads as its repost.
+#: How long after an earlier posting was last seen a new one with its title still reads as its repost.
 REPOST_WINDOW = timedelta(days=90)
 
 
@@ -87,7 +90,8 @@ class RepostProbe:
 
 
 def earlier_closures(conn: Connection, leads: Iterable[RepostProbe]) -> dict[int, datetime]:
-    """posting id -> when the most recent earlier posting it re-posts closed (naive UTC).
+    """posting id -> when the earlier posting it re-posts closed (naive UTC); of several, the one
+    closed most recently.
 
     A lead with no such posting is absent. One read for every lead asked: the closed postings on
     their boards whose stored title is one of theirs."""
@@ -105,6 +109,7 @@ def earlier_closures(conn: Connection, leads: Iterable[RepostProbe]) -> dict[int
                 postings.c.company_id,
                 postings.c.normalized_title,
                 postings.c.first_seen_at,
+                postings.c.last_seen_at,
                 postings.c.closed_at,
             ).where(
                 postings.c.status == "closed",
@@ -114,21 +119,21 @@ def earlier_closures(conn: Connection, leads: Iterable[RepostProbe]) -> dict[int
         )
         for row in rows:
             for lead in by_key.get((int(row.company_id), str(row.normalized_title)), []):
-                closed = _reposted_after(lead, row.first_seen_at, row.closed_at)
+                closed = _reposted_after(lead, row.first_seen_at, row.last_seen_at, row.closed_at)
                 if closed is not None and closed > found.get(lead.posting_id, datetime.min):
                     found[lead.posting_id] = closed
     return found
 
 
 def _reposted_after(
-    lead: RepostProbe, earlier_seen: datetime, earlier_closed: datetime
+    lead: RepostProbe, earlier_seen: datetime, earlier_last: datetime, earlier_closed: datetime
 ) -> datetime | None:
     """The earlier posting's close when `lead` re-posts it, else None. The lead itself never
-    qualifies: its own close cannot precede its first sighting."""
+    qualifies: it was last seen no earlier than it was first seen."""
     seen = to_naive_utc(lead.first_seen)
-    closed = to_naive_utc(earlier_closed)
-    if closed > seen or seen - closed > REPOST_WINDOW:
+    last = to_naive_utc(earlier_last)
+    if last >= seen or seen - last > REPOST_WINDOW:
         return None
     if seen - to_naive_utc(earlier_seen) < REPOST_MIN_SPAN:
         return None
-    return closed
+    return to_naive_utc(earlier_closed)

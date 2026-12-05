@@ -498,8 +498,8 @@ ranking or any rule's call.
   an edit.
 - **Reopened N times.** The posting closed and later came back.
 - **A posting with this title here closed on (date).** An earlier posting on the same board had
-  exactly the same title. It had closed by the time this one was first seen, no more than 90 days
-  before, and boardwatch first saw it at least 7 days before this one. Two postings first seen in the same
+  exactly the same title. It was gone from the board before this one appeared, no more than 90 days
+  before, and has closed since. boardwatch first saw it at least 7 days before this one. Two postings first seen in the same
   week are counted as separate openings. A title that differs only by a city is a different job.
 
 ## Configuration

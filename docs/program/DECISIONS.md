@@ -774,7 +774,7 @@ and is a no-op when the index is already right. `make index-check` reports drift
 | D-742 | DECISIONS.md | 37912 | A status change is dated by local calendar day, stamped at local noon and never before the submission; an interview stage rides only on a move into interviewing |
 | D-743 | DECISIONS.md | 37936 | `stats outcomes` folds tiers from the whole ledger, keeps in-flight applications out of every rate, and states rates only with Wilson intervals above fixed floors |
 | D-744 | DECISIONS.md | 37963 | Fast rejections list the abstaining rules of the posting's stored chain, for a first answer that is a rejection within 48 h, and never an unmet rule |
-| D-745 | DECISIONS.md | 38032 | Freshness cues on a lead: a date reset only where the date is a publish date (measured), reopens from the event log, and a repost by exact title on the same board, 7 days apart, within 90 |
+| D-745 | DECISIONS.md | 38032 | Freshness cues on a lead: a date reset only where the date is a publish date (measured), reopens from the event log, and a repost by exact title on the same board, gone before this one appeared, 7 days apart, within 90 |
 | D-741 | DECISIONS.md | 37989 | The board catalog is open-jobs' CC0 list for five 1:1 providers, probed through boardwatch's own providers, kept only when live and named by its own ATS |
 
 ---
@@ -38029,7 +38029,7 @@ retry at 2.5 s per request still failed about half, so it was stopped and 3,670 
 build retries them (`probe --retry-failed --provider workable`). 30 random entries were checked against their own board
 pages: 29 show the catalog's name, and one page did not load.
 
-## D-745 — Freshness cues on a lead: a date reset only where the date is a publish date (measured), reopens from the event log, and a repost by exact title on the same board, 7 days apart, within 90
+## D-745 — Freshness cues on a lead: a date reset only where the date is a publish date (measured), reopens from the event log, and a repost by exact title on the same board, gone before this one appeared, 7 days apart, within 90
 
 **Context.** T402 (research §2 F). open-jobs grades a posting "re-stamped" when the employer's date is newer than the
 crawler's first sighting. career-ops `detect-reposts.mjs` learned two rules from false positives: a minimum span between
@@ -38043,21 +38043,24 @@ segment. Facts on the lead only: no hold, rank, verdict or gate reads them.
   date is more than a day after the first sighting): Workday 14,395 of 14,446, Oracle HCM 350 of 350, Eightfold 227 of
   227, Phenom 147 of 148, LinkedIn 1,090 of 1,103. Their date moves with an edit, so a newer date means only an edit,
   and they are excluded. Ashby 4,642 of 24,102, Workable 130 of 1,021 and Jibe 226 of 1,118 do not move with an edit;
-  Greenhouse (`first_published`), Lever (`createdAt`), Amazon and Indeed never read after the first sighting (0 of
-  45,025, 19,630, 772 and 46 revised). Those seven are included. Excluded for having no date: job-apps and TikTok.
+  Greenhouse (`first_published`, or `created_at` when that is absent), Lever (`createdAt`), Amazon and Indeed never
+  read after the first sighting (0 of 45,025, 19,630, 772 and 46 revised). Those seven are included. Excluded for having no date: job-apps and TikTok.
   Excluded for too few revisions to tell (under 20): SmartRecruiters (5), Apple, JazzHR, Breezy, iCIMS, Hireology,
   Jobvite. On the open tailored postings of 2026-12-05, 71 of 5,588 read reset (Ashby 69, Workable 2).
 - **Reopened:** the posting's `reopened` events. `posting_events` has no `posting_id` index, so it is one pass over the
-  `reopened` rows (0.07 s warm on the live store); not memoised.
+  table (0.6 s the first time, 0.07 s warm, on the live store); not memoised.
 - **Re-posted under a new id:** an earlier posting with the same `company_id` (the same board) and the same stored
-  `normalized_title`, exactly; `closed` now, with `closed_at` at or before this posting's `first_seen_at` and no more
-  than 90 days before it; first seen at least 7 days before this posting's first sighting. The most recent such close is
-  named. One read per chunk of the page's boards (0.32 s for 5,588 leads on the live store); 284 of them have one.
+  `normalized_title`, exactly; `closed` now, with `last_seen_at` before this posting's `first_seen_at` (the two were
+  never listed together) and no more than 90 days before it; first seen at least 7 days before this posting's first
+  sighting. The most recent close among them is named. `last_seen_at`, not `closed_at`: a board closes a posting only
+  after two missed scans, so the commonest repost, an instant swap, closes the old id a scan after the new one appears
+  (found in review; a `closed_at` rule found 284 of the 5,588 leads, this one 391). One read per chunk of the page's
+  boards (0.35 s warm for 5,588 leads on the live store).
 - **Outcomes:** the "employer date reset" segment reads the `sent` snapshot's provider, `posted_at` and `first_seen`,
   so it is the reading when the application was sent: `reset`, `not reset`, or `none`.
 - The wording never says "ghost" or "risk".
 
-**Rejected.** All providers for the date reset: on the five edit-date providers it would call every edit a reset.
+**Rejected.** Deciding "gone before" on `closed_at`: it misses every instant swap. All providers for the date reset: on the five edit-date providers it would call every edit a reset.
 Inferring the field's meaning from provider documentation instead of measuring. A fuzzy title match: it merges per-city
 variants (Jaccard 0.6 merges "Senior Software Engineer, Austin" with "..., Denver"). career-ops' 1-day minimum span: the
 ticket set 7, so a quick close-and-reopen of parallel openings in one week is not called a repost. The employer grouping

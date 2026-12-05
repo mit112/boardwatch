@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import Connection, Engine, insert, select, text, update
 
 from boardwatch.core.normalize import normalize_title
 from boardwatch.core.settings import load_settings
@@ -71,19 +71,29 @@ def _earlier(
     *,
     title: str = "Backend Engineer",
     first_seen_days: float,
-    closed_days: float | None,
+    last_seen_days: float | None,
+    closed_days: float | None = None,
     same_board: bool = True,
 ) -> int:
-    """A posting first seen `first_seen_days` before the lead and closed `closed_days` before the
-    lead was first seen (None: still open), on the lead's board unless `same_board` is False."""
+    """A posting first seen `first_seen_days` and last seen `last_seen_days` before the lead was
+    first seen, and closed `closed_days` before it (default: a day after its last sighting).
+    `last_seen_days=None` is a posting still open. On the lead's board unless `same_board` is False.
+    """
     job = _undelivered(conn, key, title=title)
     posting = int(conn.execute(select(postings.c.id).where(postings.c.job_id == job)).scalar_one())
     values: dict[str, Any] = {
         "normalized_title": normalize_title(title),
         "first_seen_at": NOW - timedelta(days=first_seen_days),
-        "status": "open" if closed_days is None else "closed",
-        "closed_at": None if closed_days is None else NOW - timedelta(days=closed_days),
     }
+    if last_seen_days is None:
+        values.update(status="open", closed_at=None, last_seen_at=NOW + timedelta(days=1))
+    else:
+        closed = last_seen_days - 1 if closed_days is None else closed_days
+        values.update(
+            status="closed",
+            last_seen_at=NOW - timedelta(days=last_seen_days),
+            closed_at=NOW - timedelta(days=closed),
+        )
     if same_board:
         values["company_id"] = conn.execute(
             select(postings.c.company_id).where(postings.c.id == lead)
@@ -143,7 +153,7 @@ def test_reopened_counts_only_the_postings_own_reopen_events(
 ) -> None:
     with engine.begin() as conn:
         lead = _lead(conn)
-        other = _earlier(conn, lead, "other", first_seen_days=50, closed_days=None)
+        other = _earlier(conn, lead, "other", first_seen_days=50, last_seen_days=None)
         run = int(
             conn.execute(insert(runs).values(started_at=NOW, finished_at=NOW)).inserted_primary_key[0]
         )
@@ -174,49 +184,60 @@ def test_a_closed_posting_with_the_same_title_on_the_board_is_a_repost(
         lead = _lead(conn)
         # keys in the store's own order (the board index sorts by posting id text), older first,
         # so a reader that kept the first match it met would name the older close
-        _earlier(conn, lead, "a-older", first_seen_days=60, closed_days=40)
-        _earlier(conn, lead, "b-newer", first_seen_days=30, closed_days=10)
+        _earlier(conn, lead, "a-older", first_seen_days=60, last_seen_days=41, closed_days=40)
+        _earlier(conn, lead, "b-newer", first_seen_days=30, last_seen_days=11, closed_days=10)
     # the most recent close is the one named
     assert _reposted(engine, ctx, lead) == NOW - timedelta(days=10)
+
+
+def test_an_instant_swap_is_a_repost_though_the_old_id_closes_after_the_new_one_appears(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """The commonest repost: the old id is gone from the scan that first sees the new one, and the
+    board closes it only after a second missed scan, a day after the new one appeared."""
+    with engine.begin() as conn:
+        lead = _lead(conn)
+        _earlier(conn, lead, "swapped", first_seen_days=20, last_seen_days=1, closed_days=-1)
+    assert _reposted(engine, ctx, lead) == NOW + timedelta(days=1)
 
 
 def test_siblings_first_seen_in_one_sweep_are_not_a_repost(
     engine: Engine, ctx: ApiContext
 ) -> None:
-    """A sibling first seen with the lead, closed since: two openings, not a repost."""
+    """A sibling first seen with the lead and closed since: listed together, two openings."""
     with engine.begin() as conn:
         lead = _lead(conn)
-        _earlier(conn, lead, "sibling", first_seen_days=0, closed_days=-3)
+        _earlier(conn, lead, "sibling", first_seen_days=0, last_seen_days=-3)
     assert _reposted(engine, ctx, lead) is None
 
 
-def test_a_posting_still_open_when_the_lead_was_first_seen_is_not_a_repost(
+def test_a_posting_last_seen_in_the_sweep_that_first_saw_the_lead_is_not_a_repost(
     engine: Engine, ctx: ApiContext
 ) -> None:
-    """First seen a month before the lead, closed three days after it: the two were open at once,
-    so they were two openings."""
+    """First seen a month before the lead and still listed in the scan that first saw it: the two
+    were open at once, so they were two openings."""
     with engine.begin() as conn:
         lead = _lead(conn)
-        _earlier(conn, lead, "overlap", first_seen_days=30, closed_days=-3)
+        _earlier(conn, lead, "overlap", first_seen_days=30, last_seen_days=0)
     assert _reposted(engine, ctx, lead) is None
 
 
 def test_postings_first_seen_under_seven_days_apart_are_not_a_repost(
     engine: Engine, ctx: ApiContext
 ) -> None:
-    """Closed before the lead was first seen, but first seen only 6 days before it. This is the
-    test the mutation "min span 0" fails: the close alone would call it a repost."""
+    """Gone before the lead was first seen, but first seen only 6 days before it. This is the
+    test the mutation "min span 0" fails."""
     with engine.begin() as conn:
         lead = _lead(conn)
-        _earlier(conn, lead, "close-by", first_seen_days=6, closed_days=1)
+        _earlier(conn, lead, "close-by", first_seen_days=6, last_seen_days=1)
     assert _reposted(engine, ctx, lead) is None
 
 
 def test_seven_days_apart_is_a_repost(engine: Engine, ctx: ApiContext) -> None:
     with engine.begin() as conn:
         lead = _lead(conn)
-        _earlier(conn, lead, "week", first_seen_days=7, closed_days=1)
-    assert _reposted(engine, ctx, lead) == NOW - timedelta(days=1)
+        _earlier(conn, lead, "week", first_seen_days=7, last_seen_days=1, closed_days=0)
+    assert _reposted(engine, ctx, lead) == NOW
 
 
 def test_per_city_title_variants_are_not_a_repost(engine: Engine, ctx: ApiContext) -> None:
@@ -225,20 +246,20 @@ def test_per_city_title_variants_are_not_a_repost(engine: Engine, ctx: ApiContex
     with engine.begin() as conn:
         lead = _lead(conn, title="Senior Software Engineer, Denver")
         _earlier(conn, lead, "austin", title="Senior Software Engineer, Austin",
-                 first_seen_days=60, closed_days=10)
+                 first_seen_days=60, last_seen_days=11)
     assert _reposted(engine, ctx, lead) is None
 
 
 @pytest.mark.parametrize(
-    ("closed_days", "expected"),
-    [(90, NOW - timedelta(days=90)), (91, None)],
+    ("last_seen_days", "expected"),
+    [(90, NOW - timedelta(days=89)), (91, None)],
 )
-def test_the_close_must_be_within_ninety_days(
-    engine: Engine, ctx: ApiContext, closed_days: int, expected: datetime | None
+def test_the_last_sighting_must_be_within_ninety_days(
+    engine: Engine, ctx: ApiContext, last_seen_days: int, expected: datetime | None
 ) -> None:
     with engine.begin() as conn:
         lead = _lead(conn)
-        _earlier(conn, lead, "old", first_seen_days=200, closed_days=closed_days)
+        _earlier(conn, lead, "old", first_seen_days=200, last_seen_days=last_seen_days)
     assert _reposted(engine, ctx, lead) == expected
 
 
@@ -247,16 +268,30 @@ def test_an_open_posting_or_another_board_is_not_a_repost(
 ) -> None:
     with engine.begin() as conn:
         lead = _lead(conn)
-        _earlier(conn, lead, "open", first_seen_days=60, closed_days=None)
-        _earlier(conn, lead, "elsewhere", first_seen_days=60, closed_days=10, same_board=False)
+        _earlier(conn, lead, "open", first_seen_days=60, last_seen_days=None)
+        _earlier(conn, lead, "elsewhere", first_seen_days=60, last_seen_days=11, same_board=False)
     assert _reposted(engine, ctx, lead) is None
+
+
+def test_offset_carrying_stamps_are_read_as_utc(engine: Engine, ctx: ApiContext) -> None:
+    """The store holds naive-UTC and offset-carrying text side by side (three live `closed_at`
+    values carry an offset). Each is compared as UTC, never raised on or read as local."""
+    with engine.begin() as conn:
+        lead = _lead(conn)
+        earlier = _earlier(conn, lead, "offset", first_seen_days=30, last_seen_days=5)
+        conn.execute(
+            text("UPDATE postings SET last_seen_at = :last, closed_at = :closed WHERE id = :id"),
+            {"last": "2026-08-20T07:00:00-05:00", "closed": "2026-08-21T07:00:00+05:00",
+             "id": earlier},
+        )
+    assert _reposted(engine, ctx, lead) == datetime(2026, 8, 21, 2, 0)
 
 
 def test_the_detail_carries_the_same_cues_as_the_row(engine: Engine, ctx: ApiContext) -> None:
     with engine.begin() as conn:
         lead = _lead(conn, provider="workable")
         _set(conn, lead, posted_at=NOW + timedelta(days=3, hours=1))
-        _earlier(conn, lead, "older", first_seen_days=30, closed_days=10)
+        _earlier(conn, lead, "older", first_seen_days=30, last_seen_days=11)
     with engine.connect() as conn:
         detail = detail_payload(conn, ctx, lead)
     assert detail is not None
