@@ -23,6 +23,7 @@ from boardwatch.providers.base import BoardHealth, detail_phase_stops
 from boardwatch.scan.coordinator import run_scan
 from boardwatch.scan.workers import board_deadline_snapshot, fetch_board_job
 from boardwatch.store import tables
+from tests.conftest import hold_on_fetcher_clock
 
 #: Per board: how many details its listing names. The detail answering 500 still costs a request.
 #: `delta` answers 304: no details, and its one request must still be stored.
@@ -112,11 +113,10 @@ _SLOW = 0.3
 #: This test's per-host pacing, wider than the default so a clock that counted it reads far past
 #: the bound below, whatever the thread handoff after the first send's stamp costs.
 _PACE = 0.5
-_TICK = 0.02  # one coarse OS clock tick, with margin
 
 
 def test_a_board_queued_behind_a_sibling_shows_the_wait_outside_its_request_seconds(
-    tmp_path: Path,
+    tmp_path: Path, fetcher_clock: str
 ) -> None:
     """Real time: the subject is the wait. Both boards ask one host; the second queues for the
     first's send and then paces, and neither is its own request time."""
@@ -124,7 +124,7 @@ def test_a_board_queued_behind_a_sibling_shows_the_wait_outside_its_request_seco
 
     def slow(_request: httpx.Request) -> httpx.Response:
         sending.set()
-        time.sleep(_SLOW)
+        hold_on_fetcher_clock(_SLOW)
         return httpx.Response(200, content=b"{}")
 
     class _OneGet(_CostProvider):
@@ -160,8 +160,8 @@ def test_a_board_queued_behind_a_sibling_shows_the_wait_outside_its_request_seco
     assert queued.request_seconds is not None and queued.fetch_seconds is not None
     # its own send only: the lock wait (most of _SLOW) and the pacing are outside it. A busy
     # runner's overhead gets 0.25 s; a clock that counted the pacing reads about _SLOW + _PACE.
-    # Windows' timer ticks at about 15.6 ms, so a 0.3 s sleep can read 0.297 s: allow one tick.
-    assert _SLOW - _TICK <= queued.request_seconds < _SLOW + 0.25, queued
+    # The handler holds on the fetcher's own clock, so the floor is exact at any tick (T410).
+    assert _SLOW <= queued.request_seconds < _SLOW + 0.25, queued
     assert queued.fetch_seconds - queued.request_seconds >= _PACE, queued
 
 

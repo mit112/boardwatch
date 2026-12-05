@@ -18,6 +18,7 @@ from boardwatch.reports.run_funnel import (
     funnel_to_dict,
     funnel_to_markdown,
 )
+from tests.conftest import hold_on_fetcher_clock
 from tests.unit.test_run_funnel import funnel
 
 _SLOW = 0.3
@@ -106,10 +107,10 @@ def test_a_request_still_running_shows_in_flight_and_in_no_sum(tmp_path: Path) -
 
 
 def test_a_thread_queued_behind_a_sibling_shows_the_wait_outside_its_service(
-    tmp_path: Path,
+    tmp_path: Path, fetcher_clock: str
 ) -> None:
     def slow(_request: httpx.Request) -> httpx.Response:
-        time.sleep(_SLOW)
+        hold_on_fetcher_clock(_SLOW)
         return httpx.Response(200)
 
     with respx.mock:
