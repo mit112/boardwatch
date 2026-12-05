@@ -26,6 +26,8 @@ def _hermetic(monkeypatch, tmp_path):
     monkeypatch.setattr("boardwatch.cli.init_cmd.load_catalog", lambda *a, **k: CATALOG)
     monkeypatch.setattr("boardwatch.cli.init_cmd.starter_entries",
                         lambda entries: [e for e in entries if "starter" in e.tags])
+    # and no probed board catalog (T393), so a search sees only CATALOG
+    monkeypatch.setattr("boardwatch.registry.loader._catalog_boards", lambda: {})
 
 
 def _base(tmp_path):

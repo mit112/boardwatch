@@ -22,7 +22,8 @@ for your installed copy.
 ## Your first run, in detail
 
 `boardwatch init` is interactive. Pick **[1] Starter set** to watch 15 well-known boards in one
-keystroke, **[2] Search registry** to pick from the bundled catalog, or **[3] Paste** any
+keystroke, **[2] Search registry** to pick from the curated registry and the probed board catalog
+(a catalog board you pick is probed first and left out if it does not answer), or **[3] Paste** any
 `provider:slug` or board URL. Then paste your résumé text or a short profile, a few target and
 excluded titles, and locations. The eligibility questions are optional (you can answer them
 later). Last, name your field for the role filter: `software` uses the bundled role knowledge,
@@ -624,7 +625,11 @@ bundle to a PDF.
 boardwatch ships a bundled **registry** of 37 verified public boards on Greenhouse, Lever,
 Ashby, Workable and SmartRecruiters, 15 of them a curated **starter set**, so `init` works
 offline out of the box. You can watch any board these providers host, not just the registry,
-with `companies add`. The registry is community-maintainable by PR; see
+with `companies add`. Beside it, a **board catalog** of thousands of live boards on the same five
+providers is searched after the registry by `init` and `companies search`. Each catalog board was
+live and named by its own ATS when the catalog was built (the search shows its posting count and
+that date), but it is not vouched for: confirm it is the employer you mean, then
+`companies add <provider>:<slug> --verify`. The registry is community-maintainable by PR; see
 [`src/boardwatch/registry/README.md`](https://github.com/mit112/boardwatch/blob/main/src/boardwatch/registry/README.md).
 
 **Verifying a slug before you watch it.** `companies add` and `companies import` are

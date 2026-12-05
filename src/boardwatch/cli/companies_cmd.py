@@ -59,7 +59,7 @@ from boardwatch.providers.registry import PROVIDER_NAMES, build_providers, deriv
 from boardwatch.providers.workday import FacetBucket, FacetUnavailable, read_facet_catalog
 from boardwatch.rank.role_taxonomy import RoleTaxonomyError, load_role_taxonomy
 from boardwatch.rank.title_band import TitleBandReader, profile_target_band, title_band_reader
-from boardwatch.registry.loader import load_catalog
+from boardwatch.registry.loader import catalog_board, load_catalog, search_registry
 from boardwatch.registry.validate import CatalogError, CompanyEntry, validate_entries
 from boardwatch.scan.coordinator import default_providers
 from boardwatch.store.queries import (
@@ -173,6 +173,9 @@ def add(
         raise typer.Exit(code=1) from exc  # no DB write on the failed-validation path
     entry = _catalog_index().get((provider, slug))
     source = "registry" if entry else "user"
+    # A board from the probed catalog (T392) is named as its own ATS states it there; it stays a
+    # `user` board, because `registry` means the curated file (p_lane_companies).
+    listed = None if entry or employer_name is not None else catalog_board(provider, slug)
     # What the operator said, else the registry's when it knows this board, and otherwise the
     # employer name its SLUG names — never the slug itself, which is what named 35 live rows
     # after their hostname and left `normalize_company` returning a different string for two rows
@@ -184,7 +187,11 @@ def add(
     name = (
         employer_name.strip()
         if employer_name is not None
-        else (entry.name if entry else (derive_employer_name(provider, slug) or slug))
+        else (
+            entry.name if entry
+            else listed["name"] if listed
+            else (derive_employer_name(provider, slug) or slug)
+        )
     )
     app_ctx = build_context(ctx.obj)
     if verify:
@@ -347,15 +354,29 @@ def names(
         )
 
 
+#: The most search hits printed; the rest are counted.
+SEARCH_SHOWN = 50
+
+
 @companies_app.command("search")
 def search(ctx: typer.Context, query: str) -> None:
-    """Case-insensitive substring search over the bundled catalog (offline)."""
-    q = query.casefold()
-    hits = [e for e in load_catalog() if q in e.name.casefold() or q in e.slug.casefold()]
-    table = Table("name", "provider", "slug", "starter")
-    for e in hits:
-        table.add_row(e.name, e.provider, e.slug, "★" if "starter" in e.tags else "")
+    """Case-insensitive substring search over the bundled registry and board catalog (offline)."""
+    hits = search_registry(query)
+    table = Table("name", "provider", "slug", "postings", "checked", "starter")
+    for h in hits[:SEARCH_SHOWN]:
+        table.add_row(
+            escape(h.name), h.provider, h.slug,
+            "" if h.postings is None else str(h.postings), h.checked or "",
+            "★" if h.starter else "",
+        )
     console.print(table)
+    if len(hits) > SEARCH_SHOWN:
+        console.print(f"{len(hits) - SEARCH_SHOWN} more; search for a longer name to narrow it.")
+    if any(not h.curated for h in hits):
+        console.print(
+            "Catalog boards were live when checked, not vouched for: confirm the provider and slug "
+            "are the employer you mean, then `boardwatch companies add <provider>:<slug> --verify`."
+        )
 
 
 @companies_app.command("list")

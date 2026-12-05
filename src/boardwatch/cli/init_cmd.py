@@ -9,6 +9,7 @@ from typing import Any
 import typer
 from rich.console import Console
 
+from boardwatch.cli.companies_cmd import _UNPROVEN, _probe
 from boardwatch.cli.context import build_context
 from boardwatch.cli.eligibility_cmd import (
     set_fact,
@@ -29,7 +30,12 @@ from boardwatch.rank.role_taxonomy import (
     role_token,
     write_role_taxonomy,
 )
-from boardwatch.registry.loader import load_catalog, starter_entries
+from boardwatch.registry.loader import (
+    RegistryHit,
+    load_catalog,
+    search_registry,
+    starter_entries,
+)
 from boardwatch.registry.validate import CompanyEntry
 from boardwatch.store.queries import get_profile, save_eligibility, upsert_watch
 from boardwatch.tailor.render.latex import resolve_template
@@ -133,6 +139,10 @@ def role_taxonomy(ctx: typer.Context) -> None:
     gather_role_taxonomy(load_settings(data_dir=ctx.obj).config_dir)
 
 
+#: The most search hits `init` offers one by one; a longer query narrows the rest.
+INIT_SEARCH_SHOWN = 20
+
+
 def init(ctx: typer.Context) -> None:
     """Interactive first-run: companies (3 paths), profile, filters."""
     app_ctx = build_context(ctx.obj)
@@ -151,14 +161,30 @@ def init(ctx: typer.Context) -> None:
         "Companies: [1] Starter set  [2] Search registry  [3] Paste slugs/URLs", default="1"
     )
     targets: list[tuple[str, str]] = []
+    found: dict[tuple[str, str], RegistryHit] = {}
     if choice == "1":
         targets = [(e.provider, e.slug) for e in starter_entries(catalog)]
     elif choice == "2":
-        query = typer.prompt("Search registry").casefold()
-        hits = [e for e in catalog if query in e.name.casefold() or query in e.slug.casefold()]
-        for e in hits:
-            if typer.confirm(f"Watch {e.name} ({e.provider}:{e.slug})?", default=True):
-                targets.append((e.provider, e.slug))
+        hits = search_registry(typer.prompt("Search registry"), catalog)
+        if len(hits) > INIT_SEARCH_SHOWN:
+            console.print(
+                f"{len(hits)} boards match; showing the first {INIT_SEARCH_SHOWN}. Search for a "
+                "longer name to see others."
+            )
+        for h in hits[:INIT_SEARCH_SHOWN]:
+            detail = "" if h.curated else f", {h.postings} postings when checked {h.checked}"
+            if typer.confirm(f"Watch {h.name} ({h.provider}:{h.slug}{detail})?", default=True):
+                targets.append((h.provider, h.slug))
+                found[(h.provider, h.slug)] = h
+        # A catalog board was live when the catalog was built, not now: probe it the way
+        # `companies add --verify` does, and leave out one that does not answer (T393).
+        picked = [key for key in targets if not found[key].curated]
+        for key, health in _probe(picked, app_ctx.settings).items():
+            if health in _UNPROVEN:
+                console.print(
+                    f"[yellow]not adding {key[0]}:{key[1]}: probe returned {health}.[/yellow]"
+                )
+                targets.remove(key)
     else:
         raw = typer.prompt("Paste slugs or board URLs (comma/newline separated)")
         for token in split_csv(raw):
@@ -170,9 +196,10 @@ def init(ctx: typer.Context) -> None:
     with app_ctx.engine.begin() as conn:
         for provider, slug in targets:
             entry = catalog_index.get((provider, slug))
+            hit = found.get((provider, slug))
             upsert_watch(
                 conn, provider=provider, slug=slug,
-                name=entry.name if entry else slug,
+                name=entry.name if entry else (hit.name if hit else slug),
                 source="registry" if entry else "user",
             )
 

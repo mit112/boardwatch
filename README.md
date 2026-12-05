@@ -78,8 +78,9 @@ boardwatch top               # ranked shortlist
 boardwatch show <#>          # one posting: score breakdown and eligibility evidence
 ```
 
-`init` offers a **starter set** of 15 well-known boards in one keystroke, a search of the bundled
-registry, or any board URL you paste. On the starter set the first `scan` takes under a minute
+`init` offers a **starter set** of 15 well-known boards in one keystroke, a search of about 10,500 boards
+(the curated registry, then a catalog of live boards probed before the release), or any board URL you
+paste. On the starter set the first `scan` takes under a minute
 and the first `top` about two, because it evaluates every new posting once; after that `top`
 answers in a second or two.
 
@@ -207,7 +208,8 @@ Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Workday, Oracle HCM, Eightf
 Jibe, plus Amazon's, Apple's and TikTok's career sites, all through public endpoints with no
 authentication. `boardwatch companies add https://boards.greenhouse.io/acme` just works for most
 of them. A bundled registry of 37 verified public boards, 15 of them a starter set, lets `init`
-work offline.
+work offline, and `companies search` also reaches a bundled catalog of thousands of live boards on
+the first five providers, each named as its own board states it.
 
 More: [naming a board on each provider](https://github.com/mit112/boardwatch/blob/main/docs/user-guide.md#supported-boards) ·
 [provider matrix](https://github.com/mit112/boardwatch/blob/main/docs/provider-matrix.md) ·
