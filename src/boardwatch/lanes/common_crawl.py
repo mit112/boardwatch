@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal, NamedTuple, Protocol
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -301,14 +301,61 @@ def _clean_name(value: object) -> str | None:
 
 
 #: Providers whose API states no employer name, and the board page whose title does (T392 for
-#: Lever). The title is kept only when it spells the slug's employer; see `employer_name`.
-_TITLE_PAGES = {
+#: Lever). The title is kept only when it names the slug's employer; see `title_names_slug`.
+TITLE_PAGES = {
     "ashby": "https://jobs.ashbyhq.com/{slug}",
     "lever": "https://jobs.lever.co/{slug}",
 }
 
+#: Words a board's slug puts before the employer's name ("goteleport" for Teleport, "tryalma"
+#: for Alma), measured on the 2026-12-04 catalog probe's Ashby and Lever titles.
+_SLUG_PREFIXES = ("get", "try", "hello", "join", "go", "with", "use", "my", "hey", "team", "ask")
+#: Interstitial pages that answer 200 with a title of their own (compacted).
+_INTERSTITIALS = ("justamoment", "attentionrequired", "accessdenied", "toomanyrequests",
+                  "pagenotfound", "securitycheck")
+
+
+def title_names_slug(name: str, slug: str) -> bool:
+    """Whether a board page's title names the slug's employer: compacted, one is a prefix of
+    the other ("Bags" for `bagsfm`, "Artificial Analysis" for `artificialanalysis`), after a
+    leading "The" on the name or a marketing word on the slug. Never a match in the middle: a
+    substring let "Just a moment..." name `moment`. The shorter side needs three characters,
+    unless the two are equal."""
+    key = _compact(re.sub(r"^the\s+", "", name, flags=re.IGNORECASE))
+    slug_key = _compact(slug)
+    if not key or not slug_key or _compact(name).startswith(_INTERSTITIALS):
+        return False
+    stems = {slug_key} | {
+        slug_key[len(word):] for word in _SLUG_PREFIXES
+        if slug_key.startswith(word) and len(slug_key) > len(word)
+    }
+    return any(
+        key == stem or (min(len(key), len(stem)) >= 3
+                        and (key.startswith(stem) or stem.startswith(key)))
+        for stem in stems
+    )
+
+
+def _same_board(final_url: str, requested: str) -> bool:
+    """Whether the response came from the board asked for, not one a redirect sent it on to."""
+    got, want = urlsplit(final_url), urlsplit(requested)
+    return got.netloc.casefold() == want.netloc.casefold() and (
+        got.path.strip("/").casefold() == want.path.strip("/").casefold()
+    )
+
 
 def employer_name(
+    provider: str, slug: str, postings: Sequence[RawPosting], fetcher: Fetcher
+) -> str | None:
+    """`stated_employer_name`, with any failure read as no name: the name is a convenience for
+    `discover-crawl`'s reviewer, and the slug fallback is what the file held before."""
+    try:
+        return stated_employer_name(provider, slug, postings, fetcher)
+    except Exception:
+        return None
+
+
+def stated_employer_name(
     provider: str, slug: str, postings: Sequence[RawPosting], fetcher: Fetcher
 ) -> str | None:
     """The employer's name as its own board states it, so a proposed board is named like the
@@ -317,10 +364,12 @@ def employer_name(
 
     Greenhouse and SmartRecruiters carry it on every posting the probe already read. Workable
     states it on the account, and Ashby and Lever only in their board page's title, so those
-    cost one GET, and only for an admitted board. A page title is kept only when it spells the
-    slug's employer ("Artificial Analysis" for `artificialanalysis`), so a challenge page never
-    names a board. Any failure is `None`, never an exception: the name is a
-    convenience for the reviewer, and the slug fallback is what the file held before.
+    cost one GET, and only for an admitted board. A page title is kept only when the page is
+    the board asked for and its title names the slug's employer (`title_names_slug`), so a
+    challenge page or another tenant never names a board.
+
+    None is an answer with no usable name. A lookup that could not be made (`FetchFailure`:
+    throttled, refused, unreachable) raises, so a caller that can ask again tells the two apart.
     """
     if provider == "greenhouse":
         names = (_clean_name(p.raw_json.get("company_name")) for p in postings)
@@ -332,25 +381,23 @@ def employer_name(
             if isinstance(company, dict) and (n := _clean_name(company.get("name"))):
                 return n
         return None
-    try:
-        if provider == "workable":
-            body = fetcher.get(f"https://apply.workable.com/api/v1/widget/accounts/{slug}").content
+    if provider == "workable":
+        body = fetcher.get(f"https://apply.workable.com/api/v1/widget/accounts/{slug}").content
+        try:
             payload = json.loads(body)
-            return _clean_name(payload.get("name")) if isinstance(payload, dict) else None
-        if provider in _TITLE_PAGES:
-            page = fetcher.get(_TITLE_PAGES[provider].format(slug=slug)).content
-            found = _TITLE.search(page.decode("utf-8", "replace"))
-            if found is None:
-                return None
-            name = _clean_name(html.unescape(found.group(1)))
-            # A page title is not a name field: a challenge page answers 200 too, and two boards
-            # both named "Just a moment..." would merge. Keep a title only when it and the slug
-            # spell the same employer; otherwise the slug fallback stands.
-            if name is None or not (slug_key := _compact(slug)) or not (key := _compact(name)):
-                return None
-            return name if key in slug_key or slug_key in key else None
-    except Exception:
-        return None
+        except ValueError:
+            return None
+        return _clean_name(payload.get("name")) if isinstance(payload, dict) else None
+    if provider in TITLE_PAGES:
+        url = TITLE_PAGES[provider].format(slug=slug)
+        page = fetcher.get(url)
+        if not _same_board(page.final_url, url):
+            return None
+        found = _TITLE.search(page.content.decode("utf-8", "replace"))
+        name = _clean_name(html.unescape(found.group(1))) if found else None
+        # A page title is not a name field: a challenge page answers 200 too, and two boards
+        # both named "Just a moment..." would merge.
+        return name if name is not None and title_names_slug(name, slug) else None
     return None
 
 

@@ -6,18 +6,24 @@ A maintainer tool, run before a release; no user command reaches it. `registry/c
 providers take boardwatch's slugs one to one: Greenhouse, Workable, Ashby, Lever, SmartRecruiters.
 
 1. `load_source` checks the pinned sha256 and keeps those five providers' slugs, each normalized
-   the provider's own way, without the curated boards.
+   the provider's own way, without the curated boards. The five ignore a slug's case, so a board
+   is its provider and its case-folded slug: `Abridge` and `abridge` are one board.
 2. `probe` asks each board through boardwatch's own provider and `Fetcher`, so the per-host pacing
    is the scan's. One worker per provider: `Fetcher` serializes a host, so more would only queue.
-   Every result is appended to a checkpoint file at once, and a rerun skips what it holds.
+   Every result is appended to a checkpoint file at once, and a rerun skips what it holds. A
+   board whose name lookup could not be made (throttled) is `failed`, so `--retry-failed` asks
+   it again. Ctrl-C and the nightly's window stop every worker after its board in flight.
 3. `entry_for` keeps a board that answered with at least one posting AND whose own ATS states its
-   employer's name (`lanes.common_crawl.employer_name`, D-711). A board with no stated name is
+   employer's name (`lanes.common_crawl.stated_employer_name`, D-711), a page title checked again
+   against today's `title_names_slug` when the catalog is built. A board with no stated name is
    left out, never named after its slug: `companies add` stores the catalog name, and a wrong
    name merges two employers' postings into one identity (`derive_employer_name`).
-4. `write_catalog` writes `src/boardwatch/registry/catalog.json.gz`, apart from `companies.yaml`.
+4. `write_catalog` replaces `src/boardwatch/registry/catalog.json.gz` whole, apart from
+   `companies.yaml`; `write` refuses a checkpoint that is missing or holds no probe.
 
 The probe is about 19k boards over a few hosts and runs for hours. It refuses 02:00-05:30 (the
-nightly and the Immich backup), and `--limit` measures the rate on a few boards first.
+nightly and the Immich backup), at start and before each board, and `--limit` measures the rate
+on a few boards first.
 
     python -m tools.registry_catalog probe [--limit N] [--checkpoint PATH] [--source PATH]
     python -m tools.registry_catalog write [--checkpoint PATH] [--out PATH]
@@ -28,7 +34,9 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import io
 import json
+import os
 import sys
 import threading
 import time
@@ -44,7 +52,7 @@ from typing import Any, Literal
 from boardwatch.core.models import BoardRequest
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import load_settings
-from boardwatch.lanes.common_crawl import employer_name
+from boardwatch.lanes.common_crawl import TITLE_PAGES, stated_employer_name, title_names_slug
 from boardwatch.providers.base import Provider
 from boardwatch.providers.registry import slug_normalizer_map
 from boardwatch.registry.loader import load_catalog
@@ -95,6 +103,11 @@ def _as_is(slug: str) -> str:
     return slug
 
 
+def _board(provider: str, slug: str) -> tuple[str, str]:
+    """A board's identity: the five providers ignore a slug's case."""
+    return provider, slug.casefold()
+
+
 def load_source(
     raw: bytes, curated: Iterable[tuple[str, str]], *, sha256: str = SOURCE_SHA256
 ) -> dict[str, list[str]]:
@@ -104,19 +117,19 @@ def load_source(
         raise SourceMismatchError(f"slugs.json sha256 {digest}, expected {sha256}")
     ats = json.loads(raw)["ats"]
     normalizers = slug_normalizer_map()
-    skip = set(curated)
+    skip = {_board(provider, slug) for provider, slug in curated}
     queues: dict[str, list[str]] = {}
     for provider in PROVIDERS:
         normalize = normalizers.get(provider, _as_is)
-        seen: set[str] = set()
+        seen: set[tuple[str, str]] = set()
         queue: list[str] = []
         for value in ats.get(provider, []):
             if not isinstance(value, str) or not value.strip():
                 continue
             slug = normalize(value.strip())
-            if slug in seen or (provider, slug) in skip:
+            if (board := _board(provider, slug)) in seen or board in skip:
                 continue
-            seen.add(slug)
+            seen.add(board)
             queue.append(slug)
         queues[provider] = queue
     return queues
@@ -133,10 +146,11 @@ def fetch_source(url: str = SOURCE_URL) -> bytes:
 
 def probe_one(
     provider: Provider, fetcher: Fetcher, slug: str, today: date,
-    name_of: Callable[..., str | None] = employer_name,
+    name_of: Callable[..., str | None] = stated_employer_name,
 ) -> Probe:
     """One board through the real provider. A failure is an outcome, never an exception: a
-    crawled slug is third-party input, and one bad board must not end a probe of hours."""
+    crawled slug is third-party input, and one bad board must not end a probe of hours. A
+    name lookup that could not be made fails the board too, so a retry asks it again."""
     checked = today.isoformat()
     request = BoardRequest(
         provider=provider.name, slug=slug, url=provider.board_url(slug),
@@ -156,7 +170,10 @@ def probe_one(
     )
     if count < 1:
         return Probe(provider.name, slug, "empty", checked=checked)
-    name = name_of(provider.name, slug, postings, fetcher)
+    try:
+        name = name_of(provider.name, slug, postings, fetcher)
+    except Exception:
+        return Probe(provider.name, slug, "failed", checked=checked)
     return Probe(provider.name, slug, "live", count, name, checked)
 
 
@@ -179,16 +196,21 @@ def probe(
     limit: int | None = None,
     today: date | None = None,
     retry_failed: bool = False,
+    clock: Callable[[], datetime] = datetime.now,
 ) -> list[Probe]:
     """Probe every queued board not already in `checkpoint`, one worker per provider, appending
     each result as it lands. `limit` caps the boards probed per provider in this call.
     `retry_failed` probes again a board whose latest result is `failed` (a throttled host);
-    the newer line wins when the catalog is built."""
+    the newer line wins when the catalog is built.
+
+    Every worker stops before its next board once the nightly's window opens (by `clock`) or
+    the caller is interrupted; the board in flight finishes and is checkpointed."""
     day = today or datetime.now(UTC).date()
     latest = {(p.provider, p.slug): p.outcome for p in read_checkpoint(checkpoint)}
     done = {key for key, outcome in latest.items() if not (retry_failed and outcome == "failed")}
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
     lock = threading.Lock()
+    stop = threading.Event()
     results: list[Probe] = []
 
     def work(name: str) -> None:
@@ -196,6 +218,11 @@ def probe(
         started = time.monotonic()
         batch = todo[:limit] if limit is not None else todo
         for slug in batch:
+            if not stop.is_set() and _in_nightly_window(clock()):
+                stop.set()
+                print("stopping: 02:00-05:30 is the nightly's window", file=sys.stderr, flush=True)
+            if stop.is_set():
+                return
             result = probe_one(providers[name], fetcher, slug, day)
             with lock, checkpoint.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(asdict(result), ensure_ascii=False) + "\n")
@@ -206,8 +233,14 @@ def probe(
                   f"({seconds / len(batch):.2f} s a board)", flush=True)
 
     with ThreadPoolExecutor(max_workers=max(len(queues), 1)) as pool:
-        for future in [pool.submit(work, name) for name in queues]:
-            future.result()
+        futures = [pool.submit(work, name) for name in queues]
+        try:
+            for future in futures:
+                future.result()
+        except BaseException:
+            # Ctrl-C lands here; without the event the pool's exit would wait for every queue.
+            stop.set()
+            raise
     return results
 
 
@@ -215,8 +248,11 @@ def probe(
 
 
 def entry_for(result: Probe) -> dict[str, Any] | None:
-    """A catalog entry, or None: not live, no posting, or no name its own ATS states."""
+    """A catalog entry, or None: not live, no posting, or no name its own ATS states. A page
+    title's name is checked again with today's guard: the checkpoint may predate it."""
     if result.outcome != "live" or result.postings < 1 or not result.name:
+        return None
+    if result.provider in TITLE_PAGES and not title_names_slug(result.name, result.slug):
         return None
     return {
         "name": result.name,
@@ -231,10 +267,11 @@ def build_catalog(
     probes: Iterable[Probe], curated: Iterable[tuple[str, str]], *, generated_at: str
 ) -> dict[str, Any]:
     """The file's content. The latest probe of a board wins; a curated board never appears."""
-    skip = set(curated)
+    skip = {_board(provider, slug) for provider, slug in curated}
     entries = [
         entry for result in latest_probes(probes)
-        if (result.provider, result.slug) not in skip and (entry := entry_for(result)) is not None
+        if _board(result.provider, result.slug) not in skip
+        and (entry := entry_for(result)) is not None
     ]
     entries.sort(key=lambda e: (e["name"].casefold(), e["provider"], e["slug"]))
     return {
@@ -246,18 +283,36 @@ def build_catalog(
 
 
 def write_catalog(path: Path, catalog: Mapping[str, Any]) -> None:
+    """Replace `path` whole, through a sibling temp file, so an interrupted write never leaves
+    a truncated catalog."""
     body = json.dumps(catalog, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    # `mtime=0`: the same catalog always writes the same bytes, so a rebuild with no change is
-    # no diff and the generalization pin can hold.
-    path.write_bytes(gzip.compress(body.encode("utf-8"), compresslevel=9, mtime=0))
+    # `mtime=0` and `GzipFile`'s fixed header: the same catalog always writes the same bytes on
+    # every Python (`gzip.compress`'s OS byte differs between 3.12 and 3.13), so a rebuild with
+    # no change is no diff and the generalization pin can hold.
+    buffer = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, compresslevel=9, mtime=0) as out:
+        out.write(body.encode("utf-8"))
+    temp = path.with_name(f".{path.name}.tmp")
+    temp.write_bytes(buffer.getvalue())
+    os.replace(temp, path)
 
 
 def latest_probes(probes: Iterable[Probe]) -> list[Probe]:
-    """Each board's newest probe: a retried board counts once, as its retry read it."""
+    """One probe per board. A retried slug counts once, as its retry read it. Of a board's two
+    spellings (`Abridge`, `abridge`), the one that makes an entry stands, else the lowercase."""
     latest: dict[tuple[str, str], Probe] = {}
     for result in probes:
         latest[(result.provider, result.slug)] = result
-    return list(latest.values())
+    boards: dict[tuple[str, str], Probe] = {}
+    for result in latest.values():
+        held = boards.get(board := _board(result.provider, result.slug))
+        if held is None or _preference(result) > _preference(held):
+            boards[board] = result
+    return list(boards.values())
+
+
+def _preference(result: Probe) -> tuple[bool, bool]:
+    return entry_for(result) is not None, result.slug == result.slug.casefold()
 
 
 def census(probes: Iterable[Probe]) -> dict[str, Counter[str]]:
@@ -303,6 +358,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "write":
         probes = read_checkpoint(args.checkpoint)
+        if not probes:
+            # A typo in `--checkpoint` would otherwise replace the shipped catalog with nothing.
+            print(f"refusing: {args.checkpoint} holds no probes", file=sys.stderr)
+            return 2
         catalog = build_catalog(
             probes, _curated(), generated_at=max((p.checked for p in probes), default="")
         )
@@ -324,10 +383,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.delay is not None:
         settings = settings.model_copy(update={"per_host_delay_seconds": args.delay})
     started = time.monotonic()
-    results = probe(
-        queues, default_providers(), Fetcher(settings), args.checkpoint, limit=args.limit,
-        retry_failed=args.retry_failed,
-    )
+    try:
+        results = probe(
+            queues, default_providers(), Fetcher(settings), args.checkpoint, limit=args.limit,
+            retry_failed=args.retry_failed,
+        )
+    except KeyboardInterrupt:
+        print(f"interrupted: {args.checkpoint} holds every finished board", file=sys.stderr)
+        return 130
     elapsed = time.monotonic() - started
     for provider, counts in sorted(census(results).items()):
         print(provider, dict(counts))

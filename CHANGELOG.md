@@ -251,15 +251,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- **A bundled catalog of 10,638 live boards (T392, D-741).** `src/boardwatch/registry/catalog.json.gz` (151 KB, read
-  in 4 ms) holds boards on Greenhouse (4,445), Ashby (2,471), Lever (1,340), Workable (1,290) and SmartRecruiters
+- **A bundled catalog of 10,472 live boards (T392, D-741).** `src/boardwatch/registry/catalog.json.gz` (150 KB, read
+  in 4 ms) holds boards on Greenhouse (4,442), Ashby (2,331), Lever (1,317), Workable (1,290) and SmartRecruiters
   (1,092), from open-jobs' CC0 board list (credited in `registry/README.md`). Each was asked through boardwatch's own
   providers on 2026-12-04 and kept only when it listed a posting and its own ATS states the employer's name. Lever
-  and Ashby boards are named from their board page's title when it spells the slug's employer. A board with no stated
-  name is left out, never named after its slug. It is separate from the curated `companies.yaml`, never a starter
+  and Ashby boards are named from their board page's title when the page is the board asked for and its title names
+  the slug's employer, never a challenge page or a redirect to another tenant. A board with no stated name is left out,
+  never named after its slug, and a board is listed once whatever the case of its slug. It is separate from the curated `companies.yaml`, never a starter
   entry, and not in the weekly health check. The maintainer tool `tools/registry_catalog.py` builds it, resumes from
-  a checkpoint, and refuses the nightly's window. Workable throttled the probe: 3,670 of its 6,817 boards never
-  answered and are not in this catalog. `companies discover-crawl` names Lever boards the same way.
+  a checkpoint, and stops for the nightly's window and on Ctrl-C. Workable throttled the probe: 3,670 of its 6,817
+  boards failed and are not in this catalog. `companies discover-crawl` names Lever boards the same way, under the
+  same stricter title check.
 - **Fast rejections: a review list of possible unstated requirements (T400, D-744).**
   `stats outcomes --fast-rejections`, `GET /api/fast-rejections` and the bottom of the Outcomes panel list each
   application whose first answer was a rejection dated within 48 hours of a known submission, with the rules of

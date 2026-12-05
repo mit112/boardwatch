@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting
-from boardwatch.core.politeness import Fetcher
+from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.core.settings import Settings
 from boardwatch.lanes.common_crawl import (
     Block,
@@ -25,6 +25,7 @@ from boardwatch.lanes.common_crawl import (
     probe_candidates,
     select_blocks,
     slug_from_key,
+    stated_employer_name,
 )
 from boardwatch.rank.role_taxonomy import RoleTaxonomy, parse_role_taxonomy
 from boardwatch.rank.title_band import TitleBandReader, title_band_reader
@@ -514,6 +515,67 @@ def test_an_ashby_title_that_does_not_spell_the_slug_is_not_a_name(tmp_path) -> 
 
     assert employer_name("ashby", "artificialanalysis", [], challenge) is None
     assert employer_name("ashby", "bagsfm", [], real) == "Bags"  # the slug holds the title
+
+
+def test_a_page_title_names_a_board_only_as_a_prefix_of_the_slug_or_a_narrow_variant(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A substring either way let a challenge page name a board: `moment` is inside "Just a
+    moment...". Mutation watched failing: the old `key in slug_key or slug_key in key`."""
+    titles = {
+        "moment": "Just a moment...",  # a challenge page's title, not the employer
+        "humanetech": "Center For Humane Technology",  # the slug is mid-name: left unnamed
+        "artificialanalysis": "Artificial Analysis Jobs",  # exact once the furniture is off
+        "bagsfm": "Bags",  # the name is the slug's prefix
+        "goteleport": "Teleport",  # a marketing prefix on the slug
+        "engine": "The Engine",  # a leading "The" on the name
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=f"<title>{titles[request.url.path.strip('/')]}</title>")
+
+    fetcher = _fetcher(tmp_path, httpx.MockTransport(handler))
+
+    assert {slug: employer_name("lever", slug, [], fetcher) for slug in titles} == {
+        "moment": None,
+        "humanetech": None,
+        "artificialanalysis": "Artificial Analysis",
+        "bagsfm": "Bags",
+        "goteleport": "Teleport",
+        "engine": "The Engine",
+    }
+
+
+def test_a_page_title_after_a_redirect_to_another_tenant_is_not_a_name(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """`/acme` sent on to `/acme-staffing` reads another employer's title. Mutation watched
+    failing: the final-URL check removed (the board is named "Acme Staffing")."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/acme":
+            return httpx.Response(302, headers={"Location": "https://jobs.lever.co/acme-staffing"})
+        return httpx.Response(200, text="<title>Acme Staffing</title>")
+
+    fetcher = Fetcher(
+        Settings(data_dir=tmp_path, config_dir=tmp_path, per_host_delay_seconds=0.25),
+        client=httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True),
+    )
+
+    assert employer_name("lever", "acme", [], fetcher) is None
+    assert employer_name("lever", "acme-staffing", [], fetcher) == "Acme Staffing"
+
+
+def test_a_name_lookup_that_could_not_be_made_raises_from_the_strict_reader(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """A throttled or refused lookup is not "no name": the catalog probe retries it. The lenient
+    reader still answers None. Mutation watched failing: the strict reader swallowing the
+    failure (no exception)."""
+    refused = _fetcher(tmp_path, httpx.MockTransport(lambda r: httpx.Response(403, text="no")))
+    garbled = _fetcher(tmp_path, httpx.MockTransport(lambda r: httpx.Response(200, text="?")))
+
+    with pytest.raises(FetchFailure):
+        stated_employer_name("workable", "acme", [], refused)
+    with pytest.raises(FetchFailure):
+        stated_employer_name("ashby", "acme", [], refused)
+    assert employer_name("workable", "acme", [], refused) is None
+    # An answer with no usable name is a definite None, not a failure.
+    assert stated_employer_name("workable", "acme", [], garbled) is None
 
 
 # ---- the HTTP source ----------------------------------------------------------------------

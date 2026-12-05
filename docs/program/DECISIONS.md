@@ -37993,19 +37993,25 @@ Workable, Ashby, Lever and SmartRecruiters, whose slugs are boardwatch's one to 
 4.0, and its share-alike term rules it out for bundled data.
 
 **Choice.** `tools/registry_catalog.py`, a maintainer tool, pins the list's commit and sha256, keeps the five providers,
-normalizes each slug the provider's own way, drops duplicates and the curated boards, and probes every board through the
+normalizes each slug the provider's own way, drops duplicates and the curated boards (a board is its provider and its
+case-folded slug: the five ignore a slug's case), and probes every board through the
 provider's `fetch_board` and the scan's `Fetcher`, one worker per provider. It appends each result to a checkpoint file
-and resumes from it, and refuses 02:00-05:30. A board enters `src/boardwatch/registry/catalog.json.gz` only if it listed
+and resumes from it, and refuses 02:00-05:30 at start and before each board; Ctrl-C stops every worker after its board
+in flight. A name lookup that could not be made (throttled) fails the board, so a retry asks it again. A board enters `src/boardwatch/registry/catalog.json.gz` only if it listed
 at least one posting and its own ATS states the employer's name: Greenhouse's `company_name` and SmartRecruiters'
 `company.name` on the postings read, Workable's account `name`, and the board page's title for Ashby and Lever. A page
-title is kept only when it spells the slug's employer, D-711's guard. **Owner ruling, 2026-12-04:** Lever, whose API
+title is kept only when the page is the board asked for (no redirect to another tenant) and its title names the slug's
+employer: compacted, one is a prefix of the other, after a leading "The" or a marketing word on the slug (`get`, `try`,
+`hello`...), never a match in the middle, so "Just a moment..." cannot name `moment`. D-711's guard, tightened; the
+catalog build applies it again to names stored under the looser one. **Owner ruling, 2026-12-04:** Lever, whose API
 states no name, is named from `jobs.lever.co/<slug>`'s title the same way, rather than left out or named after its slug.
 The ticket's order (`derive_employer_name` first) was not followed: for these five providers it returns the slug, so
 every board would have been slug-named, the D-711 defect. A board with no stated name is left out. The probe reads one
 detail per board (`DETAIL_BUDGET = 1`), because SmartRecruiters states its company only on a detail and nothing else is
 needed; the common-crawl probe's ten cost 4.45 s a board on SmartRecruiters' shared host. Each entry is `name`,
 `provider`, `slug`, `postings`, `checked`; the file adds `generated_at`, `source`, `source_sha256`, and is written with
-gzip `mtime=0`, so a rebuild with no change is no diff. It is never a starter entry and is not in the weekly health
+gzip `mtime=0` and a fixed header through a temp file and a rename, so a rebuild with no change is no diff on any
+Python, and `write` refuses a checkpoint that is missing or empty. It is never a starter entry and is not in the weekly health
 check, which reads `companies.yaml` only. `registry/README.md` credits open-jobs and repeats openroles' warning that a
 guessed board can be another organisation's.
 
@@ -38015,8 +38021,9 @@ rules and a weekly health check that 15,000 boards would swamp. The common-crawl
 the catalog is for every user's field, not the maintainer's.
 
 **The 2026-12-04 build.** 18,813 boards probed (11:46-15:49, one worker per provider, the scan's pacing; the hourly
-intraday scan was paused for it on the owner's go). 10,638 entered: Greenhouse 4,445, Ashby 2,471, Lever 1,340, Workable
-1,290, SmartRecruiters 1,092. Workable answered with throttling in bursts across the run: 3,956 of its boards failed; a
-retry at 2.5 s per request still failed about half, so it was stopped and 3,670 Workable boards stay unprobed. A later
+intraday scan was paused for it on the owner's go). 10,472 entered: Greenhouse 4,442, Ashby 2,331, Lever 1,317, Workable
+1,290, SmartRecruiters 1,092 (a first write had 10,638: 122 boards twice under case, and 44 Ashby and Lever names the
+tightened title guard rejects). Workable answered with throttling in bursts across the run: 3,956 of its boards failed; a
+retry at 2.5 s per request still failed about half, so it was stopped and 3,670 Workable boards stay failed. A later
 build retries them (`probe --retry-failed --provider workable`). 30 random entries were checked against their own board
 pages: 29 show the catalog's name, and one page did not load.

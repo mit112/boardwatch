@@ -59,7 +59,8 @@ The file carries `generated_at`, `source` and `source_sha256`.
   SmartRecruiters. The tool pins the list's commit and sha256.
 - **What the probe confirms.** Every board was asked through boardwatch's own provider and polite fetcher, and is
   kept only if it listed at least one posting and its own ATS states the employer's name (for Ashby and Lever, the
-  board page's title, kept only when it spells the slug's employer). A board with no stated name is left out,
+  board page's title, kept only when the page is the board asked for and its title names the slug's employer). A
+  board is its provider and its slug in any case, so a board appears once. A board with no stated name is left out,
   never named after its slug: `companies add` stores this name, and a wrong one merges two employers' postings.
 - **What it does not confirm.** open-jobs found these boards by crawling, and a live board is not proof it is the
   organisation you think it is. As openroles (aranculleton) warns, a guessed board can be another organisation's.
