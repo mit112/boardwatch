@@ -15,8 +15,16 @@ const RATES = [
   ["offer", "Offer"],
 ] as const;
 
-const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 0 });
-const whole = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+// One decimal, as T398's headline: two intervals that do not overlap must not print as touching.
+const percent = new Intl.NumberFormat(undefined, {
+  style: "percent",
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+const decimal = new Intl.NumberFormat(undefined, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
 function sentence(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -26,10 +34,12 @@ function rateCell(r: OutcomeRate): string {
   if (r.n === 0) return "—";
   if (r.rate === null || r.ci === null) return `${r.k.toLocaleString()} of ${r.n.toLocaleString()}`;
   const [lo, hi] = r.ci;
-  return `${percent.format(r.rate)} (${whole.format(lo * 100)}–${percent.format(hi)})`;
+  return `${percent.format(r.rate)} (${decimal.format(lo * 100)}–${percent.format(hi)})`;
 }
 
-export function OutcomesPanel() {
+/** `refresh` is any value that changes when the applied list reloads: a status change moves an
+ * application out of flight, so the panel re-reads on each change. */
+export function OutcomesPanel({ refresh }: { refresh?: unknown }) {
   const [data, setData] = useState<Outcomes | null>(null);
   const [failed, setFailed] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -48,7 +58,7 @@ export function OutcomesPanel() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [refresh]);
 
   if (failed) {
     return (
@@ -65,8 +75,9 @@ export function OutcomesPanel() {
       <section aria-label="Outcomes" className="rounded-md bg-surface p-4">
         {heading}
         <p className="mt-1 max-w-[70ch] text-sm text-fg-2">
-          No application is recorded as applied yet. Once you mark one applied, whether the
-          employer answered is counted here, by score band and other segments.
+          {data.withdrawn_left_out > 0
+            ? `No application is recorded as applied now. ${data.withdrawn_left_out.toLocaleString()} withdrawn ${data.withdrawn_left_out === 1 ? "is" : "are"} left out of this report.`
+            : "No application is recorded as applied yet. Once you mark one applied, whether the employer answered is counted here, by score band and other segments."}
         </p>
       </section>
     );

@@ -1186,7 +1186,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
         <h2 id="application-analysis" className="text-xl text-fg">Application analysis</h2>
         <ApplicationPace rows={rows} />
         <ApplyReadiness rows={rows} />
-        <OutcomesPanel />
+        <OutcomesPanel refresh={rows} />
         <LeadAging />
         <Withdrawals refresh={rows} />
         <PostingLifetime />
