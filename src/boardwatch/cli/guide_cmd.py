@@ -318,7 +318,7 @@ the way to the readout.""",
     ),
     "stats outcomes": Entry(
         ("reads store",),
-        # T398 (D-743).
+        # T398 (D-743); `--fast-rejections` is T400 (D-744).
         """Whether your applications' answers follow boardwatch's score: responded, interviewed
 and offer rates by score band, lane, provider, persona, coverage band, days from first seen to
 applied, and judge verdict, each read from what was recorded when you marked it applied. Tiers
@@ -328,7 +328,7 @@ application under 21 days old with no answer is in flight and in no rate. A rate
 resolved applications and carries a Wilson 95% interval; a comparison needs 20 a side and
 intervals that do not overlap, else "not distinguishable at this n". Takes `--json`.
 `--fast-rejections` instead lists the rejections dated within 48 h of submitting, with the rules
-of each posting's eligibility chain that abstained (T400): a possible unstated requirement, never
+of each posting's eligibility chain that abstained: a possible unstated requirement, never
 a verdict. It opens the store read-only (`get_readonly_engine`) and writes nothing, which nothing
 in its own body would tell you.""",
         migrates=False,

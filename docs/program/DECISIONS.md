@@ -37979,6 +37979,7 @@ and counted apart. The wording everywhere is "possible unstated requirement".
 verdict as a guess (the keystone). Any rejection inside the window: a rejection after an interview is a human answer.
 A rejection's defaulted `occurred_at` as a separate exclusion: a rejection recorded with no date carries the moment it
 was clicked, so one clicked more than two days after submitting is outside the window already. Reading the chain in
-force when the application was sent: the store keeps no pointer to it, and the `sent` snapshot records no
-requirements; the stored chain is labelled current or historical instead. Feeding any of this into a verdict, the gate
+force when the application was sent: the application names the version sent, but not the profile and rules hashes
+in force then, and the `sent` snapshot records no requirements; the stored chain is labelled current or historical
+instead. Feeding any of this into a verdict, the gate
 or the ranking.

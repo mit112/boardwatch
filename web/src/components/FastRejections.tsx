@@ -107,8 +107,9 @@ export function FastRejections({ refresh }: { refresh?: unknown }) {
             ) : null}
             {row.abstains.length === 0 ? null : (
               <ul className="mt-1 flex flex-col gap-0.5 text-fg-2">
-                {row.abstains.map((a) => (
-                  <li key={a.rule_id}>
+                {row.abstains.map((a, i) => (
+                  // A rule can abstain twice on one posting (two matches in the JD).
+                  <li key={`${a.rule_id}-${String(i)}`}>
                     <span className="font-mono text-xs text-fg">{a.rule_id}</span>
                     {` (${a.requiredness}): ${
                       a.missing_fact !== null

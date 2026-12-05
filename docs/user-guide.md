@@ -347,8 +347,9 @@ lacked. It also counts, per rule family, how many fast rejections it abstained o
 authorization abstained on 7 of 9"). Read it as a **possible unstated requirement**, never a
 verdict: a rule that found the requirement unmet is not listed, and nothing here changes a verdict
 or the ranking. If a rule names a fact you can state, add it to your profile. Imported rejections,
-undated imports, and a rejection after an interview are left out. The same list is at the bottom
-of the Outcomes panel.
+undated imports, and a rejection after an interview are left out. A rejection you date with `--at`
+or the **Dated** field is stamped at local noon on that day, so one near the 48-hour line can fall
+on either side of it. The same list is at the bottom of the Outcomes panel.
 
 ## Where you stand
 
