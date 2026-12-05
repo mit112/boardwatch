@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-05
+
+Catches the published package up to `main` (104 commits since 0.7.0). **Finding boards:** `init` and
+`companies search` now search a bundled catalog of 10,487 live boards on Greenhouse, Ashby, Lever, Workable and
+SmartRecruiters, after the curated registry. **After you apply:** marking a lead applied records what was sent, a
+status change can be dated and an interview stage named, and the Applied page gains an Outcomes panel; `boardwatch
+stats outcomes` asks whether the score predicts answers, and a fast-rejections list names the rules that abstained on
+postings rejected within 48 hours. **Your assistant:** `boardwatch mcp` serves read-only tools over MCP to an assistant
+you run, with a Claude Code plugin and `boardwatch guide --agent`. **Skill gaps:** `boardwatch gaps` and a web panel list
+the terms your delivered leads ask for and your résumé lacks. Job bodies drop text a reader is never shown, and the scan
+and run get faster on large stores. Eleven store migrations apply on the first run. One moves every posting's body
+into a compressed table in a single checked rebuild, so on a large store that first run takes longer and needs free
+disk space for a second copy of the postings. The store file keeps that space until you run SQLite's `VACUUM` on it.
+
 ### Changed
 
 - **Job bodies no longer carry text a reader is never shown (T388, D-737).** `html_to_text` drops `<noscript>`,
@@ -5759,6 +5773,9 @@ First public release.
   disk. Overridable with `--data-dir`. No server, no cloud, no telemetry.
 - **`doctor`** for connectivity, per-board health and freshness, and database integrity.
 
+[0.8.0]: https://github.com/mit112/boardwatch/releases/tag/v0.8.0
+[0.7.0]: https://github.com/mit112/boardwatch/releases/tag/v0.7.0
+[0.6.1]: https://github.com/mit112/boardwatch/releases/tag/v0.6.1
 [0.6.0]: https://github.com/mit112/boardwatch/releases/tag/v0.6.0
 [0.5.0]: https://github.com/mit112/boardwatch/releases/tag/v0.5.0
 [0.3.0]: https://github.com/mit112/boardwatch/releases/tag/v0.3.0

@@ -47,7 +47,10 @@ tells you what's *new* since last time.
 | Auto-apply / spam        | never                 | no comment             | sometimes              |
 
 **Honest limits.** It covers companies hosted on the providers above, plus Amazon, Apple and TikTok: a
-large slice of tech, but not everyone (no Taleo yet). Its bundled role knowledge covers software
+large slice of tech, but not everyone (no Taleo yet). The board catalog `init` searches lists boards
+that answered when they were checked before the release, named from the board itself; a board can
+move or close after that, so `init` checks one again before watching it (`companies add --verify`
+does the same). Its bundled role knowledge covers software
 roles; another field can declare its own role families at `init`, but the eligibility catalog is
 still software-first. Opt-in discovery lanes can add postings from beyond the ATS boards and are
 held to a different standard; read [Responsible use](#responsible-use--legality) before enabling
@@ -63,8 +66,14 @@ also needs [tectonic](https://tectonic-typesetting.github.io/) and poppler's `pd
 
 ```bash
 brew install tectonic poppler                       # macOS
-sudo apt-get install poppler-utils                  # Debian/Ubuntu (tectonic: see its docs)
+sudo apt-get install poppler-utils                  # Debian/Ubuntu
 ```
+
+On Linux, take tectonic's static build from its
+[releases](https://github.com/tectonic-typesetting/tectonic/releases), the
+`x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` archive, and put `tectonic` on your
+`PATH`; the Docker image does the same. Its install script's x86_64 build also needs
+`libgraphite2-3`, and it has no ARM build.
 
 `boardwatch doctor` reports whether both are present.
 Supported on macOS and Linux. Windows is best-effort; see
@@ -292,8 +301,9 @@ terms.
 
 Shipped: PyPI and Docker releases, notifications, change detection, twelve providers including
 Workday, data export, deterministic résumé tailoring with a no-fabrication guarantee, the
-unattended daily pipeline and review app, deduplication, applied-state suppression, and a
-liveness re-check before a résumé is built.
+unattended daily pipeline and review app, deduplication, applied-state suppression, a
+liveness re-check before a résumé is built, a searchable catalog of live boards, a read-only MCP
+server for your own assistant, a skill-gaps report, and application outcomes.
 
 Next:
 
@@ -301,8 +311,7 @@ Next:
       gathered from you rather than assumed
 - [ ] Meeting the written daily acceptance bars: every scheduled run is scored against them as a
       health check, and a failing bar is a defect to fix
-- [ ] Broader company coverage, but only after the above shows the funnel converts; breadth
-      multiplies whatever is downstream of it, including the mistakes
+- [ ] Providers the catalog does not reach yet, such as Taleo
 
 `main` can run ahead of the latest release;
 [CHANGELOG.md](https://github.com/mit112/boardwatch/blob/main/CHANGELOG.md) is the record of what
