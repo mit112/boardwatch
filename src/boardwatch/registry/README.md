@@ -46,6 +46,28 @@ Per-board posting counts are recorded as evidence but are **not** a selection
 gate; a small board that is stable, recognisable, and budget-compliant is
 valid.
 
+## The probed board catalog
+
+`catalog.json.gz` sits beside `companies.yaml` and is separate from it: thousands of live boards a search can
+reach, never starter entries, built by the maintainer tool `tools/registry_catalog.py` before a release (T392).
+Each board has `name`, `provider`, `slug`, `postings` (open postings when probed) and `checked` (the probe date).
+The file carries `generated_at`, `source` and `source_sha256`.
+
+- **Source.** The board list comes from [open-jobs](https://github.com/elliottdehn/open-jobs) (elliottdehn),
+  whose `slugs.json` is dedicated to the public domain under CC0 1.0. CC0 asks for nothing; this line is a thank
+  you. Only the five providers whose slugs are boardwatch's slugs are read: Greenhouse, Workable, Ashby, Lever and
+  SmartRecruiters. The tool pins the list's commit and sha256.
+- **What the probe confirms.** Every board was asked through boardwatch's own provider and polite fetcher, and is
+  kept only if it listed at least one posting and its own ATS states the employer's name (for Ashby and Lever, the
+  board page's title, kept only when the page is the board asked for and its title names the slug's employer). A
+  board is its provider and its slug in any case, so a board appears once. A board with no stated name is left out,
+  never named after its slug: `companies add` stores this name, and a wrong one merges two employers' postings.
+- **What it does not confirm.** open-jobs found these boards by crawling, and a live board is not proof it is the
+  organisation you think it is. As openroles (aranculleton) warns, a guessed board can be another organisation's.
+  A search shows the provider, the slug and the posting count so you can confirm before you watch a board.
+- **Not used:** datascry/openroles' board data, which is CC BY-SA 4.0; its share-alike term rules it out for
+  bundled data.
+
 ## Contribution
 
 The catalog is maintained via PR (same as code). To suggest an addition or

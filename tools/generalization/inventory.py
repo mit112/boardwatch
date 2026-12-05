@@ -31,6 +31,8 @@ DATA_SUFFIXES: frozenset[str] = frozenset(
         ".typ",
         ".txt",
         ".mako",
+        # T392: the board catalog is gzipped JSON; out of scope it would ship unseen.
+        ".gz",
     }
 )
 
@@ -288,21 +290,23 @@ def _registry_tags(
 
 
 def check_registry_invariants(repo: Repo) -> list[Violation]:
-    """R8: one registry, at one path, read from one place, with a closed tag vocabulary."""
+    """R8: one registry, at one path, read from one place, with a closed tag vocabulary. The one
+    other company enumeration is the probed board catalog, named by path (D-741)."""
     violations: list[Violation] = []
 
     designated = sorted(
         path for path, entry in al.SHIPPED_DATA.items() if entry.kind == "company_enumeration"
     )
-    if designated != [al.CANONICAL_REGISTRY_PATH]:
+    allowed = sorted([al.CANONICAL_REGISTRY_PATH, al.BOARD_CATALOG_PATH])
+    if designated != allowed:
         violations.append(
             Violation(
                 "R8",
                 ALLOWLIST_PATH,
                 None,
-                "exactly one company_enumeration is allowed and it must be "
-                f"{al.CANONICAL_REGISTRY_PATH!r}, found {designated!r}. A personal target "
-                "list does not become acceptable by being inventoried",
+                "exactly these company_enumerations are allowed, "
+                f"{allowed!r}; found {designated!r}. A personal target list does not become "
+                "acceptable by being inventoried",
             )
         )
 
@@ -326,7 +330,10 @@ def check_registry_invariants(repo: Repo) -> list[Violation]:
                 )
             )
         else:
-            expected = {PurePosixPath(al.CANONICAL_REGISTRY_PATH).name}
+            expected = {
+                PurePosixPath(al.CANONICAL_REGISTRY_PATH).name,
+                PurePosixPath(al.BOARD_CATALOG_PATH).name,
+            }
             if literals != expected:
                 violations.append(
                     Violation(
