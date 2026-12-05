@@ -103,6 +103,7 @@ from boardwatch.eligibility.catalog import CatalogError
 from boardwatch.eligibility.facts import ProfileRowInvalid
 from boardwatch.eligibility.preflight import current_identity
 from boardwatch.pipeline.run_status import read_run_status
+from boardwatch.reports.outcomes import count_withdrawn, load_records, outcomes_report
 from boardwatch.store.applications import (
     ApplicationStatus,
     MarkOutcome,
@@ -553,6 +554,14 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 # Read-only through `_read`, exactly like `/api/queue`: a per-request read-only
                 # connection, 503 on a busy store, and no write path on this route at all.
                 self._json(HTTPStatus.OK, self._read(applied_payload))
+                return
+            if path == "/api/outcomes":
+                # T398: the same report as `stats outcomes`, read-only like `/api/applied`.
+                self._json(HTTPStatus.OK, self._read(
+                    lambda conn, _ctx: outcomes_report(
+                        load_records(conn), utcnow(), withdrawn=count_withdrawn(conn)
+                    )
+                ))
                 return
             if path == "/api/version":
                 # What the page needs to tell its reader the viewer is stale: the bundle on disk

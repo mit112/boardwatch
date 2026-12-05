@@ -2431,6 +2431,19 @@ def _events(engine: Engine) -> list[tuple[str, str | None, str | None, str]]:
     return [(row.event_type, row.to_status, row.note, row.source) for row in rows]
 
 
+def test_outcomes_route_serves_the_stats_outcomes_report(live: Live, engine: Engine) -> None:
+    """T398: the page's route and `stats outcomes` share `outcomes_report`."""
+    with engine.begin() as conn:
+        posting_id, _job_id = _deliver(conn, "one")
+    call(live, f"/api/queue/{posting_id}/applied", method="POST", bearer=live.token)
+    got = call(live, "/api/outcomes", bearer=live.token)
+    assert got.status == 200, got.body[:200]
+    report = got.json()
+    assert (report["applications"], report["in_flight"], report["resolved"]) == (1, 1, 0)
+    assert report["overall"]["responded"] == {"k": 0, "n": 0, "rate": None, "ci": None}
+    assert call(live, "/api/outcomes").status == 401
+
+
 def test_a_status_move_appends_one_event_and_a_repeat_appends_none(
     live: Live, engine: Engine
 ) -> None:

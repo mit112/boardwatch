@@ -33,7 +33,7 @@ from boardwatch.cli.seeds_cmd import seeds as _seeds
 from boardwatch.cli.settings_cmd import settings_app
 from boardwatch.cli.show_cmd import show as _show
 from boardwatch.cli.sponsors_cmd import sponsors_app
-from boardwatch.cli.stats_cmd import stats as _stats
+from boardwatch.cli.stats_cmd import stats_app
 from boardwatch.cli.tailor_cmd import tailor_app
 from boardwatch.cli.top_cmd import top as _top
 from boardwatch.cli.track_cmd import track_app
@@ -100,7 +100,7 @@ app.command("notify", rich_help_panel=DAILY)(_notify)
 app.add_typer(eligibility_app, name="eligibility", rich_help_panel=REVIEW)
 app.add_typer(track_app, name="track", rich_help_panel=REVIEW)
 app.add_typer(tailor_app, name="tailor", rich_help_panel=REVIEW)
-app.command("stats", rich_help_panel=REVIEW)(_stats)
+app.add_typer(stats_app, name="stats", rich_help_panel=REVIEW)
 app.command("gaps", rich_help_panel=REVIEW)(_gaps)
 app.command("export", rich_help_panel=REVIEW)(_export)
 app.add_typer(config_app, name="config", rich_help_panel=SETUP)
