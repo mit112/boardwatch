@@ -432,6 +432,21 @@ function route(method: string, path: string, body: unknown): unknown {
       totals: { built: 0, applied: 0, closed: 0, skipped: 0, open: 0, apply_rate: null, settled_rate: null },
       boards: [],
     };
+  if (method === "GET" && path === "/api/outcomes") {
+    const none = { k: 0, n: 0, rate: null, ci: null };
+    return {
+      applications: 0,
+      in_flight: 0,
+      resolved: 0,
+      no_snapshot: 0,
+      withdrawn_left_out: 0,
+      overall: { responded: none, interviewed: none, offer: none },
+      days_to_answer: { median_days: null, n: 0, still_waiting: 0, catch_up_excluded: 0, timing_unknown: 0 },
+      segments: {},
+      headline: { top: null, bottom: null, verdict: "fewer than two score bands have resolved applications", text: "Not enough resolved applications in two score bands to compare." },
+      rules: { no_response_after_days: 21, rate_floor: 10, compare_floor: 20, catch_up_days: 7, score_bands: ["0.0-0.2", "0.2-0.4", "0.4-0.6", "0.6-0.8", "0.8-1.0"] },
+    };
+  }
   if (method === "GET" && path === "/api/judge-agreement")
     return { lanes: {}, final_gate_splits: 0, split_rules: [], splits: [] };
   if (method === "GET" && path === "/api/lead-aging")

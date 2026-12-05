@@ -798,6 +798,51 @@ export interface LeadAging {
   closed_before_applied_by_board: Record<string, number>;
 }
 
+/* `GET /api/outcomes` (T398): whether the score predicts employer answers. `rate` and `ci` are
+ * null below the rate floor; `ci` is the Wilson 95% interval. */
+export interface OutcomeRate {
+  k: number;
+  n: number;
+  rate: number | null;
+  ci: [number, number] | null;
+}
+
+export interface OutcomeSegmentRow {
+  segment: string;
+  applications: number;
+  in_flight: number;
+  resolved: number;
+  responded: OutcomeRate;
+  interviewed: OutcomeRate;
+  offer: OutcomeRate;
+}
+
+export interface Outcomes {
+  applications: number;
+  in_flight: number;
+  resolved: number;
+  no_snapshot: number;
+  withdrawn_left_out: number;
+  overall: { responded: OutcomeRate; interviewed: OutcomeRate; offer: OutcomeRate };
+  days_to_answer: {
+    median_days: number | null;
+    n: number;
+    still_waiting: number;
+    catch_up_excluded: number;
+    timing_unknown: number;
+  };
+  /** Dimension name ("score band", "lane", ...) -> one row per segment, in the server's order. */
+  segments: Record<string, OutcomeSegmentRow[]>;
+  headline: { top: string | null; bottom: string | null; verdict: string; text: string };
+  rules: {
+    no_response_after_days: number;
+    rate_floor: number;
+    compare_floor: number;
+    catch_up_days: number;
+    score_bands: string[];
+  };
+}
+
 /*
  * `GET /api/posting-lifetime` (T307). Lifetime is first seen to the posting's first close. A posting
  * that never closed is `never_closed` (a reopened, currently open posting is NOT one: it is in the
