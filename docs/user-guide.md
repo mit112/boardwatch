@@ -332,7 +332,9 @@ how many are still waiting, and leaves out answers you logged on the submission 
 week later, imports that gave no date, and applications recorded straight as an answer (they
 have no submission time). Applications imported or marked before boardwatch
 recorded what was sent are in the `unknown` segment. Nothing here changes the ranking. The web
-viewer serves the same report as JSON at `/api/outcomes`; no page shows it yet.
+viewer shows the same report on the Applied page, in the **Outcomes** panel under Application
+analysis: the headline, the in-flight count, and a table per segment (pick the segment from
+**Segment by**) where a cell under the floor shows k of n and no percentage.
 
 ## Where you stand
 

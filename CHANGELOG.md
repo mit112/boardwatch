@@ -251,6 +251,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **An Outcomes panel on the Applied page (T399).** The `stats outcomes` report under Application analysis:
+  the headline comparing the top and bottom score bands, the in-flight count, what the median leaves out, and a
+  table per segment (score band, lane, provider and the rest, chosen from **Segment by**) with each rate and its
+  Wilson 95% interval. A cell under 10 resolved applications shows k of n and no percentage. No chart.
 - **`boardwatch stats outcomes`: does the score predict answers? (T398, D-743).** For the applications you
   recorded as applied, the responded, interviewed and offer rates by score band, lane, provider, persona, coverage
   band, days from first seen to applied, and judge verdict, each read from the `sent` record taken when you marked

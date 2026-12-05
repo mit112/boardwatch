@@ -15,6 +15,7 @@ import { ApplicationHistory } from "../components/ApplicationHistory";
 import { ApplicationPace } from "../components/ApplicationPace";
 import { ApplyReadiness } from "../components/ApplyReadiness";
 import { LeadAging } from "../components/LeadAging";
+import { OutcomesPanel } from "../components/OutcomesPanel";
 import { Withdrawals } from "../components/Withdrawals";
 import { JdChanges } from "../components/JdChanges";
 import { SentRecord, sentLine } from "../components/SentRecord";
@@ -1185,6 +1186,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
         <h2 id="application-analysis" className="text-xl text-fg">Application analysis</h2>
         <ApplicationPace rows={rows} />
         <ApplyReadiness rows={rows} />
+        <OutcomesPanel />
         <LeadAging />
         <Withdrawals refresh={rows} />
         <PostingLifetime />
