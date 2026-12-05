@@ -49,6 +49,7 @@ from sqlalchemy import Connection, select
 
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.store.applications import APPLIED_STATUSES
+from boardwatch.store.freshness_queries import PUBLISHED_DATE_PROVIDERS, restamped_days
 from boardwatch.store.lead_aging_queries import IMPORT_SOURCE
 from boardwatch.store.tables import application_events, applications
 
@@ -291,6 +292,22 @@ def _lead_time(sent: Mapping[str, Any], record: Record) -> str:
     return NONE
 
 
+def _date_reset(sent: Mapping[str, Any], _record: Record) -> str:
+    """Whether the employer's date had been reset when the application was sent (T402): `reset`
+    or `not reset`, from the snapshot's provider and dates. `none` when the provider's date is not
+    a publish date or a date is missing, because then there is nothing to read."""
+    provider, posted, seen = sent.get("provider"), sent.get("posted_at"), sent.get("first_seen")
+    if provider not in PUBLISHED_DATE_PROVIDERS:
+        return NONE
+    if not isinstance(provider, str) or not isinstance(posted, str) or not isinstance(seen, str):
+        return NONE
+    try:
+        posted_at, first_seen = datetime.fromisoformat(posted), datetime.fromisoformat(seen)
+    except ValueError:
+        return NONE
+    return "not reset" if restamped_days(provider, posted_at, first_seen) is None else "reset"
+
+
 def _text(sent: Mapping[str, Any], key: str) -> str:
     value = sent.get(key)
     return value if isinstance(value, str) and value else NONE
@@ -307,6 +324,7 @@ DIMENSIONS: tuple[tuple[str, Callable[[Mapping[str, Any], Record], str]], ...] =
      lambda s, _r: _band(s.get("coverage_fraction"), COVERAGE_BANDS, closed_top=True)),
     ("first seen to applied", _lead_time),
     ("judge verdict", lambda s, _r: _text(s, "judge_verdict")),
+    ("employer date reset", _date_reset),
 )
 
 

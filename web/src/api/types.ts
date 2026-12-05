@@ -285,6 +285,24 @@ export interface QueueRow {
    * Optional on the wire for the reason `follow_up` is, so every read is `?? []`.
    */
   company_recent_applications?: CompanyRecentApplication[];
+  /**
+   * T402. Facts about the posting's dates: whether the employer's date was reset after the first
+   * sighting, how often it reopened, and when an earlier posting with its title on the same board
+   * closed. Never a hold or a rank. Optional on the wire for the reason `follow_up` is.
+   */
+  freshness?: Freshness;
+}
+
+export interface Freshness {
+  /**
+   * Whole days boardwatch first saw the posting before the employer's date, when that date was
+   * reset; `null` when it was not, or when the board's date is not a publish date.
+   */
+  employer_date_reset_days: number | null;
+  /** How many times the posting closed and came back. */
+  reopened: number;
+  /** When the earlier posting with this title on this board closed (UTC offset), or `null`. */
+  reposted_after_close: string | null;
 }
 
 /** One applied posting whose job description is byte-identical to the lead's. */

@@ -240,6 +240,9 @@ def get_lead(conn: Connection, ctx: ApiContext, args: dict[str, Any]) -> dict[st
         "off_target_reason": row["off_target_reason"],
         # T401: the other jobs at this employer applied to in the last 30 days. A note, not a hold.
         "company_recent_applications": row["company_recent_applications"],
+        # T402: whether the employer's date was reset, the reopen count, and an earlier posting
+        # with this title on the board that closed. Facts about dates, not a hold or a rank.
+        "freshness": row["freshness"],
     })
     return {
         "lead": lead,
@@ -375,8 +378,10 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
             "requirement, the span it quotes from the frozen job description, and which rules "
             "abstained), the résumé coverage terms covered and missing, the frozen job "
             "description text (at most 6,000 characters, with a `truncated` flag), the "
-            "tailored PDF's path, and the other jobs at the same employer applied to in the "
-            "last 30 days. " + _UNTRUSTED
+            "tailored PDF's path, the other jobs at the same employer applied to in the "
+            "last 30 days, and the posting's freshness: whether the employer's date was reset "
+            "after it was first seen, how often it reopened, and when an earlier posting with "
+            "the same title on the same board closed. " + _UNTRUSTED
         ),
         "inputSchema": {
             "type": "object",

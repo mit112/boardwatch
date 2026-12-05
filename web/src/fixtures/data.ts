@@ -85,6 +85,12 @@ const AUTHORED: QueueRow[] = [
         status: "rejected",
       },
     ],
+    // All three, so the row's and the pane's lines are on screen in dev (T402).
+    freshness: {
+      employer_date_reset_days: 12,
+      reopened: 2,
+      reposted_after_close: "2026-08-14T04:10:00+00:00",
+    },
   },
   {
     posting_id: 39820,
@@ -625,6 +631,7 @@ function generate(count: number, seed: number, idBase: number): QueueRow[] {
       off_target_reason: spec.offTarget,
       applied_identical_jd: [],
       company_recent_applications: [],
+      freshness: { employer_date_reset_days: null, reopened: 0, reposted_after_close: null },
     });
   }
   return rows;

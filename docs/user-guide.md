@@ -320,7 +320,8 @@ boardwatch stats outcomes --fast-rejections   # rejections within 48 h, and the 
 `stats outcomes` asks whether employers answered the applications boardwatch scored higher more
 often. It reads each application's history since you last marked it applied (a re-application
 after a withdrawal starts fresh) and what was recorded when you marked it applied (score, lane,
-provider, persona, coverage, judge verdict, when the posting was first seen), and
+provider, persona, coverage, judge verdict, when the posting was first seen, whether the
+employer's date had been reset), and
 reports, per segment, how many applications responded (any move to interviewing, offer or
 rejected), reached an interview, and got an offer. A rejection after an interview still counts as
 an interview. An application under 21 days old with no answer is **in flight** and counted apart:
@@ -424,7 +425,7 @@ It offers five tools, all read-only:
 | Tool | What it returns |
 |---|---|
 | `list_leads` | Your delivered leads, ranked as the review page ranks them (`lane`, `limit`, `since_days`) |
-| `get_lead` | One lead's eligibility evidence with the quoted spans, the rules that abstained, résumé coverage, the job description (up to 6,000 characters), the tailored PDF's path, and the other jobs at the same employer you applied to in the last 30 days |
+| `get_lead` | One lead's eligibility evidence with the quoted spans, the rules that abstained, résumé coverage, the job description (up to 6,000 characters), the tailored PDF's path, the other jobs at the same employer you applied to in the last 30 days, and the posting's date facts (date reset, reopened, an earlier posting with the same title) |
 | `list_applications` | The applications you recorded, with the Applied page's counts |
 | `get_application` | One application's history and what was sent |
 | `skill_gaps` | The `boardwatch gaps` report |
@@ -486,6 +487,20 @@ same-day pass and each [companion](companions.md) as green, amber or red, with t
 Boardwatch fills and submits nothing. It only sorts. What your tool can fill is yours to declare, so the sorting needs
 a config file, described in [apply routes](https://github.com/mit112/boardwatch/blob/main/docs/configuration.md#apply-routes).
 Without that file, every job is listed under Apply by hand.
+
+A job's row and its detail pane can also show three facts about its dates. None of them changes the
+ranking or any rule's call.
+
+- **Employer date reset; first seen N days earlier.** The employer's posted date is more than a day
+  after boardwatch first saw the posting. This shows only for boards whose date is a publish date
+  (Ashby, Greenhouse, Lever, Workable, Jibe, Amazon and Indeed). On Workday, Oracle HCM, Eightfold,
+  Phenom and LinkedIn the date moves when the posting is edited, so a newer date there means only
+  an edit.
+- **Reopened N times.** The posting closed and later came back.
+- **A posting with this title here closed on (date).** An earlier posting on the same board had
+  exactly the same title. It had closed by the time this one was first seen, no more than 90 days
+  before, and boardwatch first saw it at least 7 days before this one. Two postings first seen in the same
+  week are counted as separate openings. A title that differs only by a city is a different job.
 
 ## Configuration
 

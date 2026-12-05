@@ -133,6 +133,12 @@ from boardwatch.store.company_hiring_queries import (
     RecentApplication,
     recent_applications_by_company,
 )
+from boardwatch.store.freshness_queries import (
+    RepostProbe,
+    earlier_closures,
+    reopen_counts,
+    restamped_days,
+)
 from boardwatch.store.delivery_queries import (
     STATUS_CLOSED,
     AppliedRow,
@@ -381,6 +387,8 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     apply_rows = sorted((r for r in kept if lanes[r.posting_id] == ""), key=rank_key)
     review_rows = sorted((r for r in kept if lanes[r.posting_id] != ""), key=rank_key)
     manual_rows.sort(key=rank_key)
+    # T402: the freshness cues of every listed lead, in one read each, like the notes above.
+    fresh = _freshness(conn, [*apply_rows, *review_rows, *manual_rows])
     payload: dict[str, Any] = {
         "held": [{"posting_id": row.posting_id, "job_id": row.job_id,
                   "title": row.title, "company": row.company,
@@ -394,6 +402,7 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
                 follow_ups.get(row.job_id),
                 twins.get(row.posting_id, []),
                 recent.get(row.company_id, []),
+                fresh[row.posting_id],
             )
             for row in apply_rows
         ],
@@ -410,6 +419,7 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
                 follow_ups.get(row.job_id),
                 twins.get(row.posting_id, []),
                 recent.get(row.company_id, []),
+                fresh[row.posting_id],
             )
             for row in review_rows
         ],
@@ -421,6 +431,7 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
                 follow_ups.get(row.job_id),
                 twins.get(row.posting_id, []),
                 recent.get(row.company_id, []),
+                fresh[row.posting_id],
             )
             for row in manual_rows
         ],
@@ -573,6 +584,7 @@ def detail_payload(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[s
         follow_up,
         applied_identical_jds(conn).get(detail.row.posting_id, []),
         recent_applications_by_company(conn, utcnow()).get(detail.row.company_id, []),
+        _freshness(conn, [detail.row])[detail.row.posting_id],
     )
     _attach_sponsor_seen(conn, ctx, [row_json])
     return {
@@ -616,6 +628,7 @@ def _row_json(
     follow_up: str | None,
     twins: Sequence[AppliedTwin],
     recent: Sequence[RecentApplication],
+    freshness: dict[str, Any],
 ) -> dict[str, Any]:
     """One `QueueRow` as the frontend's `QueueRow` interface.
 
@@ -734,6 +747,32 @@ def _row_json(
             for entry in recent
             if entry.job_id not in not_another
         ],
+        # T402. Facts about the posting's dates, never ranking or verdict input (D-745).
+        "freshness": freshness,
+    }
+
+
+def _freshness(conn: Connection, rows: Sequence[QueueRow]) -> dict[int, dict[str, Any]]:
+    """posting id -> its freshness cues (T402): the days the first sighting precedes a reset
+    employer date (None when not a reset, or the provider's date is not a publish date), its
+    reopen count, and when the earlier posting it re-posts closed (None when none)."""
+    reopened = reopen_counts(conn, (row.posting_id for row in rows))
+    reposted = earlier_closures(
+        conn,
+        (
+            RepostProbe(row.posting_id, row.company_id, row.normalized_title, row.first_seen)
+            for row in rows
+        ),
+    )
+    return {
+        row.posting_id: {
+            "employer_date_reset_days": restamped_days(
+                row.provider, row.posted_at, row.first_seen
+            ),
+            "reopened": reopened.get(row.posting_id, 0),
+            "reposted_after_close": _iso_utc(reposted.get(row.posting_id)),
+        }
+        for row in rows
     }
 
 
@@ -1876,8 +1915,9 @@ def _sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[s
         return None
     row = detail.row
     facts = _live_facts(conn, ctx, [row])[row.posting_id]
-    # No follow-up, twins or recent applications: none is a key here, and each costs a read.
-    shown = _row_json(row, facts, ctx, None, (), ())
+    # No follow-up, twins, recent applications or freshness: none is a key here, and each costs
+    # a read.
+    shown = _row_json(row, facts, ctx, None, (), (), {})
     artifact = conn.execute(
         select(artifacts.c.content_hash, artifacts.c.meta_json).where(
             artifacts.c.id == detail.artifact_id

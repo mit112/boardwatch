@@ -23,6 +23,7 @@ import {
   parentDirectory,
   pathFromFileUri,
 } from "../lib/format";
+import { freshnessLines } from "../lib/freshness";
 import { recentApplicationEntry, recentApplicationsLine } from "../lib/recentApplications";
 import {
   availabilityMark,
@@ -822,6 +823,11 @@ export function DetailPane({
                 <div className="mt-2">
                   <AppliedIdenticalJdLine twins={row.applied_identical_jd ?? []} />
                   <RecentApplicationsLine entries={row.company_recent_applications ?? []} />
+                  {freshnessLines(row.freshness).map((line) => (
+                    <p key={line} className="text-sm text-fg-2">
+                      {line}
+                    </p>
+                  ))}
                 </div>
               </header>
 

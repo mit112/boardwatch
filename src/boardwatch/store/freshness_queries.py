@@ -1,0 +1,134 @@
+"""Per-lead freshness cues (T402, D-745): facts shown on the lead, never ranking or verdict input.
+
+Three cues, each read from what the store already holds:
+
+- **Employer date reset** (open-jobs' "re-stamped" grade): the posting's `posted_at` is more than
+  `RESTAMP_SLACK` after boardwatch first saw it, so the employer's date is newer than the first
+  sighting. Computed only for `PUBLISHED_DATE_PROVIDERS`, whose date is a publish date. On a
+  provider whose date moves with every edit, a newer date says only that the posting was edited.
+- **Reopened:** the posting's `reopened` events.
+- **Re-posted under a new id:** an earlier posting on the same board (`company_id`) with the same
+  stored `normalized_title`, exactly, closed when this one was first seen. Both of career-ops
+  `detect-reposts.mjs`'s rules hold: the two first sightings are at least `REPOST_MIN_SPAN` apart
+  (siblings from one sweep are parallel openings), and a title is matched by identity, never by
+  similarity (per-city variants are different openings). The close is within `REPOST_WINDOW` of
+  this posting's first sighting.
+
+Stored instants mix naive-UTC and offset-carrying text, so every comparison here is made in Python
+on `to_naive_utc` values; no SQL compares a raw timestamp.
+
+Read-only. The `posting_events` table has no `posting_id` index, so the reopen counts are one pass
+over its `reopened` rows (about 0.6 s on the 2.1M-row live table, measured 2026-12-05).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from sqlalchemy import Connection, func, select
+
+from boardwatch.core.clock import to_naive_utc
+from boardwatch.store.param_chunks import id_chunks
+from boardwatch.store.tables import posting_events, postings
+
+#: The providers whose `posted_at` is a publish date, so a newer one is a reset (D-745). Measured on
+#: the live store on 2026-12-05: on Workday, Oracle HCM, Eightfold, Phenom and LinkedIn, 99-100% of
+#: postings with a body revision also have a date after their first sighting, so their date moves
+#: with an edit. These seven have revisions without that (0-20%). A provider not listed (also one
+#: with no date, or with too few revisions to tell) gets no cue.
+PUBLISHED_DATE_PROVIDERS = frozenset(
+    {"amazon", "ashby", "greenhouse", "indeed", "jibe", "lever", "workable"}
+)
+
+#: How far the employer's date may sit after the first sighting before it reads as a reset. One day
+#: absorbs a date-only field and the gap between a board's publish and the next scan.
+RESTAMP_SLACK = timedelta(days=1)
+#: The least time between the two first sightings for a repost: one sweep's siblings are parallel
+#: openings, not a repost.
+REPOST_MIN_SPAN = timedelta(days=7)
+#: How long after an earlier posting closed a new one with its title still reads as its repost.
+REPOST_WINDOW = timedelta(days=90)
+
+
+def restamped_days(provider: str, posted_at: datetime | None, first_seen: datetime) -> int | None:
+    """Whole days the first sighting precedes the employer's date, when that is a reset; else None.
+
+    None when the provider's date is not a publish date, when there is no date, or when the date is
+    within `RESTAMP_SLACK` of the first sighting."""
+    if provider not in PUBLISHED_DATE_PROVIDERS or posted_at is None:
+        return None
+    gap = to_naive_utc(posted_at) - to_naive_utc(first_seen)
+    return gap.days if gap > RESTAMP_SLACK else None
+
+
+def reopen_counts(conn: Connection, posting_ids: Iterable[int]) -> dict[int, int]:
+    """posting id -> its `reopened` events, for the ids asked; an id never reopened is absent."""
+    wanted = set(posting_ids)
+    if not wanted:
+        return {}
+    counts = conn.execute(
+        select(posting_events.c.posting_id, func.count())
+        .where(posting_events.c.kind == "reopened")
+        .group_by(posting_events.c.posting_id)
+    )
+    return {int(pid): int(n) for pid, n in counts if int(pid) in wanted}
+
+
+@dataclass(frozen=True)
+class RepostProbe:
+    """What one lead's repost check needs: its posting, board, stored title and first sighting."""
+
+    posting_id: int
+    company_id: int
+    normalized_title: str
+    first_seen: datetime
+
+
+def earlier_closures(conn: Connection, leads: Iterable[RepostProbe]) -> dict[int, datetime]:
+    """posting id -> when the most recent earlier posting it re-posts closed (naive UTC).
+
+    A lead with no such posting is absent. One read for every lead asked: the closed postings on
+    their boards whose stored title is one of theirs."""
+    by_key: dict[tuple[int, str], list[RepostProbe]] = {}
+    for lead in leads:
+        if lead.normalized_title:  # a row built without one matches nothing
+            by_key.setdefault((lead.company_id, lead.normalized_title), []).append(lead)
+    if not by_key:
+        return {}
+    companies = sorted({company for company, _title in by_key})
+    found: dict[int, datetime] = {}
+    for chunk in id_chunks(companies):
+        rows = conn.execute(
+            select(
+                postings.c.company_id,
+                postings.c.normalized_title,
+                postings.c.first_seen_at,
+                postings.c.closed_at,
+            ).where(
+                postings.c.status == "closed",
+                postings.c.closed_at.is_not(None),
+                postings.c.company_id.in_(chunk),
+            )
+        )
+        for row in rows:
+            for lead in by_key.get((int(row.company_id), str(row.normalized_title)), []):
+                closed = _reposted_after(lead, row.first_seen_at, row.closed_at)
+                if closed is not None and closed > found.get(lead.posting_id, datetime.min):
+                    found[lead.posting_id] = closed
+    return found
+
+
+def _reposted_after(
+    lead: RepostProbe, earlier_seen: datetime, earlier_closed: datetime
+) -> datetime | None:
+    """The earlier posting's close when `lead` re-posts it, else None. The lead itself never
+    qualifies: its own close cannot precede its first sighting."""
+    seen = to_naive_utc(lead.first_seen)
+    closed = to_naive_utc(earlier_closed)
+    if closed > seen or seen - closed > REPOST_WINDOW:
+        return None
+    if seen - to_naive_utc(earlier_seen) < REPOST_MIN_SPAN:
+        return None
+    return closed

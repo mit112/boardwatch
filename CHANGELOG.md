@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A lead states three facts about its dates (T402).** On the row and in the job's pane: "Employer date reset; first
+  seen N days earlier" when the employer's posted date is more than a day after boardwatch first saw the posting,
+  "Reopened N times", and "A posting with this title here closed on (date)" when an earlier posting on the same board
+  with exactly the same title closed before this one appeared. The date reset shows only on boards whose date is a
+  publish date (Ashby, Greenhouse, Lever, Workable, Jibe, Amazon, Indeed): on Workday, Oracle HCM, Eightfold, Phenom
+  and LinkedIn the date moves with an edit. A repost needs the two postings first seen at least 7 days apart and the
+  close within 90 days, and a title that differs only by a city is a different job. MCP's `get_lead` returns the same
+  facts, and `stats outcomes` adds an "employer date reset" segment. Nothing is held or re-ranked because of them
+  (D-745).
 - **A lead says how many other roles at its employer you applied to in the last 30 days (T401).** The row reads
   "Applied to N other roles here in 30 days", and the job's pane lists each one with its title, date and status. MCP's
   `get_lead` returns the same list. "The same employer" is the grouping the company hiring view uses: a job belongs to
