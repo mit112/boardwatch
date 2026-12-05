@@ -205,8 +205,9 @@ the run log) rather than the summary line: a stage that reconciles is the eviden
 ENTRIES: dict[str, Entry] = {
     # ---- the journey ------------------------------------------------------------------------
     "init": Entry(
-        ("interactive", "writes store", "writes files"),
+        ("interactive", "network", "writes store", "writes files"),
         """First-run setup. Prompts for the boards to watch, the profile text and the filters,
+probes any board picked from the probed catalog (a board that does not answer is not added),
 writes them into the store, and seeds a résumé template into the config dir when none exists
 (never overwriting one). Last it asks for the role taxonomy (`profile role-taxonomy`), unless
 one is already there. Run it with the person at the keyboard, once.""",

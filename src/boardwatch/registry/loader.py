@@ -77,10 +77,20 @@ def _catalog_boards() -> dict[tuple[str, str], dict[str, Any]]:
     return {(b["provider"], b["slug"].casefold()): b for b in load_board_catalog()["boards"]}
 
 
+#: The providers the probed catalog holds (`tools/registry_catalog.py`).
+CATALOG_PROVIDERS = frozenset({"greenhouse", "workable", "ashby", "lever", "smartrecruiters"})
+
+
 def catalog_board(provider: str, slug: str) -> dict[str, Any] | None:
-    """The catalog's entry for one board, or None. Reads the catalog: call it only on a path
-    that needs a catalog board's name."""
-    return _catalog_boards().get((provider, slug.casefold()))
+    """The catalog's entry for one board, or None. Reads the catalog only for a provider it
+    holds. A missing or damaged catalog is None, not an error: the name is a convenience, and
+    the caller falls back to the slug's reading."""
+    if provider not in CATALOG_PROVIDERS:
+        return None
+    try:
+        return _catalog_boards().get((provider, slug.casefold()))
+    except (OSError, ValueError):  # gzip.BadGzipFile is an OSError, JSONDecodeError a ValueError
+        return None
 
 
 def search_registry(

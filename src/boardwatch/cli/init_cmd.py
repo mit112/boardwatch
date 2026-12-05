@@ -182,7 +182,7 @@ def init(ctx: typer.Context) -> None:
         for key, health in _probe(picked, app_ctx.settings).items():
             if health in _UNPROVEN:
                 console.print(
-                    f"[yellow]not watching {key[0]}:{key[1]}: probe returned {health}.[/yellow]"
+                    f"[yellow]not adding {key[0]}:{key[1]}: probe returned {health}.[/yellow]"
                 )
                 targets.remove(key)
     else:

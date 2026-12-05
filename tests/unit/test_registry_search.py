@@ -13,6 +13,7 @@ import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -167,3 +168,61 @@ def test_a_curated_slug_in_another_case_still_hides_its_catalog_twin(
     hits = [h for h in search_registry(slug) if h.provider == provider
             and h.slug.casefold() == slug.casefold()]
     assert [(h.name, h.curated) for h in hits] == [(name, True)]
+
+
+def test_companies_add_reads_no_catalog_for_a_board_it_cannot_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The catalog holds five providers; any other add must not read it, and a damaged catalog
+    must not break an add. Mutations watched failing: no provider check (the TikTok add reads
+    the catalog); no fallback on a corrupt file (the Ashby add tracebacks)."""
+    reads: list[bool] = []
+    real = loader._catalog_boards
+    monkeypatch.setattr(loader, "_catalog_boards", lambda: reads.append(True) or real())
+    data = tmp_path / "data"
+    try:
+        result = runner.invoke(app, ["--data-dir", str(data), "companies", "add",
+                                     "tiktok:tiktok"])
+        assert result.exit_code == 0, result.output
+        assert reads == []
+        monkeypatch.setattr(loader, "_catalog_boards", real)
+        real.cache_clear()
+        corrupt = tmp_path / "corrupt.json.gz"
+        corrupt.write_bytes(b"not gzip")
+        monkeypatch.setattr(loader, "_BOARD_CATALOG", corrupt)
+        result = runner.invoke(app, ["--data-dir", str(data), "companies", "add", "ashby:acme"])
+        assert result.exit_code == 0, result.output
+    finally:
+        loader._catalog_boards.cache_clear()
+
+
+def test_init_probes_a_picked_catalog_board_and_names_it_from_the_catalog(
+    catalog: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A catalog board was live when checked, not now. Mutations watched failing: the probe
+    result ignored (the dead board is watched); the slug as the name."""
+    del catalog
+    from boardwatch.cli import init_cmd
+    from boardwatch.providers.base import BoardHealth
+
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    probed: list[list[tuple[str, str]]] = []
+
+    def probe(targets: list[tuple[str, str]], _settings: object) -> dict[tuple[str, str], Any]:
+        probed.append(list(targets))
+        return {t: BoardHealth.DEAD if t[1] == "zorblax" else BoardHealth.OK for t in targets}
+
+    monkeypatch.setattr(init_cmd, "_probe", probe)
+    data = tmp_path / "data"
+    profile = "Backend engineer: Python, Go.\nBackend Engineer\n\n\nn\nn\nsoftware\n"
+    result = runner.invoke(app, ["--data-dir", str(data), "init"],
+                           input="2\nzorblax\ny\ny\n" + profile)
+
+    assert result.exit_code == 0, result.output
+    assert probed == [[("ashby", "zorblaxlabs"), ("greenhouse", "zorblax")]]
+    assert "not adding greenhouse:zorblax" in result.output
+    with get_engine(data).connect() as conn:
+        rows = conn.execute(select(tables.companies.c.provider, tables.companies.c.slug,
+                                   tables.companies.c.name, tables.companies.c.source)).all()
+    assert [tuple(r) for r in rows] == [("ashby", "zorblaxlabs", "Zorblax Labs", "user")]
