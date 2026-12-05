@@ -165,7 +165,7 @@ def init(ctx: typer.Context) -> None:
     if choice == "1":
         targets = [(e.provider, e.slug) for e in starter_entries(catalog)]
     elif choice == "2":
-        hits = search_registry(typer.prompt("Search registry"))
+        hits = search_registry(typer.prompt("Search registry"), catalog)
         if len(hits) > INIT_SEARCH_SHOWN:
             console.print(
                 f"{len(hits)} boards match; showing the first {INIT_SEARCH_SHOWN}. Search for a "

@@ -72,27 +72,31 @@ class RegistryHit:
 
 @cache
 def _catalog_boards() -> dict[tuple[str, str], dict[str, Any]]:
-    """The catalog's boards by (provider, slug), read once per process and only when asked."""
-    return {(b["provider"], b["slug"]): b for b in load_board_catalog()["boards"]}
+    """The catalog's boards by provider and case-folded slug (the catalog's five providers ignore
+    a slug's case), read once per process and only when asked."""
+    return {(b["provider"], b["slug"].casefold()): b for b in load_board_catalog()["boards"]}
 
 
 def catalog_board(provider: str, slug: str) -> dict[str, Any] | None:
     """The catalog's entry for one board, or None. Reads the catalog: call it only on a path
     that needs a catalog board's name."""
-    return _catalog_boards().get((provider, slug))
+    return _catalog_boards().get((provider, slug.casefold()))
 
 
-def search_registry(query: str) -> list[RegistryHit]:
+def search_registry(
+    query: str, curated_entries: list[CompanyEntry] | None = None
+) -> list[RegistryHit]:
     """Case-insensitive substring search over the name and slug: the curated entries first, then
-    the catalog's boards (T393). A board in both is the curated entry, once."""
+    the catalog's boards (T393). A board in both is the curated entry, once. `curated_entries`
+    is the curated list a caller already loaded; default, the bundled one."""
     q = query.casefold()
-    entries = load_catalog()
+    entries = load_catalog() if curated_entries is None else curated_entries
     curated = [
         RegistryHit(e.name, e.provider, e.slug, curated=True, starter="starter" in e.tags)
         for e in entries
         if q in e.name.casefold() or q in e.slug.casefold()
     ]
-    seen = {(str(e.provider), e.slug) for e in entries}
+    seen = {(str(e.provider), e.slug.casefold()) for e in entries}
     catalog = [
         RegistryHit(b["name"], b["provider"], b["slug"], curated=False,
                     postings=b["postings"], checked=b["checked"])

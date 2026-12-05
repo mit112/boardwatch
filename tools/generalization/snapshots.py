@@ -322,7 +322,7 @@ EXPECTED_INIT_PROMPTS: tuple[tuple[str, str, str | None], ...] = (
     ("prompt", '"Title words that rule a posting out (comma separated, blank for none)"', '""'),
     ("prompt", '"Companies: [1] Starter set  [2] Search registry  [3] Paste slugs/URLs"', '"1"'),
     ("prompt", '"Search registry"', None),
-    ("confirm", 'f"Watch {e.name} ({e.provider}:{e.slug})?"', "True"),
+    ("confirm", 'f"Watch {h.name} ({h.provider}:{h.slug}{detail})?"', "True"),
     ("prompt", '"Paste slugs or board URLs (comma/newline separated)"', None),
     ("prompt", '"Profile text (paste resume text or a short profile)"', None),
     ("prompt", '"Target titles (comma separated, blank for none)"', '""'),

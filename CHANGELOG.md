@@ -251,6 +251,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`init` and `companies search` search the board catalog (T393).** Both search the curated registry first, then
+  the bundled catalog, about 10,500 boards in all; a board in both is the curated entry, whatever the case of its
+  slug. A catalog hit shows its provider, slug, the postings it listed when checked and that date, most postings
+  first; `companies search` prints the first 50 and `init` offers the first 20. `init` probes a catalog board you
+  pick, as `companies add --verify` does, and leaves out one that does not answer. `companies add` names a catalog
+  board as the catalog does and stores it as your own (`user`) board. The catalog is read only on a search, so no
+  other command starts slower.
 - **A bundled catalog of 10,487 live boards (T392, D-741).** `src/boardwatch/registry/catalog.json.gz` (150 KB, read
   in 4 ms) holds boards on Greenhouse (4,442), Ashby (2,338), Lever (1,325), Workable (1,290) and SmartRecruiters
   (1,092), from open-jobs' CC0 board list (credited in `registry/README.md`). Each was asked through boardwatch's own

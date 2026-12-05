@@ -48,6 +48,9 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         # A board the curated file also holds, under another name: the curated entry must win.
         {"name": "Impostor Name", "provider": provider, "slug": slug, "postings": 3,
          "checked": "2026-12-04"},
+        # ... and again in another case: the five providers ignore a slug's case.
+        {"name": "Impostor Name", "provider": provider, "slug": slug.upper(), "postings": 3,
+         "checked": "2026-12-04"},
     ]
     path = tmp_path / "catalog.json.gz"
     path.write_bytes(gzip.compress(json.dumps({
@@ -74,9 +77,10 @@ def test_a_board_in_both_is_the_curated_entry_once(catalog: Path) -> None:
     appears twice, once as "Impostor Name")."""
     del catalog
     provider, slug, name = _a_curated()
-    hits = [h for h in search_registry(slug) if (h.provider, h.slug) == (provider, slug)]
+    hits = [h for h in search_registry(slug)
+            if (h.provider, h.slug.casefold()) == (provider, slug.casefold())]
     assert [(h.name, h.curated) for h in hits] == [(name, True)]
-    assert not [h for h in search_registry("impostor") if h.slug == slug]
+    assert not search_registry("impostor")
 
 
 def test_the_starter_set_is_unchanged() -> None:
@@ -127,10 +131,39 @@ def test_adding_a_catalog_board_stores_the_catalog_name_as_a_user_board(
     assert (row.name, row.source) == ("Zorblax Labs", "user")
 
 
+def test_a_catalog_board_added_in_another_case_still_gets_its_catalog_name(
+    catalog: Path, tmp_path: Path
+) -> None:
+    """Mutation watched failing: the catalog looked up by the exact slug (named after the slug)."""
+    del catalog
+    data = tmp_path / "data"
+    result = runner.invoke(app, ["--data-dir", str(data), "companies", "add", "ashby:ZorblaxLabs"])
+    assert result.exit_code == 0, result.output
+    with get_engine(data).connect() as conn:
+        names = conn.execute(select(tables.companies.c.name)).scalars().all()
+    assert names == ["Zorblax Labs"]
+
+
 def test_the_readme_count_comes_from_the_shipped_files() -> None:
-    """"About N boards" is the curated entries plus the catalog's, to the nearest thousand."""
+    """"About N boards" is the curated entries plus the catalog's, to the nearest hundred."""
     total = len(load_catalog()) + len(load_board_catalog()["boards"])
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     match = re.search(r"search of about ([\d,]+) boards", readme)
     assert match is not None
-    assert match.group(1) == f"{round(total, -3):,}"
+    assert match.group(1) == f"{round(total, -2):,}"
+
+
+def test_a_curated_slug_in_another_case_still_hides_its_catalog_twin(
+    catalog: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A curated entry spelled `Stripe` and a catalog board `stripe` are one board.
+    Mutation watched failing: the curated keys compared by the exact slug (two hits)."""
+    del catalog
+    provider, slug, name = _a_curated()
+    entries = load_catalog()
+    respelled = [e.model_copy(update={"slug": e.slug.title()}) if e.slug == slug else e
+                 for e in entries]
+    monkeypatch.setattr(loader, "load_catalog", lambda path=None: respelled)
+    hits = [h for h in search_registry(slug) if h.provider == provider
+            and h.slug.casefold() == slug.casefold()]
+    assert [(h.name, h.curated) for h in hits] == [(name, True)]
