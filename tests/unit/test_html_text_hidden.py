@@ -8,13 +8,14 @@ without hidden markup keeps its bytes and its `content_hash`.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from boardwatch.core.html_text import hidden_report, html_to_text
+from boardwatch.core.html_text import _number, hidden_report, html_to_text
 from boardwatch.eligibility.engine import digested_modules
 from tests.unit.html_text_v0 import html_to_text_v0
 
@@ -116,6 +117,47 @@ def test_markup_a_browser_shows_is_kept(markup: str) -> None:
 def test_a_child_that_undoes_an_inherited_class_is_kept(parent: str, child: str) -> None:
     page = f'<div style="{parent}">gone <span style="{child}">SHOWN</span></div>'
     assert html_to_text(page) == "SHOWN"
+
+
+@pytest.mark.parametrize(("parent", "child"), [
+    ("font-size:0", "font-size:14px"),
+    ("visibility:hidden", "visibility:visible"),
+])
+def test_whitespace_separates_visible_children_of_a_hidden_parent(parent: str, child: str) -> None:
+    page = (
+        f'<div style="{parent}">HIDDEN '
+        f'<span style="display:inline-block;{child}">Must be a US</span>\n'
+        f'<span>SECRET</span>'
+        f'<span style="display:inline-block;{child}">citizen</span> OTHER</div>'
+    )
+    assert html_to_text(page) == "Must be a US citizen"
+
+
+@pytest.mark.parametrize(("hidden", "suffix"), [
+    ('<span style="font-size:0"> </span>', "sorship"),
+    ('<span style="font-size:0"> <span style="font-size:14px">sor</span> </span>', "ship"),
+])
+def test_a_hidden_span_does_not_split_the_visible_word_around_it(hidden: str, suffix: str) -> None:
+    assert html_to_text(f"<p>We do not provide spon{hidden}{suffix}.</p>") == (
+        "We do not provide sponsorship."
+    )
+
+
+@pytest.mark.parametrize(("left", "right"), [("&#8203;", "sor"), ("sor", "&#8203;")])
+def test_an_invisible_child_cannot_anchor_a_visible_separator(left: str, right: str) -> None:
+    page = (
+        '<p>We do not provide spon<span style="font-size:0">'
+        f'<span style="font-size:14px">{left}</span> <span style="font-size:14px">{right}</span>'
+        '</span>ship.</p>'
+    )
+    assert html_to_text(page) == "We do not provide sponsorship."
+
+
+def test_number_parser_rejects_a_long_malformed_value_promptly() -> None:
+    value = "9" * 12_000 + "?"
+    started = time.process_time()
+    assert _number(value) is None
+    assert time.process_time() - started < 0.25
 
 
 @pytest.mark.parametrize(

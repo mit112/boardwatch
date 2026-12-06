@@ -53,7 +53,7 @@ _CSS_TOKEN = re.compile(
 _IMPORTANT = re.compile(r"!\s*important\s*$")
 #: Where `_declarations` lists its `!important` properties; no property name holds a `!`.
 _IMPORTANT_KEY = "!important"
-_NUMBER = re.compile(r"^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$")
+_NUMBER = re.compile(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))([a-z%]*)$")
 _POSITIONED = frozenset({"absolute", "fixed", "relative"})
 _LENGTH_UNITS = frozenset(
     {"px", "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "pt", "pc", "in", "cm", "mm", "q",
@@ -138,10 +138,18 @@ def _collect(
 ) -> None:
     """Append the subtree's text. `hiding` holds the inherited classes in force here."""
     child = node.child
+    has_visible_text = False
+    gap: int | None = None
     while child is not None:
+        start = len(parts)
         if child.tag == "-text":
+            text = child.text_content or ""
             if not hiding:
-                parts.append((child.text_content or "").replace("\n", " "))
+                parts.append(text.replace("\n", " "))
+            elif text.isspace() and has_visible_text:
+                # Separate visible children of this hidden parent without adding a space
+                # at its edges, where it could split a word in the surrounding text.
+                gap = start
         elif child.tag not in _DROP_TAGS:
             is_block = child.tag in _BLOCK_TAGS
             if is_block:
@@ -162,7 +170,20 @@ def _collect(
                 _collect(child, parts, inherited, report)
             if is_block:
                 parts.append("\n")
+        if hiding and (not has_visible_text or gap is not None) and any(
+            _has_visible_text(parts[index]) for index in range(start, len(parts))
+        ):
+            has_visible_text = True
+            if gap is not None:
+                parts.insert(gap, " ")
+                gap = None
         child = child.next
+
+
+def _has_visible_text(text: str) -> bool:
+    for pattern in _INVISIBLE_CHARS.values():
+        text = pattern.sub("", text)
+    return bool(text.strip())
 
 
 def _number(value: str) -> tuple[float, str] | None:

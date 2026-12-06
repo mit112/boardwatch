@@ -25,6 +25,12 @@ All notable changes to this project are documented here. The format follows
   identical posting" note, and the lead's own job is never listed. Only a submitted application counts, so `interested`
   and an undone application do not. It is a note only: nothing is held, hidden or re-ranked because of it (D-731).
 
+### Fixed
+
+- Preserve whitespace between visible job-description fragments inside a hidden parent, so a
+  requirement split across inline elements keeps its word boundaries. Numeric CSS values also
+  take linear time to parse (T409).
+
 ## [0.8.0] - 2026-12-05
 
 Catches the published package up to `main` (104 commits since 0.7.0). **Finding boards:** `init` and
