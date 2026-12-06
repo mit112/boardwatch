@@ -643,8 +643,8 @@ bundle to a PDF.
 boardwatch ships a bundled **registry** of 37 verified public boards on Greenhouse, Lever,
 Ashby, Workable and SmartRecruiters, 15 of them a curated **starter set**, so `init` works
 offline out of the box. You can watch any board these providers host, not just the registry,
-with `companies add`. Beside it, a **board catalog** of thousands of live boards on the same five
-providers is searched after the registry by `init` and `companies search`. Each catalog board was
+with `companies add`. Beside it, `init` and `companies search` also search a **board catalog** of
+thousands of live boards on those five providers, Jibe, and Eightfold. Each catalog board was
 live and named by its own ATS when the catalog was built (the search shows its posting count and
 that date), but it is not vouched for: confirm it is the employer you mean, then
 `companies add <provider>:<slug> --verify`. The registry is community-maintainable by PR; see

@@ -154,6 +154,20 @@ def test_the_readme_count_comes_from_the_shipped_files() -> None:
     assert match.group(1) == f"{round(total, -2):,}"
 
 
+@pytest.mark.parametrize(("provider", "slug"), [
+    ("jibe", "jobs.northwind.test"), ("eightfold", "northwind.eightfold.ai"),
+])
+def test_host_catalog_lookup_for_companies_add(
+    catalog: Path, provider: str, slug: str
+) -> None:
+    payload = load_board_catalog(catalog)
+    board = {"name": "Northwind Tools", "provider": provider, "slug": slug,
+             "postings": 2, "checked": "2026-12-05"}
+    payload["boards"].append(board)
+    catalog.write_bytes(gzip.compress(json.dumps(payload).encode()))
+    assert loader.catalog_board(provider, slug.upper()) == board
+
+
 def test_a_curated_slug_in_another_case_still_hides_its_catalog_twin(
     catalog: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

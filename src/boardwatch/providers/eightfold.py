@@ -466,7 +466,9 @@ class EightfoldProvider:
         has yielded the tenant's `domain` (property 1)."""
         return f"https://{validated_host(slug)}/careers"
 
-    def fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
+    def fetch_board(
+        self, fetcher: Fetcher, request: BoardRequest, *, sample_listing: bool = False
+    ) -> BoardSnapshot:
         ledger = _ThrottleLedger()
         try:
             host = validated_host(request.slug)
@@ -482,16 +484,24 @@ class EightfoldProvider:
                 observed_validators=None, error=None,
                 throttle_retries=ledger.retries, throttle_exhausted=ledger.exhausted,
             )
+        if sample_listing and urlsplit(boot.final_url).netloc.casefold() != host:
+            return _failed(request.url, "career page redirected to another host", ledger)
         try:
             domain, api = board_api(boot.content)
         except ValueError as exc:
             return _failed(request.url, f"career page bootstrap: {exc}", ledger)
 
-        listed, total, errors = self._page_listing(fetcher, host, domain, api, ledger)
+        listed, total, errors = self._page_listing(
+            fetcher, host, domain, api, ledger, sample_listing=sample_listing
+        )
         if listed is None:
             return _failed(request.url, errors[0], ledger)
 
-        listed_ids = {str(row["id"]) for row in listed if row.get("id") is not None}
+        listed_ids = {
+            str(row["id"]) for row in listed
+            if row.get("id") is not None
+            and (not sample_listing or (type(row["id"]) in (int, str) and str(row["id"]).strip()))
+        }
         if total is not None and len(listed_ids) < total:
             errors.append(
                 f"incomplete listing: collected {len(listed_ids)} of {total} postings; "
@@ -505,7 +515,7 @@ class EightfoldProvider:
         # `position_id=None` and, on any 200, mint a posting keyed "None" — colliding with
         # every other id-less row under `UNIQUE(company_id, provider_posting_id)` and absent
         # from `listed_ids`, so `apply_board` would close it the instant it was written.
-        unseen = [
+        unseen = [] if sample_listing else [
             r for r in listed
             if r.get("id") is not None and str(r["id"]) not in request.known_posting_ids
         ]
@@ -622,7 +632,8 @@ class EightfoldProvider:
         return parse_posting(host, detail, detail)
 
     def _page_listing(
-        self, fetcher: Fetcher, host: str, domain: str, api: _Api, ledger: _ThrottleLedger
+        self, fetcher: Fetcher, host: str, domain: str, api: _Api, ledger: _ThrottleLedger,
+        *, sample_listing: bool = False,
     ) -> tuple[list[dict[str, Any]] | None, int | None, list[str]]:
         """(rows, the board's reported count, errors). rows is None iff the FIRST page failed,
         which is the one condition that makes the whole scan `failed` rather than partial —
@@ -639,6 +650,8 @@ class EightfoldProvider:
                     return None, None, [f"listing at start 0: {exc}"]
                 errors.append(f"listing at start {start}: {exc}")
                 break
+            if sample_listing and urlsplit(result.final_url).netloc.casefold() != host:
+                return None, None, [f"listing at start {start}: redirected to another host"]
             data = api.data(result.content)
             if data is None or not isinstance(data.get("positions"), list):
                 message = f"listing at start {start}: invalid payload"
@@ -648,7 +661,12 @@ class EightfoldProvider:
                 break
             if page == 0:
                 count = data.get("count")
+                if sample_listing and type(count) is not int:
+                    count = None
                 total = max(0, int(count)) if isinstance(count, int) else None
+                if sample_listing and total is not None and len(data["positions"]) < _PAGE_SIZE:
+                    if total > len(data["positions"]):
+                        return None, None, ["reported count exceeds the terminal first page"]
             positions = [api.respell(p) for p in data["positions"] if isinstance(p, dict)]
             # A non-object row cannot enter `listed_ids`, and the count shortfall check that
             # would notice it is off when `count` is absent: say so, or the board ends
@@ -656,6 +674,14 @@ class EightfoldProvider:
             if dropped := len(data["positions"]) - len(positions):
                 errors.append(f"listing at start {start}: {dropped} non-object row(s) dropped")
             rows.extend(positions)
+            # The catalog needs the stated count and an observable listing. Keep paging
+            # when the first page does not provide both.
+            if (
+                sample_listing and page == 0 and type(data.get("count")) is int
+                and total is not None and len(positions) <= total
+                and any(row.get("id") not in (None, "") for row in positions)
+            ):
+                break
             if len(data["positions"]) < _PAGE_SIZE:
                 break
         else:

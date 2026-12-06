@@ -21,7 +21,9 @@ from typing import Any
 import pytest
 
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting
-from boardwatch.core.politeness import FetchFailure
+from boardwatch.core.politeness import FetchFailure, FetchResult
+from boardwatch.lanes.common_crawl import stated_employer_name
+from boardwatch.providers.jibe import parse_job as parse_jibe_job
 from boardwatch.registry.loader import load_board_catalog, load_catalog
 from tools import registry_catalog as rc
 from tools.registry_catalog import Probe
@@ -67,6 +69,26 @@ def test_the_source_keeps_the_five_providers_normalized_without_curated_boards()
         "ashby": ["epsilon", "zeta", "Foo"],
         "lever": ["eta", "theta"],
         "smartrecruiters": ["iota", "kappa"],  # lowercased by its own normalizer, then deduped
+        "jibe": [],
+        "eightfold": [],
+    }
+
+
+def test_host_entries_have_one_canonical_board_or_are_excluded() -> None:
+    # Sanitized shapes from the pinned source: Jibe hosts, Eightfold tenant labels, and
+    # host-only providers whose input cannot identify a site or locale.
+    raw = json.dumps({"ats": {
+        "jibe": ["Careers.Acme.test", "careers.acme.test.", "jobs.example.test/path"],
+        "eightfold": ["Northwind", "northwind", "held", "shared.site"],
+        "workday": ["acme.wd1.myworkdayjobs.com"],
+        "oraclecloud": ["acme.fa.us1.oraclecloud.com"],
+        "phenom": ["jobs.acme.test"],
+    }}).encode()
+    queues = rc.load_source(
+        raw, {("eightfold", "held.eightfold.ai")}, sha256=hashlib.sha256(raw).hexdigest()
+    )
+    assert {provider: slugs for provider, slugs in queues.items() if slugs} == {
+        "jibe": ["careers.acme.test"], "eightfold": ["northwind.eightfold.ai"],
     }
 
 
@@ -138,6 +160,38 @@ def test_a_board_whose_name_lookup_failed_is_failed_not_live() -> None:
     result = rc.probe_one(provider, _Throttled(), "acme", TODAY)  # type: ignore[arg-type]
 
     assert result == Probe("workable", "acme", "failed", checked="2026-12-04")
+
+
+def test_jibe_uses_the_hiring_organization_and_refuses_conflicting_names() -> None:
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "jibe" / "normal.json"
+    jobs = json.loads(fixture.read_bytes())["jobs"]
+    slug = "careers.acme.test"
+    postings = [parse_jibe_job(job["data"], slug) for job in jobs]
+    named = _snapshot(0).model_copy(update={"postings": postings})
+    one = _Provider("jibe", {slug: named})
+    first = rc.probe_one(one, object(), slug, TODAY)  # type: ignore[arg-type]
+    assert (first.outcome, first.postings, first.name) == ("live", 5, "Acme Corp")
+    postings[1].raw_json["hiring_organization"] = "Another Employer"
+    second = rc.probe_one(one, object(), slug, TODAY)  # type: ignore[arg-type]
+    assert rc.entry_for(second) is None
+
+
+@pytest.mark.parametrize(("title", "final_url", "expected"), [
+    ("Careers at Northwind Tools", "https://northwindtools.eightfold.ai/careers", "Northwind Tools"),
+    ("Careers at Northwind Tools", "https://jobs.northwindtools.test/", None),
+    ("Careers at Another Employer", "https://northwindtools.eightfold.ai/careers", None),
+])
+def test_eightfold_title_must_name_the_board_that_was_requested(
+    title: str, final_url: str, expected: str | None
+) -> None:
+    class CareersPage:
+        def get(self, url: str) -> FetchResult:
+            assert url == "https://northwindtools.eightfold.ai/careers"
+            return FetchResult(200, f"<title>{title}</title>".encode(), False, None, final_url)
+
+    assert stated_employer_name(
+        "eightfold", "northwindtools.eightfold.ai", [], CareersPage()  # type: ignore[arg-type]
+    ) == expected
 
 
 def test_the_probe_resumes_from_its_checkpoint(tmp_path: Path) -> None:

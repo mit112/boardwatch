@@ -55,11 +55,12 @@ The file carries `generated_at`, `source` and `source_sha256`.
 
 - **Source.** The board list comes from [open-jobs](https://github.com/elliottdehn/open-jobs) (elliottdehn),
   whose `slugs.json` is dedicated to the public domain under CC0 1.0. CC0 asks for nothing; this line is a thank
-  you. Only the five providers whose slugs are boardwatch's slugs are read: Greenhouse, Workable, Ashby, Lever and
-  SmartRecruiters. The tool pins the list's commit and sha256.
+  you. The tool pins the list's commit and sha256. It reads Greenhouse, Workable, Ashby, Lever, SmartRecruiters and
+  Jibe slugs directly, and expands each Eightfold tenant to `<tenant>.eightfold.ai`.
 - **What the probe confirms.** Every board was asked through boardwatch's own provider and polite fetcher, and is
-  kept only if it listed at least one posting and its own ATS states the employer's name (for Ashby and Lever, the
-  board page's title, kept only when the page is the board asked for and its title names the slug's employer). A
+  kept only if it listed at least one posting and its own ATS states the employer's name. Ashby, Lever and Eightfold
+  use the board page's title after verifying its URL and its connection to the employer's slug. Jibe uses the
+  hiring organization stated on its postings. A
   board is its provider and its slug in any case, so a board appears once. A board with no stated name is left out,
   never named after its slug: `companies add` stores this name, and a wrong one merges two employers' postings.
 - **What it does not confirm.** open-jobs found these boards by crawling, and a live board is not proof it is the
