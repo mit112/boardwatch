@@ -30,6 +30,10 @@ from tools.registry_catalog import Probe
 
 TODAY = date(2026, 12, 4)
 
+
+def _daytime() -> datetime:
+    return datetime(2026, 12, 4, 12)
+
 #: The five providers, one Ashby pair that differs only in case, one SmartRecruiters pair that
 #: normalizes to one slug, three from providers out of scope, and two curated boards, one of them
 #: spelled in another case than the list spells it.
@@ -210,7 +214,7 @@ def test_the_probe_resumes_from_its_checkpoint(tmp_path: Path) -> None:
          "checked": "2026-12-03"}
     ) + "\n")
     rc.probe({"lever": ["eta", "theta"]}, providers, object(), checkpoint,  # type: ignore[arg-type]
-             today=TODAY)
+             today=TODAY, clock=_daytime)
     assert asked == ["theta"]
     assert [p.slug for p in rc.read_checkpoint(checkpoint)] == ["eta", "theta"]
 
@@ -231,10 +235,10 @@ def test_a_failed_board_is_probed_again_only_when_asked(tmp_path: Path) -> None:
         {"provider": "workable", "slug": slug, "outcome": outcome, "postings": 0, "name": None,
          "checked": "2026-12-04"}) + "\n" for slug, outcome in (("a", "failed"), ("b", "empty"))))
     rc.probe({"workable": ["a", "b"]}, providers, object(), checkpoint,  # type: ignore[arg-type]
-             today=TODAY)
+             today=TODAY, clock=_daytime)
     assert asked == []
     rc.probe({"workable": ["a", "b"]}, providers, object(), checkpoint,  # type: ignore[arg-type]
-             today=TODAY, retry_failed=True)
+             today=TODAY, retry_failed=True, clock=_daytime)
     assert asked == ["a"]
 
 
@@ -268,7 +272,7 @@ def test_an_interrupt_stops_every_worker_and_keeps_what_finished(tmp_path: Path)
 
     with pytest.raises(KeyboardInterrupt):
         rc.probe({"ashby": ["a"], "lever": lever}, providers, object(), checkpoint,  # type: ignore[arg-type]
-                 today=TODAY)
+                 today=TODAY, clock=_daytime)
 
     assert raised.is_set()
     assert len(asked) < 50
@@ -277,16 +281,50 @@ def test_an_interrupt_stops_every_worker_and_keeps_what_finished(tmp_path: Path)
 
 
 def test_the_probe_stops_when_the_nightly_window_opens(tmp_path: Path) -> None:
-    """The 02:00 refusal held only at start, so a probe of hours ran into the nightly.
+    """A catalog run stops before the next board when the protected window opens.
     Mutation watched failing: the window checked only before the first board."""
     asked: list[str] = []
     slugs = [f"s{i}" for i in range(10)]
-    ticks = iter([datetime(2026, 12, 4, 1, 59)] * 3 + [datetime(2026, 12, 4, 2, 0)] * 100)
+    ticks = iter([datetime(2026, 12, 4, 1, 44)] * 3 + [datetime(2026, 12, 4, 1, 45)] * 100)
 
     rc.probe({"lever": slugs}, {"lever": _Slow("lever", slugs, asked)}, object(),  # type: ignore[arg-type]
              tmp_path / "probes.jsonl", today=TODAY, clock=lambda: next(ticks))
 
     assert asked == ["s0", "s1", "s2"]
+
+
+def test_rechecking_titles_retries_transient_failures_and_refuses_old_case_aliases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkpoint = tmp_path / "probes.jsonl"
+    originals = [
+        Probe("ashby", "fastmoon", "live", 3, "Fast Moon Technologies", "2026-12-04"),
+        Probe("ashby", "polaris", "live", 2, "Polaris Labs", "2026-12-04"),
+        Probe("ashby", "Polaris", "live", 2, "Polaris Labs", "2026-12-04"),
+        Probe("ashby", "aster", "live", 4, "Aster", "2026-12-04"),
+    ]
+    checkpoint.write_text("".join(json.dumps(dataclasses.asdict(p)) + "\n" for p in originals))
+    asked: list[str] = []
+
+    def check(_provider: object, _fetcher: object, slug: str, _today: date) -> Probe:
+        asked.append(slug)
+        if slug == "fastmoon" and asked.count(slug) == 1:
+            return Probe("ashby", slug, "failed")
+        if slug == "polaris":
+            return Probe("ashby", slug, "live", 2)
+        return Probe("ashby", slug, "live", 3, "Fast Moon Technologies")
+
+    monkeypatch.setattr(rc, "probe_one", check)
+    queues = {"ashby": ["fastmoon", "Polaris", "aster"]}
+    providers = {"ashby": _Provider("ashby", {})}
+    for _ in range(3):
+        rc.probe(
+            queues, providers, object(), checkpoint, recheck_names=True,  # type: ignore[arg-type]
+            today=TODAY, clock=_daytime,
+        )
+    assert asked == ["fastmoon", "polaris", "fastmoon"]
+    catalog = rc.build_catalog(rc.read_checkpoint(checkpoint), set(), generated_at="2026-12-05")
+    assert {board["slug"] for board in catalog["boards"]} == {"aster", "fastmoon"}
 
 
 # ---------------------------------------------------------------------------------- the catalog

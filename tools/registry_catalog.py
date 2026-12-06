@@ -23,7 +23,7 @@ Jibe entries are already hosts. Eightfold entries become hosts under `.eightfold
 4. `write_catalog` replaces `src/boardwatch/registry/catalog.json.gz` whole, apart from
    `companies.yaml`; `write` refuses a checkpoint that is missing or holds no probe.
 
-The probe is about 19k boards over a few hosts and runs for hours. It refuses 02:00-05:30 (the
+The probe is about 19k boards over a few hosts and runs for hours. It refuses 01:45-06:00 (the
 nightly and the Immich backup), at start and before each board, and `--limit` measures the rate
 on a few boards first.
 
@@ -47,7 +47,7 @@ import urllib.request
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -55,7 +55,12 @@ from typing import Any, Literal
 from boardwatch.core.models import BoardRequest
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import load_settings
-from boardwatch.lanes.common_crawl import TITLE_PAGES, stated_employer_name, title_names_slug
+from boardwatch.lanes.common_crawl import (
+    TITLE_PAGES,
+    _compact,
+    stated_employer_name,
+    title_names_slug,
+)
 from boardwatch.providers.base import Provider
 from boardwatch.providers.eightfold import EightfoldProvider
 from boardwatch.providers.jibe import JibeProvider
@@ -78,7 +83,7 @@ REPO = Path(__file__).resolve().parents[1]
 CATALOG_PATH = REPO / "src" / "boardwatch" / "registry" / "catalog.json.gz"
 DEFAULT_CHECKPOINT = REPO / ".agent" / "registry-catalog" / "probes.jsonl"
 
-NIGHTLY_WINDOW = ((2, 0), (5, 30))
+NIGHTLY_WINDOW = ((1, 45), (6, 0))
 
 #: Detail reads per board. The catalog needs a count and a name, not bodies; SmartRecruiters
 #: states its company only on a detail, so one, and no provider reads more than it needs.
@@ -99,6 +104,7 @@ class Probe:
     postings: int = 0
     name: str | None = None
     checked: str = ""
+    title_rechecked: bool = False
 
 
 # ------------------------------------------------------------------------------- the source
@@ -212,6 +218,22 @@ def read_checkpoint(path: Path) -> list[Probe]:
     return probes
 
 
+def _title_recheck_queues(
+    queues: Mapping[str, Sequence[str]], probes: list[Probe]
+) -> dict[str, list[str]]:
+    allowed = {_board(provider, slug) for provider, slugs in queues.items() for slug in slugs}
+    targets: dict[str, list[str]] = {}
+    for result in latest_probes(probes):
+        if (
+            result.provider in TITLE_PAGES and not result.title_rechecked
+            and _board(result.provider, result.slug) in allowed
+            and result.name and _compact(result.name) != _compact(result.slug)
+            and entry_for(result) is not None
+        ):
+            targets.setdefault(result.provider, []).append(result.slug)
+    return targets
+
+
 def probe(
     queues: Mapping[str, Sequence[str]],
     providers: Mapping[str, Provider],
@@ -221,18 +243,26 @@ def probe(
     limit: int | None = None,
     today: date | None = None,
     retry_failed: bool = False,
+    recheck_names: bool = False,
     clock: Callable[[], datetime] = datetime.now,
 ) -> list[Probe]:
     """Probe every queued board not already in `checkpoint`, one worker per provider, appending
     each result as it lands. `limit` caps the boards probed per provider in this call.
     `retry_failed` probes again a board whose latest result is `failed` (a throttled host);
     the newer line wins when the catalog is built.
+    `recheck_names` probes previously admitted Ashby and Lever title candidates and keeps
+    their prior results when a fresh request fails.
 
     Every worker stops before its next board once the nightly's window opens (by `clock`) or
     the caller is interrupted; the board in flight finishes and is checkpointed."""
     day = today or datetime.now(UTC).date()
-    latest = {(p.provider, p.slug): p.outcome for p in read_checkpoint(checkpoint)}
+    saved = read_checkpoint(checkpoint)
+    latest = {(p.provider, p.slug): p.outcome for p in saved}
     done = {key for key, outcome in latest.items() if not (retry_failed and outcome == "failed")}
+    if recheck_names:
+        queues = _title_recheck_queues(queues, saved)
+        done.clear()
+        print("Title rechecks", {name: len(slugs) for name, slugs in queues.items()}, flush=True)
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
     lock = threading.Lock()
     stop = threading.Event()
@@ -245,12 +275,18 @@ def probe(
         for slug in batch:
             if not stop.is_set() and _in_nightly_window(clock()):
                 stop.set()
-                print("stopping: 02:00-05:30 is the nightly's window", file=sys.stderr, flush=True)
+                print("stopping: 01:45-06:00 is the nightly's window", file=sys.stderr, flush=True)
             if stop.is_set():
                 return
             result = probe_one(providers[name], fetcher, slug, day)
-            with lock, checkpoint.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(asdict(result), ensure_ascii=False) + "\n")
+            if recheck_names and result.outcome != "failed":
+                result = replace(result, title_rechecked=True)
+            with lock:
+                # A timeout gives no title or redirect evidence. Keep the old entry eligible
+                # for rechecking, while recording the failed attempt in the run summary.
+                if not recheck_names or result.title_rechecked:
+                    with checkpoint.open("a", encoding="utf-8") as handle:
+                        handle.write(json.dumps(asdict(result), ensure_ascii=False) + "\n")
                 results.append(result)
         if batch:
             seconds = time.monotonic() - started
@@ -336,8 +372,12 @@ def latest_probes(probes: Iterable[Probe]) -> list[Probe]:
     return list(boards.values())
 
 
-def _preference(result: Probe) -> tuple[bool, bool]:
-    return entry_for(result) is not None, result.slug == result.slug.casefold()
+def _preference(result: Probe) -> tuple[bool, bool, bool]:
+    return (
+        result.title_rechecked,
+        entry_for(result) is not None,
+        result.slug == result.slug.casefold(),
+    )
 
 
 def census(probes: Iterable[Probe]) -> dict[str, Counter[str]]:
@@ -371,7 +411,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--limit", type=int, default=None, help="Boards per provider this call.")
     run.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     run.add_argument("--source", type=Path, default=None, help="A local copy of slugs.json.")
-    run.add_argument("--retry-failed", action="store_true", help="Probe failed boards again.")
+    mode = run.add_mutually_exclusive_group()
+    mode.add_argument("--retry-failed", action="store_true", help="Probe failed boards again.")
+    mode.add_argument("--recheck-names", action="store_true",
+                      help="Recheck older Ashby and Lever titles that differ from their slugs.")
     run.add_argument("--provider", action="append", choices=PROVIDERS, default=None,
                      help="Only these providers (repeatable).")
     run.add_argument("--delay", type=float, default=None,
@@ -397,7 +440,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if _in_nightly_window(datetime.now()):
-        print("refusing: 02:00-05:30 is the nightly's window", file=sys.stderr)
+        print("refusing: 01:45-06:00 is the nightly's window", file=sys.stderr)
         return 2
     raw = args.source.read_bytes() if args.source else fetch_source()
     queues = load_source(raw, _curated())
@@ -411,7 +454,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         results = probe(
             queues, default_providers(), Fetcher(settings), args.checkpoint, limit=args.limit,
-            retry_failed=args.retry_failed,
+            retry_failed=args.retry_failed, recheck_names=args.recheck_names,
         )
     except KeyboardInterrupt:
         print(f"interrupted: {args.checkpoint} holds every finished board", file=sys.stderr)
