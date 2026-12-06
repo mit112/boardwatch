@@ -9,17 +9,22 @@ that empties a body it has no payload for.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from sqlalchemy import func, insert, select
 from typer.testing import CliRunner
 
 from boardwatch.cli.app import app
+from boardwatch.cli.postings_cmd import _REPARSERS
 from boardwatch.core.normalize import content_hash
 from boardwatch.core.posting_identity import IdentityInputs, compute_identities
+from boardwatch.providers import apple, eightfold, oraclehcm, phenom, smartrecruiters, workday
 from boardwatch.store.db import ensure_schema, get_engine
-from boardwatch.store.posting_blobs import insert_posting, posting_body
+from boardwatch.store.posting_blobs import insert_posting, posting_body, update_posting
 from boardwatch.store.tables import (
     companies,
     jobs,
@@ -217,3 +222,96 @@ def test_unknown_provider_is_an_error_not_a_new_bucket(tmp_path: Path) -> None:
     result = _invoke(tmp_path, "postings", "reparse-bodies", "--provider", "greenhouse")
     assert result.exit_code != 0
     assert "no reparser" in result.output
+
+
+def test_detail_reparsers_use_the_body_selected_by_each_provider() -> None:
+    html = "<p>Build APIs.</p><span hidden>Company metadata</span>"
+    postings_by_provider = {
+        "apple": apple.parse_posting(
+            {"positionId": "1", "postingTitle": "Role", "transformedPostingTitle": "role"},
+            {"jobSummary": html},
+        ),
+        "eightfold": eightfold.parse_posting(
+            "acme.eightfold.ai", {"id": "1", "name": "Role"}, {"jobDescription": html},
+        ),
+        "oraclehcm": oraclehcm.parse_posting(
+            "acme.oraclecloud.test", "External", {"Id": "1", "Title": "Role"},
+            {"ExternalQualificationsStr": html},
+        ),
+        "phenom": phenom.parse_posting(
+            {"jobId": "1", "title": "Role", "descriptionTeaser": "Teaser"},
+            {"description": html}, "acme.test", "us", "en_us",
+        ),
+        "smartrecruiters": smartrecruiters.parse_posting(
+            {"id": "1", "name": "Role"},
+            {"jobAd": {"sections": {"qualifications": {"text": html}}}},
+        ),
+        "workday": workday.parse_posting(
+            "acme.wd1.myworkdayjobs.com", "External",
+            {"externalPath": "/job/Role_R1", "title": "Role"},
+            {"jobPostingInfo": {"jobDescription": html}},
+        ),
+    }
+    for provider, posting in postings_by_provider.items():
+        reparse = _REPARSERS[provider]
+        assert reparse(posting.raw_json) == posting.body_text == "Build APIs.", provider
+        assert not reparse({"jobapps": {"body": html}}), provider
+        assert not reparse({"listed": {"id": "1"}, "detail": [html]}), provider
+
+
+@pytest.mark.parametrize("stale", ["before", "after", None])
+def test_plan_checks_both_body_digests_inside_the_apply_transaction(
+    tmp_path: Path, stale: str | None
+) -> None:
+    engine, posting_id, old_body, _ = _seed(tmp_path)
+    corrected = "Build APIs for the platform.\n\nPython\nSQL"
+    before = hashlib.sha256(old_body.encode()).hexdigest()
+    after = hashlib.sha256(corrected.encode()).hexdigest()
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({
+        "provider": "smartrecruiters",
+        "rows": {str(posting_id): [
+            "0" * 64 if stale == "before" else before, "0" * 64 if stale == "after" else after,
+        ]},
+    }))
+    result = _invoke(tmp_path, "postings", "reparse-bodies", "--provider", "smartrecruiters",
+                     "--plan", str(plan), "--apply")
+    assert result.exit_code == 0, result.output
+    with engine.connect() as conn:
+        assert conn.execute(select(posting_body()).where(postings.c.id == posting_id)).scalar_one() == (
+            old_body if stale else corrected
+        )
+    if stale:
+        assert "1 skipped by the plan" in result.output
+    else:
+        second = _invoke(tmp_path, "postings", "reparse-bodies", "--provider", "smartrecruiters",
+                         "--plan", str(plan), "--apply")
+        assert second.exit_code == 0 and "rewrote 0" in second.output
+
+
+def test_pre_t388_plan_excludes_a_body_the_stored_payload_could_not_have_produced(
+    tmp_path: Path,
+) -> None:
+    from tools.reparse_body_plan import make_plan
+
+    engine, posting_id, _, _ = _seed(tmp_path)
+    raw = {"listed": {"id": "sr-1"}, "detail": {"jobAd": {"sections": {
+        "jobDescription": {"text": "<p>Build APIs.</p><p hidden>Hidden text.</p>"},
+    }}}}
+    matching = "Build APIs.\nHidden text."
+    with engine.begin() as conn:
+        update_posting(conn, posting_id, {
+            "body_text": matching, "raw_json": raw, "content_hash": content_hash(matching),
+        })
+    db_path = tmp_path / "boardwatch.db"
+    plan, counts = make_plan(db_path, "smartrecruiters")
+    assert counts["baseline_match"] == 1
+    assert list(plan) == [posting_id]
+    changed_elsewhere = "Build a data pipeline."
+    with engine.begin() as conn:
+        update_posting(conn, posting_id, {
+            "body_text": changed_elsewhere, "content_hash": content_hash(changed_elsewhere),
+        })
+    plan, counts = make_plan(db_path, "smartrecruiters")
+    assert counts["baseline_mismatch"] == 1
+    assert plan == {}

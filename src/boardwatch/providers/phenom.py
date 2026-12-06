@@ -410,7 +410,10 @@ def parse_posting(
     if not title:
         raise ValueError("empty title")
     category = str(listed.get("category") or source.get("category") or "").strip()
-    body = source.get("description") if detail is not None else listed.get("descriptionTeaser")
+    body = (
+        _body_text(source) if detail is not None
+        else html_to_text(str(listed.get("descriptionTeaser") or "").strip())
+    )
     return RawPosting(
         provider_posting_id=posting_id,
         title=title,
@@ -422,9 +425,13 @@ def parse_posting(
         # No update timestamp is on the LIST payload, and a detail-only field would be present
         # on the newly-detailed subset alone — an incrementally-filled column nothing reads.
         updated_at=None,
-        body_text=html_to_text(str(body or "").strip()),
+        body_text=body,
         raw_json={"listed": listed, "detail": detail or {}},
     )
+
+
+def _body_text(detail: dict[str, Any]) -> str:
+    return html_to_text(str(detail.get("description") or "").strip())
 
 
 def _posting_url(

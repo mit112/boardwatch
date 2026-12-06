@@ -657,6 +657,14 @@ back reachable are watched (a reachable-but-empty board is watched with a note),
 that return 404 or cannot be reached are skipped rather than written. `import --verify`
 exits non-zero if it skipped anything, so a partial import does not read as a clean one.
 
+### Repairing stored job descriptions
+
+`postings reparse-bodies --provider <provider>` reports changes that the current parser would
+make to stored Apple, Eightfold, Oracle HCM, Phenom, SmartRecruiters, or Workday descriptions.
+It reads the stored provider payloads offline. `--apply` records changed bodies as revisions and
+refreshes the affected posting identities. A plan supplied with `--plan` limits the operation to
+rows whose stored and corrected bodies still match the plan's exact digests.
+
 Provider capabilities at a glance — bodies, registry counts, starter membership, and honest
 limits — are in the [provider matrix](https://github.com/mit112/boardwatch/blob/main/docs/provider-matrix.md); per-provider coverage limits
 are in [provider notes](https://github.com/mit112/boardwatch/blob/main/docs/providers.md).

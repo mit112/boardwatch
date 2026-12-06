@@ -30,6 +30,9 @@ death probe still owns every closure it measures; this adds the one it cannot.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from collections.abc import Callable
 from contextlib import ExitStack
 from enum import StrEnum
@@ -37,36 +40,78 @@ from pathlib import Path
 from typing import Any
 
 import typer
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, literal, select
 
 from boardwatch.cli.context import AppContext, build_context
 from boardwatch.core.clock import utcnow
 from boardwatch.core.normalize import content_hash
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.posting_identity import compute_identities
-from boardwatch.core.settings import Settings
+from boardwatch.core.settings import Settings, load_settings
+from boardwatch.providers import apple, eightfold, oraclehcm, phenom, smartrecruiters, workday
 from boardwatch.providers.base import Provider, RefetchUnsupported, posting_refetcher
 from boardwatch.providers.registry import build_providers
-
-# `_body_text` is imported private deliberately: it IS the provider's body contract, and
-# re-exporting it as public API would create a second name for one behaviour — the drain has to
-# run the exact function the scan path runs, or it repairs rows into a third, different shape.
-from boardwatch.providers.smartrecruiters import _body_text as _smartrecruiters_body
 from boardwatch.scan.apply import apply_refetched
 from boardwatch.scan.coordinator import ScanLockHeldError, scan_lease
 from boardwatch.store.body_revision import record_body_revision
-from boardwatch.store.db import ensure_schema, write_connection
+from boardwatch.store.db import (
+    ensure_schema,
+    get_readonly_engine,
+    require_current_schema,
+    schema_chain,
+    write_connection,
+)
 from boardwatch.store.identity_queries import load_identity_inputs, write_identities
 from boardwatch.store.owner_close import OwnerClose, close_postings, plan, reopen_postings
-from boardwatch.store.posting_blobs import posting_raw
+from boardwatch.store.posting_blobs import posting_body, posting_raw
 from boardwatch.store.queries import RUN_RUNNING, ensure_run, finish_run
 from boardwatch.store.tables import companies, postings, runs
 
-#: Closed catalog. A provider is repairable here only if its stored `raw_json` carries everything
-#: its body parser reads; out-of-catalog is an error, never a new bucket.
+
+def _detail(raw: dict[str, Any]) -> dict[str, Any]:
+    detail = raw.get("detail")
+    return detail if "jobapps" not in raw and isinstance(detail, dict) else {}
+
+
+def _workday_body(raw: dict[str, Any]) -> str:
+    info = _detail(raw).get("jobPostingInfo")
+    return workday._body_text(info) if isinstance(info, dict) else ""
+
+
+#: Closed catalog. Use the same body functions as the scan, on the provider's stored detail.
 _REPARSERS: dict[str, Callable[[dict[str, Any]], str]] = {
-    "smartrecruiters": lambda raw: _smartrecruiters_body(raw.get("detail") or {}),
+    "apple": lambda raw: apple._body_text(_detail(raw)),
+    "eightfold": lambda raw: eightfold._body_text(_detail(raw)),
+    "oraclehcm": lambda raw: oraclehcm._body_text(_detail(raw)),
+    "phenom": lambda raw: phenom._body_text(_detail(raw)),
+    "smartrecruiters": lambda raw: smartrecruiters._body_text(_detail(raw)),
+    "workday": _workday_body,
 }
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _exact_body_digest(body: str) -> str:
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def _load_reparse_plan(path: Path, provider: str) -> dict[int, tuple[str, str]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("provider") != provider:
+            raise ValueError("plan provider does not match --provider")
+        rows = data.get("rows")
+        if not isinstance(rows, dict):
+            raise ValueError("plan needs a rows object")
+        plan: dict[int, tuple[str, str]] = {}
+        for posting_id, pair in rows.items():
+            if not isinstance(pair, list) or len(pair) != 2 or not all(
+                isinstance(value, str) and _SHA256.fullmatch(value) for value in pair
+            ):
+                raise ValueError(f"posting {posting_id} needs two SHA-256 digests")
+            plan[int(posting_id)] = (pair[0], pair[1])
+    except (OSError, ValueError) as exc:
+        raise typer.BadParameter(f"invalid reparse plan: {exc}") from None
+    return plan
 
 postings_app = typer.Typer(no_args_is_help=True, help="Posting body maintenance.")
 
@@ -77,6 +122,9 @@ def reparse_bodies(
     provider: str = typer.Option(..., "--provider", help="Provider whose bodies to re-derive."),
     apply_: bool = typer.Option(
         False, "--apply", help="Actually write. Without it this only reports."
+    ),
+    plan_file: Path | None = typer.Option(  # noqa: B008
+        None, "--plan", help="Limit to rows whose before and after body digests match this plan."
     ),
 ) -> None:
     """Re-derive `body_text` from stored `raw_json` and record the change as a revision.
@@ -92,25 +140,39 @@ def reparse_bodies(
             f"no reparser for {provider!r}; known: {', '.join(sorted(_REPARSERS))}"
         )
 
-    engine = build_context(ctx.obj).engine
+    plan = _load_reparse_plan(plan_file, provider) if plan_file is not None else None
+    if apply_:
+        engine = build_context(ctx.obj).engine
+    else:
+        settings = load_settings(data_dir=ctx.obj)
+        require_current_schema(settings.data_dir, schema_chain(), settings.busy_timeout_ms)
+        engine = get_readonly_engine(settings.data_dir, settings.busy_timeout_ms)
     now = utcnow()
     changed: list[int] = []
-    scanned = skipped = 0
+    scanned = skipped = skipped_by_plan = 0
 
-    with write_connection(engine) as conn, conn.begin():  # T134: read-then-write
-        rows = conn.execute(
-            select(postings.c.id, postings.c.content_hash, posting_raw())
+    with ExitStack() as stack:
+        conn = stack.enter_context(write_connection(engine) if apply_ else engine.connect())
+        if apply_:
+            stack.enter_context(conn.begin())  # T134: read-then-write
+        rows = stack.enter_context(conn.execute(
+            select(postings.c.id, postings.c.content_hash, posting_raw(),
+                   posting_body() if plan is not None else literal(None))
             .join(companies, companies.c.id == postings.c.company_id)
             .where(companies.c.provider == provider)
-        ).all()
-        for posting_id, old_hash, raw_json in rows:
+        )).yield_per(256)
+        for posting_id, old_hash, raw_json, old_body in rows:
             scanned += 1
             # The stored payload (`posting_blobs.raw`) comes back as the decoded object, not a
             # string. Anything other than a mapping is a payload this drain cannot read.
             if not isinstance(raw_json, dict):
                 skipped += 1
                 continue
-            body = reparse(raw_json)
+            try:
+                body = reparse(raw_json)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                skipped += 1
+                continue
             if not body:
                 # No stored payload to re-derive from, or it yields nothing. Leaving the row as
                 # it stands is right: an empty body would collide on `content_hash("")` with
@@ -119,6 +181,12 @@ def reparse_bodies(
                 continue
             new_hash = content_hash(body)
             if new_hash == old_hash:
+                continue
+            if plan is not None and (
+                not isinstance(old_body, str)
+                or plan.get(posting_id) != (_exact_body_digest(old_body), _exact_body_digest(body))
+            ):
+                skipped_by_plan += 1
                 continue
             changed.append(posting_id)
             if not apply_:
@@ -143,6 +211,8 @@ def reparse_bodies(
         f"reparse-bodies {provider}: {verb} {len(changed)} of {scanned} posting(s), "
         f"{skipped} without a usable stored payload"
     )
+    if plan is not None:
+        typer.echo(f"  {skipped_by_plan} skipped by the plan")
     if apply_:
         typer.echo(f"  identity rows touched: {identity_rows}")
     elif changed:
