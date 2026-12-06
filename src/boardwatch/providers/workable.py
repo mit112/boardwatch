@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from boardwatch.core.clock import to_naive_utc
-from boardwatch.core.html_text import html_to_text
+from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import BoardHealth, count_listed_ids, health_from_failure
@@ -151,7 +151,7 @@ def parse_job(job: dict[str, Any]) -> RawPosting:
         remote_policy=remote_policy,
         posted_at=_date_only_to_naive_utc(job.get("published_on")),
         updated_at=None,  # Workable exposes no update timestamp
-        body_text=html_to_text(str(job.get("description") or "")),
+        body_text=html_to_text(unescape_html_field(str(job.get("description") or ""))),
         raw_json=job,
     )
 

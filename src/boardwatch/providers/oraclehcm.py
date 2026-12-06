@@ -97,7 +97,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from boardwatch.core.clock import to_naive_utc, utcnow
-from boardwatch.core.html_text import html_to_text
+from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import (
@@ -877,7 +877,7 @@ def _body_text(detail: dict[str, Any]) -> str:
     content_hash) — the SmartRecruiters `companyDescription` rule."""
     parts: list[str] = []
     for key in _BODY_SECTIONS:
-        text = html_to_text(str(detail.get(key) or "").strip())
+        text = html_to_text(unescape_html_field(str(detail.get(key) or "").strip()))
         if text:
             parts.append(text)
     return "\n\n".join(parts)
