@@ -87,7 +87,9 @@ class JibeProvider:
     def _page_url(self, host: str, page: int) -> str:
         return f"https://{host}/api/jobs?page={page}&limit={_PAGE_LIMIT}"
 
-    def fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
+    def fetch_board(
+        self, fetcher: Fetcher, request: BoardRequest, *, require_own_host: bool = False
+    ) -> BoardSnapshot:
         try:
             host = self.normalize_slug(request.slug)
         except ValueError as exc:
@@ -111,6 +113,8 @@ class JibeProvider:
                 errors.append(f"page {number}: {exc}")
                 break
             if first:
+                if require_own_host and urlparse(page.final_url).netloc.casefold() != host:
+                    return _failed(request.url, "board redirected to another host")
                 if page.not_modified:
                     return BoardSnapshot(
                         status="unchanged", postings=[], url=request.url,

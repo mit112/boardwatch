@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Add live Jibe and Eightfold boards to the bundled catalog searched by `init` and `companies search` (T403).
 - **A lead states three facts about its dates (T402).** On the row and in the job's pane: "Employer date reset; first
   seen N days earlier" when the employer's posted date is more than a day after boardwatch first saw the posting,
   "Reopened N times", and "A posting with this title here closed on (date)" when an earlier posting on the same board

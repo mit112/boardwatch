@@ -6,7 +6,7 @@ tests/fixtures/eightfold/README.md."""
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,7 @@ from boardwatch.providers.eightfold import (
     parse_posting,
     validated_host,
 )
+from tools import registry_catalog
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "eightfold"
 SLUG = "careers.acme.test"
@@ -219,6 +220,56 @@ def test_the_domain_is_not_assumed_to_be_the_host(tmp_path: Path) -> None:
     snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
     assert snapshot.status == "complete"
     assert route.called
+
+
+def test_catalog_probe_reads_the_first_pages_stated_count_without_posting_details(
+    tmp_path: Path,
+) -> None:
+    boot = _boot_html().replace(b"<title>Careers</title>", b"<title>Careers at Acme</title>")
+    with respx.mock(assert_all_called=False) as router:
+        router.get(BOOT_URL).mock(return_value=httpx.Response(200, content=boot))
+        router.get(_search_url(0)).mock(
+            return_value=httpx.Response(200, json=_fx("search_page_full.json"))
+        )
+        unnecessary = router.route(host=SLUG).mock(return_value=httpx.Response(500))
+        result = registry_catalog.probe_one(provider, _fetcher(tmp_path), SLUG, date(2026, 12, 5))
+        assert not unnecessary.called
+
+    assert (result.outcome, result.postings, result.name) == ("live", 12, "Acme")
+
+
+@respx.mock
+def test_catalog_probe_rejects_a_positive_count_with_no_listed_posting(tmp_path: Path) -> None:
+    boot = _boot_html().replace(b"<title>Careers</title>", b"<title>Careers at Acme</title>")
+    respx.get(BOOT_URL).mock(return_value=httpx.Response(200, content=boot))
+    empty = _fx("search_empty.json")
+    empty["data"]["count"] = 12
+    respx.get(_search_url(0)).mock(return_value=httpx.Response(200, json=empty))
+    result = registry_catalog.probe_one(provider, _fetcher(tmp_path), SLUG, date(2026, 12, 5))
+    assert result.outcome == "failed"
+
+
+@respx.mock
+def test_catalog_probe_rejects_a_count_larger_than_a_terminal_first_page(tmp_path: Path) -> None:
+    boot = _boot_html().replace(b"<title>Careers</title>", b"<title>Careers at Acme</title>")
+    respx.get(BOOT_URL).mock(return_value=httpx.Response(200, content=boot))
+    payload = _fx("search_normal.json")
+    payload["data"]["count"] = 400
+    respx.get(_search_url(0)).mock(return_value=httpx.Response(200, json=payload))
+    result = registry_catalog.probe_one(provider, _fetcher(tmp_path), SLUG, date(2026, 12, 5))
+    assert result.outcome == "failed"
+
+
+@respx.mock
+def test_catalog_probe_needs_a_complete_listing_when_the_count_is_absent(tmp_path: Path) -> None:
+    boot = _boot_html().replace(b"<title>Careers</title>", b"<title>Careers at Acme</title>")
+    respx.get(BOOT_URL).mock(return_value=httpx.Response(200, content=boot))
+    payload = _fx("search_page_full.json")
+    del payload["data"]["count"]
+    respx.get(_search_url(0)).mock(return_value=httpx.Response(200, json=payload))
+    respx.get(_search_url(10)).mock(return_value=httpx.Response(500))
+    result = registry_catalog.probe_one(provider, _fetcher(tmp_path), SLUG, date(2026, 12, 5))
+    assert result.outcome == "failed"
 
 
 @respx.mock

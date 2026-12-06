@@ -5,9 +5,11 @@ A maintainer tool, run before a release; no user command reaches it. `registry/c
 1.0, shut down 2026-10-10) published `slugs.json`, the live boards its crawler ran. Five of its
 providers take boardwatch's slugs one to one: Greenhouse, Workable, Ashby, Lever, SmartRecruiters.
 
-1. `load_source` checks the pinned sha256 and keeps those five providers' slugs, each normalized
-   the provider's own way, without the curated boards. The five ignore a slug's case, so a board
-   is its provider and its case-folded slug: `Abridge` and `abridge` are one board.
+Jibe entries are already hosts. Eightfold entries become hosts under `.eightfold.ai`.
+
+1. `load_source` checks the pinned sha256 and keeps these seven providers' slugs, each normalized
+   the provider's own way, without the curated boards. A board is its provider and case-folded
+   slug: `Abridge` and `abridge` are one board.
 2. `probe` asks each board through boardwatch's own provider and `Fetcher`, so the per-host pacing
    is the scan's. One worker per provider: `Fetcher` serializes a host, so more would only queue.
    Every result is appended to a checkpoint file at once, and a rerun skips what it holds. A
@@ -37,6 +39,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -54,8 +57,10 @@ from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import load_settings
 from boardwatch.lanes.common_crawl import TITLE_PAGES, stated_employer_name, title_names_slug
 from boardwatch.providers.base import Provider
+from boardwatch.providers.eightfold import EightfoldProvider
+from boardwatch.providers.jibe import JibeProvider
 from boardwatch.providers.registry import slug_normalizer_map
-from boardwatch.registry.loader import load_catalog
+from boardwatch.registry.loader import CATALOG_PROVIDERS, load_catalog
 from boardwatch.scan.coordinator import default_providers
 
 #: open-jobs' last commit, and the sha256 of `slugs.json` at it (read 2026-12-04).
@@ -66,8 +71,8 @@ SOURCE_URL = (
 SOURCE_SHA256 = "0c370f36f7508539668eacd54e89cd11cb232101dc17aeb0855d9e4269a6b232"
 SOURCE_LABEL = f"open-jobs slugs.json @ {SOURCE_COMMIT[:7]} (CC0 1.0)"
 
-#: The five providers whose open-jobs slug is boardwatch's slug.
-PROVIDERS = ("greenhouse", "workable", "ashby", "lever", "smartrecruiters")
+PROVIDERS = tuple(sorted(CATALOG_PROVIDERS))
+_EIGHTFOLD_TENANT = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.IGNORECASE | re.ASCII)
 
 REPO = Path(__file__).resolve().parents[1]
 CATALOG_PATH = REPO / "src" / "boardwatch" / "registry" / "catalog.json.gz"
@@ -104,14 +109,14 @@ def _as_is(slug: str) -> str:
 
 
 def _board(provider: str, slug: str) -> tuple[str, str]:
-    """A board's identity: the five providers ignore a slug's case."""
+    """A board's identity: the catalog providers ignore a slug's case."""
     return provider, slug.casefold()
 
 
 def load_source(
     raw: bytes, curated: Iterable[tuple[str, str]], *, sha256: str = SOURCE_SHA256
 ) -> dict[str, list[str]]:
-    """The five providers' slugs, normalized, deduplicated in source order, curated ones out."""
+    """Catalog slugs normalized and deduplicated in source order, with curated boards out."""
     digest = hashlib.sha256(raw).hexdigest()
     if digest != sha256:
         raise SourceMismatchError(f"slugs.json sha256 {digest}, expected {sha256}")
@@ -126,7 +131,15 @@ def load_source(
         for value in ats.get(provider, []):
             if not isinstance(value, str) or not value.strip():
                 continue
-            slug = normalize(value.strip())
+            value = value.strip()
+            if provider == "eightfold":
+                if _EIGHTFOLD_TENANT.fullmatch(value) is None:
+                    continue
+                value = f"{value}.eightfold.ai"
+            try:
+                slug = normalize(value)
+            except ValueError:
+                continue
             if (board := _board(provider, slug)) in seen or board in skip:
                 continue
             seen.add(board)
@@ -157,7 +170,12 @@ def probe_one(
         detail_budget=DETAIL_BUDGET,
     )
     try:
-        snapshot = provider.fetch_board(fetcher, request)
+        if isinstance(provider, EightfoldProvider):
+            snapshot = provider.fetch_board(fetcher, request, sample_listing=True)
+        elif isinstance(provider, JibeProvider):
+            snapshot = provider.fetch_board(fetcher, request, require_own_host=True)
+        else:
+            snapshot = provider.fetch_board(fetcher, request)
     except Exception:
         return Probe(provider.name, slug, "failed", checked=checked)
     if snapshot.status == "failed":
@@ -168,6 +186,13 @@ def probe_one(
         if snapshot.board_reported_total is not None
         else max(len(postings), len(snapshot.listed_ids))
     )
+    if isinstance(provider, EightfoldProvider):
+        observed = len(snapshot.listed_ids - {""})
+        if (
+            observed > count or bool(observed) != bool(count)
+            or (snapshot.board_reported_total is None and snapshot.status != "complete")
+        ):
+            return Probe(provider.name, slug, "failed", checked=checked)
     if count < 1:
         return Probe(provider.name, slug, "empty", checked=checked)
     try:

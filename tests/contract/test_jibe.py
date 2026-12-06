@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import Settings
 from boardwatch.providers.base import BoardHealth
 from boardwatch.providers.jibe import JibeProvider
+from tools import registry_catalog
 
 # T232: no test in this module asserts pacing, a backoff or a deadline, so `Fetcher`'s per-host
 # delay (floored at 0.25 s by `Settings`) is dead wall clock here. See `no_real_sleep`.
@@ -33,6 +35,15 @@ def _fixture_bytes(name: str) -> bytes:
 
 def _fixture_json(name: str) -> Any:
     return json.loads(_fixture_bytes(name))
+
+
+@respx.mock
+def test_catalog_probe_refuses_a_jibe_board_redirected_to_another_host(tmp_path: Path) -> None:
+    redirected = "https://careers.other.test/api/jobs?page=1&limit=100"
+    respx.get(BOARD_URL).mock(return_value=httpx.Response(302, headers={"Location": redirected}))
+    respx.get(redirected).mock(return_value=httpx.Response(200, json=_fixture_json("normal.json")))
+    result = registry_catalog.probe_one(JibeProvider(), _fetcher(tmp_path), HOST, date(2026, 12, 5))
+    assert result.outcome == "failed"
 
 
 def _fetcher(tmp_path: Path, retries: int = 1) -> Fetcher:

@@ -72,13 +72,15 @@ class RegistryHit:
 
 @cache
 def _catalog_boards() -> dict[tuple[str, str], dict[str, Any]]:
-    """The catalog's boards by provider and case-folded slug (the catalog's five providers ignore
+    """The catalog's boards by provider and case-folded slug (the catalog providers ignore
     a slug's case), read once per process and only when asked."""
     return {(b["provider"], b["slug"].casefold()): b for b in load_board_catalog()["boards"]}
 
 
 #: The providers the probed catalog holds (`tools/registry_catalog.py`).
-CATALOG_PROVIDERS = frozenset({"greenhouse", "workable", "ashby", "lever", "smartrecruiters"})
+CATALOG_PROVIDERS = frozenset({
+    "greenhouse", "workable", "ashby", "lever", "smartrecruiters", "jibe", "eightfold",
+})
 
 
 def catalog_board(provider: str, slug: str) -> dict[str, Any] | None:

@@ -48,6 +48,8 @@ from boardwatch.core.models import BoardRequest, RawPosting
 from boardwatch.core.politeness import Fetcher, identifying_user_agent
 from boardwatch.lanes.github_lists import Selection, one_line
 from boardwatch.providers.base import Provider
+from boardwatch.providers.eightfold import EightfoldProvider
+from boardwatch.providers.registry import derive_employer_name
 from boardwatch.rank.location_gate import classify_location
 from boardwatch.rank.role_gate import taxonomy_role_verdict
 from boardwatch.rank.role_taxonomy import RoleTaxonomy
@@ -363,9 +365,9 @@ def stated_employer_name(
     lane rows for the same employer and its postings can group with them (D-711). A slug name
     ("abnormalsecurity") normalizes to a different company than "Abnormal Security" does.
 
-    Greenhouse and SmartRecruiters carry it on every posting the probe already read. Workable
-    states it on the account, and Ashby and Lever only in their board page's title, so those
-    cost one GET, and only for an admitted board. A page title is kept only when the page is
+    Greenhouse, Jibe and SmartRecruiters carry it on the postings the probe already read.
+    Workable states it on the account, and Ashby, Lever and Eightfold in their board page's
+    title, so those cost one GET, and only for an admitted board. A title is kept when the page is
     the board asked for and its title names the slug's employer (`title_names_slug`), so a
     challenge page or another tenant never names a board.
 
@@ -375,6 +377,13 @@ def stated_employer_name(
     if provider == "greenhouse":
         names = (_clean_name(p.raw_json.get("company_name")) for p in postings)
         return next((n for n in names if n), None)
+    if provider == "jibe":
+        organizations: dict[str, str] = {}
+        for posting in postings:
+            name = _clean_name(posting.raw_json.get("hiring_organization"))
+            if name:
+                organizations.setdefault(name.casefold(), name)
+        return next(iter(organizations.values())) if len(organizations) == 1 else None
     if provider == "smartrecruiters":
         for p in postings:
             listed = p.raw_json.get("listed")
@@ -389,16 +398,28 @@ def stated_employer_name(
         except ValueError:
             return None
         return _clean_name(payload.get("name")) if isinstance(payload, dict) else None
-    if provider in TITLE_PAGES:
-        url = TITLE_PAGES[provider].format(slug=slug)
+    if provider in TITLE_PAGES or provider == "eightfold":
+        if provider == "eightfold":
+            identity = derive_employer_name(provider, slug)
+            if identity is None:
+                return None
+            url = EightfoldProvider().board_url(slug)
+        else:
+            identity = slug
+            url = TITLE_PAGES[provider].format(slug=slug)
         page = fetcher.get(url)
         if not _same_board(page.final_url, url):
             return None
         found = _TITLE.search(page.content.decode("utf-8", "replace"))
-        name = _clean_name(html.unescape(found.group(1))) if found else None
+        if not found:
+            return None
+        title = html.unescape(found.group(1)).strip()
+        if provider == "eightfold":
+            title = re.sub(r"^careers\s+at\s+", "", title, flags=re.IGNORECASE)
+        name = _clean_name(title)
         # A page title is not a name field: a challenge page answers 200 too, and two boards
         # both named "Just a moment..." would merge.
-        return name if name is not None and title_names_slug(name, slug) else None
+        return name if name is not None and title_names_slug(name, identity) else None
     return None
 
 
