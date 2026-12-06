@@ -103,17 +103,17 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         kind="company_enumeration",
         reason=(
             "The probed board catalog a search reaches beyond the curated companies.yaml (T392, "
-            "D-741): live boards on five providers, each named as its own ATS states it, with "
+            "D-741): live boards on seven providers, each named as its own ATS states it, with "
             "its posting count and probe date. Built from a public list, never from anyone's "
             "targets. No person, posting text or metric."
         ),
         provenance="licensed",
         source=(
             "open-jobs slugs.json (github.com/elliottdehn/open-jobs @ 6f47bc0), probed "
-            "2026-12-04 by tools/registry_catalog.py"
+            "2026-12-04 and 2026-12-06 by tools/registry_catalog.py"
         ),
         license_="CC0-1.0",
-        pin="sha256:e2a4fc3061ec0581cf8de69c573f998fece547d0ebf18df549df8c79169f8bd4",
+        pin="sha256:26c2f19483275d51559e254658149b8048f7d04f425306f7e654471e0592d1a2",
     ),
     "src/boardwatch/registry/companies.yaml": DataEntry(
         kind="company_enumeration",

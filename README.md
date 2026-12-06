@@ -87,7 +87,7 @@ boardwatch top               # ranked shortlist
 boardwatch show <#>          # one posting: score breakdown and eligibility evidence
 ```
 
-`init` offers a **starter set** of 15 well-known boards in one keystroke, a search of about 10,500 boards
+`init` offers a **starter set** of 15 well-known boards in one keystroke, a search of about 10,700 boards
 (the curated registry, then a catalog of live boards probed before the release), or any board URL you
 paste. On the starter set the first `scan` takes under a minute
 and the first `top` about two, because it evaluates every new posting once; after that `top`
