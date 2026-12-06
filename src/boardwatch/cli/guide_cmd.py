@@ -694,7 +694,8 @@ current rules, and it can only be delivered again, never un-delivered.""",
     "postings reparse-bodies": Entry(
         ("writes store",),
         """Re-derives `body_text` from stored raw JSON for `--provider` and records each change as a
-revision. Reports without `--apply`. A body change re-keys that posting's verdict.""",
+revision. Reports without `--apply`. With `--plan`, the stored and corrected bodies must both
+match the recorded digests. A body change re-keys that posting's verdict.""",
     ),
     "postings refetch": Entry(
         ("writes store",),

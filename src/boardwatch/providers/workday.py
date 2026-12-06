@@ -1448,9 +1448,13 @@ def parse_posting(
         ),
         posted_at=_iso_to_naive_utc(info.get("startDate")),
         updated_at=None,  # no update timestamp on either endpoint
-        body_text=html_to_text(str(info.get("jobDescription") or "")),
+        body_text=_body_text(info),
         raw_json=raw,
     )
+
+
+def _body_text(info: dict[str, Any]) -> str:
+    return html_to_text(str(info.get("jobDescription") or ""))
 
 
 def _with_country(location: str, country: Any, additional: list[str]) -> str:

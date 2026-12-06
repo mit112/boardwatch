@@ -25,6 +25,8 @@ All notable changes to this project are documented here. The format follows
   the company of its newest posting. A job with an identical description is left to the existing "Applied to an
   identical posting" note, and the lead's own job is never listed. Only a submitted application counts, so `interested`
   and an undone application do not. It is a note only: nothing is held, hidden or re-ranked because of it (D-731).
+- Re-derive stored Apple, Eightfold, Oracle HCM, Phenom, SmartRecruiters and Workday descriptions with
+  `postings reparse-bodies`. A plan can limit revisions to previously verified before and after bodies (T408).
 
 ### Fixed
 
