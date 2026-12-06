@@ -9,13 +9,12 @@ raw_json; salary_* scalars stay None for Greenhouse in v1 (D25).
 
 from __future__ import annotations
 
-import html
 import json
 from datetime import datetime
 from typing import Any
 
 from boardwatch.core.clock import to_naive_utc
-from boardwatch.core.html_text import html_to_text
+from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import BoardHealth, count_listed_ids
@@ -180,7 +179,7 @@ def parse_job(job: dict[str, Any]) -> RawPosting:
         else None
     )
     content = str(job.get("content") or "")
-    body_text = html_to_text(html.unescape(content))
+    body_text = html_to_text(unescape_html_field(content, outer_encoded=True))
     remote_policy: RemotePolicy = (
         "remote" if any("remote" in loc.casefold() for loc in locations) else "unknown"
     )

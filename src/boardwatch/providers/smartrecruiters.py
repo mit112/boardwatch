@@ -42,7 +42,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from boardwatch.core.clock import to_naive_utc
-from boardwatch.core.html_text import html_to_text
+from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import (
@@ -386,7 +386,8 @@ def _body_text(detail: dict[str, Any]) -> str:
     sections = (detail.get("jobAd") or {}).get("sections") or {}
     parts: list[str] = []
     for key in _BODY_SECTIONS:
-        text = html_to_text(str((sections.get(key) or {}).get("text") or "").strip())
+        markup = str((sections.get(key) or {}).get("text") or "").strip()
+        text = html_to_text(unescape_html_field(markup))
         if text:
             parts.append(text)
     return "\n\n".join(parts)

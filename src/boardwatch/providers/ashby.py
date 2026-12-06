@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import Any
 
 from boardwatch.core.clock import to_naive_utc
-from boardwatch.core.html_text import html_to_text
+from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import BoardHealth, count_listed_ids, health_from_failure
@@ -140,7 +140,7 @@ def parse_job(job: dict[str, Any]) -> RawPosting:
         if name and str(name) not in locations:
             locations.append(str(name))
     department = str(job["department"]) if job.get("department") else None
-    body_text = html_to_text(str(job.get("descriptionHtml") or ""))
+    body_text = html_to_text(unescape_html_field(str(job.get("descriptionHtml") or "")))
     is_remote = job.get("isRemote") is True  # structured boolean, not text mining (deviation 4)
     remote_policy: RemotePolicy = (
         "remote"

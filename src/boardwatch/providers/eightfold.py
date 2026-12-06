@@ -105,7 +105,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from boardwatch.core.clock import to_naive_utc
-from boardwatch.core.html_text import html_to_text
+from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import (
     BoardRequest,
     BoardSnapshot,
@@ -744,9 +744,14 @@ def parse_posting(host: str, listed: dict[str, Any], detail: dict[str, Any]) -> 
         # `creationTs` is when the requisition was CREATED, which is earlier than postedTs on
         # every measured row; neither endpoint carries a modification time.
         updated_at=None,
-        body_text=html_to_text(str(detail.get("jobDescription") or "").strip()),
+        body_text=_body_text(detail),
         raw_json={"listed": listed, "detail": detail},
     )
+
+
+def _body_text(detail: dict[str, Any]) -> str:
+    markup = str(detail.get("jobDescription") or "").strip()
+    return html_to_text(unescape_html_field(markup))
 
 
 def _locations(detail: dict[str, Any], listed: dict[str, Any]) -> list[str]:
