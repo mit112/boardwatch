@@ -31,6 +31,8 @@ All notable changes to this project are documented here. The format follows
 - Preserve whitespace between visible job-description fragments inside a hidden parent, so a
   requirement split across inline elements keeps its word boundaries. Numeric CSS values also
   take linear time to parse (T409).
+- Decode wholly escaped provider job-description markup before extracting text. Hidden content
+  drops out and quoted tags inside regular HTML stay visible as text (T407).
 
 ## [0.8.0] - 2026-12-05
 
