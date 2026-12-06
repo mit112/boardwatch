@@ -378,7 +378,7 @@ def stated_employer_name(
         names = (_clean_name(p.raw_json.get("company_name")) for p in postings)
         return next((n for n in names if n), None)
     if provider == "jibe":
-        organizations = {}
+        organizations: dict[str, str] = {}
         for posting in postings:
             name = _clean_name(posting.raw_json.get("hiring_organization"))
             if name:
