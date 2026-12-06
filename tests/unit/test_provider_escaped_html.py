@@ -56,6 +56,7 @@ def test_an_html_field_keeps_quoted_tags_as_text(parse: BodyParser) -> None:
 @pytest.mark.parametrize("parse", [parse for _, parse in PARSERS], ids=[name for name, _ in PARSERS])
 def test_encoded_comparison_is_not_an_html_tag(parse: BodyParser) -> None:
     assert parse("Keep x &lt;y in the allowed range.") == "Keep x <y in the allowed range."
+    assert parse("Alert when x &lt;y and z &gt;w.") == "Alert when x <y and z >w."
 
 
 @pytest.mark.parametrize("parse", [parse for _, parse in PARSERS], ids=[name for name, _ in PARSERS])
@@ -76,3 +77,12 @@ def test_a_greenhouse_field_with_real_markup_keeps_quoted_tags_as_text() -> None
 def test_a_greenhouse_plain_field_keeps_an_encoded_comparison() -> None:
     raw = {"id": "1", "title": "Role", "content": "Keep x &lt;y in the allowed range."}
     assert greenhouse.parse_job(raw).body_text == "Keep x <y in the allowed range."
+    raw["content"] = "Alert when x &lt;y and z &gt;w."
+    assert greenhouse.parse_job(raw).body_text == "Alert when x <y and z >w."
+
+
+def test_escaped_paired_tags_and_void_elements_work_in_fragments() -> None:
+    raw = {"id": "1", "title": "Role", "descriptionHtml": "Lead &lt;X-ROW&gt;details&lt;/x-row&gt;"}
+    assert ashby.parse_job(raw).body_text == "Lead details"
+    raw["descriptionHtml"] = "First&lt;br /&gt;Second"
+    assert ashby.parse_job(raw).body_text == "First\nSecond"

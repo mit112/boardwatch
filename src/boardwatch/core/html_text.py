@@ -33,7 +33,12 @@ _BLOCK_TAGS = frozenset(
 )
 _DROP_TAGS = frozenset({"script", "style"})
 _HTML_TAG_START = re.compile(r"</?[A-Za-z]|<![A-Za-z-]")
-_COMPLETE_HTML_TAG = re.compile(r"</?[A-Za-z][^\s/<>]*(?:[\s/][^<>]*)?>")
+_OPEN_TAG = re.compile(r"<([A-Za-z][^\s/<>]*)(?:[\s/][^<>]*)?>")
+_CLOSE_TAG = re.compile(r"</([A-Za-z][^\s/<>]*)\s*>")
+_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+    "source", "track", "wbr",
+})
 
 #: What an inline `style` can say to hide an element (T387). Closed catalog.
 STYLE_CLASSES = (
@@ -117,7 +122,12 @@ def unescape_html_field(value: str, *, outer_encoded: bool = False) -> str:
     if "&" not in value or _HTML_TAG_START.search(value):
         return value
     decoded = unescape(value)
-    if _COMPLETE_HTML_TAG.search(decoded):
+    # An opening-tag shape alone can be an encoded comparison in prose.
+    closed = {tag.casefold() for tag in _CLOSE_TAG.findall(decoded)}
+    if any(
+        (tag := match.group(1).casefold()) in closed or tag in _VOID_TAGS
+        for match in _OPEN_TAG.finditer(decoded)
+    ):
         return decoded
     if outer_encoded and not _HTML_TAG_START.search(decoded):
         return unescape_html_field(decoded)
