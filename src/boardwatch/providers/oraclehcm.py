@@ -818,6 +818,11 @@ def details_url(host: str, site: str | None, posting_id: str) -> str:
 # A site as live boards spell it (`CX_1`, `CX`, `CampusHiring`): nothing the finder grammar or a
 # query string could read as structure.
 _PAGE_SITE = re.compile(r"[A-Za-z0-9_-]+")
+# Oracle HCM front ends on an employer's own domain, asked exactly as an `*.oraclecloud.com`
+# host (T382). Exact hosts, each measured to answer the detail resource as Oracle's own hosts
+# do (a listed id one item, a missing id none), because a host that is not Oracle answers the
+# resource path 404, which reads as a death. Only the site-less page form is seen on them.
+_FRONT_END_HOSTS = frozenset({"enterpriseplatform.dell.com"})
 _POSTING_TAILS = (("job",), ("requisitions", "preview"), ("requisitions", "job"))
 
 
@@ -834,7 +839,8 @@ def details_url_for_page(url: str) -> str | None:
     their own site and with none, including the three hosts with two sites, asked under the other
     one; on the 22 hosts that carry site-less rows, 88 of 88 ids from the live listing answered
     with no site, and an id that does not exist answered empty. Anything looser (a host off
-    `*.oraclecloud.com`, a non-numeric id, a redirect wrapper) is None and keeps the page probe:
+    `*.oraclecloud.com` other than a measured front end in `_FRONT_END_HOSTS`, a non-numeric
+    id, a redirect wrapper) is None and keeps the page probe:
     a host that is not Oracle would answer the resource path 404, and that is read as a death.
     """
     parts_url = urlsplit(url)
@@ -842,10 +848,12 @@ def details_url_for_page(url: str) -> str | None:
     if tuple(x.lower() for x in parts[:2]) != _UI_PREFIX:
         return None
     if len(parts) == 5 and parts[3].lower() == "job" and parts[4].isdigit():
-        try:
-            host = _validated_host((parts_url.hostname or "").lower())
-        except ValueError:
-            return None
+        host = (parts_url.hostname or "").lower()
+        if host not in _FRONT_END_HOSTS:
+            try:
+                host = _validated_host(host)
+            except ValueError:
+                return None
         return details_url(host, None, parts[4])
     if len(parts) < 7:
         return None

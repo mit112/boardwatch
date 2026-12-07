@@ -46,6 +46,17 @@ All notable changes to this project are documented here. The format follows
   clear as `eligible` for a candidate who needs sponsorship. Both now resolve `ineligible` for that candidate and stay
   `eligible` for one who needs none. The rules change re-evaluates every stored verdict on the next run.
 
+- **The death check reads Dell's Oracle career pages through Oracle's detail resource (T382 part 2).** Oracle HCM
+  postings on `enterpriseplatform.dell.com`, an Oracle front end on Dell's own domain, were probed as pages, which
+  answer 200 whether or not the posting is open, so a closed one never struck. They are now asked the detail
+  resource, as postings on `*.oraclecloud.com` hosts are. Only that measured host is added; any other custom domain
+  keeps the page probe.
+
+- **The death check strikes RTX and Chewy postings stored behind a Recruitics tracking link (T382 part 1).** The link
+  redirects to the employer page, and a gone answer that arrives after a redirect never counts. On `careers.rtx.com`
+  and `careers.chewy.com`, whose pages answer 410 for a closed job, the page is now asked directly. Other employers
+  behind the same link keep today's probe: their pages answer a closed job with 200, redirect it, or refuse the check.
+
 - **`stats outcomes` and the Outcomes panel, three small fixes from the group D checkpoint.** `--fast-rejections`
   prints whether each abstain comes from the current or a stored evaluation again (Rich had read `[current
   evaluation]` as markup and dropped it). The CLI prints rates and their intervals to one decimal, as the panel does,

@@ -57,8 +57,14 @@ from boardwatch.store.tables import postings
 # T282: a Recruitics tracking redirect sends the browser to the employer page in its `rx_url`
 # (same host and path, measured 2026-12-01). A page probe follows it, so its 404 is
 # `refetch_gone_after_redirect` and can never strike; a Workday or Oracle HCM page inside one is
-# asked through its API like any other. Only those two: every other probe keeps the stored URL.
+# asked through its API like any other, and a page on `_DIRECT_PAGE_HOSTS` is asked itself.
+# Every other probe keeps the stored URL.
 _RECRUITICS_HOST = "jsv3.recruitics.com"
+# T382 part (1): inner hosts whose own page answers 410 for a closed or unknown job and 200 for a
+# live one (measured 2026-12-07), so the page is asked directly. Exact hosts, each measured: an
+# inner host that answers a dead job 200 (Apple, Northrop Grumman), redirects it (SAIC) or
+# refuses a plain client (Meta) keeps the wrapper probe.
+_DIRECT_PAGE_HOSTS = frozenset({"careers.rtx.com", "careers.chewy.com"})
 
 
 def _unwrapped(url: str) -> str:
@@ -282,7 +288,8 @@ def build_prober(settings: Settings) -> LivenessProber:
         position = position_page_target(url)
         if position is not None:
             return probe_eightfold(posting_id, url, *position)
-        return fetch_page(posting_id, url)[0]
+        direct = (urlsplit(page).hostname or "").lower() in _DIRECT_PAGE_HOSTS
+        return fetch_page(posting_id, page if direct else url)[0]
 
     return probe
 
