@@ -468,7 +468,9 @@ families:
       # T411: a second refusal frame, `not (currently) considering`, with no accept verb after it:
       # "We're not considering applicants that need any type of immigration sponsorship now or in
       # the future." `any type|form|kind of` may sit before the sponsorship noun, and a trailing
-      # `now or in the future` joins the span. Its only cue is `not`, which is declared. The
+      # `now or in the future` joins the span. A person noun must follow `considering`, so "We are
+      # not considering an applicant's need for sponsorship" or "...not considering relocation for
+      # candidates who need sponsorship" stays silent. Its only cue is `not`, which is declared. The
       # control "We will sponsor candidates who need immigration sponsorship now or in the
       # future." has no negation and stays unmatched.
       - id: no_sponsorship_will_not_consider
@@ -477,7 +479,7 @@ families:
         scope: sentence
         consumes_cues: ["not", "cannot", "won't", "no", "never"]
         requirement_text: "Candidates requiring sponsorship are not considered"
-        pattern: '(?:(?:will\s+not|do(?:es)?\s+not|cannot|can\x27t|will\s+never|won\x27t|(?:are|is)\s+unable\s+to)\s+(?:(?!\b(?:and|but|while|whereas)\b)[\w-]+\s+){0,3}?(?:consider|accept|hire|employ|entertain)|(?<!\w)not\s+(?:currently\s+)?considering)\s+(?:(?!\b(?:and|but|while|whereas)\b)[\w\x27-]+\s+){0,6}?(?:requir(?:e|ing|es)|need(?:s|ing)?)\s+(?:any\s+(?:type|form|kind)s?\s+of\s+)?(?:(?!\b(?:and|but|while|whereas)\b)[\w-]+\s+){0,3}?sponsorship(?:,?\s+(?:either\s+)?now\s+or\s+in\s+the\s+future)?'
+        pattern: '(?:(?:will\s+not|do(?:es)?\s+not|cannot|can\x27t|will\s+never|won\x27t|(?:are|is)\s+unable\s+to)\s+(?:(?!\b(?:and|but|while|whereas)\b)[\w-]+\s+){0,3}?(?:consider|accept|hire|employ|entertain)|(?<!\w)not\s+(?:currently\s+)?considering\s+(?:any\s+)?(?:applicants?|applications?|candidates?|individuals?|anyone|people|persons?))\s+(?:(?!\b(?:and|but|while|whereas)\b)[\w\x27-]+\s+){0,6}?(?:requir(?:e|ing|es)|need(?:s|ing)?)\s+(?:any\s+(?:type|form|kind)s?\s+of\s+)?(?:(?!\b(?:and|but|while|whereas)\b)[\w-]+\s+){0,3}?sponsorship(?:,?\s+(?:either\s+)?now\s+or\s+in\s+the\s+future)?'
 
   - id: experience_years
     label: Years of experience
