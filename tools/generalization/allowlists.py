@@ -166,7 +166,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
             "Its version follows pyproject's, which a test asserts. Pinned because it decides "
             "what a user installs."
         ),
-        pin="sha256:655e656c1641eee0bb52167c9c1ea3651f1590d6557c23b59c75aab00f45a34e",
+        pin="sha256:10e1c1cd7d9615d60c545f71b0f37365f1f61523c4a4734760e7d2fe748066c0",
     ),
     "integrations/claude-code/.mcp.json": DataEntry(
         kind="template",
@@ -183,7 +183,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
             "`mcp` argument, on the 2025-12-11 schema. Publishing it is an owner step at launch "
             "(T395). Pinned so a release changes it deliberately."
         ),
-        pin="sha256:6f4e455d2ee10af75178fa8635487ebfcb9e2f2ee1b1c0c795ecdf3e8c2748c3",
+        pin="sha256:db4a91ed18461cb0e2233dedf43427f0e0703d58373d34fa73722953439fd960",
     ),
     "src/boardwatch/delivery/answers.example.yaml": DataEntry(
         kind="template",

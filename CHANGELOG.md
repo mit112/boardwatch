@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-07
+
+Catches the published package up to `main` (18 commits since 0.8.0). **Finding boards:** the bundled catalog `init`
+and `companies search` read is re-checked and grows to 12,057 boards, now including Jibe and Eightfold. **Eligibility:**
+two common sponsorship refusals ("without the need for current or future sponsorship", "we're not considering
+applicants that need any type of immigration sponsorship") now block a profile that needs sponsorship. Because the rules
+changed, the first run after upgrading re-evaluates every stored verdict once, so on a large store it takes noticeably
+longer (about an hour on a 725,000-posting store). **Leads:** a lead says when its employer reset the posted date, how
+often it reopened and whether a same-titled posting closed before it, and how many other roles at that employer you
+applied to in the last 30 days. **Death check:** it can now strike Dell's Oracle pages and RTX and Chewy postings behind a
+Recruitics tracking link. **Bodies:** job descriptions whose markup arrives escaped, or whose visible text sits in hidden
+containers, are read correctly, and `postings reparse-bodies` re-derives the stored ones of the six
+providers that fetch each description separately, on request. **Sharing:**
+`boardwatch share-result` drafts an outcome card for the project's Discussions and never posts it. No store migration.
+
 ### Added
 
 - **`boardwatch share-result` drafts your outcome for the "User results" discussion (T395 step 2).** It prints an
@@ -5835,6 +5850,7 @@ First public release.
   disk. Overridable with `--data-dir`. No server, no cloud, no telemetry.
 - **`doctor`** for connectivity, per-board health and freshness, and database integrity.
 
+[0.9.0]: https://github.com/mit112/boardwatch/releases/tag/v0.9.0
 [0.8.0]: https://github.com/mit112/boardwatch/releases/tag/v0.8.0
 [0.7.0]: https://github.com/mit112/boardwatch/releases/tag/v0.7.0
 [0.6.1]: https://github.com/mit112/boardwatch/releases/tag/v0.6.1
