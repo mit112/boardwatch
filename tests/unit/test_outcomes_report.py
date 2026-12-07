@@ -478,3 +478,15 @@ def test_stats_outcomes_reads_without_writing_and_stats_alone_still_runs(
         db.close()
     help_text = runner.invoke(app, ["stats", "--help"]).output
     assert "outcomes" in help_text and "--days" in help_text
+
+
+def test_the_cli_separates_two_ranges_whole_percents_would_print_as_touching() -> None:
+    """Lower bound 0.2046 vs upper bound 0.2040 do not overlap and must not both read 20%, as the
+    web panel's test pins (group D checkpoint, item 11). Not 0.2045: Python rounds that float to
+    20.4. Mutation watched failing: `:.0%`."""
+    from boardwatch.cli.stats_cmd import _said
+
+    top = {"k": 10, "n": 20, "rate": 0.5, "ci": [0.2046, 0.7]}
+    bottom = {"k": 1, "n": 20, "rate": 0.05, "ci": [0.01, 0.204]}
+    assert _said(bottom) == "5.0% [1.0%–20.4%]"
+    assert _said(top) == "50.0% [20.5%–70.0%]"

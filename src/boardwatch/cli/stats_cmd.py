@@ -170,7 +170,7 @@ def _print_fast_rejections(report: dict[str, Any]) -> None:
             )
             console.print(
                 f"  {escape(a['rule_id'])} ({a['requiredness']}): {escape(fact)}"
-                f" [{row['evaluation']} evaluation]"
+                f" {escape('[' + row['evaluation'] + ' evaluation]')}"
             )
 
 
@@ -180,7 +180,8 @@ def _said(r: dict[str, Any]) -> str:
     if r["rate"] is None:
         return f"{r['k']} of {r['n']}"
     lo, hi = r["ci"]
-    return f"{r['rate']:.0%} [{lo:.0%}–{hi:.0%}]"
+    # One decimal, as the web panel: two intervals that do not overlap must not print as touching.
+    return f"{r['rate']:.1%} [{lo:.1%}–{hi:.1%}]"
 
 
 def _print_outcomes(report: dict[str, Any]) -> None:

@@ -30,6 +30,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`stats outcomes` and the Outcomes panel, three small fixes from the group D checkpoint.** `--fast-rejections`
+  prints whether each abstain comes from the current or a stored evaluation again (Rich had read `[current
+  evaluation]` as markup and dropped it). The CLI prints rates and their intervals to one decimal, as the panel does,
+  so two intervals that do not overlap no longer print as touching. The panel recovers after one failed read (a busy
+  store during a run) on the next reload of the applied list, instead of holding "could not be loaded".
 - Preserve whitespace between visible job-description fragments inside a hidden parent, so a
   requirement split across inline elements keeps its word boundaries. Numeric CSS values also
   take linear time to parse (T409).
