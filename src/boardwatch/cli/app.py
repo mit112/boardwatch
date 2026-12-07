@@ -31,6 +31,7 @@ from boardwatch.cli.run_cmd import run as _run
 from boardwatch.cli.scan_cmd import scan as _scan
 from boardwatch.cli.seeds_cmd import seeds as _seeds
 from boardwatch.cli.settings_cmd import settings_app
+from boardwatch.cli.share_cmd import share_result as _share_result
 from boardwatch.cli.show_cmd import show as _show
 from boardwatch.cli.sponsors_cmd import sponsors_app
 from boardwatch.cli.stats_cmd import stats_app
@@ -103,6 +104,7 @@ app.add_typer(tailor_app, name="tailor", rich_help_panel=REVIEW)
 app.add_typer(stats_app, name="stats", rich_help_panel=REVIEW)
 app.command("gaps", rich_help_panel=REVIEW)(_gaps)
 app.command("export", rich_help_panel=REVIEW)(_export)
+app.command("share-result", rich_help_panel=REVIEW)(_share_result)
 app.add_typer(config_app, name="config", rich_help_panel=SETUP)
 app.add_typer(settings_app, name="settings", rich_help_panel=SETUP)
 app.command("guide", rich_help_panel=AGENTS)(_guide)

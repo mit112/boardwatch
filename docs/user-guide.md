@@ -353,6 +353,25 @@ undated imports, and a rejection after an interview are left out. A rejection yo
 or the **Dated** field is stamped at local noon on that day, so one near the 48-hour line can fall
 on either side of it. The same list is at the bottom of the Outcomes panel.
 
+### Share your result
+
+```bash
+boardwatch share-result
+```
+
+`share-result` drafts a card for the **User results** discussion from your own applications and
+opens it in your browser, prefilled, for you to read, edit and post from your own GitHub account.
+boardwatch posts nothing and makes no network call. It first asks how much the card says: **counts
+only** (the default) gives how many applications, responses, interviews and offers, and how many
+are still awaiting an answer; the second level adds the field your role taxonomy declares and which
+boardwatch features your applications used (a tailored résumé, the final-gate judge, the review
+page). A card never holds an employer, a title, a name or a date. It prints the exact card and the
+discussion it drafts before asking whether to open it.
+
+It asks once per milestone your applications reach: applied, a response, an interview, an offer.
+**later** asks again once, 30 days on. **never** is permanent and covers every milestone; the
+answers are kept in `share-result.json` in the data dir, and deleting that file resets them.
+
 ## Where you stand
 
 `boardwatch stats` is a one-screen, read-only readout over your local database — no network,

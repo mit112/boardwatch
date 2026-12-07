@@ -51,6 +51,7 @@ OVERRIDE_EVIDENCE = {
     "arming": "It opens the store read-only (`get_readonly_engine`) and writes nothing",
     "gaps": "It opens the store read-only (`get_readonly_engine`) and writes nothing",
     "stats outcomes": "It opens the store read-only (`get_readonly_engine`) and writes nothing",
+    "share-result": "It opens the store read-only (`get_readonly_engine`) and never migrates it",
     "mcp": "Each opens the store read-only (`get_readonly_engine`) and writes nothing",
     "eligibility archive": "only `--apply` migrates, through `get_engine` and `ensure_schema`",
 }

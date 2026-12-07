@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`boardwatch share-result` drafts your outcome for the "User results" discussion (T395 step 2).** It prints an
+  exact card drafted from your own applications (counts of applications, responses, interviews and offers; optionally
+  your declared field and the boardwatch features you used; never an employer, title, name or date) and, on `yes`,
+  opens a prefilled GitHub Discussion for you to post from your own account. It never posts and makes no network call.
+  It asks once per milestone (applied, responded, interviewed, offer); `later` asks again once after 30 days; `never`
+  is permanent (D-748).
 - Add live Jibe and Eightfold boards to the bundled catalog searched by `init` and `companies search` (T403).
 - **A lead states three facts about its dates (T402).** On the row and in the job's pane: "Employer date reset; first
   seen N days earlier" when the employer's posted date is more than a day after boardwatch first saw the posting,
