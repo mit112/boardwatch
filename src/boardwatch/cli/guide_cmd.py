@@ -152,7 +152,7 @@ Every command whose entry says `reads store` or `writes store` opens the SQLite 
 `(default context: applies pending schema migrations first)` on a command's effect line is the
 only thing that says it migrates UP FRONT; a command without that note either migrates later
 (`scan` and `run`, inside the scan lock) or not at all (`doctor`, `coverage`, `arming`, `gaps`,
-`seeds`, `companies discover`, `companies discover-grnh`, `companies discover-crawl`, `web`,
+`seeds`, `share-result`, `companies discover`, `companies discover-grnh`, `companies discover-crawl`, `web`,
 `mcp`).
 `show`, `stats` and `export` backfill extractions and eligibility verdicts on the way to their
 readout. `top` backfills the same way, and marks what it surfaced `seen` only when given `--record`.
@@ -309,6 +309,20 @@ their behalf.""",
         """Every open or tracked posting with its verdict and funnel state, as JSONL (default) or
 CSV, to stdout or `--out`. Runs eligibility first so the verdicts are current, which writes
 evaluation rows. This is the bulk read path; `top --json` is the ranked one.""",
+    ),
+    "share-result": Entry(
+        ("reads store", "writes files", "interactive"),
+        # T395 (D-748).
+        """Drafts an outcome card from your own applications (counts of applications, responses,
+interviews and offers; at the second level also the field your role taxonomy declares and which
+boardwatch features you used, never an employer, title, name or date), prints the exact payload,
+and on `yes` opens a prefilled GitHub Discussion in "User results" for the person to post from
+their own account. It posts nothing and makes no network call. It asks once per milestone the
+ledger reaches (applied, responded, interviewed, offer); `later` asks again once after 30 days;
+`never` is permanent. The answers are written to `share-result.json` in the data dir, the one
+file it writes. It opens the store read-only (`get_readonly_engine`) and never migrates it. Do not
+run it for the person: it prompts, and whether to share is theirs.""",
+        migrates=False,
     ),
     "stats": Entry(
         ("writes store",),
