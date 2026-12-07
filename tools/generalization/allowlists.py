@@ -110,10 +110,10 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         provenance="licensed",
         source=(
             "open-jobs slugs.json (github.com/elliottdehn/open-jobs @ 6f47bc0), probed "
-            "2026-12-04 and 2026-12-06 by tools/registry_catalog.py"
+            "2026-12-04 to 2026-12-07 by tools/registry_catalog.py"
         ),
         license_="CC0-1.0",
-        pin="sha256:26c2f19483275d51559e254658149b8048f7d04f425306f7e654471e0592d1a2",
+        pin="sha256:9127d866b58b179fbf799107dcb00fe0af96dda968d1236217d410e0f7447922",
     ),
     "src/boardwatch/registry/companies.yaml": DataEntry(
         kind="company_enumeration",
