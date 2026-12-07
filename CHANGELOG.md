@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
   It asks once per milestone (applied, responded, interviewed, offer); `later` asks again once after 30 days; `never`
   is permanent (D-748).
 - Add live Jibe and Eightfold boards to the bundled catalog searched by `init` and `companies search` (T403).
+- **The bundled catalog is re-checked: 12,057 boards (D-746).** The 770 Ashby and Lever names stored before the same-board
+  check were checked again (769 kept, one board now empty is gone), and the 3,670 Workable boards whose first probe
+  failed were probed once more: 1,406 are live and named and join the catalog.
 - **A lead states three facts about its dates (T402).** On the row and in the job's pane: "Employer date reset; first
   seen N days earlier" when the employer's posted date is more than a day after boardwatch first saw the posting,
   "Reopened N times", and "A posting with this title here closed on (date)" when an earlier posting on the same board
