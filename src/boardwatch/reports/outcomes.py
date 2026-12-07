@@ -27,7 +27,7 @@ left out of the median and counted apart.
 
 **Honesty rules** (career-ops `calibrate.mjs` in substance), each pinned by a test:
 
-- no rate on fewer than `RATE_FLOOR` resolved applications: n only;
+- no rate on fewer than `RATE_FLOOR` resolved applications: k of n only;
 - every rate carries a Wilson 95% interval;
 - the median days to an answer names how many are still waiting (right-censored, left out);
 - a same-day catch-up entry (an answer dated on the submission day but recorded more than
