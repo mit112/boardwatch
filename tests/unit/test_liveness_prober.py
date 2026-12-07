@@ -398,11 +398,29 @@ def test_a_siteless_oracle_page_is_asked_without_a_site(page: str) -> None:
     assert details_url_for_page(page) == ORA_DETAILS_NO_SITE
 
 
+DELL_SITELESS = "https://enterpriseplatform.dell.com:443/hcmUI/CandidateExperience/en/job/300414"
+
+
+def test_a_siteless_page_on_a_known_oracle_front_end_is_asked_its_resource() -> None:
+    """T382: `enterpriseplatform.dell.com` is Oracle HCM on the employer's own domain. Measured
+    2026-12-01 (4 of 4 listed ids answered, a missing id empty) and again 2026-12-07 (an open id
+    answered one item, a missing id none), exactly as on Oracle's own hosts."""
+    from boardwatch.providers.oraclehcm import details_url_for_page  # noqa: PLC0415
+
+    assert details_url_for_page(DELL_SITELESS) == (
+        "https://enterpriseplatform.dell.com/hcmRestApi/resources/latest/"
+        "recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=300414"
+    )
+
+
 @pytest.mark.parametrize(
     "url",
     [
         # site-less, but a custom domain: a host that is not Oracle answers the resource 404
         "https://careers.acme.example/hcmUI/CandidateExperience/en/job/26012119",
+        # T382's allow-list is exact hosts: a label added before or after a known front end is not it
+        "https://careers.enterpriseplatform.dell.com/hcmUI/CandidateExperience/en/job/300414",
+        "https://enterpriseplatform.dell.com.acme.example/hcmUI/CandidateExperience/en/job/300414",
         "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/job/R271283",
         "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/requisitions/preview/1",
         "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/job/1/apply",
@@ -524,6 +542,41 @@ def test_a_recruitics_wrapped_page_without_an_api_keeps_the_wrapper_probe(
     assert wrapper.call_count == 1
     assert not page.called
     assert result.verdict == "alive"
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        "https://careers.rtx.com/global/en/job/01858796?rx_a=0&rx_ch=jobp4p",
+        "https://careers.chewy.com/us/en/job/R30810/Staff-Technical-Product-Manager?rx_a=0",
+    ],
+    ids=["rtx", "chewy"],
+)
+@pytest.mark.parametrize(
+    ("answer", "verdict", "signal"),
+    [(410, "dead", "refetch_gone"), (200, "alive", None)],
+)
+@respx.mock
+def test_a_recruitics_wrapped_page_on_a_host_that_answers_410_is_asked_directly(
+    tmp_path: Path, inner: str, answer: int, verdict: str, signal: str | None
+) -> None:
+    """T382 part (1): `careers.rtx.com` and `careers.chewy.com` answer 410 for a closed or
+    unknown job and 200 for a live one (measured 2026-12-07). Asked through the wrapper, that
+    410 arrives after a redirect and can never strike; asked directly it is `refetch_gone`."""
+    wrapper = respx.get(url__startswith="https://jsv3.recruitics.com/").mock(
+        return_value=httpx.Response(200)
+    )
+    page = respx.get(url__startswith=f"https://{httpx.URL(inner).host}/").mock(
+        return_value=httpx.Response(answer)
+    )
+
+    result = build_prober(_settings(tmp_path))(42, _recruitics(inner))
+
+    assert not wrapper.called
+    assert page.call_count == 1
+    assert result.verdict == verdict
+    if signal is not None:
+        assert result.signal == signal
 
 
 @respx.mock
