@@ -7,6 +7,7 @@ against.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 
 from boardwatch.eligibility.audit import AuditRequirement, AuditSupport, AuditView
@@ -259,3 +260,5 @@ def test_stats_outcomes_fast_rejections_prints_the_list_and_the_family_counts(
     assert "work_authorization abstained on 1 of 1" in said
     assert "possible unstated requirement, never a verdict" in said
     assert "missing fact work_authorization.needs_sponsorship" in said
+    # Rich read `[current evaluation]` as markup and dropped it (group D checkpoint, item 9).
+    assert re.search(r"needs_sponsorship \[(current|historical) evaluation\]", said), said

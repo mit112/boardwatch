@@ -51,7 +51,10 @@ export function OutcomesPanel({ refresh }: { refresh?: unknown }) {
     void Promise.resolve()
       .then(() => getOutcomes())
       .then((d) => {
-        if (live) setData(d);
+        if (live) {
+          setData(d);
+          setFailed(false);
+        }
       })
       .catch(() => {
         if (live) setFailed(true);

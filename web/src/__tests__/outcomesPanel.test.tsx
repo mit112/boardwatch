@@ -189,6 +189,20 @@ it("says so when the report cannot be loaded", async () => {
   expect(await screen.findByText("Outcomes could not be loaded.")).toBeDefined();
 });
 
+it("recovers from a failed read when the applied list reloads", async () => {
+  // One 503 (a busy store during a run) must not hold the panel on its error until a page reload.
+  vi.mocked(getOutcomes).mockRejectedValueOnce(new Error("503 from /api/outcomes"));
+  const { rerender } = render(<OutcomesPanel refresh={1} />);
+  expect(await screen.findByText("Outcomes could not be loaded.")).toBeDefined();
+  vi.mocked(getOutcomes).mockResolvedValueOnce(report());
+  await act(async () => {
+    rerender(<OutcomesPanel refresh={2} />);
+    await Promise.resolve();
+  });
+  expect(await screen.findByText(/^In flight: 5 /)).toBeDefined();
+  expect(screen.queryByText("Outcomes could not be loaded.")).toBeNull();
+});
+
 it("separates two ranges whole percentages would print as touching", async () => {
   // Lower bound 0.2045 vs upper bound 0.2040: they do not overlap, and must not both read 20%.
   const top: OutcomeRate = { k: 10, n: 20, rate: 0.5, ci: [0.2045, 0.7] };
