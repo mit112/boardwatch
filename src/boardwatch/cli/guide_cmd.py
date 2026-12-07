@@ -152,8 +152,8 @@ Every command whose entry says `reads store` or `writes store` opens the SQLite 
 `(default context: applies pending schema migrations first)` on a command's effect line is the
 only thing that says it migrates UP FRONT; a command without that note either migrates later
 (`scan` and `run`, inside the scan lock) or not at all (`doctor`, `coverage`, `arming`, `gaps`,
-`seeds`, `share-result`, `companies discover`, `companies discover-grnh`, `companies discover-crawl`, `web`,
-`mcp`).
+`seeds`, `share-result`, `companies discover`, `companies discover-grnh`,
+`companies discover-crawl`, `web`, `mcp`).
 `show`, `stats` and `export` backfill extractions and eligibility verdicts on the way to their
 readout. `top` backfills the same way, and marks what it surfaced `seen` only when given `--record`.
 `doctor` writes board health. So there is no boardwatch command that inspects a store and leaves

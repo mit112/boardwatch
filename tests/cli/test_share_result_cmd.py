@@ -151,3 +151,29 @@ def test_an_absent_store_is_refused_and_not_created(data_dir: Path, opened: list
     result = _cli(data_dir, "")
     assert result.exit_code == 1
     assert not (data_dir / "boardwatch.db").exists()
+
+
+@pytest.mark.parametrize("content", ["{\"never\": tr", "[]", '{"never": false, "milestones": {"applied": {}}}'])
+def test_an_unreadable_answers_file_is_refused_and_kept(
+    data_dir: Path, opened: list[str], content: str
+) -> None:
+    """It may hold "never": the command refuses rather than reset it or crash. Mutation watched
+    failing: `load_state` without the shape check (a traceback, not exit 1 with the message)."""
+    _store(data_dir, ())
+    (data_dir / STATE_FILE).write_text(content)
+    result = _cli(data_dir, "1\nyes\n")
+    assert result.exit_code == 1, result.output
+    assert "Delete it to be asked again" in " ".join(result.output.split())
+    assert (data_dir / STATE_FILE).read_text() == content
+    assert opened == []
+
+
+def test_no_browser_points_to_the_printed_url(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, opened: list[str]
+) -> None:
+    monkeypatch.setattr("webbrowser.open", lambda *a, **k: False)
+    _store(data_dir, ())
+    result = _cli(data_dir, "1\nyes\n")
+    assert result.exit_code == 0, result.output
+    assert "copy the URL above" in " ".join(result.output.split())
+    assert "Opened." not in result.output

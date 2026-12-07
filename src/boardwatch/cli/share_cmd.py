@@ -26,6 +26,7 @@ from boardwatch.reports.share_result import (
     LATER_DAYS,
     LEVELS,
     STATE_FILE,
+    StateFileError,
     decide,
     discussion_url,
     draft_card,
@@ -80,7 +81,14 @@ def share_result(ctx: typer.Context) -> None:
         return
     milestone = counts["milestone"]
     state_path = settings.data_dir / STATE_FILE
-    state = load_state(state_path)
+    try:
+        state = load_state(state_path)
+    except StateFileError:
+        console.print(
+            f"{escape(str(state_path))} is not a file share-result can read, so it cannot tell "
+            "whether you answered never. Delete it to be asked again."
+        )
+        raise typer.Exit(code=1) from None
     why_not = decide(state, milestone, now)
     if why_not == "never":
         console.print(
@@ -118,8 +126,13 @@ def share_result(ctx: typer.Context) -> None:
     )
     save_state(state_path, record_answer(state, milestone, answer, now))
     if answer == "yes":
-        webbrowser.open(url)
-        console.print("Opened. Edit it and submit it yourself; boardwatch posts nothing.")
+        if webbrowser.open(url):
+            console.print("Opened. Edit it and submit it yourself; boardwatch posts nothing.")
+        else:
+            console.print(
+                "No browser could be opened here: copy the URL above into one. Edit it and "
+                "submit it yourself; boardwatch posts nothing."
+            )
     elif answer == "later":
         console.print(f"Asking again after {(now + timedelta(days=LATER_DAYS)).date()}, once.")
     else:

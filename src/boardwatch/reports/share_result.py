@@ -15,6 +15,7 @@ milestone. The answers live in `STATE_FILE` in the data dir.
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from importlib.metadata import metadata
@@ -119,16 +120,38 @@ def discussion_url(title: str, body: str) -> str:
 # ---------------------------------------------------------------------------- when it asks
 
 
+class StateFileError(ValueError):
+    """The answers file is not one this module wrote. Never reset silently: it may hold "never"."""
+
+
 def load_state(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {"never": False, "milestones": {}}
-    state: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    return state
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        valid = (
+            isinstance(state, dict) and isinstance(state.get("never"), bool)
+            and isinstance(state.get("milestones"), dict)
+            and all(
+                isinstance(e, dict) and e.get("answer") in ANSWERS
+                and isinstance(e.get("asks"), int) and isinstance(e.get("at"), str)
+                for e in state["milestones"].values()
+            )
+        )
+    except (ValueError, UnicodeDecodeError):
+        valid = False
+    if not valid:
+        raise StateFileError(path)
+    result: dict[str, Any] = state
+    return result
 
 
 def save_state(path: Path, state: Mapping[str, Any]) -> None:
+    """Replace the file whole through a sibling temp file, so a crash never leaves half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temp = path.with_name(f".{path.name}.tmp")
+    temp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(temp, path)
 
 
 def decide(state: Mapping[str, Any], milestone: str, now: datetime) -> str | None:
