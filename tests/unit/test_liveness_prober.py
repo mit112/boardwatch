@@ -544,16 +544,21 @@ def test_a_recruitics_wrapped_page_without_an_api_keeps_the_wrapper_probe(
     assert result.verdict == "alive"
 
 
-RTX_PAGE = "https://careers.rtx.com/global/en/job/01858796?rx_a=0&rx_ch=jobp4p"
-
-
+@pytest.mark.parametrize(
+    "inner",
+    [
+        "https://careers.rtx.com/global/en/job/01858796?rx_a=0&rx_ch=jobp4p",
+        "https://careers.chewy.com/us/en/job/R30810/Staff-Technical-Product-Manager?rx_a=0",
+    ],
+    ids=["rtx", "chewy"],
+)
 @pytest.mark.parametrize(
     ("answer", "verdict", "signal"),
     [(410, "dead", "refetch_gone"), (200, "alive", None)],
 )
 @respx.mock
 def test_a_recruitics_wrapped_page_on_a_host_that_answers_410_is_asked_directly(
-    tmp_path: Path, answer: int, verdict: str, signal: str | None
+    tmp_path: Path, inner: str, answer: int, verdict: str, signal: str | None
 ) -> None:
     """T382 part (1): `careers.rtx.com` and `careers.chewy.com` answer 410 for a closed or
     unknown job and 200 for a live one (measured 2026-12-07). Asked through the wrapper, that
@@ -561,11 +566,11 @@ def test_a_recruitics_wrapped_page_on_a_host_that_answers_410_is_asked_directly(
     wrapper = respx.get(url__startswith="https://jsv3.recruitics.com/").mock(
         return_value=httpx.Response(200)
     )
-    page = respx.get(url__startswith="https://careers.rtx.com/").mock(
+    page = respx.get(url__startswith=f"https://{httpx.URL(inner).host}/").mock(
         return_value=httpx.Response(answer)
     )
 
-    result = build_prober(_settings(tmp_path))(42, _recruitics(RTX_PAGE))
+    result = build_prober(_settings(tmp_path))(42, _recruitics(inner))
 
     assert not wrapper.called
     assert page.call_count == 1
