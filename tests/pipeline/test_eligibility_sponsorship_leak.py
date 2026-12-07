@@ -323,3 +323,76 @@ class TestSilenceAuditFindings:
         """The other half of what the silence audit measured. These are why its RATE overstates:
         a body can raise the topic without stating a requirement, and silence is then correct."""
         assert _work_auth_rows(catalog, body, EAD_NEEDS_SPONSORSHIP) == []
+
+
+# T411, found by T408's clone rehearsal (2026-12-06). Two live phrasings wrote no `work_auth`
+# row and cleared a profile needing sponsorship: the `without` idiom's alternation was one-of,
+# so `the need for` and `current or future` could not both appear, and `not considering` had
+# no refusal frame. Both bodies are verbatim live JD text (postings 1325679 and 575369).
+NEED_FOR_CURRENT_OR_FUTURE = (
+    "Applicants must be legally authorized to work in the United States without the need for "
+    "current or future employment-based visa sponsorship."
+)
+NOT_CONSIDERING = (
+    "At this time, we're not considering applicants that need any type of immigration "
+    "sponsorship (additional work authorization or permanent work authorization) now or in the "
+    "future to work in the United States."
+)
+
+
+class TestCurrentOrFutureAndNotConsidering:
+    """These assertions FAIL against the pre-T411 catalog: both bodies wrote zero `work_auth`
+    rows there."""
+
+    @pytest.mark.parametrize(
+        ("body", "rule", "span"),
+        [
+            (
+                NEED_FOR_CURRENT_OR_FUTURE,
+                "work_auth:no_sponsorship_without_clause",
+                "without the need for current or future employment-based visa sponsorship",
+            ),
+            (
+                NOT_CONSIDERING,
+                "work_auth:no_sponsorship_will_not_consider",
+                "not considering applicants that need any type of immigration sponsorship",
+            ),
+        ],
+        ids=["need_for_current_or_future", "not_considering"],
+    )
+    def test_the_refusal_is_ineligible_and_cites_its_clause(
+        self, catalog: RulesCatalog, body: str, rule: str, span: str
+    ) -> None:
+        result = evaluate(body, EAD_NEEDS_SPONSORSHIP, BLOCKER_ALL, catalog)
+        assert result.verdict == "ineligible"
+        offending = [
+            req for req in result.requirements if req.rule_id == rule and req.disposition == "unmet"
+        ]
+        assert offending, f"expected {rule} to be present and unmet"
+        start, end = offending[0].jd_locator["span"]
+        assert body[start:end] == span
+        assert _verdict(catalog, body, US_CITIZEN) == "eligible"
+
+    def test_the_idiom_and_the_pattern_stay_identical(self) -> None:
+        """The `without ... sponsorship` idiom is what stops the in-span `without` cue from
+        deleting the authorization gate (FINDING 64). Widening the pattern alone writes the
+        row but drops the gate; widening the idiom alone keeps the gate and writes no row."""
+        import importlib.resources
+
+        import yaml
+
+        document = yaml.safe_load(
+            importlib.resources.files("boardwatch.eligibility")
+            .joinpath("rules.yaml")
+            .read_text(encoding="utf-8")
+        )
+        work_auth = next(f for f in document["families"] if f["id"] == "work_auth")
+        pattern = next(
+            p["pattern"] for p in work_auth["patterns"] if p["id"] == "no_sponsorship_without_clause"
+        )
+        without, with_no = (
+            idiom
+            for idiom in document["negation_cue_idioms"]
+            if idiom.startswith(("without\\s+", "with\\s+no\\s+"))
+        )
+        assert pattern == f"(?:{without}|{with_no})"
