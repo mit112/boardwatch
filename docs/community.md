@@ -85,7 +85,7 @@ anyone runs it.
 > boards, each named as its own board states it. Search there first: the board you want may
 > already be one command away. The registry is
 > community-maintainable: the fastest way to add a board that a supported provider already hosts
-> (any of the twelve in the provider matrix) is a small PR — see the
+> (any of the thirteen in the provider matrix) is a small PR — see the
 > ["Contributing a board" walkthrough](../CONTRIBUTING.md#contributing-a-board), which includes a
 > one-command local check before the full gate.
 >

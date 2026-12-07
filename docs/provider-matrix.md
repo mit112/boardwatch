@@ -1,6 +1,6 @@
 # Provider compatibility matrix
 
-The twelve providers boardwatch reads, at a glance. For the exact public endpoints and auth,
+The thirteen providers boardwatch reads, at a glance. For the exact public endpoints and auth,
 see the [Supported boards table in the user guide](user-guide.md#supported-boards); for the
 behavioural limits behind the last column, see [provider notes](providers.md).
 
@@ -22,6 +22,7 @@ registry.
 | **Jibe** | 0 | no | inline with the listing | partly — a host that does not answer is skipped | a pasted URL cannot name one — use `jibe:<careers-host>` |
 | **Amazon** | 0 | no | inline with the listing | a category outside the closed catalog is refused by `companies add` itself | the API cannot page past 10,000 results, so each board is one category (the largest held 3,370 when measured) |
 | **Apple** | 0 | no | one detail page per unseen posting, bounded by `detail_fetch_budget` | a country outside the closed catalog is refused by `companies add` itself | no JSON API: boardwatch reads the data embedded in the public search page, so a front-end change surfaces as an error, never as an empty board |
+| **TikTok** | 0 | no | inline (whole board in one request) | a site outside the closed catalog (`tiktok`, `bytedance`) is refused, never read as a new board | the listing carries no posting date, so `posted_at` is always empty |
 
 ## Reading the columns
 
@@ -30,9 +31,9 @@ registry.
   budget, provider diversity, owner recognizability sign-off) is documented in the
   [registry README](../src/boardwatch/registry/README.md#starter-set-selection-rule). Workable
   and SmartRecruiters ship as catalog-only entries so `doctor` can exercise those providers;
-  the other seven providers ship no bundled board.
+  the other eight providers ship no bundled board.
 
-- **JD body** — six providers (Greenhouse, Lever, Ashby, Workable, Jibe, Amazon) return the job
+- **JD body** — seven providers (Greenhouse, Lever, Ashby, Workable, Jibe, Amazon, TikTok) return the job
   description inline with the listing, so a scan has the body without a second request. The
   other six require a separate per-posting detail fetch, capped each scan by
   `detail_fetch_budget` (default 50).
@@ -42,8 +43,8 @@ registry.
   as *dead* (no board). **SmartRecruiters** is the clearest exception: its API returns an empty
   board for an unknown company, so `--verify` cannot tell a typo from a genuinely empty board —
   it says so rather than confirming. **Oracle HCM** is worse, since a wrong site serves a real,
-  different board. **Amazon** and **Apple** need no probe for this: their categories and
-  countries are closed catalogs that `companies add` checks. **Workday** ships no registry
+  different board. **Amazon**, **Apple** and **TikTok** need no probe for this: their categories,
+  countries and sites are closed catalogs that `companies add` checks. **Workday** ships no registry
   board, so `doctor` reports it as "not checked" until you watch one.
 
 - **Honest limit** — the behaviour a new operator is most likely to be surprised by. Full detail,
