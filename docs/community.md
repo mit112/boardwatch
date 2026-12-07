@@ -44,6 +44,11 @@ deliberately manual):
 3. **Publish the two seed posts** below — the welcome post in Show and tell (pin it) and the
    board post in Boards & providers.
 4. **Link Discussions from the README** community/contributing area once it is live.
+5. **Publish `server.json` to the MCP registry** (the `mcp-publisher` CLI, signed in as the repository owner), so
+   the read-only MCP server is listed. Its `version` must match the PyPI release it names.
+
+`boardwatch share-result` opens a prefilled discussion in **User results**, so that category must exist before
+anyone runs it.
 
 ## Seed post — welcome (Show and tell)
 
@@ -51,14 +56,21 @@ deliberately manual):
 >
 > boardwatch is a local job radar and a grounded résumé pipeline: it watches public company
 > job boards, ranks new postings for you, explains each eligibility call with a quote from the
-> posting itself, and helps you tailor a résumé — all on your machine, with no account, no API
-> key, and no auto-apply.
+> posting itself, and helps you tailor a résumé — all on your machine by default, with no account,
+> no API key, and no auto-apply.
 >
 > This is the place to show what you built: which boards you watch, how you set your target and
 > excluded titles, a `top` you are happy with. Crop personal data out of any screenshot.
 >
+> boardwatch also runs as a read-only MCP server, so an assistant you already use can answer
+> questions about your own leads and their eligibility evidence: `claude mcp add boardwatch --
+> boardwatch mcp` for Claude Code (any MCP client works). It reads your local store and changes
+> nothing. If you have wired it into a workflow, show that here too.
+>
 > Two neighbours: **Boards & providers** is for "this public board should be in the registry"
-> and provider requests; **User results** is for honest outcome reports. Bug reports and
+> and provider requests; **User results** is for honest outcome reports
+> (`boardwatch share-result` drafts one from your own counts, shows you the exact text, and never
+> posts it for you). Bug reports and
 > provider requests with a reproducible shape still go through the issue templates.
 >
 > One rule everywhere here: do not paste résumé text, work history, work-authorization answers,
@@ -68,9 +80,12 @@ deliberately manual):
 
 > **Title:** Share a public board that should be in the registry
 >
-> boardwatch ships a bundled registry of public company boards so `init` works offline. It is
+> boardwatch ships a bundled registry of verified public company boards so `init` works offline,
+> and `boardwatch companies search <name>` also reaches a bundled catalog of thousands of live
+> boards, each named as its own board states it. Search there first: the board you want may
+> already be one command away. The registry is
 > community-maintainable: the fastest way to add a board that a supported provider already hosts
-> (any of the twelve in the provider matrix) is a small PR — see the
+> (any of the thirteen in the provider matrix) is a small PR — see the
 > ["Contributing a board" walkthrough](../CONTRIBUTING.md#contributing-a-board), which includes a
 > one-command local check before the full gate.
 >

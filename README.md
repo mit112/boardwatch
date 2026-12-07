@@ -299,7 +299,7 @@ terms.
 
 ## Roadmap
 
-Shipped: PyPI and Docker releases, notifications, change detection, twelve providers including
+Shipped: PyPI and Docker releases, notifications, change detection, thirteen providers including
 Workday, data export, deterministic résumé tailoring with a no-fabrication guarantee, the
 unattended daily pipeline and review app, deduplication, applied-state suppression, a
 liveness re-check before a résumé is built, a searchable catalog of live boards, a read-only MCP
