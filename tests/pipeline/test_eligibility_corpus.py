@@ -5,6 +5,14 @@ verdict and requirement rows were captured from proto.evaluate and cross-checked
 EQUAL to the production evaluate at generation time (AC4). Regenerate with
 scratchpad/gen_corpus.py; do NOT hand-edit.
 
+TEN rows were ADDED 2026-12-07 for T411, two sponsorship refusals that wrote no `work_auth` row and cleared
+a profile needing sponsorship. m1311-m1312 and m1316-m1317 are the `without ... current or future ... sponsorship`
+idiom in three word orders (blocked for a declared need, met for a citizen); m1313-m1314 and m1318 the
+`not (currently) considering ... need|require ... sponsorship` frame. m1315, m1319 and m1320 are the controls: an
+offer to sponsor, `considering` without `not`, and `not considering` a thing rather than a person write no
+refusal row. Expectations are hand-written from the rule; every pre-existing row passes
+unchanged, verdict first.
+
 D-672 cases m1290-m1303 and m1306-m1310 cover higher degrees offered as alternatives,
 other higher-degree mentions, and mixed alternatives. A higher mention stands the
 bachelor bar down unless directly preceded by `or` and an optional article. m1291 and
@@ -1672,6 +1680,16 @@ CASES: list[tuple] = [
     ('m1308:D-672 uppercase OR', "Bachelor's degree in CS OR PhD in CS", {'highest_degree': 'bachelor', 'field_of_study': 'computer_science'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'eligible', [['degree:bachelor_in_field_listed', 'required', 'met']]),
     ('m1309:D-672 alternative with extra whitespace', "Bachelor's degree in CS or  a  Master's degree in CS", {'highest_degree': 'bachelor', 'field_of_study': 'computer_science'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'eligible', [['degree:bachelor_in_field_listed', 'required', 'met']]),
     ('m1310:D-672 parenthesized article', "Bachelor's degree in CS (a Master's degree in CS)", {'highest_degree': 'bachelor', 'field_of_study': 'computer_science'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', []),
+    ('m1311:T411 `without the need for current or future` blocks a declared sponsorship need', 'Applicants must be authorized to work in the United States without the need for current or future employment-based visa sponsorship.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_without_clause', 'required', 'unmet'], ['work_auth:us_authorization_required', 'required', 'met']]),
+    ('m1312:T411 and the same sentence clears a citizen', 'Applicants must be authorized to work in the United States without the need for current or future employment-based visa sponsorship.', {'work_authorization': {'status': 'citizen', 'jurisdiction': 'us'}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'eligible', [['work_auth:no_sponsorship_without_clause', 'required', 'met'], ['work_auth:us_authorization_required', 'required', 'met']]),
+    ('m1313:T411 `not considering applicants that need any type of` blocks a declared sponsorship need', "We're not considering applicants that need any type of immigration sponsorship now or in the future.", {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_will_not_consider', 'required', 'unmet']]),
+    ('m1314:T411 and the same sentence clears a citizen', "We're not considering applicants that need any type of immigration sponsorship now or in the future.", {'work_authorization': {'status': 'citizen', 'jurisdiction': 'us'}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'eligible', [['work_auth:no_sponsorship_will_not_consider', 'required', 'met']]),
+    ('m1315:T411 control: an OFFER to sponsor, with no negation, writes no refusal row', 'We will sponsor candidates who need immigration sponsorship now or in the future.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', []),
+    ('m1316:T411 `without requiring current or future` blocks a declared sponsorship need', 'Must be authorized to work in the US without requiring current or future visa sponsorship.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_without_clause', 'required', 'unmet'], ['work_auth:us_authorization_required', 'required', 'met']]),
+    ('m1317:T411 `without current or future need for` blocks a declared sponsorship need', 'Must be authorized to work in the US without current or future need for visa sponsorship.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_without_clause', 'required', 'unmet'], ['work_auth:us_authorization_required', 'required', 'met']]),
+    ('m1318:T411 `not currently considering candidates who require` blocks a declared sponsorship need', 'We are not currently considering candidates who require visa sponsorship for this position.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_will_not_consider', 'required', 'unmet']]),
+    ('m1319:T411 control: `considering` WITHOUT `not` writes no refusal row', 'We are considering candidates who need any type of immigration sponsorship now or in the future.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', []),
+    ('m1320:T411 control: `not considering` a thing, not a person, writes no refusal row', 'We are not considering relocation for candidates who need visa sponsorship.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', []),
 ]
 
 
@@ -1691,4 +1709,4 @@ def test_corpus_case(catalog, label, body, facts, policy, verdict, rows) -> None
 
 
 def test_the_corpus_is_complete() -> None:
-    assert len(CASES) == 1307
+    assert len(CASES) == 1317

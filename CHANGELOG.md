@@ -39,6 +39,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Two common "we do not sponsor" phrasings now block a profile that needs sponsorship (T411).** "Authorized to work
+  ... without the need for current or future visa sponsorship" (and its word orders `without requiring current or
+  future`, `without current or future need for`, `employer or school`, `employment visa`) and "we're not considering
+  applicants that need any type of immigration sponsorship" wrote no work-authorization row, so such a posting could
+  clear as `eligible` for a candidate who needs sponsorship. Both now resolve `ineligible` for that candidate and stay
+  `eligible` for one who needs none. The rules change re-evaluates every stored verdict on the next run.
+
 - **`stats outcomes` and the Outcomes panel, three small fixes from the group D checkpoint.** `--fast-rejections`
   prints whether each abstain comes from the current or a stored evaluation again (Rich had read `[current
   evaluation]` as markup and dropped it). The CLI prints rates and their intervals to one decimal, as the panel does,
