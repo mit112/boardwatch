@@ -822,7 +822,10 @@ _PAGE_SITE = re.compile(r"[A-Za-z0-9_-]+")
 # host (T382). Exact hosts, each measured to answer the detail resource as Oracle's own hosts
 # do (a listed id one item, a missing id none), because a host that is not Oracle answers the
 # resource path 404, which reads as a death. Only the site-less page form is seen on them.
-_FRONT_END_HOSTS = frozenset({"enterpriseplatform.dell.com"})
+# For the same reason the liveness probe reads a 404 from one of them as `unknown`: a missing
+# requisition there answers an empty `items`, so a 404 means the front end stopped proxying the
+# resource, and it would otherwise strike every posting on the host at once (T382 follow-up b).
+FRONT_END_HOSTS = frozenset({"enterpriseplatform.dell.com"})
 _POSTING_TAILS = (("job",), ("requisitions", "preview"), ("requisitions", "job"))
 
 
@@ -839,7 +842,7 @@ def details_url_for_page(url: str) -> str | None:
     their own site and with none, including the three hosts with two sites, asked under the other
     one; on the 22 hosts that carry site-less rows, 88 of 88 ids from the live listing answered
     with no site, and an id that does not exist answered empty. Anything looser (a host off
-    `*.oraclecloud.com` other than a measured front end in `_FRONT_END_HOSTS`, a non-numeric
+    `*.oraclecloud.com` other than a measured front end in `FRONT_END_HOSTS`, a non-numeric
     id, a redirect wrapper) is None and keeps the page probe:
     a host that is not Oracle would answer the resource path 404, and that is read as a death.
     """
@@ -849,7 +852,7 @@ def details_url_for_page(url: str) -> str | None:
         return None
     if len(parts) == 5 and parts[3].lower() == "job" and parts[4].isdigit():
         host = (parts_url.hostname or "").lower()
-        if host not in _FRONT_END_HOSTS:
+        if host not in FRONT_END_HOSTS:
             try:
                 host = _validated_host(host)
             except ValueError:
