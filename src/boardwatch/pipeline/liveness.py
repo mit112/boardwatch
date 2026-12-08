@@ -153,7 +153,7 @@ def build_prober(settings: Settings) -> LivenessProber:
             # An employer's front end answers a missing requisition with an empty `items`, so its
             # 404 is the front end no longer proxying the resource, not a death (T382 follow-up b).
             front_end = (urlsplit(details_url).hostname or "").lower() in FRONT_END_HOSTS
-            if front_end and exc.status_code in GONE_STATUSES:
+            if front_end and exc.status_code in GONE_STATUSES and not exc.redirected:
                 return verdict_for_failure(posting_id, None, str(exc))
             return verdict_for_oracle_details(
                 posting_id, exc.status_code, exc.body, redirected=exc.redirected
