@@ -8,7 +8,7 @@
 - [Companion status documents](companions.md) — how a tool beside boardwatch shows its state
   in `boardwatch web`.
 - [Tailoring](tailoring.md) — opt-in LLM résumé rewriting, API and agent lanes.
-- [Provider matrix](provider-matrix.md) — the twelve providers at a glance: bodies, registry
+- [Provider matrix](provider-matrix.md) — the thirteen providers at a glance: bodies, registry
   counts, what `--verify` can catch.
 - [Provider notes](providers.md) — each provider's honest limits.
 - [Authoring the career-profile bundle](profile-bundle-authoring.md) — the private, revisioned store
