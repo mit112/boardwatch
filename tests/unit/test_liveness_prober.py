@@ -554,7 +554,7 @@ def test_a_recruitics_wrapped_page_without_an_api_keeps_the_wrapper_probe(
 )
 @pytest.mark.parametrize(
     ("answer", "verdict", "signal"),
-    [(410, "dead", "refetch_gone"), (200, "alive", None)],
+    [(410, "dead", "refetch_gone"), (200, "alive", None), (404, "unknown", "refetch_error")],
 )
 @respx.mock
 def test_a_recruitics_wrapped_page_on_a_host_that_answers_410_is_asked_directly(
@@ -562,7 +562,8 @@ def test_a_recruitics_wrapped_page_on_a_host_that_answers_410_is_asked_directly(
 ) -> None:
     """T382 part (1): `careers.rtx.com` and `careers.chewy.com` answer 410 for a closed or
     unknown job and 200 for a live one (measured 2026-12-07). Asked through the wrapper, that
-    410 arrives after a redirect and can never strike; asked directly it is `refetch_gone`."""
+    410 arrives after a redirect and can never strike; asked directly it is `refetch_gone`.
+    A 404 was never measured for a dead job there, so it strikes nothing (T382 follow-up a)."""
     wrapper = respx.get(url__startswith="https://jsv3.recruitics.com/").mock(
         return_value=httpx.Response(200)
     )
