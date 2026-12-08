@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **The death check strikes an RTX or Chewy posting only on a 410 (T382 follow-up a).** Since 0.9.0 these pages are
+  asked directly, and a 404 struck them too, though only a 410 was ever measured for a closed job there. A 404 now
+  reads as an unknown answer, so it never withholds a lead; a 410 still strikes as before. Every other host is
+  unchanged.
+
 ## [0.9.0] - 2026-12-07
 
 Catches the published package up to `main` (18 commits since 0.8.0). **Finding boards:** the bundled catalog `init`

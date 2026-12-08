@@ -26,6 +26,7 @@ from rich.console import Console
 from sqlalchemy import Engine, select
 
 from boardwatch.core.liveness import (
+    GONE_STATUSES,
     LinkedInGuestObservation,
     Liveness,
     verdict_for_adp_requisition,
@@ -63,8 +64,10 @@ _RECRUITICS_HOST = "jsv3.recruitics.com"
 # T382 part (1): inner hosts whose own page answers 410 for a closed or unknown job and 200 for a
 # live one (measured 2026-12-07), so the page is asked directly. Exact hosts, each measured: an
 # inner host that answers a dead job 200 (Apple, Northrop Grumman), redirects it (SAIC) or
-# refuses a plain client (Meta) keeps the wrapper probe.
+# refuses a plain client (Meta) keeps the wrapper probe. Only 410 strikes there: a dead job was
+# measured answering 410, never 404, so a 404 is not evidence either way and reads `unknown`.
 _DIRECT_PAGE_HOSTS = frozenset({"careers.rtx.com", "careers.chewy.com"})
+_DIRECT_PAGE_GONE = frozenset({410})
 
 
 def _unwrapped(url: str) -> str:
@@ -215,15 +218,17 @@ def build_prober(settings: Settings) -> LivenessProber:
             redirected=moved(result.final_url, resource_url),
         )
 
-    def fetch_page(posting_id: int, url: str) -> tuple[Liveness, FetchResult | None]:
-        """The plain page probe, plus the response when there was one."""
+    def fetch_page(
+        posting_id: int, url: str, *, gone: frozenset[int] = GONE_STATUSES
+    ) -> tuple[Liveness, FetchResult | None]:
+        """The plain page probe, plus the response when there was one. A gone-status outside
+        `gone` is not passed on, so it reads as any other failed fetch: `unknown`."""
         try:
             result = fetcher.get(url)
         except FetchFailure as exc:
+            status = None if exc.status_code in GONE_STATUSES - gone else exc.status_code
             return (
-                verdict_for_failure(
-                    posting_id, exc.status_code, str(exc), redirected=exc.redirected
-                ),
+                verdict_for_failure(posting_id, status, str(exc), redirected=exc.redirected),
                 None,
             )
         except Exception as exc:  # noqa: BLE001 - any transport fault is `unknown`, never `dead`
@@ -288,8 +293,9 @@ def build_prober(settings: Settings) -> LivenessProber:
         position = position_page_target(url)
         if position is not None:
             return probe_eightfold(posting_id, url, *position)
-        direct = (urlsplit(page).hostname or "").lower() in _DIRECT_PAGE_HOSTS
-        return fetch_page(posting_id, page if direct else url)[0]
+        if (urlsplit(page).hostname or "").lower() in _DIRECT_PAGE_HOSTS:
+            return fetch_page(posting_id, page, gone=_DIRECT_PAGE_GONE)[0]
+        return fetch_page(posting_id, url)[0]
 
     return probe
 
