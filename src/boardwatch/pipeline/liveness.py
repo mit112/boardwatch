@@ -50,7 +50,7 @@ from boardwatch.providers.eightfold import (
     board_api,
     position_page_target,
 )
-from boardwatch.providers.oraclehcm import details_url_for_page
+from boardwatch.providers.oraclehcm import FRONT_END_HOSTS, details_url_for_page
 from boardwatch.providers.smartrecruiters import posting_api_target
 from boardwatch.providers.workday import cxs_job_url
 from boardwatch.store.tables import postings
@@ -149,6 +149,11 @@ def build_prober(settings: Settings) -> LivenessProber:
             result = fetcher.get(details_url, headers={"Accept": "application/json"})
         except FetchFailure as exc:
             if exc.status_code is None:
+                return verdict_for_failure(posting_id, None, str(exc))
+            # An employer's front end answers a missing requisition with an empty `items`, so its
+            # 404 is the front end no longer proxying the resource, not a death (T382 follow-up b).
+            front_end = (urlsplit(details_url).hostname or "").lower() in FRONT_END_HOSTS
+            if front_end and exc.status_code in GONE_STATUSES and not exc.redirected:
                 return verdict_for_failure(posting_id, None, str(exc))
             return verdict_for_oracle_details(
                 posting_id, exc.status_code, exc.body, redirected=exc.redirected

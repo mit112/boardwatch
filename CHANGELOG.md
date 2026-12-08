@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
   asked directly, and a 404 struck them too, though only a 410 was ever measured for a closed job there. A 404 now
   reads as an unknown answer, so it never withholds a lead; a 410 still strikes as before. Every other host is
   unchanged.
+- **A Dell posting is struck only when Oracle says its requisition is gone (T382 follow-up b).** Dell's careers site
+  passes Oracle's job lookup through its own domain, and a missing job there answers an empty result, never a 404.
+  A 404 from that lookup now reads as an unknown answer instead of a death, so if Dell stops passing the lookup
+  through, its postings are no longer all struck and closed together. Oracle's own hosts are unchanged.
 
 ## [0.9.0] - 2026-12-07
 

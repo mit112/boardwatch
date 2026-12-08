@@ -414,6 +414,34 @@ def test_a_siteless_page_on_a_known_oracle_front_end_is_asked_its_resource() -> 
 
 
 @pytest.mark.parametrize(
+    ("status", "content", "verdict", "signal"),
+    [
+        (404, b"", "unknown", "refetch_error"),
+        (410, b"", "unknown", "refetch_error"),
+        (200, b'{"items":[],"count":0}', "dead", "oracle_unposted"),
+        (200, b'{"items":[{"Title":"Engineer"}]}', "alive", "refetch_ok"),
+    ],
+)
+@respx.mock
+def test_a_front_end_404_is_unknown_and_only_an_empty_answer_strikes(
+    tmp_path: Path, status: int, content: bytes, verdict: str, signal: str
+) -> None:
+    """T382 follow-up (b): Dell's front end answers a missing requisition with an empty `items`
+    (measured 2026-12-01 and 2026-12-07), so a 404 there is the front end no longer proxying the
+    resource. Read as a death, it would strike every Dell posting at once. Oracle's own hosts keep
+    their 404 (`test_an_oracle_non_200_follows_the_page_rules`)."""
+    from boardwatch.providers.oraclehcm import details_url_for_page  # noqa: PLC0415
+
+    details = details_url_for_page(DELL_SITELESS)
+    assert details is not None
+    respx.get(details).mock(return_value=httpx.Response(status, content=content))
+
+    result = build_prober(_settings(tmp_path))(42, DELL_SITELESS)
+
+    assert (result.verdict, result.signal) == (verdict, signal)
+
+
+@pytest.mark.parametrize(
     "url",
     [
         # site-less, but a custom domain: a host that is not Oracle answers the resource 404
