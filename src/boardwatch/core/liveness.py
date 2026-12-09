@@ -134,6 +134,7 @@ SIGNALS: tuple[str, ...] = (
     "eightfold_unposted",  # Eightfold's position_details 404 `Position not found` — yields `dead`
     "adp_unposted",  # ADP's requisition resource answering an empty requisition — yields `dead`
     "page_marked_closed",  # a `PAGE_CLOSED_MARKERS` host's page marked closed — yields `dead`
+    "apple_unposted",  # a jobs.apple.com detail page with no `jobDetails` data — yields `dead`
     "refetch_gone_after_redirect",  # gone, but a different URL said so — served
     "refetch_ok",
     "refetch_error",
@@ -154,6 +155,7 @@ SIGNAL_VERDICTS: dict[str, str] = {
     "eightfold_unposted": "dead",
     "adp_unposted": "dead",
     "page_marked_closed": "dead",
+    "apple_unposted": "dead",
     "refetch_gone_after_redirect": "unknown",
     "refetch_ok": "alive",
     "refetch_error": "unknown",
@@ -664,6 +666,30 @@ def verdict_for_adp_requisition(
             posting_id, "adp_unposted", "adp requisition 200 empty", redirected=redirected
         )
     return _unknown(posting_id, "adp requisition 200 that is neither posted nor empty")
+
+
+def verdict_for_apple_detail(
+    posting_id: int, status_code: int, loader: dict[str, object] | None, *, redirected: bool
+) -> Liveness:
+    """Classify a 200 from a `jobs.apple.com` detail page by its hydration blob's `loaderData`
+    (T382, D-753). The page answers 200 open or closed (`providers/apple.py`, property 7), but its
+    data differs: measured 2026-12-09, 6 of 6 postings the Apple board still listed carried
+    `jobDetails`, and 5 of 5 it had closed carried `loaderData` with only `root`, as an id the site
+    never had does. `jobDetails` is `alive`; exactly `root` is `dead` unless the request ended on
+    another position; any other shape, or a page whose blob did not parse (`loader` None: a wall),
+    is `unknown`, because that 200 is no evidence and must not clear earned strikes."""
+    if status_code != 200:
+        return verdict_for_status(posting_id, status_code)
+    if loader is None:
+        return _unknown(posting_id, "apple detail 200 without a readable hydration blob")
+    if isinstance(loader.get("jobDetails"), dict):
+        return verdict_for_status(posting_id, status_code)
+    if set(loader) == {"root"}:
+        return _dead_unless_redirected(
+            posting_id, "apple_unposted", "apple detail 200 without jobDetails",
+            redirected=redirected,
+        )
+    return _unknown(posting_id, "apple detail 200 with neither jobDetails nor only root")
 
 
 def verdict_for_marked_page(

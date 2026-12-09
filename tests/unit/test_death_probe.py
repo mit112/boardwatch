@@ -324,7 +324,10 @@ def test_two_oracle_unposted_answers_in_different_runs_close_the_posting(
 
 @pytest.mark.parametrize(
     "signal",
-    ["smartrecruiters_inactive", "eightfold_unposted", "adp_unposted", "page_marked_closed"],
+    [
+        "smartrecruiters_inactive", "eightfold_unposted", "adp_unposted", "page_marked_closed",
+        "apple_unposted",
+    ],
 )
 def test_two_provider_resource_deaths_in_different_runs_close_the_posting(
     tmp_path: Path, signal: str
@@ -350,7 +353,10 @@ def test_two_provider_resource_deaths_in_different_runs_close_the_posting(
 
 @pytest.mark.parametrize(
     "signal",
-    ["smartrecruiters_inactive", "eightfold_unposted", "adp_unposted", "page_marked_closed"],
+    [
+        "smartrecruiters_inactive", "eightfold_unposted", "adp_unposted", "page_marked_closed",
+        "apple_unposted",
+    ],
 )
 def test_a_dead_url_closes_that_posting_and_never_its_siblings(
     tmp_path: Path, signal: str

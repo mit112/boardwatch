@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   checks the template the same way first and exits 2 having written nothing (exit 1 always
   leaves a failed run record). `--top 0`, which renders nothing, is not
   checked.
+- **The death check can strike a closed Apple posting (T382, D-753).** Apple's job page answers 200 whether or not the
+  job is open, so a closed one always read as live. The check now reads the page's own data: a listed job carries
+  its job details and a closed one does not (measured against Apple's own board). As with every other death, a
+  posting closes only after two such answers in different runs.
 - **The death check can strike a closed SAIC posting (T382, D-751).** A closed job on SAIC's careers site still
   answers 200, so it always read as live. The check now asks the page directly and treats it as closed when the page
   carries SAIC's own "This job posting is no longer active." heading and no posting date. It does the same when the
