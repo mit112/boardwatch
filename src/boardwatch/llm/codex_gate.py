@@ -51,7 +51,7 @@ def call_codex(prompt: str, *, model: str, timeout_s: int, effort: str | None) -
         for key, value in overrides.items():
             argv.extend(["-c", f"{key}={json.dumps(value)}"])
         result = subprocess.run(
-            [*argv, "-"], input=prompt, capture_output=True, text=True,
+            [*argv, "-"], input=prompt, capture_output=True, text=True, encoding="utf-8",
             cwd=directory, timeout=timeout_s, check=True,
         )
     message: str | None = None

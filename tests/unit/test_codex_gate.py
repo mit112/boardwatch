@@ -57,6 +57,8 @@ def test_codex_dispatch_is_isolated_and_reuses_the_verdict_parser(
         assert "hidden" not in prompt
         assert kwargs["timeout"] == 300
         assert kwargs["check"] is True
+        # UTF-8 whatever the locale: on Windows the default is cp1252, which cannot carry every JD.
+        assert kwargs["encoding"] == "utf-8"
         return subprocess.CompletedProcess(argv, 0, _events(), "")
 
     monkeypatch.setattr(subprocess, "run", run)
@@ -88,6 +90,8 @@ def test_codex_malformed_incomplete_or_tool_using_calls_fail_open(
     subprocess.TimeoutExpired("codex", 300),
     subprocess.CalledProcessError(1, "codex", stderr="access denied"),
     PermissionError(13, "denied"),
+    # A reply that is not UTF-8 fails to decode inside `subprocess.run`; it is a ValueError.
+    UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
 ])
 def test_codex_process_failures_name_codex_and_fail_open(
     exc: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
