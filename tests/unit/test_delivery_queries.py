@@ -489,6 +489,23 @@ def test_a_posting_with_no_posted_at_has_no_age_and_not_zero(
     assert by_posting[dated].first_seen == NOW
 
 
+def test_an_offset_carrying_posted_at_is_aged_as_utc(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store mixes naive-UTC and offset-carrying text. 17:00+05:00 is four days before `NOW`
+    (12:00 UTC); read as local it would be three, and aware minus naive raises."""
+    monkeypatch.setattr(delivery_queries, "utcnow", lambda: NOW)
+    with engine.begin() as conn:
+        dated, _ = _deliver(conn, "offset")
+        conn.execute(
+            text("UPDATE postings SET posted_at = :at WHERE id = :id"),
+            {"at": "2026-08-22T17:00:00+05:00", "id": dated},
+        )
+    with engine.connect() as conn:
+        by_posting = {row.posting_id: row for row in delivered_unapplied(conn, skipped=set())}
+    assert by_posting[dated].posted_days == 4
+
+
 def test_a_closed_posting_with_a_tailored_resume_is_still_returned(engine: Engine) -> None:
     """35 such postings exist live. Labelling is the design; draining is deferred (§12.1)."""
     with engine.begin() as conn:
