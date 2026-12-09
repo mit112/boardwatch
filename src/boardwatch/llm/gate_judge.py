@@ -199,6 +199,9 @@ def _call_claude(
         input=prompt,
         capture_output=True,
         text=True,
+        # The locale's encoding is cp1252 on Windows, which cannot carry every JD; `claude`
+        # reads UTF-8.
+        encoding="utf-8",
         env=env,
         timeout=timeout_s,
         check=True,

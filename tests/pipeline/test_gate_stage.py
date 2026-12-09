@@ -143,7 +143,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture()
 def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Installs the fake `claude` at the FRONT of PATH; see the module docstring. Returns the sentinel path (not yet created); a test that expects the fake NOT
+    """Installs the fake `claude` at the FRONT of PATH; see the module docstring. Returns
+    the sentinel path (not yet created); a test that expects the fake NOT
     to run asserts this path is absent, and one that expects it TO run asserts it exists."""
     bindir = tmp_path / "fakebin"
     bindir.mkdir()
