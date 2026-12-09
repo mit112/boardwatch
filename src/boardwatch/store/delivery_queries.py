@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import Connection, Row, Select, func, null, select
 from sqlalchemy.sql import Subquery
 
-from boardwatch.core.clock import utcnow
+from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.identity_kinds import IDENTITY_ALGORITHM_VERSION
 from boardwatch.core.normalize import content_hash
 from boardwatch.core.settings import Settings, load_settings
@@ -456,7 +456,7 @@ def _posted_days(posted_at: datetime | None, now: datetime) -> int | None:
     """
     if posted_at is None:
         return None
-    return max((now - posted_at).days, 0)
+    return max((now - to_naive_utc(posted_at)).days, 0)
 
 
 def _status(status: object, watched: object, board_ever_complete: object) -> str:

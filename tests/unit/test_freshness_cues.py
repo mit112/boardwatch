@@ -324,6 +324,21 @@ def test_offset_carrying_stamps_are_read_as_utc(engine: Engine, ctx: ApiContext)
     assert _reposted(engine, ctx, lead) == datetime(2026, 8, 21, 2, 0)
 
 
+def test_an_offset_last_sighting_equal_to_the_first_sighting_is_not_a_repost(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """Listed at the same instant is listed together. 07:00-05:00 IS the lead's first sighting
+    (12:00 UTC); read as local it would be five hours before it, and a repost."""
+    with engine.begin() as conn:
+        lead = _lead(conn)
+        earlier = _earlier(conn, lead, "boundary", first_seen_days=30, last_seen_days=5)
+        conn.execute(
+            text("UPDATE postings SET last_seen_at = :last WHERE id = :id"),
+            {"last": "2026-08-26T07:00:00-05:00", "id": earlier},
+        )
+    assert _reposted(engine, ctx, lead) is None
+
+
 def test_the_detail_carries_the_same_cues_as_the_row(engine: Engine, ctx: ApiContext) -> None:
     with engine.begin() as conn:
         lead = _lead(conn, provider="workable")
