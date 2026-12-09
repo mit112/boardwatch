@@ -489,7 +489,7 @@ def test_a_failed_batch_reports_no_seniority_answers_at_all(
 
 
 @pytest.mark.parametrize(
-    ("effort", "argv_before_prompt"),
+    ("effort", "expected_argv"),
     [
         pytest.param("medium", ["claude", "-p", "--model", "sonnet", "--effort", "medium",
                                 "--tools", "", "--strict-mcp-config", "--setting-sources", "",
@@ -502,16 +502,18 @@ def test_a_failed_batch_reports_no_seniority_answers_at_all(
 )
 def test_the_gate_effort_reaches_the_claude_argv(
     effort: str | None,
-    argv_before_prompt: list[str],
+    expected_argv: list[str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Through `_judge_batch` from `Settings`, not by calling `_call_claude` directly, so the
     wiring between the setting and the argv is what is pinned."""
     seen: list[list[str]] = []
+    inputs: list[object] = []
 
-    def _capture(argv: list[str], **_k: object) -> object:
+    def _capture(argv: list[str], **k: object) -> object:
         seen.append(argv)
+        inputs.append(k.get("input"))
         raise FileNotFoundError
 
     monkeypatch.setattr(gate_judge.subprocess, "run", _capture)
@@ -524,8 +526,11 @@ def test_the_gate_effort_reaches_the_claude_argv(
     _judge_batch(_batch("1"), "policy", settings)
 
     (argv,) = seen
-    # Everything but the trailing prompt, so a dropped `""` or a moved flag fails here too.
-    assert argv[:-1] == argv_before_prompt
+    # The whole argv, so a dropped `""`, a moved flag or a prompt back in argv fails here.
+    assert argv == expected_argv
+    # The prompt goes on stdin: as an argument, a long batch fails to launch with E2BIG.
+    (prompt,) = inputs
+    assert isinstance(prompt, str) and "ITEMS:" in prompt
 
 
 def test_codex_switch_misses_claude_cache_and_persists_its_own_provider(

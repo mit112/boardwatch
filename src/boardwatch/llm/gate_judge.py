@@ -172,8 +172,10 @@ def _call_claude(
 ) -> str:
     """One headless call, on the argv the 2026-09-08 calibration harness proved works plus two
     context flags: `claude -p --model <m> --tools "" --strict-mcp-config --setting-sources ""
-    --max-turns 1 --output-format json`, stdin `/dev/null`
-    (never read — a batch prompt is a CLI arg, not stdin), `CLAUDE_CONFIG_DIR` from settings.
+    --max-turns 1 --output-format json`, the prompt on stdin, `CLAUDE_CONFIG_DIR` from settings.
+    The prompt goes on stdin, as `call_codex`'s does, never as an argument: a batch of long
+    postings passes the platform's argument limit (1 MiB on macOS) and the launch fails with
+    E2BIG, so the whole batch failed open, once a night from 2026-12-05.
     `--effort <level>` follows the model only when `gate.effort` is set. The two context flags keep
     the operator's plugins, hooks and instruction files out of a judgment made from `jd_text` and
     `facts` alone: without them one call carried ~310k tokens of context against ~30k. That reaches
@@ -184,7 +186,7 @@ def _call_claude(
     (`FileNotFoundError` — binary missing; `subprocess.TimeoutExpired`; a non-zero exit,
     raised here as `subprocess.CalledProcessError` via `check=True` so every failure mode
     the caller must catch is an exception, never a magic return value; and any other
-    process-launch `OSError` — EACCES, E2BIG, ENOMEM — which the caller catches as a family
+    process-launch `OSError` — EACCES, ENOMEM — which the caller catches as a family
     rather than by member, since the list of ways a launch can fail is the platform's).
     """
     env = dict(os.environ)
@@ -193,8 +195,8 @@ def _call_claude(
     effort_args = [] if effort is None else ["--effort", effort]
     result = subprocess.run(  # noqa: S603 - argv is a fixed shape, no shell, no user input in argv[0]
         ["claude", "-p", "--model", model, *effort_args, "--tools", "", "--strict-mcp-config",
-         "--setting-sources", "", "--max-turns", "1", "--output-format", "json", prompt],
-        stdin=subprocess.DEVNULL,
+         "--setting-sources", "", "--max-turns", "1", "--output-format", "json"],
+        input=prompt,
         capture_output=True,
         text=True,
         env=env,
@@ -404,9 +406,9 @@ def _judge_batch(
         return None, f"{binary} exited {exc.returncode}: {detail}", ()
     except OSError as exc:
         # Everything else `subprocess.run` can raise launching a process: EACCES on a binary
-        # that is not executable, E2BIG on a batch whose argv exceeds the platform limit,
-        # ENOMEM under fork. `FileNotFoundError` is an `OSError` too, so it is handled above
-        # and keeps its own note; this is the readable fallback, never an escape.
+        # that is not executable, ENOMEM under fork. `FileNotFoundError` is an `OSError` too, so
+        # it is handled above and keeps its own note; this is the readable fallback, never an
+        # escape.
         return (
             None,
             f"{binary} could not be launched ({type(exc).__name__}, errno {exc.errno})",

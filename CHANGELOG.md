@@ -16,6 +16,11 @@ All notable changes to this project are documented here. The format follows
   passes Oracle's job lookup through its own domain, and a missing job there answers an empty result, never a 404.
   A 404 from that lookup now reads as an unknown answer instead of a death, so if Dell stops passing the lookup
   through, its postings are no longer all struck and closed together. Oracle's own hosts are unchanged.
+- **The eligibility judge gets its prompt on stdin, so a batch of long postings is judged.** The prompt was passed to
+  `claude` as one command-line argument, and a batch past the platform's argument limit (1 MiB on macOS) failed to
+  launch ("could not be launched (OSError, errno 7)"). The batch then failed open: its leads stayed on the slate
+  unjudged. On the maintainer's store this happened to one backlog batch a night from 2026-12-05. The Codex judge
+  already used stdin.
 
 ## [0.9.0] - 2026-12-07
 
