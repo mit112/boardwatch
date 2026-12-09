@@ -1,8 +1,8 @@
 """T42 red-first tests: the headless final-eligibility-gate judge stage on the daily path.
 
 Every test drives a fake `claude` on PATH — real headless claude is never invoked from the
-suite. The fake MUST NOT read stdin (a stdin-reading fake would hang the suite forever); it
-exits immediately, reading its canned behaviour from environment variables the test sets.
+suite. The fake reads the prompt from stdin, which `_call_claude` writes and closes, and exits
+at once, reading its canned behaviour from environment variables the test sets.
 
 Fails open at every seam (D-074): the fake's failure modes below (`exit1`, `garbage`) each
 drop exactly one BATCH's verdicts and must never make the run fatal or drop a real lead from
@@ -62,7 +62,7 @@ if mode == "exit1":
     sys.stderr.write("fake claude: simulated failure\\n")
     sys.exit(1)
 
-prompt = sys.argv[-1]
+prompt = sys.stdin.read()
 match = re.search(r"ITEMS:\\n(.*)$", prompt, re.S)
 items = json.loads(match.group(1)) if match else []
 labels = [item["label"] for item in items]
@@ -143,8 +143,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture()
 def fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Installs the fake `claude` at the FRONT of PATH. Never reads stdin — see module
-    docstring. Returns the sentinel path (not yet created); a test that expects the fake NOT
+    """Installs the fake `claude` at the FRONT of PATH; see the module docstring. Returns the sentinel path (not yet created); a test that expects the fake NOT
     to run asserts this path is absent, and one that expects it TO run asserts it exists."""
     bindir = tmp_path / "fakebin"
     bindir.mkdir()
@@ -265,6 +264,21 @@ def _current_gate_verdict(data_dir: Path, posting_id: int) -> str | None:
 # ---------------------------------------------------------------------------
 # (a) happy path: ineligible + a raw-substring span
 # ---------------------------------------------------------------------------
+
+
+@_needs_an_executable_fake
+def test_a_batch_prompt_over_the_argument_limit_still_reaches_the_judge(fake_claude: Path) -> None:
+    """A batch of long postings makes a prompt past the platform's argument limit (1 MiB on
+    macOS, 128 KiB per argument on Linux). As a command-line argument it failed to launch with
+    E2BIG and the whole batch failed open, once a night; on stdin it reaches the judge."""
+    from boardwatch.llm import gate_judge
+
+    prompt = "x" * (2 * 1024 * 1024) + "\nITEMS:\n[]"
+    stdout = gate_judge._call_claude(
+        prompt, model="fake", claude_config_dir=None, timeout_s=30,
+    )
+    assert fake_claude.exists()
+    assert stdout.strip()
 
 
 @_needs_an_executable_fake
