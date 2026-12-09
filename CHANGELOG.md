@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The death check can strike a closed SAIC posting (T382, D-751).** A closed job on SAIC's careers site still
+  answers 200, so it always read as live. The check now asks the page directly and treats it as closed when the page
+  carries SAIC's own "This job posting is no longer active." heading and no posting date. It does the same when the
+  site redirects an unknown job to its not-found page. As with every other death, a posting closes only after two
+  such answers in different runs. Every other host is unchanged.
 - **The death check strikes an RTX or Chewy posting only on a 410 (T382 follow-up a).** Since 0.9.0 these pages are
   asked directly, and a 404 struck them too, though only a 410 was ever measured for a closed job there. A 404 now
   reads as an unknown answer, so it never withholds a lead; a 410 still strikes as before. Every other host is

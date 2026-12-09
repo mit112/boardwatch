@@ -99,6 +99,13 @@ API corpus — but it is **not** coverage for this gate, and the difference matt
 detail payloads only for postings NOT already in the store, and only within `detail_fetch_budget`,
 so for the entire population liveness is about — postings already stored and being ranked — the
 flag is never re-read. It is a first-discovery filter on 1 of 6 providers, not a liveness check.
+
+**One narrow exception, by host (D-751): a careers page's own chrome, measured on that host.** The
+rejection above is of phrases matched in `body_text`, which an employer writes. `page_marked_closed`
+reads the employer SITE's rendering of a job page, on a host in `PAGE_CLOSED_MARKERS` after a split
+against that host's own open and closed pages, and never touches `body_text`. Each host names exact
+markup a closed page carries, markup only an open page carries (its presence vetoes), and the
+not-found page an unknown id is redirected to.
 """
 
 from __future__ import annotations
@@ -106,6 +113,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from urllib.parse import parse_qs, urlsplit
 
 # Closed and ordered by confidence. `dead` is the only verdict that withholds a lead, and only
 # an explicit gone-status produces it (see SIGNALS). Adding a verdict is a catalog edit, never a
@@ -125,6 +133,7 @@ SIGNALS: tuple[str, ...] = (
     "smartrecruiters_inactive",  # SmartRecruiters' posting API `active: false` — yields `dead`
     "eightfold_unposted",  # Eightfold's position_details 404 `Position not found` — yields `dead`
     "adp_unposted",  # ADP's requisition resource answering an empty requisition — yields `dead`
+    "page_marked_closed",  # a `PAGE_CLOSED_MARKERS` host's page marked closed — yields `dead`
     "refetch_gone_after_redirect",  # gone, but a different URL said so — served
     "refetch_ok",
     "refetch_error",
@@ -144,6 +153,7 @@ SIGNAL_VERDICTS: dict[str, str] = {
     "smartrecruiters_inactive": "dead",
     "eightfold_unposted": "dead",
     "adp_unposted": "dead",
+    "page_marked_closed": "dead",
     "refetch_gone_after_redirect": "unknown",
     "refetch_ok": "alive",
     "refetch_error": "unknown",
@@ -201,6 +211,28 @@ ADP_EMPTY_REQUISITION_KEYS = frozenset(
 # "error": {"message": "Position not found"}, ...}`. Read as fields. A CDN or WAF 404 page is not
 # this body, and a bare 404 is not a death on this host (providers/eightfold.py, property 6).
 EIGHTFOLD_NOT_FOUND_MESSAGE = "Position not found"
+
+
+@dataclass(frozen=True)
+class PageClosedMarkers:
+    """How one careers host's own job page says the job is gone (D-751)."""
+
+    closed_markup: bytes  # exact markup on a closed job's page, at the job's own URL
+    open_markup: bytes  # markup only an open job's page carries; present, it vetoes a death
+    not_found_query: tuple[str, str]  # where an unknown id is sent: this host's `/?key=value`
+
+
+# T382 part (1), D-751. `jobs.saic.com`, measured 2026-12-09 through the probe's own `Fetcher`: 8 of
+# 8 stored postings last listed 09-09 to 10-14 answered 200 at their own URL with the heading and
+# without `datePosted`; 4 of 4 listed 12-05 to 12-09 the reverse (and an "Apply Now" button). An id
+# the site does not have is redirected twice to `/?job_not_found=true`, a 200 (also 2026-12-07).
+PAGE_CLOSED_MARKERS: dict[str, PageClosedMarkers] = {
+    "jobs.saic.com": PageClosedMarkers(
+        closed_markup=b"<h4>This job posting is no longer active.</h4>",
+        open_markup=b'"datePosted"',
+        not_found_query=("job_not_found", "true"),
+    ),
+}
 
 
 class UnknownLivenessVerdict(Exception):
@@ -634,6 +666,34 @@ def verdict_for_adp_requisition(
     return _unknown(posting_id, "adp requisition 200 that is neither posted nor empty")
 
 
+def verdict_for_marked_page(
+    posting_id: int, status_code: int, body: bytes, asked_url: str, final_url: str, *, host: str
+) -> Liveness:
+    """Classify a 200 page fetch on a `PAGE_CLOSED_MARKERS` host (D-751). `dead` when the page
+    asked about is marked closed and carries no open markup, or when the site sent the request to
+    its own not-found page (that redirect IS the answer, so the redirect rule does not apply to it).
+    Every other answer is the plain page's reading: a 200 is `alive`, exactly as before."""
+    markers = PAGE_CLOSED_MARKERS[host]
+    final, asked = urlsplit(final_url), urlsplit(asked_url)
+    if status_code == 200 and (final.hostname or "").lower() == host:
+        key, value = markers.not_found_query
+        if final.path in ("", "/") and parse_qs(final.query).get(key) == [value]:
+            return Liveness(
+                posting_id=posting_id,
+                verdict="dead",
+                signal="page_marked_closed",
+                detail=f"redirected to the not-found page {final_url}",
+            )
+        if markers.closed_markup in body and markers.open_markup not in body:
+            return _dead_unless_redirected(
+                posting_id,
+                "page_marked_closed",
+                f"{host} page marked closed",
+                redirected=final.path != asked.path,
+            )
+    return verdict_for_status(posting_id, status_code)
+
+
 def verdict_without_url(posting_id: int) -> Liveness:
     """`postings.url` is nullable. Nothing to ask, so nothing is claimed."""
     return Liveness(posting_id=posting_id, verdict="unknown", signal="no_url")
@@ -642,6 +702,7 @@ def verdict_without_url(posting_id: int) -> Liveness:
 __all__ = [
     "GONE_STATUSES",
     "LINKEDIN_CLOSED_CLASS",
+    "PAGE_CLOSED_MARKERS",
     "SIGNALS",
     "SIGNAL_VERDICTS",
     "VERDICTS",
