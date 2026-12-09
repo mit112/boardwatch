@@ -65,7 +65,8 @@ def test_scope_covers_data_files_repo_wide() -> None:
     # the group `Job_Family_Group` and nests three location groups, 126 -> 127; D-684 added three
     # liveness-control fixtures, 127 -> 130; the tiktok provider added its three, 130 -> 133; T391
     # added the Claude Code plugin's manifest, MCP config and marketplace and the MCP registry's
-    # server.json, 133 -> 137; T392 added the probed board catalog, 137 -> 138. The count is
+    # server.json, 133 -> 137; T392 added the probed board catalog, 137 -> 138; the 2026-11-24
+    # repository-leads research CSV, 138 -> 139. The count is
     # pinned so a data file cannot enter the wheel without someone acknowledging it here;
     # bumping this line IS that acknowledgement, and an addition must be paired with a
     # SHIPPED_DATA entry in allowlists.py.
@@ -85,7 +86,8 @@ def test_scope_covers_data_files_repo_wide() -> None:
     assert "tests/fixtures/phenom/list_normal.json" in scope
     assert "tests/fixtures/amazon/facets_category.json" in scope
     assert "tests/fixtures/apple/search_normal.json" in scope
-    assert len(scope) == 138
+    assert "docs/research/2026-11-24-job-search-repository-leads.csv" in scope
+    assert len(scope) == 139
 
 
 def test_every_bundle_example_file_is_pinned_and_synthetic() -> None:

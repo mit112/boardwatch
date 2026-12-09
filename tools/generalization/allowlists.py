@@ -53,6 +53,17 @@ class DataEntry:
 _FIXTURE = "Recorded provider API response, used by the contract tests"
 
 SHIPPED_DATA: dict[str, DataEntry] = {
+    "docs/research/2026-11-24-job-search-repository-leads.csv": DataEntry(
+        kind="corpus",
+        reason=(
+            "A dated research snapshot behind docs/research/2026-11-24-job-search-repository-"
+            "leads.md: 454 public GitHub repositories, each with its URL, license metadata, a "
+            "short excerpt of its own description and the search query that found it. Read by "
+            "no code. No person's profile, posting text or metric."
+        ),
+        source="GitHub repository metadata, fetched one repository at a time on 2026-11-24",
+        pin="sha256:4973e17fd162fed7cc7a726aa9f01b479ba5c91eca70047b0313e02b97120517",
+    ),
     "src/boardwatch/extract/taxonomy.yaml": DataEntry(
         kind="taxonomy",
         reason="Curated generic tech taxonomy. Describes the world, not one user. "

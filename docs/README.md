@@ -18,3 +18,5 @@
 - [Predicate catalog audit](profile-bundle-predicate-catalog-audit.md) — the seeded starter catalog.
 - [Community home](community.md) — the plan for GitHub Discussions, which is not open yet; use
   issues meanwhile.
+- [Job-search repository leads](research/2026-11-24-job-search-repository-leads.md) — keyword-based
+  discovery catalog for later comparison, with relevance evidence and licensing status.
