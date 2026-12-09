@@ -367,6 +367,44 @@ def test_load_records_reads_the_ledger_and_leaves_other_statuses_out(
     assert oc.fold(records[0], utcnow() + timedelta(days=1)).interviewed
 
 
+def test_withdrawn_left_out_counts_only_sent_latest_attempts(
+    _scratch: None, tmp_path: Path
+) -> None:
+    """Group D follow-up 16. Of four sent-or-not withdrawals two count: the first, and the last,
+    whose newer attempt was never sent. The second was never sent; the third's job has a newer
+    sent attempt. Mutations watched failing: dropping the `submitted_at` term (3), dropping the
+    later-attempt term (3), dropping the later attempt's `submitted_at` term (1)."""
+    from sqlalchemy import insert
+
+    from boardwatch.store.applications import create_application, set_application_status
+    from boardwatch.store.db import ensure_schema, get_engine
+    from boardwatch.store.tables import jobs
+
+    engine = get_engine(tmp_path / "data")
+    ensure_schema(engine)
+    with engine.begin() as conn:
+        def job() -> int:
+            return int(conn.execute(insert(jobs).values(created_at=NOW)).inserted_primary_key[0])
+
+        def withdrawn(job_id: int, status: str) -> None:
+            app = create_application(conn, job_id=job_id, status=status, source="user")  # type: ignore[arg-type]
+            set_application_status(conn, application_id=app, to_status="withdrawn",
+                                   source="user")
+
+        withdrawn(job(), "applied")
+        withdrawn(job(), "interested")
+        retried = job()
+        withdrawn(retried, "applied")
+        create_application(conn, job_id=retried, status="applied", source="user")
+        # A newer attempt that was never sent does not stand in for the sent withdrawal.
+        unsent_retry = job()
+        withdrawn(unsent_retry, "applied")
+        create_application(conn, job_id=unsent_retry, status="interested", source="user")
+    with engine.connect() as conn:
+        assert oc.count_withdrawn(conn) == 2
+    engine.dispose()
+
+
 def test_the_text_output_names_every_count_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
     """One answer with no submission time and 3 withdrawn: the text says both, as `--json`
     does. Mutation watched failing: the median line without `timing_unknown`."""

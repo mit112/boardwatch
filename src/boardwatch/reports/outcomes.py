@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection, exists, func, select
 
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.store.applications import APPLIED_STATUSES
@@ -189,10 +189,22 @@ def load_records(conn: Connection) -> list[Record]:
 
 
 def count_withdrawn(conn: Connection) -> int:
-    """Applications now `withdrawn`: outside the population, and said so rather than dropped."""
-    return len(conn.execute(
-        select(applications.c.id).where(applications.c.status == "withdrawn")
-    ).all())
+    """Applications now `withdrawn` after they were sent: outside the population, and said so
+    rather than dropped. A withdrawal before applying (no `submitted_at`, which is set on entering
+    `applied` and kept on withdrawal) was never in it, and a job is counted once, at its latest
+    sent attempt (group D follow-up 16)."""
+    later = applications.alias("later")
+    return int(conn.execute(
+        select(func.count()).select_from(applications).where(
+            applications.c.status == "withdrawn",
+            applications.c.submitted_at.is_not(None),
+            ~exists().where(
+                later.c.job_id == applications.c.job_id,
+                later.c.attempt_no > applications.c.attempt_no,
+                later.c.submitted_at.is_not(None),
+            ),
+        )
+    ).scalar_one())
 
 
 def _local_day(moment: datetime) -> Any:

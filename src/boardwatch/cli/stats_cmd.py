@@ -20,12 +20,14 @@ from boardwatch.cli._profile_row import refuse_unusable_profile_row
 from boardwatch.cli.context import build_context
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
+from boardwatch.eligibility.catalog import CatalogError
 from boardwatch.eligibility.facts import ProfileRowInvalid
 from boardwatch.reports.fast_rejections import fast_rejections_payload
 from boardwatch.reports.outcomes import count_withdrawn, load_records, outcomes_report
 from boardwatch.reports.stats import compute_stats
 from boardwatch.store.db import (
     StoreNeedsMigrationError,
+    WalUnsafeFilesystemError,
     get_readonly_engine,
     require_current_schema,
     schema_chain,
@@ -108,7 +110,7 @@ def outcomes(
     except FileNotFoundError:
         out.print("schema: ABSENT — run `boardwatch init` first")
         raise typer.Exit(code=1) from None
-    except StoreNeedsMigrationError as exc:
+    except (StoreNeedsMigrationError, WalUnsafeFilesystemError) as exc:
         out.print(str(exc))
         raise typer.Exit(code=1) from None
     try:
@@ -118,6 +120,9 @@ def outcomes(
                     report = fast_rejections_payload(conn, settings)
                 except ProfileRowInvalid as exc:
                     refuse_unusable_profile_row(exc, out)
+                except CatalogError as exc:
+                    out.print(f"rules: {exc}")
+                    raise typer.Exit(code=1) from None
             else:
                 report = outcomes_report(
                     load_records(conn), utcnow(), withdrawn=count_withdrawn(conn)
@@ -142,8 +147,13 @@ def _print_fast_rejections(report: dict[str, Any]) -> None:
     )
     if report["without_evaluation"]:
         console.print(
-            f"{report['without_evaluation']} have no stored eligibility evaluation, so nothing "
+            f"{report['without_evaluation']} have no evaluation of the version sent, so nothing "
             "is known about their rules; they are left out of the counts below."
+        )
+    if report["historical_evaluation"]:
+        console.print(
+            f"{report['historical_evaluation']} of the {report['with_evaluation']} evaluations "
+            "below are historical: made with an earlier profile or rules catalog."
         )
     for family in report["families"]:
         console.print(
@@ -160,7 +170,7 @@ def _print_fast_rejections(report: dict[str, Any]) -> None:
             f"{row['hours_to_rejection']:.1f} h"
         )
         if row["evaluation"] is None:
-            console.print("  no stored evaluation")
+            console.print("  no evaluation of the version sent")
         elif not row["abstains"]:
             console.print(f"  no rule abstained ({row['evaluation']} evaluation)")
         for a in row["abstains"]:

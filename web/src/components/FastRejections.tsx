@@ -16,7 +16,7 @@ const hours = new Intl.NumberFormat(undefined, {
 });
 
 function evaluationNote(row: FastRejectionRow): string {
-  if (row.evaluation === null) return "no stored evaluation";
+  if (row.evaluation === null) return "no evaluation of the version sent";
   return row.evaluation === "historical"
     ? "stored evaluation, not the current one"
     : "current evaluation";
@@ -76,6 +76,11 @@ export function FastRejections({ refresh }: { refresh?: unknown }) {
       <p className="mt-1 max-w-[70ch] text-sm text-fg-2">
         {`${data.listed.toLocaleString()} ${data.listed === 1 ? "application was" : "applications were"} rejected within ${String(data.window_hours)} h of submitting. An answer that fast usually comes from an automated screen. Below are the rules that could not decide on each posting: a ${data.wording}, never a verdict. If one names a fact you can state, add it to your profile.`}
       </p>
+      {data.historical_evaluation > 0 ? (
+        <p className="mt-1 max-w-[70ch] text-sm text-fg-2">
+          {`${data.historical_evaluation.toLocaleString()} of the ${data.with_evaluation.toLocaleString()} evaluations below ${data.historical_evaluation === 1 ? "is" : "are"} historical: made with an earlier profile or rules catalog.`}
+        </p>
+      ) : null}
       {data.families.length === 0 ? null : (
         <ul aria-label="Abstaining rule families" className="mt-2 text-sm text-fg">
           {data.families.map((f) => (
@@ -88,7 +93,7 @@ export function FastRejections({ refresh }: { refresh?: unknown }) {
       )}
       {data.without_evaluation > 0 ? (
         <p className="mt-1 max-w-[70ch] text-sm text-fg-2">
-          {`${data.without_evaluation.toLocaleString()} ${data.without_evaluation === 1 ? "has" : "have"} no stored eligibility evaluation and ${data.without_evaluation === 1 ? "is" : "are"} not in the counts.`}
+          {`${data.without_evaluation.toLocaleString()} ${data.without_evaluation === 1 ? "has" : "have"} no evaluation of the version sent and ${data.without_evaluation === 1 ? "is" : "are"} not in the counts.`}
         </p>
       ) : null}
       <ul aria-label="Fast rejections by application" className="mt-3 flex flex-col gap-2 text-sm">

@@ -439,6 +439,7 @@ function route(method: string, path: string, body: unknown): unknown {
       listed: 0,
       with_evaluation: 0,
       without_evaluation: 0,
+      historical_evaluation: 0,
       families: [],
       rows: [],
     };
