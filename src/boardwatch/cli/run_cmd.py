@@ -16,12 +16,14 @@ from boardwatch.cli._hints import print_next_step
 from boardwatch.cli.context import build_context
 from boardwatch.core.clock import utcnow
 from boardwatch.core.politeness import Fetcher
+from boardwatch.core.settings import load_settings
 from boardwatch.delivery.queue import DEFAULT_QUEUE_ROOT
 from boardwatch.pipeline.death_probe import GUARD_DRAIN_NIGHTS, build_listing_prober
 from boardwatch.pipeline.liveness import build_prober
 from boardwatch.pipeline.runner import DEFAULT_TOP_N, PipelineSummary, run_pipeline
 from boardwatch.scan.coordinator import ScanLockHeldError
 from boardwatch.scan.resume import ScanResumeRefusedError
+from boardwatch.tailor.render.latex import TemplateArtifactError, resolve_template
 
 console = Console()
 
@@ -230,6 +232,21 @@ def run(
             "store and its real queue together.",
             param_hint="--queue-root",
         )
+    # The résumé template, through the renderer's own `resolve_template`, before anything that
+    # could mint a `runs` row: the renderer refuses an unedited or missing template only at the
+    # first lead, after the scan and ranking have spent their time. `--top 0` renders nothing.
+    # Exit 2, not 1: exit 1 always leaves a failed `runs` row, and this refusal writes none
+    # (RUN_CONTRACT.md, D-752).
+    if top_n > 0:
+        try:
+            resolve_template(load_settings(data_dir=ctx.obj).config_dir)
+        except TemplateArtifactError as exc:
+            console.print(
+                f"résumé template refused: {exc} — create or fix `resume_template.tex` in your "
+                "config directory, then run again",
+                markup=False,
+            )
+            raise typer.Exit(code=2) from None
     # ensure=False mirrors scan_cmd: run_scan migrates INSIDE the scan lock, so a contended
     # run must not have migrated the live DB on its way to being rejected.
     app_ctx = build_context(ctx.obj, ensure=False)

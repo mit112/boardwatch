@@ -56,6 +56,7 @@ from boardwatch.scan.coordinator import ScanLockHeldError, systemic_scan_outage_
 from boardwatch.store import tables
 from boardwatch.store.db import get_engine
 from boardwatch.store.queries import RUN_FAILED, RUN_OK, insert_run
+from tests.conftest import write_test_resume_template
 from tests.pipeline.test_ledger_advances_the_queue import _ready as _ready_unwatched
 from tests.pipeline.test_pipeline_projection_leads import _projected_env, _SelectRunner, _use
 from tests.pipeline.test_pipeline_projection_preflight import _config_dir, _install_projection
@@ -312,6 +313,10 @@ def _projection_preflight(env: Path, out_root: Path, monkeypatch: pytest.MonkeyP
 def _no_profile(env: Path, out_root: Path, monkeypatch: pytest.MonkeyPatch) -> Invocation:
     """#3. `test_pipeline_run.test_cli_exits_one_when_the_run_is_fatally_broken`."""
     _seed_posting(env)  # no `init`, so no profile
+    # A template, so the run reaches the missing profile (a missing template refuses first, D-752).
+    cfg = load_settings(data_dir=env).config_dir
+    cfg.mkdir(parents=True, exist_ok=True)
+    write_test_resume_template(cfg)
 
     def expect(summary: PipelineSummary, stage_errors: list[str]) -> None:
         assert summary.fatal == "no profile configured; nothing ranked or tailored"

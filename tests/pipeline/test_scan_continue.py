@@ -529,6 +529,15 @@ def test_the_cli_refuses_with_exit_2_and_rejects_no_scan(tmp_path: Path) -> None
         conn.execute(insert(tables.runs).values(
             started_at=utcnow() - timedelta(hours=30), boards_attempted=0
         ))
+    # `run` refuses a missing résumé template before the run (D-752); this test is about another path.
+    from boardwatch.core.settings import load_settings
+    from tests.conftest import write_test_resume_template
+
+    cfg = load_settings(data_dir=data).config_dir
+
+    cfg.mkdir(parents=True, exist_ok=True)
+
+    write_test_resume_template(cfg)
     before = _dump(data)
     queue = ["--queue-root", str(tmp_path / "queue")]
     refused = _cli(data, ["run", "--continue-scan", *queue])

@@ -542,6 +542,10 @@ def test_a_late_fatal_leaves_no_seen_disposition_behind(
 def test_cli_exits_one_when_the_run_is_fatally_broken(env: Path, tmp_path: Path) -> None:
     """The exit-1 side of the contract this change redefines; 0 and 2 are pinned elsewhere."""
     _seed_posting(env)  # no `init`, so no profile: fatal
+    # A template, so the run reaches the missing profile (a missing template refuses first, D-752).
+    cfg = load_settings(data_dir=env).config_dir
+    cfg.mkdir(parents=True, exist_ok=True)
+    write_test_resume_template(cfg)
 
     result = _cli(env, ["run", "--no-scan", "--out", str(tmp_path / "apps")])
 
