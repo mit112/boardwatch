@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`run` refuses an unedited or missing résumé template before it scans.** The renderer refused it only at the first
+  lead, after the scan and ranking had run (about 20 s on a fresh install, much longer on a large one). `run` now
+  checks the template the same way first and exits 2 having written nothing (exit 1 always
+  leaves a failed run record). `--top 0`, which renders nothing, is not
+  checked.
 - **The death check can strike a closed SAIC posting (T382, D-751).** A closed job on SAIC's careers site still
   answers 200, so it always read as live. The check now asks the page directly and treats it as closed when the page
   carries SAIC's own "This job posting is no longer active." heading and no posting date. It does the same when the

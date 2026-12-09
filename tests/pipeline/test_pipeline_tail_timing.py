@@ -122,6 +122,15 @@ def test_command_end_is_timestamped_after_the_summary_and_errors(
     if hasattr(run_cmd, "utcnow"):
         monkeypatch.setattr(run_cmd, "utcnow", lambda: end)
 
+    # `run` refuses a missing résumé template before the run (D-752); this test is about another path.
+    from boardwatch.core.settings import load_settings
+    from tests.conftest import write_test_resume_template
+
+    cfg = load_settings(data_dir=tmp_path / "data").config_dir
+
+    cfg.mkdir(parents=True, exist_ok=True)
+
+    write_test_resume_template(cfg)
     result = _cli(tmp_path / "data", [
         "run", "--no-scan", "--no-check-liveness", "--out", str(tmp_path / "apps"),
         "--queue-root", str(tmp_path / "queue"),

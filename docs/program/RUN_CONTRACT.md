@@ -70,7 +70,8 @@ making the daily driver exit 1 every day for them would destroy the exit code as
 ## The lock-held case
 
 If another process holds the scan lease, `ScanLockHeldError` propagates out of `run_pipeline`
-before anything is written. **Since T133 the lease covers the WHOLE run**, so the holder may be a
+before anything is written. (The résumé-template refusal, D-752, also exits 2 with no row: it fires in
+`run_cmd.py` before `build_context`.) **Since T133 the lease covers the WHOLE run**, so the holder may be a
 standalone `scan` or another `run` in any stage, including its finalize: `run_pipeline` takes
 `scan_lease` (`src/boardwatch/scan/coordinator.py`, the one acquisition site) before the stale-run
 reap, the schema step and the run row, with `--no-scan` too. `run_cmd.py` catches it and exits
@@ -84,7 +85,7 @@ every other path above produces exactly one row.
 |---|---|---|
 | 0 | Clean run, or a run with only non-fatal errors | yes, `status = ok` |
 | 1 | Any of the twelve fatal conditions above, or the crash path on an exception | yes, `status = failed` |
-| 2 | Scan lease already held by another process (a scan, or a run in any stage) | no |
+| 2 | Scan lease already held by another process (a scan, or a run in any stage), or the résumé template refused before the run starts (missing or unedited, `run_cmd.py`, D-752; not with `--top 0`) | no |
 | 130 | Ctrl-C (`KeyboardInterrupt`) during the run: the crash path closes the row with its reason and the raise propagates; the CLI framework maps it to 130 | yes, `status = failed` |
 
 Every row of this table is driven through the real CLI by `tests/pipeline/test_run_exit_contract.py`.
