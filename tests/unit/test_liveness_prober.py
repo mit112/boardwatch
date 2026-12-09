@@ -608,6 +608,79 @@ def test_a_recruitics_wrapped_page_on_a_host_that_answers_410_is_asked_directly(
         assert result.signal == signal
 
 
+SAIC_PAGE = "https://jobs.saic.com/jobs/18218627-cloud-gis-administrator?bid=336&rx_a=0"
+# The markup measured on `jobs.saic.com` (D-751), not the module's constants: a changed constant
+# must fail here rather than move the expectation with it.
+SAIC_CLOSED = b"<html><h4>This job posting is no longer active.</h4></html>"
+SAIC_OPEN = b'<html><script>{"datePosted" : "2026-12-09"}</script>Apply Now</html>'
+
+
+@pytest.mark.parametrize(
+    ("body", "verdict", "signal"),
+    [
+        (SAIC_CLOSED, "dead", "page_marked_closed"),
+        (SAIC_OPEN, "alive", "refetch_ok"),
+        # Open markup vetoes the heading, wherever the heading came from.
+        (SAIC_CLOSED + SAIC_OPEN, "alive", "refetch_ok"),
+        # The heading's words without its markup (a description quoting it) are not the marker.
+        (b"<p>This job posting is no longer active.</p>", "alive", "refetch_ok"),
+    ],
+    ids=["closed", "open", "vetoed", "prose"],
+)
+@respx.mock
+def test_a_recruitics_wrapped_saic_page_is_read_for_its_closed_marking(
+    tmp_path: Path, body: bytes, verdict: str, signal: str
+) -> None:
+    """T382 part (1), D-751: a closed SAIC job answers 200 at its own URL with the heading."""
+    wrapper = respx.get(url__startswith="https://jsv3.recruitics.com/").mock(
+        return_value=httpx.Response(200)
+    )
+    page = respx.get(SAIC_PAGE).mock(return_value=httpx.Response(200, content=body))
+
+    result = build_prober(_settings(tmp_path))(42, _recruitics(SAIC_PAGE))
+
+    assert not wrapper.called
+    assert page.call_count == 1
+    assert (result.verdict, result.signal) == (verdict, signal)
+
+
+@pytest.mark.parametrize(
+    ("location", "body", "verdict", "signal"),
+    [
+        ("https://jobs.saic.com/?job_not_found=true&=&bid=4884", b"<html/>", "dead",
+         "page_marked_closed"),
+        ("https://jobs.saic.com/?job_not_found=false", b"<html/>", "alive", "refetch_ok"),
+        ("https://other.example/?job_not_found=true", b"<html/>", "alive", "refetch_ok"),
+        # A closed heading on a page other than the one asked is not this job's.
+        ("https://jobs.saic.com/jobs/1-other", SAIC_CLOSED, "unknown",
+         "refetch_gone_after_redirect"),
+    ],
+    ids=["not-found", "other-value", "other-host", "other-job"],
+)
+@respx.mock
+def test_a_saic_redirect_is_dead_only_to_its_own_not_found_page(
+    tmp_path: Path, location: str, body: bytes, verdict: str, signal: str
+) -> None:
+    respx.get(SAIC_PAGE).mock(return_value=httpx.Response(301, headers={"Location": location}))
+    respx.get(location).mock(return_value=httpx.Response(200, content=body))
+
+    result = build_prober(_settings(tmp_path))(42, _recruitics(SAIC_PAGE))
+
+    assert (result.verdict, result.signal) == (verdict, signal)
+
+
+@pytest.mark.parametrize("status", [404, 410])
+@respx.mock
+def test_a_saic_gone_status_is_unknown_because_none_was_measured(
+    tmp_path: Path, status: int
+) -> None:
+    respx.get(SAIC_PAGE).mock(return_value=httpx.Response(status))
+
+    result = build_prober(_settings(tmp_path))(42, _recruitics(SAIC_PAGE))
+
+    assert (result.verdict, result.signal) == ("unknown", "refetch_error")
+
+
 @respx.mock
 def test_an_oracle_details_answer_with_no_items_is_DEAD(tmp_path: Path) -> None:  # noqa: N802
     respx.get(ORA_DETAILS).mock(return_value=httpx.Response(200, content=b'{"items":[],"count":0}'))

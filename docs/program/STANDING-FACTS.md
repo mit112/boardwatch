@@ -547,7 +547,7 @@ caveat (D-294) is what makes 0.00% a structural reading rather than a clean one.
   redirect cases are the sole coverage; do not delete them as duplicates.
 - **A `Liveness` verdict must be the one its signal carries** (D-113) — `dead` is reachable through
   `refetch_gone`, `workday_unposted` (D-647), `oracle_unposted` (D-648), `linkedin_closed` (D-653) and the
-  three D-684 signals (`smartrecruiters_inactive`, `eightfold_unposted`, `adp_unposted`), and nothing else. **An unprobed run reports liveness as UNMEASURED, never 0 dead** (D-111);
+  three D-684 signals (`smartrecruiters_inactive`, `eightfold_unposted`, `adp_unposted`) and `page_marked_closed` (D-751, per host), and nothing else. **An unprobed run reports liveness as UNMEASURED, never 0 dead** (D-111);
   `run --no-check-liveness` opts out.
 - **What the URL probe can close, per host, measured 2026-10-27** (each against a known-closed AND a known-open
   control): Workday through its CXS endpoint, 80/80 and 0 false deaths in 76 (D-647); Oracle HCM through its

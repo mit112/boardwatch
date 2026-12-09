@@ -21,6 +21,7 @@ from boardwatch.core.liveness import (
     verdict_for_eightfold_position,
     verdict_for_failure,
     verdict_for_linkedin_guest,
+    verdict_for_marked_page,
     verdict_for_oracle_details,
     verdict_for_smartrecruiters_posting,
     verdict_for_status,
@@ -114,15 +115,17 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "smartrecruiters_inactive",
         "eightfold_unposted",
         "adp_unposted",
+        "page_marked_closed",
         "refetch_gone_after_redirect",
         "refetch_ok",
         "refetch_error",
         "no_url",
     }
-    # Every signal declares its verdict, and `dead` is reachable through exactly seven of them:
+    # Every signal declares its verdict, and `dead` is reachable through exactly eight of them:
     # a 404/410 from the URL asked about, Workday's CXS 403 naming S22, an Oracle HCM detail
     # resource answering an empty `items`, LinkedIn's guest top card marked closed, and (D-684)
-    # SmartRecruiters' `active: false`, Eightfold's `Position not found` and ADP's empty requisition.
+    # SmartRecruiters' `active: false`, Eightfold's `Position not found` and ADP's empty requisition,
+    # and (D-751) a measured careers host's own page marked closed.
     assert set(SIGNAL_VERDICTS) == set(SIGNALS)
     assert [s for s, v in SIGNAL_VERDICTS.items() if v == "dead"] == [
         "refetch_gone",
@@ -132,6 +135,7 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "smartrecruiters_inactive",
         "eightfold_unposted",
         "adp_unposted",
+        "page_marked_closed",
     ]
 
 
@@ -158,6 +162,10 @@ def test_every_signal_in_the_catalog_is_actually_emitted() -> None:
         verdict_for_adp_requisition(
             1, 200, b'{"postingInstructions":[],"links":[],"organizationalUnits":[],'
             b'"requisitionLocations":[],"screeningRequirements":[],"sponsoredVisaTypeCodes":[]}'
+        ).signal,
+        verdict_for_marked_page(
+            1, 200, b"", "https://jobs.saic.com/jobs/1-x",
+            "https://jobs.saic.com/?job_not_found=true", host="jobs.saic.com",
         ).signal,
     }
     assert emitted == set(SIGNALS)

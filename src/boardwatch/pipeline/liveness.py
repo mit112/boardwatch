@@ -27,6 +27,7 @@ from sqlalchemy import Engine, select
 
 from boardwatch.core.liveness import (
     GONE_STATUSES,
+    PAGE_CLOSED_MARKERS,
     LinkedInGuestObservation,
     Liveness,
     verdict_for_adp_requisition,
@@ -34,6 +35,7 @@ from boardwatch.core.liveness import (
     verdict_for_eightfold_position,
     verdict_for_failure,
     verdict_for_linkedin_guest,
+    verdict_for_marked_page,
     verdict_for_oracle_details,
     verdict_for_smartrecruiters_posting,
     verdict_for_status,
@@ -63,8 +65,9 @@ from boardwatch.store.tables import postings
 _RECRUITICS_HOST = "jsv3.recruitics.com"
 # T382 part (1): inner hosts whose own page answers 410 for a closed or unknown job and 200 for a
 # live one (measured 2026-12-07), so the page is asked directly. Exact hosts, each measured: an
-# inner host that answers a dead job 200 (Apple, Northrop Grumman), redirects it (SAIC) or
-# refuses a plain client (Meta) keeps the wrapper probe. Only 410 strikes there: a dead job was
+# inner host that answers a dead job 200 (Apple, Northrop Grumman) or refuses a plain client (Meta)
+# keeps the wrapper probe; a page on a `PAGE_CLOSED_MARKERS` host (SAIC) is asked and read for its
+# own closed marking (D-751). Only 410 strikes there: a dead job was
 # measured answering 410, never 404, so a 404 is not evidence either way and reads `unknown`.
 _DIRECT_PAGE_HOSTS = frozenset({"careers.rtx.com", "careers.chewy.com"})
 _DIRECT_PAGE_GONE = frozenset({410})
@@ -298,8 +301,17 @@ def build_prober(settings: Settings) -> LivenessProber:
         position = position_page_target(url)
         if position is not None:
             return probe_eightfold(posting_id, url, *position)
-        if (urlsplit(page).hostname or "").lower() in _DIRECT_PAGE_HOSTS:
+        host = (urlsplit(page).hostname or "").lower()
+        if host in _DIRECT_PAGE_HOSTS:
             return fetch_page(posting_id, page, gone=_DIRECT_PAGE_GONE)[0]
+        if host in PAGE_CLOSED_MARKERS:
+            # No gone-status was measured there, so a 404 or 410 reads `unknown`.
+            verdict, result = fetch_page(posting_id, page, gone=frozenset())
+            if result is None:
+                return verdict
+            return verdict_for_marked_page(
+                posting_id, result.status_code, result.content, page, result.final_url, host=host
+            )
         return fetch_page(posting_id, url)[0]
 
     return probe
