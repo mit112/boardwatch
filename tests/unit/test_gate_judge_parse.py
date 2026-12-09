@@ -510,10 +510,12 @@ def test_the_gate_effort_reaches_the_claude_argv(
     wiring between the setting and the argv is what is pinned."""
     seen: list[list[str]] = []
     inputs: list[object] = []
+    encodings: list[object] = []
 
     def _capture(argv: list[str], **k: object) -> object:
         seen.append(argv)
         inputs.append(k.get("input"))
+        encodings.append(k.get("encoding"))
         raise FileNotFoundError
 
     monkeypatch.setattr(gate_judge.subprocess, "run", _capture)
@@ -531,6 +533,8 @@ def test_the_gate_effort_reaches_the_claude_argv(
     # The prompt goes on stdin: as an argument, a long batch fails to launch with E2BIG.
     (prompt,) = inputs
     assert isinstance(prompt, str) and "ITEMS:" in prompt
+    # UTF-8 whatever the locale: on Windows the default is cp1252, which cannot carry every JD.
+    assert encodings == ["utf-8"]
 
 
 def test_codex_switch_misses_claude_cache_and_persists_its_own_provider(
