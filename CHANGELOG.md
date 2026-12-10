@@ -22,6 +22,19 @@ All notable changes to this project are documented here. The format follows
   carries SAIC's own "This job posting is no longer active." heading and no posting date. It does the same when the
   site redirects an unknown job to its not-found page. As with every other death, a posting closes only after two
   such answers in different runs. Every other host is unchanged.
+- **Fast rejections name an imported application's job.** An application imported without a record of the posting
+  version it was sent against showed "Posting not recorded" even when its job was known. It now shows the job's
+  company and title. It still carries no evaluation, because which version was sent is unknown, and the page and CLI
+  now say "no evaluation of the version sent" rather than "no stored evaluation".
+- **`stats outcomes` reports a broken `rules.yaml` or an unsafe store location instead of crashing.** A malformed rules
+  file and a data directory on a filesystem where SQLite's WAL is unsafe each printed a Python traceback. Each now
+  prints one line saying what is wrong and exits 1.
+- **The outcomes report counts only withdrawals that took an application out of it.** "N withdrawn, left out" also
+  counted withdrawals made before applying, and older attempts at a job whose newer attempt was also sent.
+- **Fast rejections say how many evaluations are historical.** The family counts mix evaluations made with the current
+  profile and rules and earlier ones. The CLI and the Applied page now say how many are earlier ones.
+- **The Outcomes panel writes each end of a rate's range as a percentage** (`16.8%–68.7%`). In a locale that puts the
+  percent sign first, the old shared sign read as belonging to the upper end only.
 - **The death check strikes an RTX or Chewy posting only on a 410 (T382 follow-up a).** Since 0.9.0 these pages are
   asked directly, and a 404 struck them too, though only a 410 was ever measured for a closed job there. A 404 now
   reads as an unknown answer, so it never withholds a lead; a 410 still strikes as before. Every other host is

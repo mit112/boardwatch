@@ -21,6 +21,7 @@ function report(over: Partial<FastRejectionsData> = {}): FastRejectionsData {
     listed: 3,
     with_evaluation: 2,
     without_evaluation: 1,
+    historical_evaluation: 1,
     families: [{ family: "work_authorization", rejections: 1 }],
     rows: [
       {
@@ -90,7 +91,13 @@ it("lists each fast rejection with the rules that abstained, never as a verdict"
   ).toBe("work_authorization abstained on 1 of 2");
   expect(
     within(section).getByText(
-      "1 has no stored eligibility evaluation and is not in the counts.",
+      "1 has no evaluation of the version sent and is not in the counts.",
+    ),
+  ).toBeDefined();
+  // Group D follow-up 17: the family counts mix current and historical evaluations.
+  expect(
+    within(section).getByText(
+      "1 of the 2 evaluations below is historical: made with an earlier profile or rules catalog.",
     ),
   ).toBeDefined();
   const rows = within(section).getByRole("list", { name: "Fast rejections by application" });
@@ -105,13 +112,20 @@ it("lists each fast rejection with the rules that abstained, never as a verdict"
     "Beta — SRE · rejected after 12.3 h · current evaluationNo rule abstained on this posting.",
   );
   expect(items[2]?.textContent).toBe(
-    "Posting not recorded · rejected after 5.0 h · no stored evaluation",
+    "Posting not recorded · rejected after 5.0 h · no evaluation of the version sent",
   );
 });
 
 it("says so when nothing was rejected that fast", async () => {
   vi.mocked(getFastRejections).mockResolvedValue(
-    report({ listed: 0, with_evaluation: 0, without_evaluation: 0, families: [], rows: [] }),
+    report({
+      listed: 0,
+      with_evaluation: 0,
+      without_evaluation: 0,
+      historical_evaluation: 0,
+      families: [],
+      rows: [],
+    }),
   );
   render(<FastRejections />);
   const section = await screen.findByRole("region", { name: "Fast rejections" });

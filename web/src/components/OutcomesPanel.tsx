@@ -22,10 +22,6 @@ const percent = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
-const decimal = new Intl.NumberFormat(undefined, {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
 
 function sentence(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -35,7 +31,9 @@ function rateCell(r: OutcomeRate): string {
   if (r.n === 0) return "—";
   if (r.rate === null || r.ci === null) return `${r.k.toLocaleString()} of ${r.n.toLocaleString()}`;
   const [lo, hi] = r.ci;
-  return `${percent.format(r.rate)} (${decimal.format(lo * 100)}–${percent.format(hi)})`;
+  // Each end is a whole percentage: a locale that puts the sign first (tr: %16,8) would read a
+  // shared trailing sign as belonging to the upper end only.
+  return `${percent.format(r.rate)} (${percent.format(lo)}–${percent.format(hi)})`;
 }
 
 /** `refresh` is any value that changes when the applied list reloads: a status change moves an

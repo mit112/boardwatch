@@ -881,6 +881,8 @@ export interface FastRejections {
   listed: number;
   with_evaluation: number;
   without_evaluation: number;
+  /** Of `with_evaluation`, how many are historical (an earlier profile or rules catalog). */
+  historical_evaluation: number;
   families: { family: string; rejections: number }[];
   rows: FastRejectionRow[];
 }

@@ -110,6 +110,7 @@ beforeEach(() => {
     listed: 0,
     with_evaluation: 0,
     without_evaluation: 0,
+    historical_evaluation: 0,
     families: [],
     rows: [],
   });
@@ -130,7 +131,7 @@ it("shows a rate and its interval over the floor, and only k of n under it", asy
   expect(cells(table)).toEqual([
     ["Score band", "Resolved", "In flight", "Responded", "Interviewed", "Offer"],
     ["0.2-0.4", "7", "2", "3 of 7", "0 of 7", "0 of 7"],
-    ["0.6-0.8", "10", "3", "40.0% (16.8–68.7%)", "10.0% (1.8–40.4%)", "0.0% (0.0–27.8%)"],
+    ["0.6-0.8", "10", "3", "40.0% (16.8%–68.7%)", "10.0% (1.8%–40.4%)", "0.0% (0.0%–27.8%)"],
   ]);
   expect(
     within(panel).getByText(
@@ -168,7 +169,7 @@ it("switches the table to another segment through a labelled select", async () =
   fireEvent.change(select, { target: { value: "lane" } });
   const table = screen.getByRole("table", { name: "Outcomes by lane" });
   expect(cells(table).slice(1)).toEqual([
-    ["apply", "17", "4", "41.2% (21.6–64.0%)", "0.0% (0.0–18.4%)", "0.0% (0.0–18.4%)"],
+    ["apply", "17", "4", "41.2% (21.6%–64.0%)", "0.0% (0.0%–18.4%)", "0.0% (0.0%–18.4%)"],
     ["review", "0", "1", "—", "—", "—"],
   ]);
 });
@@ -220,8 +221,8 @@ it("separates two ranges whole percentages would print as touching", async () =>
   render(<OutcomesPanel />);
   const table = await screen.findByRole("table", { name: "Outcomes by score band" });
   expect(cells(table).slice(1).map((r) => r[3])).toEqual([
-    "5.0% (1.0–20.4%)",
-    "50.0% (20.5–70.0%)",
+    "5.0% (1.0%–20.4%)",
+    "50.0% (20.5%–70.0%)",
   ]);
 });
 

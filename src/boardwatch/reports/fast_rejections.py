@@ -110,6 +110,9 @@ def fast_rejections_report(rows: Sequence[FastRejection]) -> dict[str, Any]:
         "listed": len(rows),
         "with_evaluation": len(evaluated),
         "without_evaluation": len(rows) - len(evaluated),
+        # Of `with_evaluation`, how many are an earlier profile's or catalog's: the family counts
+        # mix them, so the aggregate says how many (group D follow-up 17).
+        "historical_evaluation": sum(r.evaluation == "historical" for r in evaluated),
         "families": [
             {"family": family, "rejections": n}
             for family, n in sorted(families.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -129,6 +132,7 @@ def load_fast_rejections(
     listed = select_fast_rejections(records)
     ids = [r.application_id for r, _h in listed]
     postings_by_app: dict[int, Any] = {}
+    named_by_job: dict[int, Any] = {}
     if ids:
         for row in conn.execute(
             select(applications.c.id, posting_versions.c.posting_id, postings.c.title,
@@ -139,19 +143,33 @@ def load_fast_rejections(
             .where(applications.c.id.in_(ids))
         ):
             postings_by_app[int(row.id)] = row
+        # An application with no recorded version (an import) is named by its job's posting, the
+        # lowest id of several. Nothing says which version was sent, so it carries no evaluation.
+        unversioned = [i for i in ids if i not in postings_by_app]
+        if unversioned:
+            for row in conn.execute(
+                select(applications.c.id, postings.c.id.label("posting_id"), postings.c.title,
+                       companies.c.name.label("company"))
+                .join(postings, postings.c.job_id == applications.c.job_id)
+                .join(companies, companies.c.id == postings.c.company_id)
+                .where(applications.c.id.in_(unversioned))
+                .order_by(postings.c.id.desc())
+            ):
+                named_by_job[int(row.id)] = row  # the last write, so the lowest id, wins
     profile_hash, rules_hash = identity if identity is not None else (None, None)
     rows = []
     for record, hours in listed:
         posting = postings_by_app.get(record.application_id)
+        named = posting if posting is not None else named_by_job.get(record.application_id)
         audit = None if posting is None else load_audit(
             conn, int(posting.posting_id), catalog,
             profile_hash=profile_hash, rules_hash=rules_hash,
         )
         rows.append(FastRejection(
             application_id=record.application_id,
-            posting_id=None if posting is None else int(posting.posting_id),
-            title=None if posting is None else str(posting.title),
-            company=None if posting is None else str(posting.company),
+            posting_id=None if named is None else int(named.posting_id),
+            title=None if named is None else str(named.title),
+            company=None if named is None else str(named.company),
             hours_to_rejection=hours,
             evaluation=None if audit is None else (
                 "historical" if audit.is_historical else "current"

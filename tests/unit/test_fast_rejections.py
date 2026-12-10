@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 
+import pytest
+
 from boardwatch.eligibility.audit import AuditRequirement, AuditSupport, AuditView
 from boardwatch.reports import fast_rejections as fr
 from boardwatch.reports.outcomes import Event, Record
@@ -135,6 +137,7 @@ def test_families_are_counted_once_per_rejection_over_those_with_an_evaluation()
     report = fr.fast_rejections_report(rows)
     assert report["window_hours"] == 48
     assert (report["listed"], report["with_evaluation"], report["without_evaluation"]) == (3, 2, 1)
+    assert report["historical_evaluation"] == 1  # row 2; row 3 has no evaluation at all
     assert report["families"] == [
         {"family": "work_authorization", "rejections": 2},
         {"family": "clearance", "rejections": 1},
@@ -191,8 +194,18 @@ def _seed(tmp_path):  # type: ignore[no-untyped-def]
                                 rule_id="experience_years:min_years", rationale="needs 5"),
             ],
         )
+        # An import: no recorded version, but its job has two postings; the lower id names it.
+        imported_job = job()
+        for ppid, title in (("p3", "Data Engineer"), ("p2", "Backend Engineer")):
+            insert_posting(
+                conn, company_id=cid, job_id=imported_job, provider_posting_id=ppid, title=title,
+                normalized_title=title.lower(), first_seen_at=sent, last_seen_at=sent,
+                status="closed", consecutive_missing=0, content_hash=ppid, body_text="body",
+            )
         ids = []
-        for job_id, version, hours in ((posted_job, vid, 30), (job(), None, 5), (job(), None, 60)):
+        for job_id, version, hours in (
+            (posted_job, vid, 30), (job(), None, 5), (job(), None, 60), (imported_job, None, 8),
+        ):
             app = create_application(conn, job_id=job_id, posting_version_id=version,
                                      status="applied", source="user", occurred_at=sent)
             set_application_status(conn, application_id=app, to_status="rejected", source="user",
@@ -210,14 +223,14 @@ def test_the_store_read_lists_each_fast_rejection_with_its_chains_abstains(tmp_p
     from boardwatch.reports.outcomes import load_records
     from boardwatch.store.db import get_engine
 
-    first, second, _late = _seed(tmp_path)
+    first, second, _late, imported = _seed(tmp_path)
     engine = get_engine(tmp_path / "data")
     with engine.connect() as conn:
         report = fr.load_fast_rejections(
             conn, load_records(conn), load_rules(tmp_path / "cfg"), None
         )
     engine.dispose()
-    assert (report["listed"], report["with_evaluation"], report["without_evaluation"]) == (2, 1, 1)
+    assert (report["listed"], report["with_evaluation"], report["without_evaluation"]) == (3, 1, 2)
     assert report["families"] == [{"family": "work_authorization", "rejections": 1}]
     rows = {r["application_id"]: r for r in report["rows"]}
     assert (rows[first]["company"], rows[first]["title"], rows[first]["evaluation"]) == (
@@ -230,6 +243,12 @@ def test_the_store_read_lists_each_fast_rejection_with_its_chains_abstains(tmp_p
     assert (rows[second]["posting_id"], rows[second]["evaluation"], rows[second]["abstains"]) == (
         None, None, [],
     )
+    # The import is named by its job's lower-id posting (p3 was inserted first, so it has it) and
+    # carries no evaluation: which version was sent is not known.
+    assert (rows[imported]["company"], rows[imported]["title"], rows[imported]["evaluation"]) == (
+        "Acme", "Data Engineer", None,
+    )
+    assert rows[imported]["posting_id"] is not None
 
 
 def test_stats_outcomes_fast_rejections_prints_the_list_and_the_family_counts(
@@ -252,13 +271,61 @@ def test_stats_outcomes_fast_rejections_prints_the_list_and_the_family_counts(
     assert got.exit_code == 0, got.output
     report = json.loads(got.output)
     assert (report["listed"], report["families"]) == (
-        2, [{"family": "work_authorization", "rejections": 1}],
+        3, [{"family": "work_authorization", "rejections": 1}],
     )
     text = runner.invoke(app, ["stats", "outcomes", "--fast-rejections"])
     assert text.exit_code == 0, text.output
     said = " ".join(text.output.split())  # rich wraps at the terminal width
     assert "work_authorization abstained on 1 of 1" in said
     assert "possible unstated requirement, never a verdict" in said
+    assert "Acme — Data Engineer" in said  # the import, named by its job's posting
+    # The seeded evaluation is historical (no live identity matches it): the aggregate says so.
+    assert "1 of the 1 evaluations below are historical" in said
     assert "missing fact work_authorization.needs_sponsorship" in said
     # Rich read `[current evaluation]` as markup and dropped it (group D checkpoint, item 9).
     assert re.search(r"needs_sponsorship \[(current|historical) evaluation\]", said), said
+
+
+def test_stats_outcomes_fast_rejections_reports_a_malformed_rules_file_without_a_traceback(
+    tmp_path, monkeypatch,  # type: ignore[no-untyped-def]
+) -> None:
+    """Group D follow-up 6: an override `rules.yaml` that is not YAML is named, exit 1."""
+    from typer.testing import CliRunner  # noqa: PLC0415
+
+    from boardwatch.cli.app import app  # noqa: PLC0415
+
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("BOARDWATCH_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    _seed(tmp_path)
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "rules.yaml").write_text("families: [unclosed\n")
+    got = CliRunner().invoke(app, ["stats", "outcomes", "--fast-rejections"])
+    assert got.exit_code == 1, got.output
+    assert got.exception is None or isinstance(got.exception, SystemExit)
+    said = " ".join(got.output.split())
+    assert "rules:" in said and "invalid YAML" in said
+
+
+@pytest.mark.parametrize("flags", [[], ["--fast-rejections"]])
+def test_stats_outcomes_refuses_a_wal_unsafe_store_without_a_traceback(
+    tmp_path, monkeypatch, flags,  # type: ignore[no-untyped-def]
+) -> None:
+    """Group D follow-up 2. The detector is patched as `test_readonly_engine.py` does: the unsafe
+    configuration (a container writing a host bind-mount) cannot be made in a same-OS test."""
+    from typer.testing import CliRunner  # noqa: PLC0415
+
+    from boardwatch.cli.app import app  # noqa: PLC0415
+
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("BOARDWATCH_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    _seed(tmp_path)
+    monkeypatch.setattr("boardwatch.store.db.unsafe_wal_filesystem", lambda _path: "virtiofs")
+    got = CliRunner().invoke(app, ["stats", "outcomes", *flags])
+    assert got.exit_code == 1, got.output
+    assert got.exception is None or isinstance(got.exception, SystemExit)
+    assert "virtiofs" in " ".join(got.output.split())
+
