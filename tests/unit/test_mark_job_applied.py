@@ -30,6 +30,7 @@ from boardwatch.store.applications import (
     get_application,
     get_application_events,
     get_applications,
+    latest_event_at,
     mark_job_applied,
     mark_job_unapplied,
     set_application_status,
@@ -335,6 +336,29 @@ def test_the_web_undo_then_remark_moves_the_date(engine: Engine) -> None:
     assert app is not None
     assert app.submitted_at is not None and app.submitted_at >= NOW
     _assert_fks_clean(engine)
+
+
+def test_an_undated_import_sets_no_floor_for_its_first_answer(engine: Engine) -> None:
+    """Group D follow-up 14. An undated import's `submitted_at` is its import time, not when it
+    was sent, so it bounds nothing: an answer months earlier is recordable. A dated import and a
+    mark made here keep their submission as the floor. Mutation watched failing: the floor from
+    `submitted_at` for every application (the undated import is floored at the import); any
+    creation stamped at `created_at` read as undated (the page's own mark loses its floor)."""
+    sent = NOW - timedelta(days=90)
+    with engine.begin() as conn:
+        undated = create_application(conn, job_id=_job(conn), status="applied", source="import")
+        dated = create_application(conn, job_id=_job(conn), status="applied", source="import",
+                                   occurred_at=sent)
+        marked = create_application(conn, job_id=_job(conn), status="applied", source="user",
+                                    occurred_at=sent)
+        # Stamped at its own creation like an undated import, but made here: it keeps its floor.
+        now_mark = create_application(conn, job_id=_job(conn), status="applied", source="web")
+    with engine.connect() as conn:
+        assert latest_event_at(conn, undated) is None
+        assert latest_event_at(conn, dated) == sent
+        assert latest_event_at(conn, marked) == sent
+        app = get_application(conn, now_mark)
+        assert app is not None and latest_event_at(conn, now_mark) == app.submitted_at
 
 
 def test_marking_one_posting_applies_the_whole_job(engine: Engine) -> None:

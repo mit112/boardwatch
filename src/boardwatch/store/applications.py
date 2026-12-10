@@ -318,7 +318,12 @@ def status_change_fields(
 def latest_event_at(conn: Connection, application_id: int) -> datetime | None:
     """The floor for dating the next status change: the newest `status_change`, else the
     submission. A `created` event is bookkeeping (`track add` records a lead you may have
-    applied to days earlier), so it bounds nothing."""
+    applied to days earlier), so it bounds nothing.
+
+    An UNDATED import has no floor (group D follow-up 14): its `submitted_at` is the moment it
+    was imported, not when it was sent, so an answer that came months before the import must
+    still be recordable. It is recognised as `reports.outcomes.load_records` recognises it: an
+    `import` creation stamped at the row's own `created_at`."""
     # In Python, not `MAX()`: stored timestamps mix naive-UTC and offset-carrying text, and SQL
     # would compare the text (`withdrawal_queries` says the same of `occurred_at`).
     changes = [
@@ -333,10 +338,26 @@ def latest_event_at(conn: Connection, application_id: int) -> datetime | None:
     ]
     if changes:
         return max(changes)
-    submitted: datetime | None = conn.execute(
-        select(applications.c.submitted_at).where(applications.c.id == application_id)
+    # Local: `lead_aging_queries` imports this module, so a module-level import would be a cycle.
+    from boardwatch.store.lead_aging_queries import IMPORT_SOURCE  # noqa: PLC0415
+
+    row = conn.execute(
+        select(applications.c.submitted_at, applications.c.created_at).where(
+            applications.c.id == application_id
+        )
+    ).one_or_none()
+    if row is None or row.submitted_at is None:
+        return None
+    created = conn.execute(
+        select(application_events.c.occurred_at).where(
+            application_events.c.application_id == application_id,
+            application_events.c.event_type == "created",
+            application_events.c.source == IMPORT_SOURCE,
+        )
     ).scalar_one_or_none()
-    return None if submitted is None else to_naive_utc(submitted)
+    if created is not None and to_naive_utc(created) == to_naive_utc(row.created_at):
+        return None
+    return to_naive_utc(row.submitted_at)
 
 
 def set_application_status(

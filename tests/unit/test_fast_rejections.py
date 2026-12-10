@@ -49,6 +49,35 @@ def test_a_rejection_at_47_hours_is_listed_and_one_at_49_is_not() -> None:
     assert [(r.application_id, round(h, 1)) for r, h in listed] == [(1, 47.0)]
 
 
+def test_a_two_day_answer_across_a_dst_change_is_48_hours() -> None:
+    """Group D follow-up 15. Submitted and rejected on day-dated entries, each that day's local
+    noon in Chicago: Oct 31 2026 (CDT, 17:00 UTC) and Nov 2 (CST, 18:00 UTC). That is 49 h in UTC
+    and 48 h on the wall clock, inside the window. Mutation watched failing: UTC elapsed time
+    (not listed)."""
+    import os
+    import time
+
+    if not hasattr(time, "tzset"):
+        import pytest
+
+        pytest.skip("time.tzset is POSIX-only")
+    before = os.environ.get("TZ")
+    os.environ["TZ"] = "America/Chicago"
+    time.tzset()
+    try:
+        sent, answered = datetime(2026, 10, 31, 17, 0), datetime(2026, 11, 2, 18, 0)
+        events = (Event("applied", sent, sent, event_type="created", source="user"),
+                  Event("rejected", answered, answered, from_status="applied", source="user"))
+        listed = fr.select_fast_rejections([Record(1, "rejected", sent, events, None)])
+    finally:
+        if before is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = before
+        time.tzset()
+    assert [(r.application_id, hours) for r, hours in listed] == [(1, 48.0)]
+
+
 def test_an_imported_rejection_is_excluded() -> None:
     """A rejection event written by an import is not a dated answer. Mutation watched failing:
     the source check dropped."""
