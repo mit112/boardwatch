@@ -31,6 +31,7 @@ from boardwatch.core.liveness import (
     LinkedInGuestObservation,
     Liveness,
     verdict_for_adp_requisition,
+    verdict_for_apple_detail,
     verdict_for_eightfold_legacy_job,
     verdict_for_eightfold_position,
     verdict_for_failure,
@@ -48,6 +49,7 @@ from boardwatch.lanes.linkedin import LANE_NAME as LINKEDIN_LANE
 from boardwatch.lanes.linkedin import guest_posting_url
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.providers.adp import requisition_url_for_page
+from boardwatch.providers.apple import detail_position_id, hydration_data
 from boardwatch.providers.eightfold import (
     board_api,
     position_page_target,
@@ -65,10 +67,11 @@ from boardwatch.store.tables import postings
 _RECRUITICS_HOST = "jsv3.recruitics.com"
 # T382 part (1): inner hosts whose own page answers 410 for a closed or unknown job and 200 for a
 # live one (measured 2026-12-07), so the page is asked directly. Exact hosts, each measured: an
-# inner host that answers a dead job 200 (Apple, Northrop Grumman) or refuses a plain client (Meta)
-# keeps the wrapper probe; a page on a `PAGE_CLOSED_MARKERS` host (SAIC) is asked and read for its
-# own closed marking (D-751). Only 410 strikes there: a dead job was
-# measured answering 410, never 404, so a 404 is not evidence either way and reads `unknown`.
+# inner host that answers a dead job 200 (Northrop Grumman) or refuses a plain client (Meta) keeps
+# the wrapper probe; a page on a `PAGE_CLOSED_MARKERS` host (SAIC) is asked and read for its own
+# closed marking (D-751), and a jobs.apple.com detail page for its `jobDetails` data (D-753).
+# Only 410 strikes on `_DIRECT_PAGE_HOSTS`: a dead job was measured answering 410, never 404, so a
+# 404 is not evidence either way and reads `unknown`.
 _DIRECT_PAGE_HOSTS = frozenset({"careers.rtx.com", "careers.chewy.com"})
 _DIRECT_PAGE_GONE = frozenset({410})
 
@@ -301,6 +304,24 @@ def build_prober(settings: Settings) -> LivenessProber:
         position = position_page_target(url)
         if position is not None:
             return probe_eightfold(posting_id, url, *position)
+        apple_id = detail_position_id(page)
+        if apple_id is not None:
+            # T382, D-753: the page itself, unwrapped, read for its data. A gone-status keeps its
+            # ordinary meaning here, as it always had on this host.
+            verdict, result = fetch_page(posting_id, page)
+            if result is None:
+                return verdict
+            try:
+                blob = hydration_data(result.content)
+            except ValueError:
+                blob = {}
+            # A route that failed to load leaves `loaderData` root-only and records `errors`: that
+            # is an outage, not a closed job, so a blob with errors is read as unreadable.
+            loader = blob.get("loaderData") if blob.get("errors") is None else None
+            return verdict_for_apple_detail(
+                posting_id, result.status_code, loader if isinstance(loader, dict) else None,
+                redirected=detail_position_id(result.final_url) != apple_id,
+            )
         host = (urlsplit(page).hostname or "").lower()
         if host in _DIRECT_PAGE_HOSTS:
             return fetch_page(posting_id, page, gone=_DIRECT_PAGE_GONE)[0]

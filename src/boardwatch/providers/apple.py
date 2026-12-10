@@ -77,7 +77,9 @@ SEVEN MEASURED PROPERTIES DRIVE THIS DESIGN. Each has a regression test; none is
    perfectly valid hydration blob whose `loaderData` holds ONLY `root` -- no `jobDetails` key.
    Like Eightfold's 404 and unlike SmartRecruiters' explicit `active: false`, that is
    indistinguishable from an edge blip, so the id STAYS in `listed_ids` and the posting is
-   simply not materialised this run.
+   simply not materialised this run. The liveness probe reads the same shape, with `errors`
+   null, as a STRIKE (`apple_unposted`, D-753), measured against closed postings: a strike
+   needs two runs, and it never touches this watched board's own rows.
 
 BODIES LIVE ONLY ON THE DETAIL PAGE. The listing's `jobSummary` is a TEASER -- measured over a
 full page: min 626, mean 668, max 1,055 characters -- and it is never allowed to stand in for a
@@ -138,6 +140,8 @@ _MAX_PAGES = 500
 # `");` exactly once after the marker (measured), so the non-greedy capture is unambiguous.
 _HYDRATION = re.compile(r'window\.__staticRouterHydrationData\s*=\s*JSON\.parse\("(.*?)"\);',
                         re.DOTALL)
+# A detail page's path: `/{locale}/details/{positionId}`, with or without the title slug after it.
+_DETAIL_PATH = re.compile(r"^/[a-z]{2}-[a-z]{2}/details/([0-9]+(?:-[0-9]+)?)(?:/[^/]*)?/?$")
 # The detail payload's sections, in the order they are concatenated into `body_text`.
 _SECTIONS = ("jobSummary", "description", "minimumQualifications", "preferredQualifications")
 # The query parameter that names a board, and the one whose value a redirect must not change.
@@ -223,6 +227,17 @@ def hydration_data(content: bytes) -> dict[str, Any]:
     if not isinstance(blob, dict):
         raise ValueError("hydration payload is not a JSON object")
     return blob
+
+
+def detail_position_id(url: str) -> str | None:
+    """The position id of a `jobs.apple.com` detail-page URL, or None if `url` is not one. The
+    liveness probe asks the page itself (T382, D-753) and compares this id across a redirect: the
+    site adds the title slug to a bare id, which is the same position."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or (parts.hostname or "").lower() != _HOST:
+        return None
+    match = _DETAIL_PATH.match(parts.path)
+    return None if match is None else match.group(1)
 
 
 def _loader(content: bytes, key: str) -> dict[str, Any]:

@@ -681,6 +681,87 @@ def test_a_saic_gone_status_is_unknown_because_none_was_measured(
     assert (result.verdict, result.signal) == ("unknown", "refetch_error")
 
 
+APPLE_PAGE = "https://jobs.apple.com/en-us/details/200675156-3543/camera-engineer"
+
+
+def _apple_page(loader: dict[str, object], errors: object = None) -> bytes:
+    """A detail page carrying `loader` as its hydration data, built by the Apple contract test's
+    own page builder; the listed and closed cases below use its captured blobs."""
+    from tests.contract.test_apple import _page  # noqa: PLC0415
+
+    return _page({"loaderData": loader, "actionData": None, "errors": errors})
+
+
+def _apple_capture(name: str) -> bytes:
+    from tests.contract.test_apple import _fx, _page  # noqa: PLC0415
+
+    return _page(_fx(name))
+
+
+@pytest.mark.parametrize(
+    ("body", "verdict", "signal"),
+    [
+        (_apple_capture("detail_normal.json"), "alive", "refetch_ok"),
+        (_apple_capture("detail_missing.json"), "dead", "apple_unposted"),
+        # Neither shape measured: no evidence either way, and earned strikes stay.
+        (_apple_page({"root": {}, "search": {}}), "unknown", "refetch_error"),
+        # A route that failed to load: root-only data with an error recorded. An outage.
+        (
+            _apple_page({"root": {}}, {"routes/details": {"message": "upstream timeout"}}),
+            "unknown", "refetch_error",
+        ),
+        (b"<html>a wall with no hydration blob</html>", "unknown", "refetch_error"),
+    ],
+    ids=["listed", "closed", "other-shape", "route-error", "wall"],
+)
+@pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "recruitics"])
+@respx.mock
+def test_an_apple_detail_page_is_read_for_its_job_details(
+    tmp_path: Path, body: bytes, verdict: str, signal: str, wrapped: bool
+) -> None:
+    """T382, D-753: 6 of 6 listed Apple postings carried `jobDetails`, 5 of 5 closed ones only
+    `root`. A Recruitics-wrapped Apple page is asked directly, never through the wrapper."""
+    wrapper = respx.get(url__startswith="https://jsv3.recruitics.com/").mock(
+        return_value=httpx.Response(200)
+    )
+    page = respx.get(APPLE_PAGE).mock(return_value=httpx.Response(200, content=body))
+
+    result = build_prober(_settings(tmp_path))(
+        42, _recruitics(APPLE_PAGE) if wrapped else APPLE_PAGE
+    )
+
+    assert not wrapper.called
+    assert page.call_count == 1
+    assert (result.verdict, result.signal) == (verdict, signal)
+
+
+@pytest.mark.parametrize(
+    ("location", "verdict", "signal"),
+    [
+        # The site adds the slug to a bare id: the same position, so its answer stands.
+        ("https://jobs.apple.com/en-us/details/200675156-3543/camera-engineer?team=HRDWR", "dead",
+         "apple_unposted"),
+        ("https://jobs.apple.com/en-us/details/200000001-0836/other-role", "unknown",
+         "refetch_gone_after_redirect"),
+        ("https://jobs.apple.com/en-us/search", "unknown", "refetch_gone_after_redirect"),
+    ],
+    ids=["same-position", "other-position", "search"],
+)
+@respx.mock
+def test_an_apple_page_without_job_details_is_dead_only_for_the_position_asked(
+    tmp_path: Path, location: str, verdict: str, signal: str
+) -> None:
+    bare = "https://jobs.apple.com/en-us/details/200675156-3543"
+    respx.get(bare).mock(return_value=httpx.Response(301, headers={"Location": location}))
+    respx.get(location).mock(
+        return_value=httpx.Response(200, content=_apple_capture("detail_missing.json"))
+    )
+
+    result = build_prober(_settings(tmp_path))(42, _recruitics(bare))
+
+    assert (result.verdict, result.signal) == (verdict, signal)
+
+
 @respx.mock
 def test_an_oracle_details_answer_with_no_items_is_DEAD(tmp_path: Path) -> None:  # noqa: N802
     respx.get(ORA_DETAILS).mock(return_value=httpx.Response(200, content=b'{"items":[],"count":0}'))

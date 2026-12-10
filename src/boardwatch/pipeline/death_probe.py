@@ -175,7 +175,8 @@ from boardwatch.store.tables import board_scans, companies, postings, runs
 # `smartrecruiters_inactive`, `eightfold_unposted` and `adp_unposted` are the three D-684 added,
 # each read from the provider's own resource for the EXACT posting; the close below is still by
 # `postings.id` alone, so a sibling posting of the same job is never touched.
-# `page_marked_closed` is a measured careers host's own page marked closed (D-751).
+# `page_marked_closed` is a measured careers host's own page marked closed (D-751), and
+# `apple_unposted` a jobs.apple.com detail page whose data holds no `jobDetails` (D-753).
 CLOSING_SIGNALS: frozenset[str] = frozenset(
     {
         "refetch_gone",
@@ -186,6 +187,7 @@ CLOSING_SIGNALS: frozenset[str] = frozenset(
         "eightfold_unposted",
         "adp_unposted",
         "page_marked_closed",
+        "apple_unposted",
     }
 )
 
