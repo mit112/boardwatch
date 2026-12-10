@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A morning alert when nearly every posting asked on one host comes back gone.** A site-wide page change on a
+  careers host would strike all its postings in one run and close them all in the next. When a host has 20 or more
+  postings asked and 90% or more answer gone, the run's soft alerts name the host, the counts and what struck them, so
+  the change can be checked before the second strike. Nothing is held back (D-754).
+
 ### Fixed
 
 - **An application's history names the interview stage.** A move to interviewing can name its stage (recruiter
