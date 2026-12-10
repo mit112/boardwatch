@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **An application's history names the interview stage.** A move to interviewing can name its stage (recruiter
+  screen, technical, onsite and so on), and the stage was stored, but the history panel on the Applied page showed only
+  "applied → interviewing". It now reads, for example, "applied → interviewing (Technical)".
 - **An application imported without a date can take an answer from before the import.** Its recorded submission is
   the moment of the import, and a rejection months earlier was refused as "before this application's last recorded
   change". An undated import now has no such floor; a dated one and one recorded here keep theirs.

@@ -2835,16 +2835,22 @@ def test_the_events_route_lists_the_ledger_oldest_first(live: Live, engine: Engi
     application_id = _application_id(engine, job_id)
     base = f"/api/applications/{application_id}"
     call(live, f"{base}/note", method="POST", bearer=live.token, body={"note": "sent"})
+    call(live, f"{base}/status", method="POST", bearer=live.token,
+         body={"status": "interviewing", "stage": "technical"})
     call(live, f"{base}/status", method="POST", bearer=live.token, body={"status": "rejected"})
 
     events = call(live, f"{base}/events", bearer=live.token).json()["events"]
+    # Group D (18): the stage a move into interviewing named rides on that event alone.
+    # Mutation watched failing: the payload not sending `stage` (KeyError).
     assert [
-        (event["event_type"], event["from_status"], event["to_status"], event["note"])
+        (event["event_type"], event["from_status"], event["to_status"], event["note"],
+         event["stage"])
         for event in events
     ] == [
-        ("created", None, "applied", None),
-        ("note", None, None, "sent"),
-        ("status_change", "applied", "rejected", None),
+        ("created", None, "applied", None, None),
+        ("note", None, None, "sent", None),
+        ("status_change", "applied", "interviewing", None, "technical"),
+        ("status_change", "interviewing", "rejected", None, None),
     ]
     assert all(event["occurred_at"].endswith("+00:00") for event in events)
     assert {event["source"] for event in events} == {"web"}

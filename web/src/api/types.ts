@@ -566,6 +566,8 @@ export interface ApplicationEvent {
   occurred_at: string | null;
   source: string;
   note: string | null;
+  /** The interview stage a move into `interviewing` named (T397); null on every other event. */
+  stage?: string | null;
 }
 
 /** `GET /api/applications/<id>/events`, oldest first. */
