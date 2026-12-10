@@ -366,3 +366,24 @@ def test_a_run_with_no_listing_prober_reports_the_companies_as_REFUSED(  # noqa:
     assert (probe["companies_due"], probe["companies_attempted"]) == (2, 0)
     assert probe["companies_refused"] == 2
     assert probe["listing_absent"] == 0
+
+
+def test_a_mass_death_on_one_host_reaches_the_morning_digest(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-754 through `run_pipeline`: the alert is read off the sweep's own cost rows and sits
+    above `_emit_morning`, so the absent owner reads it before the second strike closes the
+    host's rows. The floor is lowered to 2 so two seeded rows trip the real rule. Mutation
+    watched failing: the call moved below `_emit_morning` (absent from the digest)."""
+    from boardwatch.pipeline import death_probe
+
+    monkeypatch.setattr(death_probe, "MASS_DEATH_MIN_ASKED", 2)
+    ids = _ready(env, 2)
+
+    summary = _pipeline(env, tmp_path / "apps", prober=_gone_for(set(ids)))
+
+    assert summary.morning is not None, "guard: the digest must have been written"
+    rendered = summary.morning.markdown_path.read_text(encoding="utf-8")
+    assert "example.test 2 of 2 (refetch_gone 2)" in rendered
+    # Alert only: the first strike is written and nothing closes on this run.
+    assert [_status(env, i) for i in ids] == [("open", 1), ("open", 1)]

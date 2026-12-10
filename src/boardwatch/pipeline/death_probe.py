@@ -127,7 +127,8 @@ withholding a POSITIVE observation is the one direction this may never take.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Collection, Mapping
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from time import monotonic
@@ -496,11 +497,12 @@ _CostKind = Literal["url", "linkedin_guest", "listing"]
 class _CostTally:
     """T344: one (kind, host)'s running cost during a sweep; frozen into `DeathProbeCost`."""
 
-    __slots__ = ("alive", "asked", "closed", "gone", "seconds", "unknown")
+    __slots__ = ("alive", "asked", "closed", "gone", "gone_signals", "seconds", "unknown")
 
     def __init__(self) -> None:
         self.asked = self.gone = self.alive = self.unknown = self.closed = 0
         self.seconds = 0.0
+        self.gone_signals: Counter[str] = Counter()
 
 
 def _probe_host(url: str) -> str:
@@ -518,8 +520,40 @@ def _frozen_costs(tallies: dict[tuple[_CostKind, str], _CostTally]) -> tuple[Dea
         DeathProbeCost(
             kind=kind, host=host, asked=t.asked, seconds=t.seconds, gone=t.gone,
             alive=t.alive, unknown=t.unknown, closed=t.closed,
+            gone_signals=tuple(t.gone_signals.most_common()),
         )
         for (kind, host), t in tallies.items()
+    )
+
+
+#: D-754. A host on which the sweep asked at least this many postings, and at least this share
+#: answered gone, raises a soft alert: a site-wide page change would strike every row of one host
+#: at once, and the two-strike rule would close them all on the next run. The alert holds
+#: nothing back (the owner's ruling): it buys the one run before the second strike. Measured
+#: before the ruling, 3 of the costliest host rows over 60 nightly funnels crossed it.
+MASS_DEATH_MIN_ASKED = 20
+MASS_DEATH_SHARE = 0.9
+
+
+def mass_death_alert(costs: Iterable[DeathProbeCost]) -> str | None:
+    """A soft-alert string naming each host whose posting probes answered gone en masse, else
+    None. `listing` rows are left out: their `asked` counts companies, not postings."""
+    tripped = sorted(
+        (c for c in costs
+         if c.kind != "listing" and c.asked >= MASS_DEATH_MIN_ASKED
+         and c.gone >= MASS_DEATH_SHARE * c.asked),
+        key=lambda c: (-c.gone, c.host),
+    )
+    if not tripped:
+        return None
+    hosts = "; ".join(
+        f"{c.host} {c.gone} of {c.asked}"
+        + (f" ({', '.join(f'{sig} {n}' for sig, n in c.gone_signals)})" if c.gone_signals else "")
+        for c in tripped
+    )
+    return (
+        f"death probe: nearly every posting asked on a host answered gone — {hosts}; "
+        "a site-wide page change would close them all on the next run, so check the host first"
     )
 
 
@@ -843,6 +877,7 @@ def sweep_unwatched_deaths(
         if result.signal in CLOSING_SIGNALS:
             gone += 1
             tally.gone += 1
+            tally.gone_signals[result.signal] += 1
             strikes += 1
         elif result.verdict == "alive":
             alive += 1

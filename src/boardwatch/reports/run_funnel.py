@@ -885,6 +885,9 @@ class DeathProbeCost:
     alive: int
     unknown: int
     closed: int
+    #: Each closing signal and how many of `gone` it struck, most first (D-754). Read by the
+    #: mass-death alert to name what struck; not in the funnel artifact.
+    gone_signals: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)

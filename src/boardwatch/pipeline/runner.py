@@ -107,6 +107,7 @@ from boardwatch.notify.liveness_blind import check_liveness_blind
 from boardwatch.notify.scan_health import degraded_scan_alert, scan_outage_alert
 from boardwatch.pipeline.death_probe import (
     ListingProber,
+    mass_death_alert,
     strike_from_shortlist,
     sweep_unwatched_deaths,
 )
@@ -4226,6 +4227,18 @@ def _run_pipeline_leased(
                     _record_run_error(engine, run_id, degraded)
             except Exception as exc:  # noqa: BLE001 - a mute alert beats a lost finalize
                 console.print(f"  ! degraded-scan alert not recorded: {exc}", markup=False)
+        # Mass-death soft alert (D-754). The sweep's strikes are already written; a site-wide page
+        # change that struck every row of one host closes them all on the next run, so this is
+        # the owner's one run to look. Same guard as its siblings, above `_emit_morning`.
+        if summary.death_probe is not None and summary.death_probe.cost is not None:
+            try:
+                mass_death = mass_death_alert(summary.death_probe.cost)
+                if mass_death is not None:
+                    console.print(f"  ! {mass_death}", markup=False)
+                    summary.errors.append(mass_death)
+                    _record_run_error(engine, run_id, mass_death)
+            except Exception as exc:  # noqa: BLE001 - a mute alert beats a lost finalize
+                console.print(f"  ! mass-death alert not recorded: {exc}", markup=False)
         # Delivery-drought soft alert. Intake can be healthy while the tailor, rank, or delivery
         # path silently ships nothing; the heartbeat stays green and intake-death cannot see it
         # (net-new > 0). Fires only when the last clean runs each judged a candidate yet

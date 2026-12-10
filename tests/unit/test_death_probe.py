@@ -43,6 +43,7 @@ from boardwatch.pipeline.death_probe import (
     parse_listing,
     sweep_unwatched_deaths,
 )
+from boardwatch.reports.run_funnel import DeathProbeCost
 from boardwatch.scan.apply import apply_board
 from boardwatch.store import tables
 from boardwatch.store.db import ensure_schema, get_engine
@@ -1566,6 +1567,9 @@ def test_the_sweep_times_each_probe_and_files_it_under_its_kind_and_host(
     assert asked_hosts.count("a.example") == rows["url", "a.example"].asked == 2
     assert rows["url", "a.example"].seconds == pytest.approx(4.0)
     assert (rows["url", "a.example"].gone, rows["url", "a.example"].closed) == (2, 1)
+    # D-754: what struck each host, for the mass-death alert. Mutation watched failing: no tally.
+    assert rows["url", "a.example"].gone_signals == (("refetch_gone", 2),)
+    assert rows["url", "b.example"].gone_signals == ()
     assert _row(engine, a1)[0] == "closed"
     assert (rows["url", "b.example"].asked, rows["url", "b.example"].alive) == (1, 1)
     assert rows["url", "b.example"].seconds == pytest.approx(0.5)
@@ -1596,3 +1600,46 @@ def test_a_url_httpx_cannot_parse_is_costed_under_one_row_and_never_ends_the_swe
     assert report.attempted == 2 and report.unknown == 2
     assert report.cost is not None
     assert {(c.host, c.asked) for c in report.cost} == {("(invalid url)", 1), ("b.example", 1)}
+
+
+def _cost(host: str, asked: int, gone: int, *, kind: str = "url",
+          signals: tuple[tuple[str, int], ...] = ()) -> DeathProbeCost:
+    return DeathProbeCost(kind=kind, host=host, asked=asked, seconds=0.0, gone=gone,
+                          alive=asked - gone, unknown=0, closed=0, gone_signals=signals)
+
+
+@pytest.mark.parametrize(
+    ("asked", "gone", "kind", "alerts"),
+    [
+        (20, 18, "url", True),  # exactly the ruled floor: 20 asked, 90% gone
+        (20, 17, "url", False),  # 85%
+        (19, 19, "url", False),  # every row gone, one short of the floor
+        (20, 20, "linkedin_guest", True),
+        (30, 30, "listing", False),  # `asked` counts companies there
+    ],
+)
+def test_the_mass_death_alert_trips_at_twenty_asked_and_ninety_percent_gone(
+    asked: int, gone: int, kind: str, alerts: bool
+) -> None:
+    """D-754, the owner's ruling: alert only, on a host with at least 20 postings asked and at
+    least 90% of them gone. Mutations watched failing: `>` for either `>=`; `listing` counted."""
+    from boardwatch.pipeline.death_probe import mass_death_alert
+
+    assert (mass_death_alert([_cost("h.example", asked, gone, kind=kind)]) is not None) is alerts
+
+
+def test_the_mass_death_alert_names_each_host_and_what_struck_it() -> None:
+    from boardwatch.pipeline.death_probe import mass_death_alert
+
+    alert = mass_death_alert([
+        _cost("quiet.example", 40, 2),
+        _cost("jobs.apple.com", 25, 25, signals=(("apple_unposted", 24), ("refetch_gone", 1))),
+        _cost("careers.saic.com", 30, 30, signals=(("page_marked_closed", 30),)),
+    ])
+
+    assert alert is not None
+    assert "careers.saic.com 30 of 30 (page_marked_closed 30); " in alert
+    assert "jobs.apple.com 25 of 25 (apple_unposted 24, refetch_gone 1)" in alert
+    assert alert.index("careers.saic.com") < alert.index("jobs.apple.com")
+    assert "quiet.example" not in alert
+    assert mass_death_alert([]) is None
