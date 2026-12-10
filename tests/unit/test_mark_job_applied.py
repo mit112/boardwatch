@@ -361,6 +361,67 @@ def test_an_undated_import_sets_no_floor_for_its_first_answer(engine: Engine) ->
         assert app is not None and latest_event_at(conn, now_mark) == app.submitted_at
 
 
+def test_the_undo_of_an_unapply_keeps_the_date_and_marks_the_event(engine: Engine) -> None:
+    """Group D follow-up 12: the page's Undo of an un-apply (`revert=True`) puts the SAME
+    submission back. Its date stays, no `sent` is recorded, and the event says it is a revert.
+    Mutation watched failing: re-stamping on a revert (the date becomes the Undo's)."""
+    applied_at = NOW - timedelta(days=10)
+    with engine.begin() as conn:
+        job_id = _job(conn)
+        posting_id, _ = _posting(conn, job_id=job_id)
+        app_id = create_application(conn, job_id=job_id, status="interested", source="user")
+        set_application_status(
+            conn, application_id=app_id, to_status="applied", source="user",
+            occurred_at=applied_at,
+        )
+    with engine.begin() as conn:
+        mark_job_unapplied(conn, posting_id=posting_id, source="web")
+        result = mark_job_applied(conn, posting_id=posting_id, source="web", revert=True)
+    with engine.connect() as conn:
+        app = get_application(conn, app_id)
+        last = get_application_events(conn, app_id)[-1]
+    assert result.outcome is MarkOutcome.TRANSITIONED
+    assert app is not None and app.status == "applied" and app.submitted_at == applied_at
+    assert (last.from_status, last.to_status, last.detail_json) == (
+        "withdrawn", "applied", {"revert": True},
+    )
+    _assert_fks_clean(engine)
+
+
+@pytest.mark.parametrize("answered", ["interviewing", "rejected", "offer"])
+def test_the_undo_of_an_unapply_restores_the_answer_it_had(engine: Engine, answered: str) -> None:
+    """"Undo this record" is offered on answered rows too: its Undo puts back the status the
+    withdrawal took it from, not `applied`. Mutation watched failing: always `applied`."""
+    with engine.begin() as conn:
+        job_id = _job(conn)
+        posting_id, _ = _posting(conn, job_id=job_id)
+        app_id = create_application(conn, job_id=job_id, status="applied", source="user")
+        set_application_status(conn, application_id=app_id, to_status=answered, source="user")  # type: ignore[arg-type]
+        mark_job_unapplied(conn, posting_id=posting_id, source="web")
+        mark_job_applied(conn, posting_id=posting_id, source="web", revert=True)
+    with engine.connect() as conn:
+        app = get_application(conn, app_id)
+    assert app is not None and app.status == answered
+
+
+@pytest.mark.parametrize("status", [None, "interested", "applied"])
+def test_a_revert_with_nothing_withdrawn_to_undo_changes_nothing(
+    engine: Engine, status: str | None
+) -> None:
+    """Only a withdrawn attempt can be put back: no attempt, an `interested` one, or one already
+    applied answers UNCHANGED and writes no event."""
+    with engine.begin() as conn:
+        job_id = _job(conn)
+        posting_id, _ = _posting(conn, job_id=job_id)
+        if status is not None:
+            create_application(conn, job_id=job_id, status=status, source="user")  # type: ignore[arg-type]
+        before = _row_count(conn, application_events)
+        result = mark_job_applied(conn, posting_id=posting_id, source="web", revert=True)
+        after = _row_count(conn, application_events)
+    assert result.outcome is MarkOutcome.UNCHANGED
+    assert after == before
+
+
 def test_marking_one_posting_applies_the_whole_job(engine: Engine) -> None:
     """Two postings, one canonical job: the sibling must read as applied too."""
     with engine.begin() as conn:

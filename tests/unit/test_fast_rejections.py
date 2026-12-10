@@ -80,6 +80,17 @@ def test_a_two_day_answer_across_a_dst_change_is_48_hours() -> None:
     assert [(r.application_id, hours) for r, hours in listed] == [(1, 48.0)]
 
 
+def test_a_rejection_undone_by_a_move_back_to_applied_is_not_listed() -> None:
+    """Group D follow-up 3: a mis-clicked rejection 5 h after submitting, undone, is no answer.
+    The store read builds each record from `cycle`, which drops the corrected rejection."""
+    from boardwatch.reports.outcomes import cycle
+
+    rec = _record(1, path=(("rejected", 5.0), ("applied", 5.5)))
+    corrected = Record(1, "applied", SENT, cycle(rec.events), None)
+    assert fr.select_fast_rejections([corrected]) == []
+    assert [r.application_id for r, _h in fr.select_fast_rejections([rec])] == [1]
+
+
 def test_an_imported_rejection_is_excluded() -> None:
     """A rejection event written by an import is not a dated answer. Mutation watched failing:
     the source check dropped."""

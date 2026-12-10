@@ -2463,6 +2463,43 @@ def test_fast_rejections_route_serves_the_stats_list(live: Live, engine: Engine)
     assert call(live, "/api/fast-rejections").status == 401
 
 
+def test_the_undo_routes_put_the_same_submission_back(live: Live, engine: Engine) -> None:
+    """Group D follow-up 12. `reapplied` is the Undo of `unapplied`, and `"revert": true` the
+    status toast's Undo: both keep `submitted_at` and mark their event as a revert, where a plain
+    re-mark would re-stamp the date. A `revert` that is not a boolean is refused."""
+    with engine.begin() as conn:
+        posting_id, job_id = _deliver(conn, "one")
+    call(live, f"/api/queue/{posting_id}/applied", method="POST", bearer=live.token)
+    application_id = _application_id(engine, job_id)
+
+    def submitted() -> object:
+        with engine.connect() as conn:
+            return conn.execute(select(applications.c.submitted_at)).scalar_one()
+
+    first = submitted()
+    call(live, f"/api/queue/{posting_id}/unapplied", method="POST", bearer=live.token)
+    back = call(live, f"/api/queue/{posting_id}/reapplied", method="POST", bearer=live.token)
+    assert back.json() == {"outcome": "transitioned", "job_id": job_id}
+    assert submitted() == first
+    again = call(live, f"/api/queue/{posting_id}/reapplied", method="POST", bearer=live.token)
+    assert again.json()["outcome"] == "unchanged"
+
+    status = f"/api/applications/{application_id}/status"
+    call(live, status, method="POST", bearer=live.token, body={"status": "withdrawn"})
+    refused = call(live, status, method="POST", bearer=live.token,
+                   body={"status": "applied", "revert": "yes"})
+    assert refused.status == 400
+    undone = call(live, status, method="POST", bearer=live.token,
+                  body={"status": "applied", "revert": True})
+    assert undone.status == 200, undone.body[:200]
+    assert submitted() == first
+    with engine.connect() as conn:
+        details = conn.execute(
+            select(application_events.c.detail_json).order_by(application_events.c.id)
+        ).scalars().all()
+    assert [d for d in details if d == {"revert": True}] == [{"revert": True}] * 2
+
+
 def test_a_status_move_appends_one_event_and_a_repeat_appends_none(
     live: Live, engine: Engine
 ) -> None:

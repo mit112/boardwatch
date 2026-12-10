@@ -152,6 +152,10 @@ export const markApplied = (postingId: number): Promise<AppliedResponse> =>
 export const unapply = (postingId: number): Promise<AppliedResponse> =>
   request<AppliedResponse>(`/api/queue/${String(postingId)}/unapplied`, "POST");
 
+/** The Undo of `unapply`: the same submission put back, its date kept (group D follow-up 12). */
+export const reapply = (postingId: number): Promise<AppliedResponse> =>
+  request<AppliedResponse>(`/api/queue/${String(postingId)}/reapplied`, "POST");
+
 export const markSkipped = (postingId: number): Promise<SkipResponse> =>
   request<SkipResponse>(`/api/queue/${String(postingId)}/skipped`, "POST");
 
@@ -224,11 +228,17 @@ export const setApplicationStatus = (
   status: string,
   note?: string,
   when?: { occurred_at?: string; stage?: string },
+  revert = false,
 ): Promise<ApplicationStatusResponse> =>
   request<ApplicationStatusResponse>(
     `/api/applications/${String(applicationId)}/status`,
     "POST",
-    { status, ...(note === undefined ? {} : { note }), ...(when ?? {}) },
+    {
+      status,
+      ...(note === undefined ? {} : { note }),
+      ...(when ?? {}),
+      ...(revert ? { revert: true } : {}),
+    },
   );
 
 export const addApplicationNote = (

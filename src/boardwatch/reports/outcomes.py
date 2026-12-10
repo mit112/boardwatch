@@ -93,6 +93,8 @@ class Event:
     sent: Mapping[str, Any] | None = None
     #: `application_events.source`: who wrote the event (`user`, `web`, `import`, ...).
     source: str | None = None
+    #: The event is an Undo of the change before it (`detail_json.revert`, group D follow-up 12).
+    revert: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,18 +129,40 @@ class Fold:
 # --------------------------------------------------------------------------------- the reading
 
 
+def _corrects(e: Event) -> bool:
+    """Whether `e` cancels the change before it rather than recording something that happened:
+    an Undo (`revert`), or a move from an answer back to `applied`, which no employer makes, so
+    it can only correct a mis-recorded answer (group D follow-ups 3 and 12)."""
+    return e.event_type == "status_change" and (
+        e.revert or (e.to_status == "applied" and e.from_status in RESPONSE_STATUSES)
+    )
+
+
 def cycle(events: Sequence[Event]) -> tuple[Event, ...]:
     """The events from the latest move into the applied set onward, in ledger order: the
     creation as an applied status, or a move into one from outside it (a re-apply after a
-    withdrawal). With no such move, every event."""
-    start = 0
-    for i, e in enumerate(events):
+    withdrawal). With no such move, every event.
+
+    A correction (`_corrects`) is not an event of the cycle: it removes the change it undoes (the
+    latest kept status event, notes skipped, when that is the status it moves away from, and never
+    the cycle's entry) and never starts a cycle, so
+    an Undo after a withdrawal keeps the cycle and its submission, and an Undo after a mis-clicked
+    rejection leaves no answer behind."""
+    kept: list[Event] = []
+    for e in events:
+        if _corrects(e):
+            # The latest status event kept, skipping notes; never the cycle's own entry.
+            moves = [i for i, k in enumerate(kept) if k.event_type != "note"]
+            if len(moves) > 1 and kept[moves[-1]].to_status == e.from_status:
+                del kept[moves[-1]]
+            continue
         entered = e.to_status in APPLIED_STATUSES and (
             e.event_type == "created" or e.from_status not in APPLIED_STATUSES
         )
         if entered:
-            start = i
-    return tuple(events[start:])
+            kept = []
+        kept.append(e)
+    return tuple(kept)
 
 
 def load_records(conn: Connection) -> list[Record]:
@@ -168,6 +192,7 @@ def load_records(conn: Connection) -> list[Record]:
                 row.to_status, to_naive_utc(row.occurred_at), to_naive_utc(row.recorded_at),
                 event_type=str(row.event_type), from_status=row.from_status,
                 sent=sent if isinstance(sent, dict) else None, source=row.source,
+                revert=detail.get("revert") is True,
             ))
             if row.event_type == "created" and row.source == IMPORT_SOURCE:
                 undated.add(row.application_id)

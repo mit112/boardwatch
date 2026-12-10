@@ -213,6 +213,86 @@ def test_a_re_application_does_not_inherit_the_cycle_it_replaced() -> None:
     assert (f.responded, f.offer, f.resolved, f.days_to_answer) == (False, False, False, None)
 
 
+def test_an_undo_after_a_withdrawal_keeps_the_cycle_and_its_submission() -> None:
+    """Group D follow-up 12. Applied 60 days ago, withdrawn by mistake, put back by Undo: the
+    cycle is the original one, from the original submission, so it has resolved. Mutation watched
+    failing: reading the revert as a new entry (the cycle starts at the Undo, in flight)."""
+    t0 = NOW - timedelta(days=60)
+    slip = t0 + timedelta(days=20)
+    events = (
+        oc.Event("applied", t0, t0, event_type="created"),
+        oc.Event("withdrawn", slip, slip, from_status="applied"),
+        oc.Event("applied", slip, slip, from_status="withdrawn", revert=True),
+    )
+    current = oc.cycle(events)
+    assert [(e.to_status, e.occurred_at) for e in current] == [("applied", t0)]
+    f = oc.fold(oc.Record(1, "applied", t0, current, None), NOW)
+    assert (f.resolved, f.responded) == (True, False)
+
+
+def test_a_move_from_an_answer_back_to_applied_removes_the_answer() -> None:
+    """Group D follow-up 3. A rejection recorded by mistake and corrected an hour later (the
+    toast's Undo, or `track status` by hand): no answer is left, so nothing responded. Mutation
+    watched failing: keeping the correction as an ordinary event (responded)."""
+    t0 = NOW - timedelta(days=3)
+    events = (
+        oc.Event("applied", t0, t0, event_type="created"),
+        oc.Event("rejected", t0 + timedelta(hours=5), t0 + timedelta(hours=5),
+                 from_status="applied"),
+        oc.Event("applied", t0 + timedelta(hours=6), t0 + timedelta(hours=6),
+                 from_status="rejected"),
+    )
+    current = oc.cycle(events)
+    assert [e.to_status for e in current] == ["applied"]
+    assert oc.fold(oc.Record(1, "applied", t0, current, None), NOW).responded is False
+
+
+def test_a_correction_cancels_only_the_change_it_undoes() -> None:
+    """An interview, then a mis-clicked rejection corrected back to `applied`: the interview stays.
+    Mutation watched failing: a correction that resets the cycle to its entry."""
+    t0 = NOW - timedelta(days=30)
+    events = (
+        oc.Event("applied", t0, t0, event_type="created"),
+        oc.Event("interviewing", t0 + timedelta(days=4), t0 + timedelta(days=4),
+                 from_status="applied"),
+        oc.Event("rejected", t0 + timedelta(days=9), t0 + timedelta(days=9),
+                 from_status="interviewing"),
+        oc.Event("applied", t0 + timedelta(days=9), t0 + timedelta(days=9),
+                 from_status="rejected"),
+    )
+    assert [e.to_status for e in oc.cycle(events)] == ["applied", "interviewing"]
+
+
+def test_a_note_between_a_change_and_its_correction_does_not_block_it() -> None:
+    """A rejection, a note, then the correction: the rejection still goes, the note stays.
+    Mutation watched failing: matching only the last kept event (the note blocks the cancel)."""
+    t0 = NOW - timedelta(days=3)
+    events = (
+        oc.Event("applied", t0, t0, event_type="created"),
+        oc.Event("rejected", t0 + timedelta(hours=5), t0 + timedelta(hours=5),
+                 from_status="applied"),
+        oc.Event(None, t0 + timedelta(hours=5), t0 + timedelta(hours=5), event_type="note"),
+        oc.Event("applied", t0 + timedelta(hours=6), t0 + timedelta(hours=6),
+                 from_status="rejected", revert=True),
+    )
+    assert [(e.event_type, e.to_status) for e in oc.cycle(events)] == [
+        ("created", "applied"), ("note", None),
+    ]
+
+
+def test_a_correction_never_removes_the_cycles_entry() -> None:
+    """An application recorded as rejected from the start, then corrected: the entry stays, so
+    the cycle is never empty. A known limit, not a claim (ticket, group D): it still reads as
+    answered. Mutation watched failing: dropping the guard (an empty cycle)."""
+    t0 = NOW - timedelta(days=3)
+    events = (
+        oc.Event("rejected", t0, t0, event_type="created"),
+        oc.Event("applied", t0 + timedelta(hours=1), t0 + timedelta(hours=1),
+                 from_status="rejected"),
+    )
+    assert [e.to_status for e in oc.cycle(events)] == ["rejected"]
+
+
 def test_an_answer_on_the_creation_event_counts_but_has_no_timing() -> None:
     """An import created as `rejected`: responded, but no submission time, so it is out of the
     median and counted. Mutation watched failing: timing from the creation event (a 0-day
@@ -403,6 +483,35 @@ def test_withdrawn_left_out_counts_only_sent_latest_attempts(
     with engine.connect() as conn:
         assert oc.count_withdrawn(conn) == 2
     engine.dispose()
+
+
+def test_load_records_reads_an_undo_back_to_the_original_submission(
+    _scratch: None, tmp_path: Path
+) -> None:
+    """Through the store: applied 40 days ago, withdrawn, put back with `revert=True`. The record
+    the report reads is the original cycle. Mutation watched failing: `load_records` not reading
+    `detail_json.revert` (the cycle restarts at the Undo)."""
+    from sqlalchemy import insert
+
+    from boardwatch.store.applications import create_application, set_application_status
+    from boardwatch.store.db import ensure_schema, get_engine
+    from boardwatch.store.tables import jobs
+
+    t0 = datetime(2026, 10, 1, 12, 0)
+    engine = get_engine(tmp_path / "data")
+    ensure_schema(engine)
+    with engine.begin() as conn:
+        job = int(conn.execute(insert(jobs).values(created_at=t0)).inserted_primary_key[0])
+        app = create_application(conn, job_id=job, status="applied", source="user",
+                                 occurred_at=t0)
+        set_application_status(conn, application_id=app, to_status="withdrawn", source="web")
+        set_application_status(conn, application_id=app, to_status="applied", source="web",
+                               revert=True)
+    with engine.connect() as conn:
+        (record,) = oc.load_records(conn)
+    engine.dispose()
+    assert [(e.to_status, e.occurred_at) for e in record.events] == [("applied", t0)]
+    assert record.submitted_at == t0
 
 
 def test_the_text_output_names_every_count_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
