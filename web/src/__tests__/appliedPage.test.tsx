@@ -29,6 +29,7 @@ vi.mock("../api/client", () => ({
   getApplicationEvents: vi.fn(),
   getApplicationSent: vi.fn(),
   markApplied: vi.fn(),
+  reapply: vi.fn(),
   markSkipped: vi.fn(),
   unskip: vi.fn(),
   unapply: vi.fn(),
@@ -48,6 +49,7 @@ import {
   getApplied,
   getQueue,
   markApplied,
+  reapply,
   setApplicationStatus,
   setJobFollowUp,
   unapply,
@@ -212,7 +214,7 @@ describe("the row's controls", () => {
     const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
     await renderApplied(appliedResponse([row]));
     vi.mocked(unapply).mockResolvedValue({ outcome: "transitioned", job_id: row.job_id });
-    vi.mocked(markApplied).mockResolvedValue({ outcome: "created", job_id: row.job_id });
+    vi.mocked(reapply).mockResolvedValue({ outcome: "transitioned", job_id: row.job_id });
 
     fireEvent.click(screen.getByRole("button", { name: "Undo this record" }));
     await act(async () => {
@@ -226,12 +228,14 @@ describe("the row's controls", () => {
     expect(toast.textContent ?? "").toMatch(/status is now withdrawn/);
     expect(toast.textContent ?? "").toMatch(/Undo records it again/);
 
-    // And the undo is real: it calls the forward route rather than restoring the row on screen.
+    // And the undo is real, and puts the SAME submission back (its date kept, group D follow-up
+    // 12) rather than recording a new one through the forward route.
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(vi.mocked(markApplied)).toHaveBeenCalledWith(row.posting_id);
+    expect(vi.mocked(reapply)).toHaveBeenCalledWith(row.posting_id);
+    expect(vi.mocked(markApplied)).not.toHaveBeenCalled();
   });
 
   it("does not claim a withdrawal the server says it did not make", async () => {
@@ -621,7 +625,14 @@ describe("the application lifecycle", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await settle();
-    expect(vi.mocked(setApplicationStatus)).toHaveBeenLastCalledWith(row.application_id, "applied");
+    // Marked as a revert, so the report drops the move it undoes (group D follow-ups 3 and 12).
+    expect(vi.mocked(setApplicationStatus)).toHaveBeenLastCalledWith(
+      row.application_id,
+      "applied",
+      undefined,
+      undefined,
+      true,
+    );
   });
 
   it("sends the chosen day, and the stage only with a move to interviewing", async () => {
@@ -894,6 +905,9 @@ describe("the application lifecycle", () => {
     expect(vi.mocked(setApplicationStatus)).toHaveBeenLastCalledWith(
       row.application_id,
       "interviewing",
+      undefined,
+      undefined,
+      true,
     );
   });
 

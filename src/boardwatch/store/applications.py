@@ -369,7 +369,14 @@ def set_application_status(
     note: str | None = None,
     occurred_at: datetime | None = None,
     detail: dict[str, Any] | None = None,
+    revert: bool = False,
 ) -> None:
+    """Move one application to `to_status`, appending its `status_change` event.
+
+    `revert` marks the move as an UNDO of the change before it (group D follow-up 12): the event
+    carries `{"revert": true}`, and a move back into applied keeps the `submitted_at` the
+    application already had, since undoing a withdrawal is not a new submission. The report
+    reads a revert as cancelling the event it undoes (`reports.outcomes.cycle`)."""
     current = conn.execute(
         select(applications.c.status, applications.c.submitted_at).where(
             applications.c.id == application_id
@@ -380,9 +387,11 @@ def set_application_status(
     # Stamped on a move into applied from outside the applied set: the first submission, or a
     # new one after an undo (`withdrawn`), whose date the earlier mark's would misstate (T335).
     if to_status == "applied" and (
-        submitted_at is None or current.status not in APPLIED_STATUSES
+        submitted_at is None or (current.status not in APPLIED_STATUSES and not revert)
     ):
         submitted_at = occurred
+    if revert:
+        detail = {**(detail or {}), "revert": True}
     conn.execute(
         update(applications)
         .where(applications.c.id == application_id)
@@ -502,7 +511,12 @@ class MarkResult:
 
 
 def mark_job_applied(
-    conn: Connection, *, posting_id: int, source: str, sent: dict[str, Any] | None = None
+    conn: Connection,
+    *,
+    posting_id: int,
+    source: str,
+    sent: dict[str, Any] | None = None,
+    revert: bool = False,
 ) -> MarkResult:
     """Record "I applied to this" for the job behind `posting_id`, idempotently.
 
@@ -528,6 +542,11 @@ def mark_job_applied(
     re-POST would name whatever the PDF path holds NOW, which after a re-tailor is a résumé that
     was never sent. Its keys must be exactly `SENT_KEYS`, checked before any write.
 
+    `revert` is the Undo of `mark_job_unapplied` (group D follow-up 12): the attempt goes back
+    to the status its withdrawal left (`applied`, or the answer it had), with its `submitted_at`
+    kept and no new `sent`, because it is the same submission.
+    It acts only on an attempt that is `withdrawn` now; anything else is `UNCHANGED`.
+
     Runs entirely in the caller's transaction; it never begins or commits.
     """
     check_sent(sent)
@@ -545,8 +564,29 @@ def mark_job_applied(
         # sitting at `interested` above a submitted one is what the user is now marking.
         latest = attempts[-1]
         application_id = int(latest.id)
-        if latest.status in APPLIED_STATUSES:
+        if latest.status in APPLIED_STATUSES or (revert and latest.status != "withdrawn"):
             return MarkResult(MarkOutcome.UNCHANGED, job_id=job_id, application_id=application_id)
+        if revert:
+            # Back to the status the withdrawal took it from (an answered attempt stays
+            # answered), `applied` when the ledger does not say.
+            came_from = conn.execute(
+                select(application_events.c.from_status)
+                .where(
+                    application_events.c.application_id == application_id,
+                    application_events.c.event_type == "status_change",
+                    application_events.c.to_status == "withdrawn",
+                )
+                .order_by(application_events.c.id.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            set_application_status(
+                conn, application_id=application_id,
+                to_status=came_from if came_from in APPLIED_STATUSES else "applied",
+                source=source, revert=True,
+            )
+            return MarkResult(
+                MarkOutcome.TRANSITIONED, job_id=job_id, application_id=application_id
+            )
         now_version = current_posting_versions(conn, [posting_id]).get(posting_id)
         set_application_status(
             conn, application_id=application_id, to_status="applied", source=source,
@@ -558,6 +598,8 @@ def mark_job_applied(
             ),
         )
         return MarkResult(MarkOutcome.TRANSITIONED, job_id=job_id, application_id=application_id)
+    if revert:  # nothing was ever recorded, so there is nothing to undo
+        return MarkResult(MarkOutcome.UNCHANGED, job_id=job_id)
     # A4: link the version the application was made against. A posting with no version row
     # links nothing rather than failing.
     current = current_posting_versions(conn, [posting_id]).get(posting_id)

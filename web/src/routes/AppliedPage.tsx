@@ -4,8 +4,8 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   clearJobFollowUp,
   getApplied,
-  markApplied,
   openPdf,
+  reapply,
   setApplicationStatus,
   setJobFollowUp,
   unapply,
@@ -769,7 +769,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
           push({
             message: `Undid the record for ${text(row.company)} — ${text(row.title)}. Its status is now withdrawn and the job is back on your list. Undo records it again.`,
             undo: () => {
-              void markApplied(postingId)
+              void reapply(postingId)
                 .then(() => load())
                 .catch((caught: unknown) => {
                   push({
@@ -838,7 +838,13 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
               ...(undoable
                 ? {
                     undo: () => {
-                      void setApplicationStatus(row.application_id, replaced)
+                      void setApplicationStatus(
+                        row.application_id,
+                        replaced,
+                        undefined,
+                        undefined,
+                        true,
+                      )
                         .then(() => load())
                         .catch((caught: unknown) => {
                           push({

@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format follows
 - **A rejection two days after applying counts as within 48 hours in any season.** Day-dated entries are each that
   day's noon, and across a daylight-saving change two days measured 47 or 49 hours, so the fast-rejection list
   depended on the time of year. The window is now measured on the local clock.
+- **Undo no longer rewrites an application's history in the outcomes report.** Undoing a withdrawal, or undoing
+  "Undo this record" on the Applied page, recorded a new submission dated at the Undo, so an application answered
+  weeks ago went back to "no answer yet" for 21 days. Undo now puts the same submission back, with its date and the
+  status it had. A rejection, interview or offer recorded by mistake and moved back to applied (by the toast's Undo
+  or by hand) is no longer counted as an answer or listed as a fast rejection.
 - **`run` refuses an unedited or missing résumé template before it scans.** The renderer refused it only at the first
   lead, after the scan and ranking had run (about 20 s on a fresh install, much longer on a large one). `run` now
   checks the template the same way first and exits 2 having written nothing (exit 1 always

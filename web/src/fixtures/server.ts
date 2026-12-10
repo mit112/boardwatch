@@ -657,7 +657,7 @@ function route(method: string, path: string, body: unknown): unknown {
   }
 
   const actionMatch =
-    /^\/api\/queue\/(\d+)\/(applied|unapplied|skipped|unskip|reported|unreport|disputed|undispute|followup|unfollowup|manual|unmanual|reveal)$/.exec(
+    /^\/api\/queue\/(\d+)\/(applied|unapplied|reapplied|skipped|unskip|reported|unreport|disputed|undispute|followup|unfollowup|manual|unmanual|reveal)$/.exec(
       path,
     );
   if (method === "POST" && actionMatch) {
@@ -682,6 +682,12 @@ function route(method: string, path: string, body: unknown): unknown {
       const known = appliedJobIds.has(row.job_id);
       if (known) moveStatus(row.job_id, "withdrawn", null);
       return { outcome: known ? "transitioned" : "unchanged", job_id: row.job_id };
+    }
+    if (action === "reapplied") {
+      // The Undo of `unapplied`: the same submission put back, its date kept (group D 12).
+      const back = !appliedJobIds.has(row.job_id);
+      if (back) moveStatus(row.job_id, "applied", null);
+      return { outcome: back ? "transitioned" : "unchanged", job_id: row.job_id };
     }
     if (action === "skipped") {
       skippedPostingIds.add(row.posting_id);

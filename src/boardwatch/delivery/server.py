@@ -238,7 +238,7 @@ _BATCH_WRITES: dict[str, tuple[Callable[[Connection, int, datetime], None], str]
 }
 _QUEUE_ACTION = re.compile(
     r"^/api/queue/(\d{1,18})/"
-    r"(applied|unapplied|skipped|unskip|reported|unreport|disputed|undispute|followup|unfollowup"
+    r"(applied|unapplied|reapplied|skipped|unskip|reported|unreport|disputed|undispute|followup|unfollowup"
     r"|manual|unmanual|reveal)$"
 )
 #: The applied history's follow-up write, keyed on a JOB rather than a posting. Disjoint from
@@ -861,10 +861,14 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if action == "applied"
             else None
         )
+        # `reapplied` is the Undo of `unapplied` (group D follow-up 12): the same submission put
+        # back, with no new `sent` and its `submitted_at` kept.
         result = self._write(
             lambda conn: (
                 mark_job_applied(conn, posting_id=posting_id, source="web", sent=sent)
                 if action == "applied"
+                else mark_job_applied(conn, posting_id=posting_id, source="web", revert=True)
+                if action == "reapplied"
                 else mark_job_unapplied(conn, posting_id=posting_id, source="web")
             )
         )
@@ -1206,6 +1210,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if not isinstance(day, str | None) or not isinstance(stage, str | None):
             self._error(HTTPStatus.BAD_REQUEST, "occurred_at and stage must be strings")
             return
+        # The toast's Undo of the change before this one (group D follow-up 12).
+        revert = body.get("revert", False)
+        if not isinstance(revert, bool):
+            self._error(HTTPStatus.BAD_REQUEST, "revert must be true or false")
+            return
 
         def work(conn: Connection) -> tuple[str, str | None]:
             current = get_application(conn, application_id)
@@ -1228,6 +1237,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 note=text_note,
                 occurred_at=occurred_at,
                 detail=detail,
+                revert=revert,
             )
             return "transitioned", str(current.status)
 
