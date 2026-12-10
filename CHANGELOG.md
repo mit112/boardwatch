@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **An application imported without a date can take an answer from before the import.** Its recorded submission is
+  the moment of the import, and a rejection months earlier was refused as "before this application's last recorded
+  change". An undated import now has no such floor; a dated one and one recorded here keep theirs.
+- **A rejection two days after applying counts as within 48 hours in any season.** Day-dated entries are each that
+  day's noon, and across a daylight-saving change two days measured 47 or 49 hours, so the fast-rejection list
+  depended on the time of year. The window is now measured on the local clock.
 - **`run` refuses an unedited or missing résumé template before it scans.** The renderer refused it only at the first
   lead, after the scan and ranking had run (about 20 s on a fresh install, much longer on a large one). `run` now
   checks the template the same way first and exits 2 having written nothing (exit 1 always

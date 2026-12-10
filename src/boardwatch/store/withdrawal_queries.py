@@ -86,8 +86,18 @@ def withdrawals(conn: Connection) -> dict[str, Any]:
                 when = _naive(r.occurred_at)
                 undated = r.source == "import" and when == _naive(e.created_at)
                 at = None if undated else when
-        if not seen and e.submitted_at is not None:
-            return _naive(e.submitted_at)
+        if not seen:
+            # A withdrawal dated before an undated import's own creation (allowed since an undated
+            # import has no floor, group D follow-up 14) has no known submission either: the
+            # fallback `submitted_at` is the import time, which would read as negative days.
+            if any(
+                r.event_type == "created" and r.source == "import"
+                and _naive(r.occurred_at) == _naive(e.created_at)
+                for r in events
+            ):
+                return None
+            if e.submitted_at is not None:
+                return _naive(e.submitted_at)
         return at
 
     if not first:

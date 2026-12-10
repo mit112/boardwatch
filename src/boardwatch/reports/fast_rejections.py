@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, select
@@ -72,10 +72,18 @@ def select_fast_rejections(records: Iterable[Record]) -> list[tuple[Record, floa
         )
         if not answers or answers[0].to_status != "rejected" or answers[0].source == IMPORT_SOURCE:
             continue
-        elapsed = answers[0].occurred_at - events[0].occurred_at
+        # On this machine's wall clock (group D follow-up 15): a day-dated submission and answer
+        # are each that day's local noon, so two days apart is 48 h in any season, where UTC
+        # would read 47 h or 49 h across a DST change. A clicked one moves by that hour at most.
+        elapsed = _local(answers[0].occurred_at) - _local(events[0].occurred_at)
         if timedelta(0) <= elapsed <= timedelta(hours=FAST_REJECTION_HOURS):
             out.append((record, elapsed.total_seconds() / 3600))
     return out
+
+
+def _local(moment: datetime) -> datetime:
+    """A naive-UTC instant as this machine's naive local wall-clock time."""
+    return moment.replace(tzinfo=UTC).astimezone().replace(tzinfo=None)
 
 
 def abstains(audit: AuditView) -> list[dict[str, Any]]:

@@ -143,6 +143,24 @@ def test_an_import_withdrawal_is_after_applying_and_dated_only_when_the_import_w
     assert (got[dated]["kind"], got[dated]["days_after_applying"]) == ("after_applying", 3.0)
 
 
+def test_a_withdrawal_dated_before_an_undated_import_has_no_days(engine: Engine) -> None:
+    """Group D follow-up 14 lets an undated import take a change dated before its import, so a
+    withdrawal can precede the `created` event. Its submission is unknown: no days, never the
+    import time read as negative days. Mutation watched failing: the `submitted_at` fallback."""
+    with engine.begin() as conn:
+        _, job = _deliver(conn, "w9", judge=False)
+        undated = _app(conn, job, "withdrawn", D0)  # imported on D0 as applied, no date given
+        conn.execute(
+            insert(application_events).values(
+                application_id=undated, event_type="created", from_status=None,
+                to_status="applied", occurred_at=D0, recorded_at=D0, source="import",
+            )
+        )
+        _event(conn, undated, "status_change", "applied", "withdrawn", D0 - timedelta(days=90))
+        got = {w["application_id"]: w for w in withdrawals(conn)["withdrawals"]}
+    assert got[undated]["days_after_applying"] is None
+
+
 def test_days_count_from_the_standing_cycles_submission(engine: Engine) -> None:
     """Applied day 0, withdrawn day 1, reapplied day 9, withdrawn day 10: 1.0 day, not 10."""
     with engine.begin() as conn:
