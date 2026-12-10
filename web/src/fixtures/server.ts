@@ -49,7 +49,7 @@ function logEvent(jobId: number, event: Omit<ApplicationEvent, "id" | "occurred_
 /** The statuses that read as submitted, as the server's `APPLIED_STATUSES` holds them. */
 const SUBMITTED = new Set(["applied", "interviewing", "offer", "rejected"]);
 
-function moveStatus(jobId: number, to: string, note: string | null): void {
+function moveStatus(jobId: number, to: string, note: string | null, stage: string | null = null): void {
   const from = statusByJob.get(jobId) ?? null;
   statusByJob.set(jobId, to);
   if (SUBMITTED.has(to)) appliedJobIds.add(jobId);
@@ -58,7 +58,7 @@ function moveStatus(jobId: number, to: string, note: string | null): void {
     jobId,
     from === null
       ? { event_type: "created", from_status: null, to_status: to, note }
-      : { event_type: "status_change", from_status: from, to_status: to, note },
+      : { event_type: "status_change", from_status: from, to_status: to, note, stage },
   );
 }
 const skippedPostingIds = new Set<number>();
@@ -598,7 +598,7 @@ function route(method: string, path: string, body: unknown): unknown {
     const jobId = Number(appMatch[1]);
     const current = statusByJob.get(jobId);
     if (current === undefined) throw new FixtureError(404, "no such application");
-    const sent = (body ?? {}) as { status?: unknown; note?: unknown };
+    const sent = (body ?? {}) as { status?: unknown; note?: unknown; stage?: unknown };
     // The server's own note rules: text or absent, at most 2,000 characters once trimmed.
     if (sent.note != null && typeof sent.note !== "string") {
       throw new FixtureError(400, "a note must be text");
@@ -623,7 +623,7 @@ function route(method: string, path: string, body: unknown): unknown {
         if (note !== null) throw new FixtureError(409, `the application is already ${to}`);
         return { outcome: "unchanged", status: to, from_status: current };
       }
-      moveStatus(jobId, to, note);
+      moveStatus(jobId, to, note, typeof sent.stage === "string" ? sent.stage : null);
       return { outcome: "transitioned", status: to, from_status: current };
     }
   }

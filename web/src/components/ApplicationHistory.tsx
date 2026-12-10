@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { addApplicationNote, getApplicationEvents } from "../api/client";
 import type { ApplicationEvent } from "../api/types";
 import { formatTimestampWithYear } from "../lib/format";
+import { stageLabel } from "../lib/interviewStages";
 
 /*
  * One application's ledger, and the box that adds a note to it.
@@ -18,6 +19,11 @@ const NOTE_MAX_CHARS = 2000;
 
 /** What one event says, in words. A type this bundle does not know reads as itself. */
 function describe(event: ApplicationEvent): string {
+  const change = describeChange(event);
+  return event.stage == null ? change : `${change} (${stageLabel(event.stage)})`;
+}
+
+function describeChange(event: ApplicationEvent): string {
   switch (event.event_type) {
     case "created":
       return `recorded as ${event.to_status ?? "unknown"}`;

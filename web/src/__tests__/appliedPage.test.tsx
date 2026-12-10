@@ -799,6 +799,7 @@ describe("the application lifecycle", () => {
           occurred_at: "2026-09-20T15:30:00+00:00",
           source: "user",
           note: "recruiter screen",
+          stage: "recruiter_screen",
         },
       ],
     });
@@ -813,7 +814,8 @@ describe("the application lifecycle", () => {
     expect(vi.mocked(getApplicationEvents)).toHaveBeenCalledWith(row.application_id);
     const ledger = screen.getByRole("list", { name: "History of Acme Corp — Backend Engineer" });
     expect(within(ledger).getByText("recorded as applied")).toBeTruthy();
-    expect(within(ledger).getByText("applied → interviewing")).toBeTruthy();
+    // Group D (18): the move's stage, by its label. Mutation watched failing: `stage` unread.
+    expect(within(ledger).getByText("applied → interviewing (Recruiter screen)")).toBeTruthy();
     expect(within(ledger).getByText("recruiter screen")).toBeTruthy();
 
     const loadsBefore = vi.mocked(getApplied).mock.calls.length;

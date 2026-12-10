@@ -1,4 +1,5 @@
 import { applicationSite } from "../lib/applicationSite";
+import { INTERVIEW_STAGES } from "../lib/interviewStages";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -183,15 +184,6 @@ function PostingStanding({ row }: { row: AppliedRow }) {
 }
 
 /** Whole days since an ISO timestamp, on this machine's clock. */
-/** Interview stages a move to `interviewing` may name (T397); the server's closed catalog. */
-const INTERVIEW_STAGES = [
-  ["recruiter_screen", "Recruiter screen"],
-  ["assessment", "Assessment"],
-  ["technical", "Technical"],
-  ["onsite", "Onsite"],
-  ["final", "Final round"],
-] as const;
-
 /** A moment as a local calendar day, YYYY-MM-DD: the form `<input type="date">` reads. */
 function localDay(at: number): string {
   const d = new Date(at);

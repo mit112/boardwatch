@@ -1669,6 +1669,9 @@ def application_events_payload(conn: Connection, application_id: int) -> dict[st
                 # None on every other event, on an imported application, and on any mark made
                 # before T385: absent, never an empty object.
                 "sent": (event.detail_json or {}).get("sent"),
+                # Group D (18). The interview stage a move into `interviewing` named (T397); None
+                # on every other event and on a move that named none.
+                "stage": (event.detail_json or {}).get("stage"),
             }
             for event in get_application_events(conn, application_id)
         ]
