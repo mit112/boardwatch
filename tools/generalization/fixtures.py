@@ -189,7 +189,7 @@ FIXTURE_PROVENANCE: dict[str, FixtureProvenance] = {
 # @pytest.mark.parametrize further down the file, so a digest over the literal alone stays green
 # while a `CASES[0] = (...)` line appended below rewrites the oracle. Byte-stable across
 # platforms because .gitattributes pins eol=lf repo-wide for exactly this reason.
-CORPUS_PIN = "sha256:9ac8360a72ccfc01b3afeec8a606756eb995156c4597e42adf0cfbce50d6d0cc"
+CORPUS_PIN = "sha256:e0ff265b3f5cb65145e433e504fffab60c95f9c900a66749d8abd4a35949e392"
 
 # A HUMAN-REVIEWED constant, and that is the whole of its value. It is counted by ast rather than
 # by bytes, but that alone would not make it a second path: an earlier version let
@@ -198,7 +198,7 @@ CORPUS_PIN = "sha256:9ac8360a72ccfc01b3afeec8a606756eb995156c4597e42adf0cfbce50d
 # it prints the measured count and stops, and a human edits it. The independence is the human,
 # not the ast. The corpus asserts this number itself at its own tail; that assert lives INSIDE
 # the file being tampered with, which is why it is restated out here.
-CORPUS_ROWS = 1317
+CORPUS_ROWS = 1323
 
 # The multi-line eligibility surface (T105). The corpus holds no newline, so heading context is
 # pinned from its own file, in the same two ways and for the same reasons: a whole-file byte pin,

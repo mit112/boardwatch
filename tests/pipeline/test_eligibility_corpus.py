@@ -5,6 +5,17 @@ verdict and requirement rows were captured from proto.evaluate and cross-checked
 EQUAL to the production evaluate at generation time (AC4). Regenerate with
 scratchpad/gen_corpus.py; do NOT hand-edit.
 
+SIX rows were ADDED 2026-12-11 for S1 FR1, a company NAME as the subject of "With N years of
+experience ..., <Company> <verb>" read as a candidate bar. m1321 is Jabil's boilerplate verbatim
+("With 60 years of experience ..., Jabil combines ..."), which wrote a 60-year `total_years_minimum`
+row and rejected every Jabil posting on the employer's age; m1322 is that sentence beside a real
+"Requires 5 years" bar, which still writes its unmet row (the suppressor is sentence-scoped);
+m1326 (`With over 25 years ..., Acme Corp delivers ...`) is the same shape with a multi-word name.
+m1323, m1324 and m1325 are controls, expectations measured on the clean tree before the regex
+change: a `you` subject and an excluded capitalised `Candidates` subject keep their bar, and a
+second duration stands the suppressor down, so "Jabil requires 5 years ..." keeps both rows.
+Expectations are hand-written from the rule; every pre-existing row passes unchanged, verdict first.
+
 TEN rows were ADDED 2026-12-07 for T411, two sponsorship refusals that wrote no `work_auth` row and cleared
 a profile needing sponsorship. m1311-m1312 and m1316-m1317 are the `without ... current or future ... sponsorship`
 idiom in three word orders (blocked for a declared need, met for a citizen); m1313-m1314 and m1318 the
@@ -1690,6 +1701,12 @@ CASES: list[tuple] = [
     ('m1318:T411 `not currently considering candidates who require` blocks a declared sponsorship need', 'We are not currently considering candidates who require visa sponsorship for this position.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_will_not_consider', 'required', 'unmet']]),
     ('m1319:T411 control: `considering` WITHOUT `not` writes no refusal row', 'We are considering candidates who need any type of immigration sponsorship now or in the future.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', []),
     ('m1320:T411 control: `not considering` a thing, not a person, writes no refusal row', 'We are not considering relocation for candidates who need visa sponsorship.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', []),
+    ('m1321:S1 FR1 a company name subject after the bar is company tenure, not a bar (Jabil)', 'With 60 years of experience across industries and a vast network of over 100 sites worldwide, Jabil combines global reach with local expertise to deliver both scalable and customized solutions.', {'total_years_experience': 1}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', []),
+    ('m1322:S1 FR1 a company name subject reaches no bar in the next sentence', 'With 60 years of experience across industries and a vast network of over 100 sites worldwide, Jabil combines global reach with local expertise to deliver both scalable and customized solutions. Requires 5 years of professional experience.', {'total_years_experience': 1}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['experience_years:total_years_minimum', 'required', 'unmet']]),
+    ('m1323:S1 FR1 CONTROL a `you` subject keeps its bar', 'With 5 years of experience, you will lead the platform team.', {'total_years_experience': 1}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['experience_years:total_years_minimum', 'required', 'unmet']]),
+    ('m1324:S1 FR1 CONTROL an excluded capitalised `Candidates` subject keeps its bar', 'With 6 years of experience, Candidates will own the data pipeline.', {'total_years_experience': 1}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['experience_years:total_years_minimum', 'required', 'unmet']]),
+    ('m1325:S1 FR1 CONTROL a second duration stands the suppressor down, so both numbers keep their rows', 'With 60 years of experience across industries, Jabil requires 5 years of experience for this role.', {'total_years_experience': 1}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['experience_years:total_years_minimum', 'required', 'unmet'], ['experience_years:total_years_minimum', 'required', 'unmet']]),
+    ('m1326:S1 FR1 a multi-word company name after `With over N years` is company tenure', 'With over 25 years of experience serving the sector, Acme Corp delivers custom solutions.', {'total_years_experience': 1}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', []),
 ]
 
 
@@ -1709,4 +1726,4 @@ def test_corpus_case(catalog, label, body, facts, policy, verdict, rows) -> None
 
 
 def test_the_corpus_is_complete() -> None:
-    assert len(CASES) == 1317
+    assert len(CASES) == 1323
