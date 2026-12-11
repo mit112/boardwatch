@@ -46,6 +46,18 @@ to `Candidate is expected ...` and a second-duration sentence ending `requires 5
 (scoped + total rows) so each control FAILS if its guard is deleted. Expectations are
 hand-written from the rule; every pre-existing row passes unchanged, verdict first.
 
+VERIFICATION findings on Ticket D, fixed 2026-12-11 (Ticket E): E1 an ALL-CAPS title
+(`SOFTWARE ENGINEER II is expected ...`) slipped the case-sensitive role-word lookahead and
+lost its bar, so only that alternation went case-insensitive (m1347); E2 the noun arm
+swallowed an unpunctuated `US` before `work authorization` with no jurisdiction capture, so
+those forms fall to the lookahead arm and `juris_post` captures the country (m1348 equals
+m1340); E3 the `except as ...` abstain crossed a clause separator to a relocation exception
+the sponsorship statement never made, so it now requires a `sponsor*` word in the same
+clause (m1349 refuses, m1328 still abstains); E4 B3's terminator could not read the
+jurisdiction tail in `provided in the United States` (m1350); E5 B4's modifier list gained
+`employment-based [visa]` (m1351). Expectations are hand-written from the rule; every
+pre-existing row passes unchanged, verdict first.
+
 TEN rows were ADDED 2026-12-07 for T411, two sponsorship refusals that wrote no `work_auth` row and cleared
 a profile needing sponsorship. m1311-m1312 and m1316-m1317 are the `without ... current or future ... sponsorship`
 idiom in three word orders (blocked for a declared need, met for a citizen); m1313-m1314 and m1318 the
@@ -1757,6 +1769,11 @@ CASES: list[tuple] = [
     ('m1344:S1-D D5 control: B3 does not fire when `provided` is qualified and sponsorship is then offered', 'This is not a position for which sponsorship will be provided automatically. Visa sponsorship is available on a case-by-case basis.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'eligible', [['work_auth:sponsorship_available', 'bonus', 'met']]),
     ('m1345:S1-D D6 control: `not available for candidates requiring visa sponsorship` writes no refusal row', 'Remote work is not available for candidates requiring visa sponsorship.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', []),
     ('m1346:S1-B B4 `not available for visa sponsorship` blocks a declared sponsorship need', 'This position is not available for visa sponsorship.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_offered', 'required', 'unmet']]),
+    ('m1347:S1-E E1 CONTROL an ALL-CAPS title subject keeps its bar', 'With 5 years of experience in C++, SOFTWARE ENGINEER II is expected to mentor junior developers.', {'total_years_experience': 1}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unmet']]),
+    ('m1348:S1-E E2 `will not sponsor applicants for US work authorization` abstains for a Canada need profile (US-scoped refusal)', 'We will not sponsor applicants for US work authorization.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'ca', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'uncertain', [['work_auth:no_sponsorship_offered', 'required', 'unknown']]),
+    ('m1349:S1-E E3 a relocation exception past a clause break does not abstain the sponsorship refusal', 'We will not sponsor work visas; relocation assistance is available, except as outlined in our relocation policy.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_offered', 'required', 'unmet']]),
+    ('m1350:S1-E E4 B3 `not a position for which visa sponsorship will be provided in the United States` blocks a declared sponsorship need', 'This is not a position for which visa sponsorship will be provided in the United States.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_offered', 'required', 'unmet']]),
+    ('m1351:S1-E E5 B4 `not available for employment-based visa sponsorship` blocks a declared sponsorship need', 'This position is not available for employment-based visa sponsorship.', {'work_authorization': {'status': 'ead_or_similar', 'jurisdiction': 'us', 'needs_sponsorship': True}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker'}, 'ineligible', [['work_auth:no_sponsorship_offered', 'required', 'unmet']]),
 ]
 
 
@@ -1776,4 +1793,4 @@ def test_corpus_case(catalog, label, body, facts, policy, verdict, rows) -> None
 
 
 def test_the_corpus_is_complete() -> None:
-    assert len(CASES) == 1343
+    assert len(CASES) == 1348

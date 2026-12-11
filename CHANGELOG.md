@@ -22,8 +22,9 @@ All notable changes to this project are documented here. The format follows
 - **Four more ways of refusing visa sponsorship now block a profile that needs it.** "Will not sponsor applicants for
   U.S. work authorization", "does not intend to hire … job seekers who will need … sponsorship", "This is not a
   position for which sponsorship will be provided" and "not available for / ineligible for visa sponsorship" wrote no
-  work-authorization row, so those postings cleared. Over a 68,078-posting sample they add 281 refusals (PwC, State
-  Farm, Michelin, Wells Fargo and others) and remove none.
+  work-authorization row, so those postings cleared. Over a 68,078-posting sample they add 279 refusals (State Farm,
+  Michelin, the Emerson-family template, Wells Fargo and others) and remove none. PwC's version names an exception
+  ("except as set forth within the following policy"), so its 57 postings go to review instead of being rejected.
 - **An application's history names the interview stage.** A move to interviewing can name its stage (recruiter
   screen, technical, onsite and so on), and the stage was stored, but the history panel on the Applied page showed only
   "applied → interviewing". It now reads, for example, "applied → interviewing (Technical)".
