@@ -221,7 +221,7 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # T200: +2, the domain range twins.
         # E6: +1, `graduation_window_required`. "..., or graduated within the last 24 months"
         # opens the window for recent graduates in its own sentence only.
-        "abstain_by_sentence": 10,
+        "abstain_by_sentence": 11,
         # T104/D-531: ALL ELEVEN document-scoped escapes moved here, so `abstain_by` above is
         # now ZERO -- the field stays in the loader for an override, but no bundled pattern
         # uses it. The pair must move together: an `abstain_by` that climbs off 0 means a new
