@@ -15,6 +15,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A company's own age no longer rejects its postings.** "With 60 years of experience across industries …, Jabil
+  combines …" was read as a 60-year experience requirement and rejected every Jabil posting (4,098 open postings,
+  software roles included). A sentence that opens "With N years of experience" and whose subject is the company's name
+  is now read as company history, as "our team" and "we" already were. A real bar in the same posting still counts.
+- **Four more ways of refusing visa sponsorship now block a profile that needs it.** "Will not sponsor applicants for
+  U.S. work authorization", "does not intend to hire … job seekers who will need … sponsorship", "This is not a
+  position for which sponsorship will be provided" and "not available for / ineligible for visa sponsorship" wrote no
+  work-authorization row, so those postings cleared. Over a 68,078-posting sample they add 281 refusals (PwC, State
+  Farm, Michelin, Wells Fargo and others) and remove none.
 - **An application's history names the interview stage.** A move to interviewing can name its stage (recruiter
   screen, technical, onsite and so on), and the stage was stored, but the history panel on the Applied page showed only
   "applied → interviewing". It now reads, for example, "applied → interviewing (Technical)".
