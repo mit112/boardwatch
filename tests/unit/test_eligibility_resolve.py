@@ -29,7 +29,8 @@ def catalog(tmp_path: Path):
 def _one(catalog, body: str, facts: Facts, pattern_id: str) -> str:
     dets = [d for d in detect(body, catalog, enabled_families=ALL) if d.pattern.id == pattern_id]
     assert len(dets) == 1, f"expected exactly one {pattern_id}, got {len(dets)}"
-    return resolve(dets[0], facts, catalog.family(dets[0].family)).disposition
+    family = catalog.family(dets[0].family)
+    return resolve(dets[0], facts, family, frozenset({"USA"})).disposition
 
 
 # ---- registry, both directions (a one-directional check is how P0-4 nearly shipped a

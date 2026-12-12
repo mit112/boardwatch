@@ -61,6 +61,9 @@ class FieldSpec:
     type: str
     choices: tuple[str, ...]
     ranks: dict[str, int]
+    # Choice -> the ISO-3 countries it stands for, for a field whose values are places. A choice
+    # with no entry names no country.
+    countries: dict[str, frozenset[str]]
 
 
 @dataclass(frozen=True)
@@ -778,7 +781,25 @@ def _fields(raw: object, where: str, answer_type: str) -> tuple[FieldSpec, ...]:
                 raise CatalogError(
                     f"{where}: field {name!r} ranks a value that is not a choice: {ranked!r}"
                 )
-        fields.append(FieldSpec(name=name, type=field_type, choices=choices, ranks=ranks))
+        countries = {
+            str(k): frozenset(str(code) for code in v)
+            for k, v in (entry.get("countries") or {}).items()
+        }
+        for choice, codes in countries.items():
+            if choice not in choices:
+                raise CatalogError(
+                    f"{where}: field {name!r} gives countries to a value that is not a choice: "
+                    f"{choice!r}"
+                )
+            if not codes or not all(re.fullmatch("[A-Z]{3}", code) for code in codes):
+                raise CatalogError(
+                    f"{where}: field {name!r} choice {choice!r} needs ISO-3 country codes"
+                )
+        fields.append(
+            FieldSpec(
+                name=name, type=field_type, choices=choices, ranks=ranks, countries=countries
+            )
+        )
     if answer_type == "structured":
         if len(fields) < 2:
             raise CatalogError(f"{where}: a structured family needs at least two fields")

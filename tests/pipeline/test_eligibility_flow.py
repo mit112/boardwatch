@@ -331,12 +331,13 @@ def test_selection_is_one_query_and_does_not_scale_with_corpus(
     # anti-join scans it exactly once regardless of corpus size. Counting is the only
     # check that discriminates, because an N+1 also "runs eligibility".
     #
-    # THREE such reads since the lane-body precondition shipped (D-406), and the count is the
+    # FOUR such reads: three since the lane-body precondition shipped (D-406), and the count is the
     # point: the selection anti-join, the quarantine drain (bounded by the BUCKET), and the
     # body sweep (bounded by the versions the current detector has not judged yet, which is the
     # whole corpus once and nothing thereafter). None is per-posting, which is exactly what the
-    # equality asserts — an N+1 in any of the three shows up as 20 against 200, never 3 against 3.
-    assert small_scans == large_scans == 3
+    # equality asserts — an N+1 in any of them shows up as 20 against 200.
+    # The fourth finds the postings whose verdict read another country than their location names now.
+    assert small_scans == large_scans == 4
 
 
 def test_a_fact_change_re_evaluates_and_updates_the_verdict(env: Path) -> None:

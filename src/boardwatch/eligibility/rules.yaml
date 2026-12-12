@@ -101,14 +101,130 @@ families:
     # decisive `ineligible` on a genuine work-auth stop instead of 0 ineligible ever. The
     # other five families stay `preference`: they are false-skip-risky and remain opt-in.
     default_policy: blocker
-    question: "Which best describes your work authorization for the roles you are targeting?"
+    # `status` is what the person may do today, and `needs_sponsorship` is whether they need a new
+    # sponsor, so a permit holder who needs one records both (D-756).
+    question: "What may you do today, without a new sponsor, in the country you want to work in? If you hold a work permit and will need a new sponsor, choose ead_or_similar and set needs_sponsorship to yes."
     fields:
       - name: status
         type: choice
         choices: [citizen, permanent_resident, ead_or_similar, needs_sponsorship, prefer_not_to_say]
+      # `us`, `ca`, `uk` and `eu` keep their own names; every other country is its ISO-3 code. A
+      # choice with no country (`other`, `unspecified`) is never at home anywhere.
       - name: jurisdiction
         type: choice
-        choices: [us, ca, uk, eu, other, unspecified]
+        choices: [us, ca, uk, eu, other, unspecified,
+          alb, are, arg, arm, aus, aut, aze, bel, bgd, bgr, bih, blr, bol, bra, che, chl, chn,
+          civ, cmr, col, cri, cyp, cze, deu, dnk, dom, ecu, egy, esp, est, fin, fra, gha, grc,
+          gtm, hkg, hnd, hrv, hun, idn, ind, irl, isl, isr, ita, jor, jpn, kaz, ken, khm, kor,
+          lbn, lka, ltu, lux, lva, mar, mda, mex, mkd, mlt, mmr, mne, mus, mys, nga, nld, nor,
+          npl, nzl, pak, pan, per, phl, pol, prt, pry, qat, rou, rus, rwa, sau, sgp, slv, srb,
+          svk, svn, swe, tha, tun, tur, twn, uga, ukr, ury, ven, vnm, zaf]
+        # The bloc lists its members: an EU citizen is at home in all of them, a permit holder
+        # only in the member that issued the permit, so that person declares the member.
+        countries:
+          us: [USA]
+          ca: [CAN]
+          uk: [GBR]
+          eu: [AUT, BEL, BGR, CYP, CZE, DEU, DNK, ESP, EST, FIN, FRA, GRC, HRV, HUN, IRL, ITA,
+               LTU, LUX, LVA, MLT, NLD, POL, PRT, ROU, SVK, SVN, SWE]
+          alb: [ALB]
+          are: [ARE]
+          arg: [ARG]
+          arm: [ARM]
+          aus: [AUS]
+          aut: [AUT]
+          aze: [AZE]
+          bel: [BEL]
+          bgd: [BGD]
+          bgr: [BGR]
+          bih: [BIH]
+          blr: [BLR]
+          bol: [BOL]
+          bra: [BRA]
+          che: [CHE]
+          chl: [CHL]
+          chn: [CHN]
+          civ: [CIV]
+          cmr: [CMR]
+          col: [COL]
+          cri: [CRI]
+          cyp: [CYP]
+          cze: [CZE]
+          deu: [DEU]
+          dnk: [DNK]
+          dom: [DOM]
+          ecu: [ECU]
+          egy: [EGY]
+          esp: [ESP]
+          est: [EST]
+          fin: [FIN]
+          fra: [FRA]
+          gha: [GHA]
+          grc: [GRC]
+          gtm: [GTM]
+          hkg: [HKG]
+          hnd: [HND]
+          hrv: [HRV]
+          hun: [HUN]
+          idn: [IDN]
+          ind: [IND]
+          irl: [IRL]
+          isl: [ISL]
+          isr: [ISR]
+          ita: [ITA]
+          jor: [JOR]
+          jpn: [JPN]
+          kaz: [KAZ]
+          ken: [KEN]
+          khm: [KHM]
+          kor: [KOR]
+          lbn: [LBN]
+          lka: [LKA]
+          ltu: [LTU]
+          lux: [LUX]
+          lva: [LVA]
+          mar: [MAR]
+          mda: [MDA]
+          mex: [MEX]
+          mkd: [MKD]
+          mlt: [MLT]
+          mmr: [MMR]
+          mne: [MNE]
+          mus: [MUS]
+          mys: [MYS]
+          nga: [NGA]
+          nld: [NLD]
+          nor: [NOR]
+          npl: [NPL]
+          nzl: [NZL]
+          pak: [PAK]
+          pan: [PAN]
+          per: [PER]
+          phl: [PHL]
+          pol: [POL]
+          prt: [PRT]
+          pry: [PRY]
+          qat: [QAT]
+          rou: [ROU]
+          rus: [RUS]
+          rwa: [RWA]
+          sau: [SAU]
+          sgp: [SGP]
+          slv: [SLV]
+          srb: [SRB]
+          svk: [SVK]
+          svn: [SVN]
+          swe: [SWE]
+          tha: [THA]
+          tun: [TUN]
+          tur: [TUR]
+          twn: [TWN]
+          uga: [UGA]
+          ukr: [UKR]
+          ury: [URY]
+          ven: [VEN]
+          vnm: [VNM]
+          zaf: [ZAF]
       # P2a: orthogonal to `status`. Declaring this explicitly is what lets an
       # ead_or_similar holder be DECIDED against a sponsorship restriction instead of
       # forced to abstain; left unset, the resolver falls back to `status` alone.
@@ -392,18 +508,74 @@ families:
           european: eu
           europeanunion: eu
           eu: eu
-          germany: eu
-          german: eu
-          france: eu
-          french: eu
-          ireland: eu
-          irish: eu
-          netherlands: eu
-          dutch: eu
-          spain: eu
-          spanish: eu
-          poland: eu
-          polish: eu
+          germany: deu
+          german: deu
+          france: fra
+          french: fra
+          ireland: irl
+          irish: irl
+          netherlands: nld
+          dutch: nld
+          spain: esp
+          spanish: esp
+          poland: pol
+          polish: pol
+          india: ind
+          indian: ind
+          australia: aus
+          australian: aus
+          singapore: sgp
+          singaporean: sgp
+          japan: jpn
+          japanese: jpn
+          brazil: bra
+          brazilian: bra
+          mexico: mex
+          mexican: mex
+          israel: isr
+          israeli: isr
+          southkorea: kor
+          korea: kor
+          hongkong: hkg
+          newzealand: nzl
+          unitedarabemirates: are
+          uae: are
+          turkey: tur
+          trkiye: tur
+          turkiye: tur
+          costarica: cri
+          czechia: cze
+          czechrepublic: cze
+          southafrica: zaf
+          saudiarabia: sau
+          sweden: swe
+          malaysia: mys
+          taiwan: twn
+          luxembourg: lux
+          italy: ita
+          portugal: prt
+          lithuania: ltu
+          romania: rou
+          switzerland: che
+          denmark: dnk
+          norway: nor
+          finland: fin
+          belgium: bel
+          austria: aut
+          greece: grc
+          hungary: hun
+          philippines: phl
+          colombia: col
+          argentina: arg
+          chile: chl
+          vietnam: vnm
+          thailand: tha
+          indonesia: idn
+          bulgaria: bgr
+          croatia: hrv
+          slovakia: svk
+          estonia: est
+          latvia: lva
           unitedstates: us
           us: us
           usa: us
@@ -448,6 +620,26 @@ families:
         # "We are willing to sponsor the regional robotics championship each spring." and
         # told a candidate needing a visa that the posting had offered them one.
         pattern: '(?:(?:for|in)\s+(?:the\s+|our\s+)?(?:roles?|positions?|candidates?|applicants?|hires?|employees?|openings?|jobs?|vacancies|vacancy|listings?|reqs?)?\s*(?:based\s+)?(?:in\s+)?(?:the\s+)?(?<!\w)(?P<juris_pre>Canadian|Canada|United\s+Kingdom|(?<!\w)U\.?K\.?|London|England|British|Britain|European\s+Union|European|Europe|(?<!\w)E\.?U\.?|United\s+States|(?<!\w)U\.?S\.?A?\.?|American|America|Germany|German|France|French|Ireland|Irish|Netherlands|Dutch|Spain|Spanish|Poland|Polish|Indian|India|Australian|Australia|Singaporean|Singapore|Japanese|Japan|Brazilian|Brazil|Mexican|Mexico|Israeli|Israel)(?!\w)(?:-based)?\s*(?:roles?|positions?|office|jobs?|vacancies|vacancy|listings?|reqs?)?\s*[,:]?\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)\w+\s+){0,3}?)?(?:(?<!\w)(?:happy|able|willing|glad|prepared)\s+to\s+(?:provide\s+|offer\s+)?sponsor(?:ship\s+for)?\s+(?:\w+\s+){0,2}?(?:visas?|work\s+visas?|employment\s+visas?|employment|immigration|green\s*cards?|H-?1B|H1-?B|TN|O-?1|E-?3|work\s+permits?)|(?:visa\s+)?sponsorship\s+(?:is\s+|are\s+|will\s+be\s+)?(?:available|offered|provided)|(?:do(?:es)?|we|will)\s+(?:provide|offer)\s+(?:visa\s+)?sponsorship|we\s+sponsor\s+(?:visas|work\s+visas))(?:\s+(?:for|in)\s+(?:the\s+|our\s+)?(?:roles?|positions?|candidates?|applicants?|hires?|employees?|openings?|jobs?|vacancies|vacancy|listings?|reqs?)?\s*(?:based\s+)?(?:in\s+)?(?:the\s+)?(?<!\w)(?P<juris_post>Canadian|Canada|United\s+Kingdom|(?<!\w)U\.?K\.?|London|England|British|Britain|European\s+Union|European|Europe|(?<!\w)E\.?U\.?|United\s+States|(?<!\w)U\.?S\.?A?\.?|American|America|Germany|German|France|French|Ireland|Irish|Netherlands|Dutch|Spain|Spanish|Poland|Polish|Indian|India|Australian|Australia|Singaporean|Singapore|Japanese|Japan|Brazilian|Brazil|Mexican|Mexico|Israeli|Israel)(?!\w)(?:-based)?\s*(?:roles?|positions?|office|jobs?|vacancies|vacancy|listings?|reqs?)?)?'
+      # The posting's own country, meant and not named ("authorized to work in the country where
+      # this role is based"). `jurisdiction: posting` is read against the posting's location: at
+      # home it is decided by status, anywhere else, or where the country cannot be read, it
+      # abstains. "The country in which you reside" is not this job's country and is left out.
+      - id: posting_country_authorization_required
+        requiredness: required
+        implies: authorization_required
+        jurisdiction: posting
+        scope: sentence
+        requirement_text: "Must be authorized to work in the country the job is in"
+        pattern: '(?:must\s+(?:(?:already|currently)\s+)?(?:be|have|hold|possess)|(?:you|candidates?|applicants?)\s+(?:(?:already|currently)\s+)?(?:have|hold|are)|require[sd]?|(?:will\s+)?needs?(?:\s+to\s+(?:be|have|hold|possess))?|proof\s+of|conditional\s+upon)\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across|if|not|no)\b)\w+,?\s+){0,4}?(?:(?:legally\s+|lawfully\s+)?(?:authori[sz]ed|eligible|entitled|permitted)\s+to\s+(?:live\s+and\s+)?work|(?:the\s+)?(?:legal\s+)?(?:right|authori[sz]ation|eligibility|permission)\s+to\s+(?:live\s+and\s+)?work)\s+(?:in|from)\s+(?:(?:the\s+)?(?:country|location|region)\s+(?:(?:in|to|for)\s+which\s+(?:the|this)\s+(?:role|position|job)|(?:in|to|for)\s+which\s+(?:you|they)\s+(?:apply|are\s+applying|have\s+applied)|where\s+(?:the|this)\s+(?:role|position|job)|that\s+(?:you|they)(?:[\x27’]re|\s+are)\s+applying|of\s+(?:employment|application|hire|(?:the|this)\s+(?:role|position|job)))|this\s+(?:country|location))'
+      # A country by name, outside the four with a pattern of their own. The name is captured and
+      # mapped to its code, so one wording covers them all.
+      - id: named_country_authorization_required
+        requiredness: required
+        implies: authorization_required
+        scope: sentence
+        requirement_text: "Must be authorized to work in the country the posting names"
+        jurisdiction_map: *jurisdiction_surfaces
+        pattern: '(?:must\s+(?:(?:already|currently)\s+)?(?:be|have|hold|possess)|(?:you|candidates?|applicants?)\s+(?:(?:already|currently)\s+)?(?:have|hold|are)|require[sd]?|(?:will\s+)?needs?(?:\s+to\s+(?:be|have|hold|possess))?|proof\s+of|conditional\s+upon)\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across|if|not|no)\b)\w+,?\s+){0,4}?(?:(?:legally\s+|lawfully\s+)?(?:authori[sz]ed|eligible|entitled|permitted)\s+to\s+(?:live\s+and\s+)?work|(?:the\s+)?(?:legal\s+)?(?:right|authori[sz]ation|eligibility|permission)\s+to\s+(?:live\s+and\s+)?work)\s+in\s+(?:the\s+)?(?P<juris_post>Singapore|Japan|Australia|Netherlands|Spain|India|Germany|Ireland|Mexico|Sweden|Malaysia|Hong\s+Kong|(?:South\s+)?Korea|France|Taiwan|Luxembourg|Italy|Portugal|New\s+Zealand|Lithuania|Romania|United\s+Arab\s+Emirates|UAE|Brazil|T[uü]rk(?:ey|iye)|Israel|Poland|Costa\s+Rica|Switzerland|Denmark|Norway|Finland|Belgium|Austria|Greece|Hungary|Czechia|Czech\s+Republic|South\s+Africa|Philippines|Colombia|Argentina|Chile|Saudi\s+Arabia|Vietnam|Thailand|Indonesia|Bulgaria|Croatia|Slovakia|Estonia|Latvia)(?!\w)'
       # FINDING (2026-08-30 audit): "...authorized to work in the US WITHOUT sponsorship" is the
       # commonest sponsorship-blocking sentence, and it previously produced ONLY an
       # authorization_required row -- MET for an ead_or_similar holder -- never the sponsorship

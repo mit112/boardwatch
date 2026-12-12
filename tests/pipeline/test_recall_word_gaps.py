@@ -34,6 +34,7 @@ from boardwatch.eligibility.catalog import RulesCatalog, load_rules
 from boardwatch.eligibility.engine import evaluate
 from boardwatch.eligibility.facts import ClearanceFact, Facts, Policy, WorkAuthFact
 
+US = frozenset({"USA"})  # every body here is a posting in the United States
 BLOCKER_ALL = Policy(
     families={
         f: "blocker"
@@ -66,13 +67,13 @@ def catalog(tmp_path_factory: pytest.TempPathFactory) -> RulesCatalog:
 def _rules(catalog: RulesCatalog, body: str, facts: Facts, family: str) -> set[str]:
     return {
         (r.rule_id or "").split(":")[-1]
-        for r in evaluate(body, facts, BLOCKER_ALL, catalog).requirements
+        for r in evaluate(body, facts, BLOCKER_ALL, catalog, US).requirements
         if (r.rule_id or "").startswith(f"{family}:")
     }
 
 
 def _verdict(catalog: RulesCatalog, body: str, facts: Facts) -> str:
-    return evaluate(body, facts, BLOCKER_ALL, catalog).verdict
+    return evaluate(body, facts, BLOCKER_ALL, catalog, US).verdict
 
 
 # --------------------------------------------------------------------------------------

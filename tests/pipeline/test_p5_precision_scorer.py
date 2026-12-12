@@ -209,7 +209,7 @@ def test_score_flags_a_predicted_ineligible_without_a_span(catalog, monkeypatch)
     scorer must catch it on the labeled set as P5a S1 catches it on the corpus."""
     from boardwatch.eligibility import scoring
 
-    def _stub_evaluate(body, facts, policy, cat):
+    def _stub_evaluate(body, facts, policy, cat, countries):
         return EvaluationResult("ineligible", (_req("unmet", None),))
 
     monkeypatch.setattr(scoring, "evaluate", _stub_evaluate)
@@ -387,7 +387,7 @@ def test_score_ignores_requirements_without_a_rule_id(catalog, monkeypatch) -> N
     must be skipped, not crash the per-rule accounting."""
     from boardwatch.eligibility import scoring
 
-    def _stub_evaluate(body, facts, policy, cat):
+    def _stub_evaluate(body, facts, policy, cat, countries):
         return EvaluationResult("eligible", (_req("unknown", (0, 5), rule_id=None),))
 
     monkeypatch.setattr(scoring, "evaluate", _stub_evaluate)

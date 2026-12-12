@@ -816,8 +816,9 @@ def test_shipped_default_yields_different_correct_verdicts_by_profile(catalog) -
             status="citizen", jurisdiction="us", needs_sponsorship=False
         )
     )
-    opt_result = evaluate(_NO_SPONSORSHIP_JD, opt_facts, Policy(), catalog)
-    citizen_result = evaluate(_NO_SPONSORSHIP_JD, citizen_facts, Policy(), catalog)
+    here = frozenset({"USA"})
+    opt_result = evaluate(_NO_SPONSORSHIP_JD, opt_facts, Policy(), catalog, here)
+    citizen_result = evaluate(_NO_SPONSORSHIP_JD, citizen_facts, Policy(), catalog, here)
     assert opt_result.verdict == "ineligible"
     assert citizen_result.verdict == "eligible"
 

@@ -2256,11 +2256,22 @@ def catalog(tmp_path_factory):
     return load_rules(tmp_path_factory.mktemp('no-override'))
 
 
+def _home(facts) -> frozenset[str]:
+    """Where each row's posting is. A row states no location, so it is read as a posting in the
+    profile's own country; the rows about other places name the place in the sentence. The country
+    axis itself is tested in `tests/unit/test_eligibility_posting_country.py`."""
+    homes = {'us': 'USA', 'ca': 'CAN', 'uk': 'GBR', 'eu': 'DEU'}
+    juris = (facts.get('work_authorization') or {}).get('jurisdiction')
+    return frozenset({homes[juris]}) if juris in homes else frozenset()
+
+
 @pytest.mark.parametrize(
     'label,body,facts,policy,verdict,rows', CASES, ids=[case[0] for case in CASES]
 )
 def test_corpus_case(catalog, label, body, facts, policy, verdict, rows) -> None:
-    result = evaluate(body, Facts.model_validate(facts), Policy(families=policy), catalog)
+    result = evaluate(
+        body, Facts.model_validate(facts), Policy(families=policy), catalog, _home(facts)
+    )
     got = sorted([r.rule_id, r.requiredness, r.disposition] for r in result.requirements)
     assert result.verdict == verdict
     assert got == sorted(rows)

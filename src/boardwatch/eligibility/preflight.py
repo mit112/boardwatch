@@ -49,6 +49,7 @@ from boardwatch.eligibility.hashing import build_identity
 from boardwatch.eligibility.resolve import declared_fields
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
+from boardwatch.store.posting_country import countries_of, reversion_moved_postings
 from boardwatch.store.quarantine_queries import drain_quarantine, sweep_bodies
 from boardwatch.store.queries import (
     ensure_run,
@@ -93,8 +94,9 @@ class EligibilityStats:
 def _pending(
     engine: Engine, profile_hash: str, rules_hash: str,
     first_seen_since: datetime | None = None,
-) -> list[tuple[int, int, str]]:
-    """Current versions of OPEN postings with no evaluation for the CURRENT input identity.
+) -> list[tuple[int, str, frozenset[str]]]:
+    """Current versions of OPEN postings with no evaluation for the CURRENT input identity, as
+    (version id, body, the countries the posting's location names).
 
     ONE query, an anti-join, mirroring extract/preflight.py:63-81. The `newer` correlated
     EXISTS restricts to each posting's newest version exactly as current_posting_versions
@@ -140,7 +142,7 @@ def _pending(
         .exists()
     )
     stmt = (
-        select(posting_versions.c.id, posting_versions.c.posting_id, posting_versions.c.body_text)
+        select(posting_versions.c.id, posting_versions.c.body_text, postings.c.locations_json)
         .join(postings, posting_versions.c.posting_id == postings.c.id)
         .where(postings.c.status == "open", ~newer, ~evaluated, ~quarantined)
         .order_by(posting_versions.c.id)
@@ -149,7 +151,7 @@ def _pending(
         stmt = stmt.where(first_seen_since_clause(first_seen_since))
     with engine.connect() as conn:
         return [
-            (int(row.id), int(row.posting_id), str(row.body_text))
+            (int(row.id), str(row.body_text), countries_of(row.locations_json))
             for row in conn.execute(stmt).all()
         ]
 
@@ -272,7 +274,7 @@ def _init_worker(
     _WORKER_INPUTS = (facts, policy, catalog)
 
 
-def _evaluate_in_worker(body_text: str) -> EvaluationResult:
+def _evaluate_in_worker(body_text: str, countries: frozenset[str]) -> EvaluationResult:
     """One posting's verdict, in a child. Returns the RESULT only.
 
     Not the InputIdentity: it carries `rules_snapshot` and `profile_snapshot`, so returning
@@ -283,7 +285,7 @@ def _evaluate_in_worker(body_text: str) -> EvaluationResult:
     if _WORKER_INPUTS is None:  # the initializer runs before any task; narrowing for mypy
         raise RuntimeError("eligibility worker ran before its initializer")
     facts, policy, catalog = _WORKER_INPUTS
-    return evaluate(body_text, facts, policy, catalog)
+    return evaluate(body_text, facts, policy, catalog, countries)
 
 
 def run_eligibility(
@@ -351,6 +353,9 @@ def run_eligibility(
     fields = declared_fields()
     profile_hash, rules_hash = _identity_hashes(facts, policy, catalog, fields)
 
+    # Before the pending read, so a posting that moved country is judged again in this same pass.
+    with engine.begin() as conn:
+        reversion_moved_postings(conn, profile_hash=profile_hash, rules_hash=rules_hash, now=now)
     pending = _pending(engine, profile_hash, rules_hash, first_seen_since)
     stats = EligibilityStats(
         profile_hash=profile_hash,
@@ -393,18 +398,22 @@ def run_eligibility(
     try:
         for chunk_start in range(0, len(pending), BATCH_SIZE):
             chunk = pending[chunk_start : chunk_start + BATCH_SIZE]
-            bodies = [body_text for _id, _posting_id, body_text in chunk]
+            bodies = [body_text for _id, body_text, _countries in chunk]
+            places = [countries for _id, _body, countries in chunk]
             # `map`, not `submit`+`as_completed`: the writes below must stay in the chunk's
             # own order, and `map` is the ordered one.
             results = (
-                list(pool.map(_evaluate_in_worker, bodies))
+                list(pool.map(_evaluate_in_worker, bodies, places))
                 if pool is not None
-                else [evaluate(body_text, facts, policy, catalog) for body_text in bodies]
+                else [
+                    evaluate(body_text, facts, policy, catalog, countries)
+                    for body_text, countries in zip(bodies, places, strict=True)
+                ]
             )
             # The write stays SERIAL and in the parent: one commit per batch, so a crash
             # between batches leaves a consistent, resumable state exactly as before.
             with engine.begin() as conn:
-                for (posting_version_id, _posting, _body), result in zip(
+                for (posting_version_id, _body, _countries), result in zip(
                     chunk, results, strict=True
                 ):
                     identity = build_identity(

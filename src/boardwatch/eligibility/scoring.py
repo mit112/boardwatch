@@ -40,6 +40,7 @@ from boardwatch.eligibility.engine import EvaluationResult, evaluate
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.eligibility.resolve import UNKNOWN
 from boardwatch.lanes.quality import is_employer_body
+from boardwatch.rank.location_gate import resolve_countries
 from boardwatch.store.eligibility import RequirementItem
 
 LABELED_VERDICTS = frozenset({"eligible", "ineligible", "uncertain"})
@@ -113,6 +114,9 @@ class LabeledCase:
     spans: tuple[tuple[int, int], ...] = ()
     source: str | None = None
     label_provenance: str | None = None
+    # The posting's location strings, as stored. A row without them is read as a posting whose
+    # country is not known, so a decision that needs the country abstains.
+    locations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -194,7 +198,9 @@ def score(
     measured = [case for case in cases if is_employer_body(case.body_text)]
 
     for case in measured:
-        result = evaluate(case.body_text, case.facts, effective, catalog)
+        result = evaluate(
+            case.body_text, case.facts, effective, catalog, resolve_countries(case.locations)
+        )
         expected = case.expected_verdict
         predicted = result.verdict
 
@@ -295,6 +301,9 @@ def _parse_row(row: object, where: str) -> LabeledCase | None:
         # spans is the hand-edited, error-prone field; a typo must fail loud with a
         # location like every other field, not surface a bare ValueError/TypeError.
         raise LabeledSetError(f"{where}: malformed spans: {exc}") from exc
+    locations = row.get("locations", [])
+    if not isinstance(locations, list) or not all(isinstance(item, str) for item in locations):
+        raise LabeledSetError(f"{where}: locations must be a list of strings")
     source = row.get("source")
     label_provenance = row.get("label_provenance")
     return LabeledCase(
@@ -305,4 +314,5 @@ def _parse_row(row: object, where: str) -> LabeledCase | None:
         spans=spans,
         source=source if isinstance(source, str) else None,
         label_provenance=label_provenance if isinstance(label_provenance, str) else None,
+        locations=tuple(locations),
     )

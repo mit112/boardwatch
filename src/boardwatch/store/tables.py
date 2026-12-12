@@ -511,6 +511,10 @@ eligibility_support = Table(
     Column("evidence_quote", Text, nullable=False),
     Column("support_kind", Text, nullable=False),
     UniqueConstraint("requirement_id", "ordinal"),
+    # The rows a preflight reads to find a posting that moved country (`store.posting_country`).
+    # Created by `perf_support_posting_location`, declared here for the schema-drift check.
+    Index("ix_eligibility_support_posting_location", "requirement_id",
+          sqlite_where=text("support_kind = 'posting_location'")),
     CheckConstraint("ordinal >= 0", name="ordinal_nonneg"),
 )
 

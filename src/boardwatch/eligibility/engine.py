@@ -190,8 +190,14 @@ def _no_evaluable_requirement(
 
 
 def evaluate(
-    body_text: str, facts: Facts, policy: Policy, catalog: RulesCatalog
+    body_text: str,
+    facts: Facts,
+    policy: Policy,
+    catalog: RulesCatalog,
+    countries: frozenset[str] = frozenset(),
 ) -> EvaluationResult:
+    """`countries` is the ISO-3 set the posting's location names (`rank.location_gate.
+    resolve_countries`); empty means none could be read (see `resolve`)."""
     severity = catalog.materialised_policy(policy)
     applicability = {
         family_id: field_applicability(catalog.family(family_id), facts.career_field, catalog)
@@ -227,7 +233,7 @@ def evaluate(
             # a MET, against 118 where the bar was genuinely above the profile. Only an
             # UNSATISFIED -- or itself-undecidable -- row is waivable.
             resolution = resolve(
-                detection, facts, catalog.effective_family(detection.family, policy)
+                detection, facts, catalog.effective_family(detection.family, policy), countries
             )
             if resolution.disposition == MET:
                 staged.append(
@@ -244,7 +250,7 @@ def evaluate(
                 )
         else:
             resolution = resolve(
-                detection, facts, catalog.effective_family(detection.family, policy)
+                detection, facts, catalog.effective_family(detection.family, policy), countries
             )
             if resolution.disposition == UNMET and detection.pattern.unmet_abstains:
                 # D-651: a layout-only bar clears but never fails (`PatternSpec.unmet_abstains`).
