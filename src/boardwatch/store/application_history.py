@@ -227,7 +227,7 @@ def _parse_csv(text: str) -> tuple[list[HistoryRow], list[MalformedRow]]:
 def _parse_jsonl(text: str) -> tuple[list[HistoryRow], list[MalformedRow]]:
     rows: list[HistoryRow] = []
     malformed: list[MalformedRow] = []
-    for line_no, line in enumerate(text.splitlines(), start=1):
+    for line_no, line in enumerate(text.split("\n"), start=1):
         if not line.strip():
             continue
         try:
