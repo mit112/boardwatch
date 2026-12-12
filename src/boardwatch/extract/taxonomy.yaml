@@ -10,7 +10,7 @@ patterns:
   - {name: 'Java', category: language, pattern: '\bjava\b', case_sensitive: false}
   - {name: 'JavaScript', category: language, pattern: '\bjava\s?script\b', case_sensitive: false}
   - {name: 'TypeScript', category: language, pattern: '\btype\s?script\b', case_sensitive: false}
-  - {name: 'Go', category: language, pattern: '(?i:\bgolang\b)|\bGo\b(?!\s+(?:to|above|beyond|the|live|out|deep|further|get|getter|from|over|into|through))', case_sensitive: true}
+  - {name: 'Go', category: language, pattern: '(?i:\bgolang\b)|\bGo\b(?![ \t]+(?:to|above|beyond|the|live|out|deep|further|get|getter|from|over|into|through))', case_sensitive: true}
   - {name: 'C++', category: language, pattern: 'c\+\+', case_sensitive: false}
   - {name: 'C#', category: language, pattern: '\bc#', case_sensitive: false}
   - {name: 'Rust', category: language, pattern: '\brust\b', case_sensitive: false}
@@ -27,7 +27,7 @@ patterns:
   - {name: 'Django', category: backend, pattern: '\bdjango\b', case_sensitive: false}
   - {name: 'Flask', category: backend, pattern: '\bflask\b', case_sensitive: false}
   - {name: 'FastAPI', category: backend, pattern: '\bfast\s?api\b', case_sensitive: false}
-  - {name: 'Spring', category: backend, pattern: '(?i:\bspring\s?boot\b)|\bSpring\b(?!\s+\d{4})', case_sensitive: true}
+  - {name: 'Spring', category: backend, pattern: '(?i:\bspring\s?boot\b)|\bSpring\b(?![ \t]+\d{4})', case_sensitive: true}
   - {name: '.NET/ASP.NET', category: backend, pattern: '\basp\.net\b|(?<![a-z0-9])\.net\b', case_sensitive: false}
   - {name: 'Ruby on Rails', category: backend, pattern: '\bruby on rails\b|\brails\b', case_sensitive: false}
   - {name: 'NestJS', category: backend, pattern: '\bnest\.?js\b', case_sensitive: false}

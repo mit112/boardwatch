@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import assume, example, given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from boardwatch.extract.role_family import ROLE_FAMILIES, classify_role_family
@@ -78,50 +78,25 @@ def test_extract_never_raises_and_returns_only_catalog_names(
     assert hits <= {pattern.name for pattern in taxonomy.patterns}
 
 
-_GO_FOLLOW_WORDS = (
-    "to", "above", "beyond", "the", "live", "out", "deep", "further",
-    "get", "getter", "from", "over", "into", "through",
-)
-
-
-def _appending_guards_the_last_hit(text: str, tail: str) -> bool:
-    """The text ends on a guarded token and the tail opens with the word its guard rejects.
-
-    The shipped patterns reject `Go` before a stopword and `Spring` before a year
-    (taxonomy.yaml); their lookaheads use `\\s+`, which crosses the appended line break.
-    """
-    before = text.rstrip()
-    after = tail.lstrip()
-    if before.endswith("Go"):
-        return any(
-            after.startswith(word)
-            and (len(after) == len(word) or not after[len(word)].isalnum())
-            for word in _GO_FOLLOW_WORDS
-        )
-    if before.endswith("Spring"):
-        return len(after) >= 4 and after[:4].isdigit()
-    return False
-
-
 @given(text=_token_text(), tail=_token_text())
 @example(text=" Go ", tail=" to ")
 @example(text="Spring", tail="2026")
 def test_adding_text_after_a_line_break_never_removes_a_hit(
     taxonomy: Taxonomy, text: str, tail: str
 ) -> None:
-    assume(not _appending_guards_the_last_hit(text, tail))
     assert taxonomy.extract(text) <= taxonomy.extract(text + "\n" + tail)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=r"the Go and Spring guards look past a line break (`\s+`), so a skill that ends one "
-    "line is lost to the first word of the next",
-)
 @pytest.mark.parametrize(
     ("text", "skill"),
-    [("Java, Spring\n2026 graduates welcome", "Spring"), ("Python, Go\nto be used daily", "Go")],
+    [
+        ("Java, Spring\n2026 graduates welcome", "Spring"),
+        ("Python, Go\nto be used daily", "Go"),
+        ("Java, Spring\r\n2026 graduates welcome", "Spring"),
+        ("Python, Go\r\nto be used daily", "Go"),
+        ("Java, Spring\u2028 2026 graduates welcome", "Spring"),
+        ("Python, Go\u2028 to be used daily", "Go"),
+    ],
 )
 def test_a_skill_at_the_end_of_a_line_is_found(taxonomy: Taxonomy, text: str, skill: str) -> None:
     assert skill in taxonomy.extract(text)
