@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A page opened during the first load no longer fails at random.** The web app's server queued only five waiting
+  connections and a browser opens up to six, so on a busy machine one was dropped and the page said, for example,
+  "Your applied history could not be loaded". The server now queues 128.
 - **A company's own age no longer rejects its postings.** "With 60 years of experience across industries …, Jabil
   combines …" was read as a 60-year experience requirement and rejected every Jabil posting (4,098 open postings,
   software roles included). A sentence that opens "With N years of experience" and whose subject is the company's name

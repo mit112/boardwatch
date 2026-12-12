@@ -379,7 +379,7 @@ test("after a toast's Dismiss, focus lands on the main region and the skip stand
 
   expect(await queueTitles(page, viewer)).not.toContain("Data Engineer");
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Jobs", exact: true })).toBeVisible();
+  await expect(backendRow(page)).toBeVisible();
   await expect(rowTitled(page, "Data Engineer")).toHaveCount(0);
 });
 
