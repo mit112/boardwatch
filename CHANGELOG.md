@@ -15,6 +15,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Closed jobs on seven more sites are caught, and a live job is no longer dropped for its closed copy.** Greenhouse
+  redirects a closed job to its board, so it read as live; the check now asks Greenhouse's own job record. Jobright,
+  Paylocity, Indeed, three Taleo hosts, Paycor and Wipro pages are read for the site's own closed marking, each measured
+  on open and closed pages, and Apple's "this role does not exist" answer now counts. When a lead has the employer's
+  page recorded, that page is asked instead: a LinkedIn copy often closes while the employer still takes applications.
+  As before, a posting closes only after two such answers in different runs.
 - **A line-separator character inside a record no longer splits it.** An imported application history, a labeled set or
   worksheet, a job-apps folder header and a Codex judge reply were cut at a raw U+2028, U+2029 or U+0085. One history
   row was then reported as two unreadable ones, and every later line number was off.

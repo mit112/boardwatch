@@ -157,10 +157,11 @@ from boardwatch.core.liveness import Liveness
 from boardwatch.core.politeness import Fetcher, FetchFailure, host_key
 from boardwatch.core.settings import Settings
 from boardwatch.lanes.linkedin import LANE_PROVIDER as LINKEDIN_PROVIDER
-from boardwatch.pipeline.liveness import LivenessProber
+from boardwatch.pipeline.liveness import LivenessProber, asked_url
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.reports.run_funnel import DeathProbeCost, DeathProbeReport
 from boardwatch.scan.apply import CLOSE_AFTER_MISSES
+from boardwatch.store.application_destinations import verified_application_url
 from boardwatch.store.db import write_connection
 from boardwatch.store.delivery_queries import standing_lead_job_ids
 from boardwatch.store.events import append_event
@@ -189,6 +190,7 @@ CLOSING_SIGNALS: frozenset[str] = frozenset(
         "adp_unposted",
         "page_marked_closed",
         "apple_unposted",
+        "greenhouse_unposted",
     }
 )
 
@@ -754,6 +756,7 @@ def sweep_unwatched_deaths(
             postings.c.url,
             postings.c.death_strikes,
             guard_row.label("guarded"),
+            verified_application_url().label("destination"),
         )
         reserved = conn.execute(
             select(*row_columns)
@@ -854,9 +857,10 @@ def sweep_unwatched_deaths(
     for row in candidates:
         guard_attempted += 1 if row.guarded else 0
         started = monotonic()
-        result = prober(int(row.id), str(row.url))
+        asked = asked_url(row.url, row.destination)
+        result = prober(int(row.id), asked)
         kind: _CostKind = "url" if result.linkedin_guest is None else "linkedin_guest"
-        tally = tallies.setdefault((kind, _probe_host(str(row.url))), _CostTally())
+        tally = tallies.setdefault((kind, _probe_host(asked)), _CostTally())
         tally.asked += 1
         tally.seconds += monotonic() - started
         if result.linkedin_guest is not None:

@@ -710,7 +710,152 @@ def test_a_saic_gone_status_is_unknown_because_none_was_measured(
     assert (result.verdict, result.signal) == ("unknown", "refetch_error")
 
 
+# One excerpt per host, copied from pages fetched 2026-12-10 and 2026-12-12: (job URL, closed, open).
+MARKED_PAGES = {
+    "indeed": (
+        "https://www.indeed.com/viewjob?jk=1",
+        b'<h3 class="css-1">This job has expired on Indeed</h3><script>{"expired":true}</script>',
+        b'<script>{"expired":false}</script>',
+    ),
+    "jobright": (
+        "https://jobright.ai/jobs/info/1",
+        b'<div class="ant-space-item">This job has closed.</div><script>{"isDeleted":true}</script>',
+        b'<script>{"industryMatchingScores":[],"isDeleted":false,"jdLogo":""}</script>',
+    ),
+    "paylocity": (
+        "https://recruiting.paylocity.com/Recruiting/Jobs/Details/1",
+        b'<div class="badjob">\r\n  <h3>We\'re sorry, that job does not exist',
+        b'{"@context":"https://schema.org","@type":"JobPosting","title":"AI Engineer"}',
+    ),
+    "taleo": (
+        "https://phh.tbe.taleo.net/phh03/ats/careers/v2/viewRequisition?org=X&rid=1",
+        b'<span class="text-danger" aria-label="This job has moved or is no longer available. Please',
+        b'"@context" : "http://schema.org",\n"@type" : "JobPosting"',
+    ),
+    "wipro": (
+        "https://careers.wipro.com/job/Software-Engineer/1-en_US",
+        b'<p class="jobErrMsg"><strong>You can\'t view this job',
+        b'<div itemscope="itemscope" itemtype="http://schema.org/JobPosting">',
+    ),
+    "paycor": (
+        "https://recruitingbypaycor.com/career/JobIntroduction.action?clientId=1&id=2",
+        b'<table id="gnewtonConfirmation"><td>Sorry, this job is no longer active. You can view',
+        b'<div id="highlight"><table id="gnewtonJobDescription" >',
+    ),
+}
+
+
+@pytest.mark.parametrize(("url", "closed", "open_"), MARKED_PAGES.values(), ids=MARKED_PAGES)
+@respx.mock
+def test_a_marked_host_is_read_for_its_own_closed_marking(
+    tmp_path: Path, url: str, closed: bytes, open_: bytes
+) -> None:
+    for body, want in (
+        (closed, ("dead", "page_marked_closed")),
+        (open_, ("alive", "refetch_ok")),
+        (closed + open_, ("alive", "refetch_ok")),
+        (b"<p>no marking at all</p>", ("alive", "refetch_ok")),
+    ):
+        respx.get(url).mock(return_value=httpx.Response(200, content=body))
+        result = build_prober(_settings(tmp_path))(42, url)
+        assert (result.verdict, result.signal) == want
+    # These hosts keep the ordinary meaning of a gone-status; only SAIC, unmeasured, does not.
+    respx.get(url).mock(return_value=httpx.Response(404))
+    assert build_prober(_settings(tmp_path))(42, url).signal == "refetch_gone"
+
+
+@respx.mock
+def test_a_closed_marking_on_another_jobs_page_is_unknown(tmp_path: Path) -> None:
+    """Indeed, Taleo and Paycor name the job in the query, so the path alone does not say which
+    job the page that answered is about."""
+    url, closed, _ = MARKED_PAGES["indeed"]
+    other = url.replace("jk=1", "jk=2")
+    respx.get(url).mock(return_value=httpx.Response(302, headers={"Location": other}))
+    respx.get(other).mock(return_value=httpx.Response(200, content=closed))
+
+    result = build_prober(_settings(tmp_path))(42, url)
+
+    assert (result.verdict, result.signal) == ("unknown", "refetch_gone_after_redirect")
+
+
+@pytest.mark.parametrize(
+    ("location", "want"),
+    [
+        ("https://recruiting.paylocity.com/Recruiting/Jobs/JobNotFound",
+         ("dead", "page_marked_closed")),
+        ("https://recruiting.paylocity.com/Recruiting/Jobs/All/1", ("alive", "refetch_ok")),
+    ],
+    ids=["not-found", "other-page"],
+)
+@respx.mock
+def test_paylocity_sends_a_gone_job_to_its_not_found_page(
+    tmp_path: Path, location: str, want: tuple[str, str]
+) -> None:
+    page = MARKED_PAGES["paylocity"][0]
+    respx.get(page).mock(return_value=httpx.Response(302, headers={"Location": location}))
+    respx.get(location).mock(return_value=httpx.Response(200, content=b"<html/>"))
+
+    result = build_prober(_settings(tmp_path))(42, page)
+
+    assert (result.verdict, result.signal) == want
+
+
+GREENHOUSE_PAGE = "https://job-boards.greenhouse.io/affirm/jobs/8201469003?gh_src=abc"
+GREENHOUSE_API = "https://boards-api.greenhouse.io/v1/boards/affirm/jobs/8201469003"
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "want"),
+    [
+        (404, b'{"status":404,"error":"Job not found"}', ("dead", "greenhouse_unposted")),
+        (200, b'{"id":8201469003,"title":"Engineer"}', ("alive", "refetch_ok")),
+        (200, b'{"id":1,"title":"Engineer"}', ("unknown", "refetch_error")),
+        (200, b"<html>a wall</html>", ("unknown", "refetch_error")),
+        (404, b"<html>a CDN page</html>", ("unknown", "refetch_error")),
+        (429, b"{}", ("unknown", "refetch_error")),
+    ],
+    ids=["closed", "open", "other-job", "wall", "cdn-404", "throttled"],
+)
+@pytest.mark.parametrize("host", ["job-boards.greenhouse.io", "boards.greenhouse.io"])
+@respx.mock
+def test_a_hosted_greenhouse_page_is_asked_through_the_job_resource(
+    tmp_path: Path, status: int, body: bytes, want: tuple[str, str], host: str
+) -> None:
+    """The page redirects a closed job to its board with a 200, so it must not be what decides."""
+    page = respx.get(url__startswith=f"https://{host}/").mock(return_value=httpx.Response(200))
+    respx.get(GREENHOUSE_API).mock(return_value=httpx.Response(status, content=body))
+
+    result = build_prober(_settings(tmp_path))(
+        42, GREENHOUSE_PAGE.replace("job-boards.greenhouse.io", host)
+    )
+
+    assert not page.called
+    assert (result.verdict, result.signal) == want
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://job-boards.eu.greenhouse.io/acme/jobs/1",
+        "https://job-boards.greenhouse.io/affirm",
+        "https://boards.greenhouse.io/embed/job_app?for=acme&token=1",
+        "https://job-boards.greenhouse.io.example.test/acme/jobs/1",
+    ],
+)
+@respx.mock
+def test_an_unmeasured_greenhouse_shape_keeps_the_page_probe(tmp_path: Path, url: str) -> None:
+    page = respx.get(url).mock(return_value=httpx.Response(200))
+
+    assert build_prober(_settings(tmp_path))(42, url).verdict == "alive"
+    assert page.called
+
+
 APPLE_PAGE = "https://jobs.apple.com/en-us/details/200675156-3543/camera-engineer"
+
+
+_APPLE_JOB_404 = {
+    "status": 404, "statusText": "", "internal": False, "data": "", "__type": "RouteErrorResponse",
+}
 
 
 def _apple_page(loader: dict[str, object], errors: object = None) -> bytes:
@@ -739,9 +884,25 @@ def _apple_capture(name: str) -> bytes:
             _apple_page({"root": {}}, {"routes/details": {"message": "upstream timeout"}}),
             "unknown", "refetch_error",
         ),
+        # The route's own 404 for the job: what all 9 closed pages of 2026-12-10 carried.
+        (
+            _apple_page({"root": {}}, {"jobDetails": _APPLE_JOB_404}),
+            "dead", "apple_unposted",
+        ),
+        (
+            _apple_page({"root": {}}, {"jobDetails": {**_APPLE_JOB_404, "status": 500}}),
+            "unknown", "refetch_error",
+        ),
+        (
+            _apple_page({"root": {}}, {"jobDetails": _APPLE_JOB_404, "root": {"status": 500}}),
+            "unknown", "refetch_error",
+        ),
         (b"<html>a wall with no hydration blob</html>", "unknown", "refetch_error"),
     ],
-    ids=["listed", "closed", "other-shape", "route-error", "wall"],
+    ids=[
+        "listed", "closed", "other-shape", "route-error", "job-404", "job-500", "job-404-and-more",
+        "wall",
+    ],
 )
 @pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "recruitics"])
 @respx.mock

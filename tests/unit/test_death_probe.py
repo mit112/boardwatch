@@ -46,6 +46,7 @@ from boardwatch.pipeline.death_probe import (
 from boardwatch.reports.run_funnel import DeathProbeCost
 from boardwatch.scan.apply import apply_board
 from boardwatch.store import tables
+from boardwatch.store.application_destinations import record_application_destination
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.delivery_queries import delivered_unapplied, standing_lead_job_ids
 from boardwatch.store.posting_blobs import insert_posting
@@ -323,11 +324,53 @@ def test_two_oracle_unposted_answers_in_different_runs_close_the_posting(
     assert _events(engine, posting_id) == ["closed"]
 
 
+def test_a_recorded_destination_is_asked_instead_of_the_copy_even_when_it_says_nothing(
+    tmp_path: Path,
+) -> None:
+    """Three closed LinkedIn copies: one whose employer page is live, one whose page says nothing,
+    and one with no recorded page. Only the last can be struck, and the cost row names the host
+    asked."""
+    engine = _store(tmp_path)
+    company = _company(engine, slug="acme", watched=False)
+    ids = [
+        _posting(engine, company, pid=f"p-{n}", url=f"https://copy.example.test/{n}")
+        for n in (1, 2, 3)
+    ]
+    with engine.begin() as conn:
+        for n, posting_id in enumerate(ids[:2], start=1):
+            record_application_destination(
+                conn, posting_id=posting_id, url=f"https://employer.example.test/{n}",
+                source_url=f"https://copy.example.test/{n}", evidence_ref="test",
+                verified_at=utcnow(),
+            )
+    answers = {
+        "https://employer.example.test/1": ("alive", "refetch_ok"),
+        "https://employer.example.test/2": ("unknown", "refetch_error"),
+    }
+    asked: list[str] = []
+
+    def prober(posting_id: int, url: str) -> Liveness:
+        asked.append(url)
+        verdict, signal = answers.get(url, ("dead", "refetch_gone"))
+        return Liveness(posting_id=posting_id, verdict=verdict, signal=signal, detail="x")
+
+    report = _sweep(engine, prober)
+
+    assert sorted(asked) == [
+        "https://copy.example.test/3",
+        "https://employer.example.test/1", "https://employer.example.test/2",
+    ]
+    assert [_row(engine, posting_id)[1] for posting_id in ids] == [0, 0, 1]
+    assert {(c.host, c.asked, c.gone) for c in report.cost} == {
+        ("employer.example.test", 2, 0), ("copy.example.test", 1, 1),
+    }
+
+
 @pytest.mark.parametrize(
     "signal",
     [
         "smartrecruiters_inactive", "eightfold_unposted", "adp_unposted", "page_marked_closed",
-        "apple_unposted",
+        "apple_unposted", "greenhouse_unposted",
     ],
 )
 def test_two_provider_resource_deaths_in_different_runs_close_the_posting(
@@ -356,7 +399,7 @@ def test_two_provider_resource_deaths_in_different_runs_close_the_posting(
     "signal",
     [
         "smartrecruiters_inactive", "eightfold_unposted", "adp_unposted", "page_marked_closed",
-        "apple_unposted",
+        "apple_unposted", "greenhouse_unposted",
     ],
 )
 def test_a_dead_url_closes_that_posting_and_never_its_siblings(
