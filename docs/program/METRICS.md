@@ -17119,8 +17119,9 @@ one id on two boards is in each board's set, and a non-reading board gets none.
 
 ## Session — 2026-12-12 · eligibility, dedup and dead-lead measurements from a sampled-labeling sprint
 
-Read from a snapshot of 2026-12-10 (never the live store). Labels are model votes checked against blind gold; each count
-below was re-derived with the product's own detector or prober, not taken from the labels.
+Read from a snapshot of 2026-12-10, never the live store, except the live page fetches (dead leads) and the test counts
+(merged repository). Eligibility counts come from the product's own detector. The dedup precision and recall and the set of
+154 closed pages rest on model labels checked against blind gold labels, not human ones.
 
 | Measurement | Result |
 |---|---|
@@ -17132,5 +17133,5 @@ below was re-derived with the product's own detector or prober, not taken from t
 | Corpus rows added from real postings (#863) | 456 |
 | Reviewed cases the engine does not reproduce | 203, of them 11 false clears and 9 false rejects |
 | Delivery-queue dedup, open leads, under D-757 | precision 0.898, recall 0.52 |
-| Page-confirmed closed open leads that the liveness prober kept serving | 148 of 154 |
+| Page-confirmed closed open leads that the liveness prober would have kept serving | 148 of 154 |
 | Property and browser tests added (#866 to #880) | 1,216 Python tests, 43 strict xfails, 51 browser tests |

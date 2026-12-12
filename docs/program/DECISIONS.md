@@ -38296,7 +38296,7 @@ ledger identity and needs a migration, so it gets its own session, with the othe
 
 ## D-756 — A permit holder who needs a new sponsor records `ead_or_similar` with `needs_sponsorship: true` (owner ruling of 2026-12-11)
 
-**Context.** An H-1B or TN holder had two truthful encodings with opposite verdicts on "must be authorized to work":
+**Context.** An H-1B or TN holder had two truthful encodings with opposite verdicts on "must be authorized to work in the US":
 `needs_sponsorship` reads `unmet`, `ead_or_similar` plus `needs_sponsorship: true` reads `met`. Switching moved 1,835 of
 247,536 synthetic tenant-posting verdicts off `ineligible`.
 
@@ -38308,7 +38308,7 @@ catalog's question text changes with D-755's re-key.
 ## D-757 — Identical text at one employer under two requisition ids is one job (owner ruling of 2026-12-11)
 
 **Context.** `exact_quad` merges postings with identical title, location and body whose requisition ids differ. A
-labeled sample of 6,188 pairs disputed only these in that layer.
+labeled sample of 6,187 pairs disputed almost only these in that layer.
 
 **Choice (owner, 2026-12-11).** One job: applying twice to identical text at one employer is redundant. No code change.
 A later `cross_host` veto must not release a hold on the requisition slug alone when the bodies are identical.
@@ -38328,8 +38328,9 @@ not declare one it never sends.
 
 ## D-759 — Company tenure is not an experience bar, and four refusal wordings are sponsorship refusals; no drain (#862)
 
-**Context.** A census of 68,080 postings found one employer's "With 60 years of experience across industries" read as a
-60-year requirement (4,098 open postings) and four sponsorship refusals that wrote no row (279 over the sample).
+**Context.** A census of 68,078 postings found one employer's "With 60 years of experience across industries" read as a
+60-year requirement (4,098 open postings, counted over every open posting) and four sponsorship refusals that wrote no row
+(279 rows over the 68,078).
 
 **Choice.** Both fixed in `rules.yaml` (#862), with 456 reviewed real-posting corpus rows after it (#863).
 `engine_version` is unchanged; `rules_hash` moved once. No drain: the change rejects more, or releases postings that
