@@ -139,7 +139,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
             "because a change to the dependency set of a bundle that ships inside the wheel "
             "is security-sensitive and must be a deliberate act rather than a drift."
         ),
-        pin="sha256:8715d201219d92357abb8e022880944f544138d8847db15ef36ce972370e2d14",
+        pin="sha256:d4f43bf16f7a98b3559b3bb7aa2c12caa3e4e8489ef98ca2db7ce37cf6973eec",
     ),
     "web/package-lock.json": DataEntry(
         kind="template",
@@ -150,7 +150,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
             "more strongly: this file decides which third-party code is compiled into a "
             "published artifact."
         ),
-        pin="sha256:51e275b9fdfd330ebcde44cb62d7bbd5431be3117714397794b00e5453b08188",
+        pin="sha256:2da6a03421fc82c1c4b3525d6fa28992c7a8113025f78f00b41423c578318d93",
     ),
     "web/tsconfig.json": DataEntry(
         kind="template",
@@ -158,7 +158,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
             "TypeScript compiler settings for the frontend. Describes compilation, not "
             "data."
         ),
-        pin="sha256:03bdd0f3025ac01d08b9f05e0c9584a23ce00639f50b780dce9e668072cfcb80",
+        pin="sha256:bb3472aa1ac6c95212740b93baace5e42a6250673d2c30a606a4f2d2285ac1e9",
     ),
     ".claude-plugin/marketplace.json": DataEntry(
         kind="template",

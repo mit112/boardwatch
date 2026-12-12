@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from hypothesis import settings as hypothesis_settings
 from sqlalchemy import Engine, insert
 
 from boardwatch.core import politeness
@@ -23,6 +24,14 @@ from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.queries import save_profile
 from boardwatch.store.tables import companies, jobs, posting_versions, runs
 from boardwatch.tailor.render.latex import resolve_template
+
+# The gate draws the SAME inputs every run, so a red gate is always about the change under test and
+# never about a lucky draw, and has no per-example deadline, which a loaded machine would miss. To
+# look for new failures instead: `pytest --hypothesis-profile=explore <file>`, then pin what it finds
+# with `@example`.
+hypothesis_settings.register_profile("gate", derandomize=True, deadline=None)
+hypothesis_settings.register_profile("explore", max_examples=5_000, deadline=None)
+hypothesis_settings.load_profile("gate")
 
 # ---------------------------------------------------------------------------------------
 # A real, tectonic-compileable `resume_template.tex` (the bundled default, minus its
