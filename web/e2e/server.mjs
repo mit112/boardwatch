@@ -2,11 +2,9 @@
 // file of process handling is not a reason to add them.
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
 const REPO = resolve(import.meta.dirname, "../..");
@@ -14,26 +12,26 @@ const VENV = join(REPO, ".venv/bin");
 const SEED = join(REPO, ".claude/skills/verify/seed_store.py");
 const START_DEADLINE_MS = 20_000;
 
-async function freePort() {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const { port } = probe.address();
-  probe.close();
-  await once(probe, "close");
-  return port;
-}
-
-async function waitUntilServing(origin, server, output) {
-  const deadline = Date.now() + START_DEADLINE_MS;
-  while (Date.now() < deadline && server.exitCode === null) {
-    try {
-      if ((await fetch(origin)).ok) return;
-    } catch {
-      // Not listening yet.
-    }
-    await sleep(50);
-  }
-  throw new Error(`the viewer did not start:\n${output.join("")}`);
+/** The URL the command prints once its socket is bound: the only proof the port is THIS server's. */
+function printedUrl(server) {
+  return new Promise((found, failed) => {
+    let output = "";
+    const fail = (why) => failed(new Error(`the viewer did not start (${why}):\n${output}`));
+    const timer = setTimeout(() => fail("timed out"), START_DEADLINE_MS);
+    const read = (chunk) => {
+      output += chunk;
+      const url = /http:\/\/127\.0\.0\.1:\d+\/#[\w-]+(?=\s)/.exec(output)?.[0];
+      if (url === undefined) return;
+      clearTimeout(timer);
+      found(new URL(url));
+    };
+    server.stdout.on("data", read);
+    server.stderr.on("data", read);
+    server.once("exit", (code) => {
+      clearTimeout(timer);
+      fail(`exit ${code}`);
+    });
+  });
 }
 
 export async function startViewer() {
@@ -41,19 +39,17 @@ export async function startViewer() {
   const dropStore = () => rm(store, { recursive: true, force: true });
   try {
     await promisify(execFile)(join(VENV, "python"), [SEED, store], { cwd: REPO });
-    const port = await freePort();
-    const origin = `http://127.0.0.1:${port}`;
-    const args = ["web", "--no-open", "--port", String(port)];
+    const args = ["web", "--no-open", "--port", "0"];
     args.push("--out-root", join(store, "out"), "--queue-root", join(store, "queue"));
     const env = {
       ...process.env,
+      PYTHONUNBUFFERED: "1",
       BOARDWATCH_CONFIG_DIR: join(store, "config"),
       BOARDWATCH_DATA_DIR: join(store, "data"),
     };
+    // Playwright sets it for its workers, and it would put colour codes inside the printed URL.
+    delete env.FORCE_COLOR;
     const server = spawn(join(VENV, "boardwatch"), args, { cwd: REPO, env, stdio: ["ignore", "pipe", "pipe"] });
-    const output = [];
-    server.stdout.on("data", (chunk) => output.push(chunk));
-    server.stderr.on("data", (chunk) => output.push(chunk));
     const exited = once(server, "exit");
     const stop = async () => {
       server.kill("SIGINT");
@@ -61,9 +57,8 @@ export async function startViewer() {
       await dropStore();
     };
     try {
-      await waitUntilServing(origin, server, output);
-      const token = (await readFile(join(store, "config/web-token"), "utf8")).trim();
-      return { origin, token, url: `${origin}/#${token}`, stop };
+      const url = await printedUrl(server);
+      return { origin: url.origin, token: url.hash.slice(1), url: url.href, stop };
     } catch (error) {
       await stop();
       throw error;
