@@ -256,7 +256,12 @@ def _named_jurisdiction(detection: Detection) -> str | None:
     FREE pattern behaving exactly as before.
     """
     pattern = detection.pattern
-    surface = detection.values.get("juris_pre") or detection.values.get("juris_post")
+    surface = (
+        detection.values.get("juris_pre")
+        or detection.values.get("juris_post")
+        or detection.values.get("juris_post2")
+        or detection.values.get("juris_post3")
+    )
     if surface is None:
         return pattern.jurisdiction
     return pattern.jurisdiction_map.get(re.sub(r"[^a-z]", "", surface.casefold()), "other")
@@ -732,15 +737,15 @@ def _resolve_cohort(detection: Detection, graduated: int) -> Resolution:
     2025 graduate may be in the class of 2026), so within six months of either end it is undecided,
     and only further out is it unmet."""
     values = detection.values
-    one = int(values.get("from_year") or values["from_year_alt"])
-    other = int(values.get("to_year") or values.get("to_year_alt") or one)
-    first, last = min(one, other), max(one, other)
+    cohort = values.get("cohort") or values["cohort_alt"]
+    years = {int(year) for year in re.findall(r"20\d\d", cohort)}
+    year = graduated // 100
     support = _fact_support("education_timing.graduation_yyyymm", graduated)
-    if first * 100 + 1 <= graduated <= last * 100 + 12:
-        return Resolution(MET, f"graduation {graduated} within {first}-{last}", support)
-    if (first - 1) * 100 + 7 <= graduated <= (last + 1) * 100 + 6:
-        return Resolution(UNKNOWN, f"graduation {graduated} borders the {first}-{last} cohort")
-    return Resolution(UNMET, f"graduation {graduated} outside the {first}-{last} cohort", support)
+    if year in years or ("interval" in values and min(years) <= year <= max(years)):
+        return Resolution(MET, f"graduation {graduated} within {cohort}", support)
+    if any((y - 1) * 100 + 7 <= graduated <= (y + 1) * 100 + 6 for y in years):
+        return Resolution(UNKNOWN, f"graduation {graduated} borders the {cohort} cohort")
+    return Resolution(UNMET, f"graduation {graduated} outside the {cohort} cohort", support)
 
 
 @resolver("student_status", inputs=("education_timing",))

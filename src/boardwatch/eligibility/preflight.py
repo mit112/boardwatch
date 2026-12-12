@@ -34,7 +34,7 @@ from itertools import islice
 from pathlib import Path
 
 from rich.console import Console
-from sqlalchemy import Connection, Engine, select, tuple_
+from sqlalchemy import Connection, Engine, select
 
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import Settings
@@ -48,7 +48,11 @@ from boardwatch.eligibility.engine import (
 )
 from boardwatch.eligibility.facts import Facts, Policy, parse_facts, parse_policy
 from boardwatch.eligibility.hashing import build_identity
-from boardwatch.eligibility.posting_country import countries_of, reversion_moved_postings
+from boardwatch.eligibility.posting_country import (
+    countries_of,
+    current_open_version,
+    reversion_moved_postings,
+)
 from boardwatch.eligibility.resolve import declared_fields
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
@@ -56,7 +60,6 @@ from boardwatch.store.quarantine_queries import drain_quarantine, sweep_bodies
 from boardwatch.store.queries import (
     ensure_run,
     finish_run,
-    first_seen_since_clause,
     get_profile,
 )
 from boardwatch.store.tables import (
@@ -64,7 +67,6 @@ from boardwatch.store.tables import (
     eligibility_inputs,
     posting_versions,
     postings,
-    quarantined_bodies,
 )
 
 BATCH_SIZE = 200
@@ -113,16 +115,6 @@ def _pending(
     repeats, while a corrected fact or policy (a new profile_hash/rules_hash) makes every
     posting pending again and re-keys the ledger, which is the whole point of D-P2-14.
     """
-    newest = posting_versions.alias("pv_newer")
-    newer = (
-        select(newest.c.id)
-        .where(
-            newest.c.posting_id == posting_versions.c.posting_id,
-            tuple_(newest.c.captured_at, newest.c.id)
-            > tuple_(posting_versions.c.captured_at, posting_versions.c.id),
-        )
-        .exists()
-    )
     evaluated = (
         select(eligibility_evaluations.c.id)
         .join(
@@ -138,25 +130,12 @@ def _pending(
         )
         .exists()
     )
-    # A body already held by the lane-body quarantine is not pending: it is withheld from the
-    # rules until the drain releases it (D-406). A THIRD anti-join rather than a Python filter,
-    # so the withheld rows never enter the batch that the process pool is sized from.
-    quarantined = (
-        select(quarantined_bodies.c.posting_version_id)
-        .where(
-            quarantined_bodies.c.posting_version_id == posting_versions.c.id,
-            quarantined_bodies.c.reopened_at.is_(None),
-        )
-        .exists()
-    )
     stmt = (
         select(posting_versions.c.id, posting_versions.c.body_text, postings.c.locations_json)
         .join(postings, posting_versions.c.posting_id == postings.c.id)
-        .where(postings.c.status == "open", ~newer, ~evaluated, ~quarantined)
+        .where(current_open_version(first_seen_since), ~evaluated)
         .order_by(posting_versions.c.id)
     )
-    if first_seen_since is not None:
-        stmt = stmt.where(first_seen_since_clause(first_seen_since))
     with engine.connect() as conn:
         return [
             (int(row.id), str(row.body_text), countries_of(row.locations_json))
@@ -385,7 +364,10 @@ def run_eligibility(
 
     # Before the pending read, so a posting that moved country is judged again in this same pass.
     with engine.begin() as conn:
-        reversion_moved_postings(conn, profile_hash=profile_hash, rules_hash=rules_hash, now=now)
+        reversion_moved_postings(
+            conn, profile_hash=profile_hash, rules_hash=rules_hash, now=now,
+            first_seen_since=first_seen_since,
+        )
     pending = _pending(engine, profile_hash, rules_hash, first_seen_since)
     stats = EligibilityStats(
         profile_hash=profile_hash,

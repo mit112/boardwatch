@@ -38,9 +38,9 @@ from pydantic import ValidationError
 from boardwatch.eligibility.catalog import RulesCatalog
 from boardwatch.eligibility.engine import EvaluationResult, evaluate
 from boardwatch.eligibility.facts import Facts, Policy
+from boardwatch.eligibility.posting_country import countries_of
 from boardwatch.eligibility.resolve import UNKNOWN
 from boardwatch.lanes.quality import is_employer_body
-from boardwatch.rank.location_gate import resolve_countries
 from boardwatch.store.eligibility import RequirementItem
 
 LABELED_VERDICTS = frozenset({"eligible", "ineligible", "uncertain"})
@@ -199,7 +199,7 @@ def score(
 
     for case in measured:
         result = evaluate(
-            case.body_text, case.facts, effective, catalog, resolve_countries(case.locations)
+            case.body_text, case.facts, effective, catalog, countries_of(case.locations)
         )
         expected = case.expected_verdict
         predicted = result.verdict

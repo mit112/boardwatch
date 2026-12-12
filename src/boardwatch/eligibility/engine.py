@@ -253,12 +253,12 @@ def evaluate(
                 detection, facts, catalog.effective_family(detection.family, policy), countries
             )
             if resolution.disposition == UNMET and detection.pattern.unmet_abstains:
-                # D-651: a layout-only bar clears but never fails (`PatternSpec.unmet_abstains`).
+                # D-651: an ambiguous bar clears but never fails (`PatternSpec.unmet_abstains`).
                 staged.append(
                     _Staged(
                         detection,
                         UNKNOWN,
-                        f"stated as a list item, not as a requirement: {resolution.rationale}",
+                        f"the wording leaves an alternative open: {resolution.rationale}",
                         (),
                     )
                 )

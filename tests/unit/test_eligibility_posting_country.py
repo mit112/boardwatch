@@ -19,10 +19,12 @@ from boardwatch.eligibility.engine import evaluate
 from boardwatch.eligibility.facts import Facts, Policy, WorkAuthFact
 from boardwatch.eligibility.preflight import run_eligibility
 from boardwatch.eligibility.read import current_verdicts
+from boardwatch.lanes import quality
 from boardwatch.store import tables
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.jd_change_queries import _versions
 from boardwatch.store.posting_blobs import insert_posting
+from boardwatch.store.quarantine_queries import is_quarantined
 from boardwatch.store.queries import latest_revision_at, save_eligibility, save_profile
 
 REFUSAL = "We do not offer visa sponsorship for this role."
@@ -265,3 +267,70 @@ def test_the_version_a_move_adds_is_not_a_changed_jd(
             select(tables.posting_versions.c.body_text, tables.posting_versions.c.content_hash)
         ).all()
     assert {tuple(row) for row in bodies} == {(REFUSAL, "h")}
+
+
+# Two catalogued phrases the refusal body genuinely contains; assigning them moves the
+# detector fingerprint, so the sweep re-judges the already-evaluated source version.
+FOREIGN_MARKERS = ("we do not offer visa sponsorship", "visa sponsorship for this role")
+
+
+def _version_ids(engine: Engine, posting: int) -> list[int]:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(tables.posting_versions.c.id)
+                .where(tables.posting_versions.c.posting_id == posting)
+                .order_by(tables.posting_versions.c.id)
+            ).scalars()
+        )
+
+
+def test_a_moved_posting_under_quarantine_creates_no_new_version(
+    store: tuple[Engine, Settings, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, settings, posting = store
+    assert _verdict(engine, settings, posting) == (1, "eligible")
+    (source,) = _version_ids(engine, posting)
+
+    # The held body is judged foreign by the edited catalog; the move to Canada is what would
+    # otherwise clone it.
+    monkeypatch.setattr(quality, "_FOREIGN_BODY_MARKERS", FOREIGN_MARKERS)
+    _move(engine, posting, ["Toronto, Canada"])
+    stats = run_eligibility(engine, settings)
+
+    assert stats.quarantined == 1
+    with engine.connect() as conn:
+        assert is_quarantined(conn, source)
+    assert stats.evaluated == 0
+    assert _version_ids(engine, posting) == [source], "the country move cloned a held body"
+    # Still held on the next pass: the drain must not release it via a superseding clone.
+    assert run_eligibility(engine, settings).evaluated == 0
+    with engine.connect() as conn:
+        assert is_quarantined(conn, source)
+    assert _version_ids(engine, posting) == [source]
+
+
+def test_a_fresh_only_pass_does_not_clone_an_older_moved_posting(
+    store: tuple[Engine, Settings, int],
+) -> None:
+    engine, settings, posting = store
+    assert _verdict(engine, settings, posting) == (1, "eligible")
+
+    _move(engine, posting, ["Toronto, Canada"])
+    stats = run_eligibility(engine, settings, first_seen_since=utcnow())
+
+    assert stats.evaluated == 0
+    assert len(_version_ids(engine, posting)) == 1, "a fresh-only pass cloned an old posting"
+    # The ordinary pass still re-evaluates the move.
+    assert _verdict(engine, settings, posting) == (1, "uncertain")
+
+
+@pytest.mark.parametrize("location", ["London, ON", "London, ON, Canada", "London, Canada"])
+def test_a_canadian_location_does_not_clear_a_uk_refusal(
+    catalog: RulesCatalog, location: str
+) -> None:
+    from boardwatch.eligibility.posting_country import countries_of
+
+    countries = countries_of([location])
+    assert countries == CANADA
+    assert _verdicts(catalog, REFUSAL, _facts("citizen", "uk"), (countries,)) == ["uncertain"]

@@ -191,3 +191,15 @@ def test_a_hyphenated_compound_that_is_not_a_refusal_fires_nothing(
     catalog: RulesCatalog, body: str
 ) -> None:
     assert _rules(catalog, body, EAD, "work_auth") == set()
+
+
+@pytest.mark.parametrize("field", [
+    "Employment Type: Freelance / Contract / Full-time",
+    "Job Type: Contract / W2 / Full-time",
+    "Position Type: Temporary (Fixed Term) / Full-Time",
+    "Job Type: Temporary (Fixed Term), Permanent",
+])
+def test_a_menu_with_a_permanent_option_does_not_require_contract_work(
+    catalog: RulesCatalog, field: str
+) -> None:
+    assert not _rules(catalog, field, Facts(employment_type_preference="fte_only"), "contract_not_fte")

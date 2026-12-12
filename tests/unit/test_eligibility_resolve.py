@@ -1021,7 +1021,7 @@ def _t100(catalog, body: str, facts: Facts, pattern_id: str):
         if d.pattern.id == pattern_id
     ]
     assert len(dets) == 1, f"expected exactly one {pattern_id}, got {len(dets)}"
-    return resolve(dets[0], facts, catalog.family(dets[0].family))
+    return resolve(dets[0], facts, catalog.family(dets[0].family), frozenset({"USA"}))
 
 
 @pytest.mark.parametrize(
