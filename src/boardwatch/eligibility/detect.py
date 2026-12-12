@@ -616,7 +616,9 @@ def qualifications_span(body_text: str) -> list[str]:
     return span
 
 
-def _on_heading_line(text: str, offset: int, unit: str) -> tuple[bool, int, int]:
+def _on_heading_line(
+    text: str, offset: int, unit: str, line_headings: dict[int, bool] | None = None
+) -> tuple[bool, int, int]:
     """Whether the unit at `offset` is a heading, where its line starts, and which heading it
     is: a heading LINE may hold several units and the first governs, so it is keyed on the line;
     a heading ITEM is its own unit, so two on one line are two headings.
@@ -631,9 +633,17 @@ def _on_heading_line(text: str, offset: int, unit: str) -> tuple[bool, int, int]
     genuine bar.
     """
     start = text.rfind("\n", 0, offset) + 1
-    end = text.find("\n", offset)
-    line = text[start : len(text) if end < 0 else end]
-    if _looks_like_header(line) and not _or_only(line):
+    # A flattened JD can have thousands of units on one line. Only the line test
+    # is shared. Each inline bullet still gets its own label check below.
+    if line_headings is not None and start in line_headings:
+        heading = line_headings[start]
+    else:
+        end = text.find("\n", offset)
+        line = text[start : len(text) if end < 0 else end]
+        heading = _looks_like_header(line) and not _or_only(line)
+        if line_headings is not None:
+            line_headings[start] = heading
+    if heading:
         return True, start, start
     if text[start:offset].strip() and not _opens_item(text, offset):
         return False, start, offset
@@ -760,13 +770,14 @@ def governing_headings(text: str, units: list[tuple[int, str]]) -> list[int | No
     A plain line that reads as a section of its own (`_SECTION_BREAK`) ends it too, without
     becoming a heading, so it can never govern what follows.
     """
+    line_headings: dict[int, bool] = {}
     governing: list[int | None] = []
     current: int | None = None
     current_key = prev_line = -1
     governed = listed = False
     prev_end = 0
     for index, (offset, unit) in enumerate(units):
-        heading, line, key = _on_heading_line(text, offset, unit)
+        heading, line, key = _on_heading_line(text, offset, unit, line_headings)
         if heading:
             if key != current_key:
                 current, current_key = index, key
