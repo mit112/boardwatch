@@ -6,11 +6,14 @@ poster's name is replaced. They are the three shapes the 16 LinkedIn captures ta
 and a poster card between the header and the JD, the AI upsell with its three sign-in forms, and
 neither. Each fixture is asserted HELD by the real detector before slicing, so a fixture that
 drifted clean would fail here rather than make the slice tests vacuous.
+
+Pinned by digest and review deadline in `test_inline_capture_pins.py`.
 """
 
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -19,6 +22,11 @@ from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import Settings
 from boardwatch.lanes.jobapps import JobAppsLane, slice_linkedin_page
 from boardwatch.lanes.quality import is_employer_body
+
+# Not re-checked live since the capture. By the review date, capture a page of each of the three
+# shapes again and confirm the strings.
+LINKEDIN_CAPTURED = date(2026, 9, 26)
+LINKEDIN_SLICE_REVIEW_BY = date(2027, 2, 21)
 
 _CONSENT = (
     "By clicking Continue to join or sign in, you agree to LinkedIn’s\n"

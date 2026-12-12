@@ -10,11 +10,14 @@ look the way they do. Do not tidy them.
 
 GREENHOUSE-ONLY BY CONSTRUCTION: Ashby's posting API and Lever's do not expose the application
 form at all, so no other provider can be reached this way.
+
+Pinned by digest and review deadline in `test_inline_capture_pins.py`.
 """
 
 from __future__ import annotations
 
 import json
+from datetime import date
 
 import pytest
 
@@ -28,6 +31,11 @@ from boardwatch.delivery.form_questions import (
     parse_questions,
     questions_url,
 )
+
+# Not re-checked live since the capture. By the review date, re-fetch the three boards' question
+# payloads and confirm the strings.
+FORM_QUESTIONS_CAPTURED = date(2026, 9, 17)
+FORM_QUESTIONS_REVIEW_BY = date(2027, 2, 21)
 
 # --- the three verified hard stops -----------------------------------------------------------
 
