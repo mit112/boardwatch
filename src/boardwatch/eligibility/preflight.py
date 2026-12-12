@@ -25,10 +25,12 @@ engine), so the quarantine does NOT move `engine_version()` and owes no ledger d
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections import deque
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import islice
 from pathlib import Path
 
 from rich.console import Console
@@ -71,6 +73,12 @@ BATCH_SIZE = 200
 # fixture in the suite so the tests keep taking the serial path unless they ask for the other
 # one, and a caller that wants the parallel path in a small run passes its own.
 PARALLEL_THRESHOLD = 500
+# Postings per worker task: one posting each made the hand-off between processes a visible share.
+TASK_SIZE = 10
+TASKS_AHEAD_PER_WORKER = 6
+
+# (posting version id, body, the countries the posting's location names)
+_Pending = tuple[int, str, frozenset[str]]
 
 
 @dataclass
@@ -94,7 +102,7 @@ class EligibilityStats:
 def _pending(
     engine: Engine, profile_hash: str, rules_hash: str,
     first_seen_since: datetime | None = None,
-) -> list[tuple[int, str, frozenset[str]]]:
+) -> list[_Pending]:
     """Current versions of OPEN postings with no evaluation for the CURRENT input identity, as
     (version id, body, the countries the posting's location names).
 
@@ -274,8 +282,8 @@ def _init_worker(
     _WORKER_INPUTS = (facts, policy, catalog)
 
 
-def _evaluate_in_worker(body_text: str, countries: frozenset[str]) -> EvaluationResult:
-    """One posting's verdict, in a child. Returns the RESULT only.
+def _evaluate_in_worker(task: Sequence[_Pending]) -> list[EvaluationResult]:
+    """One task's verdicts, in a child and in its order. Returns the RESULTS only.
 
     Not the InputIdentity: it carries `rules_snapshot` and `profile_snapshot`, so returning
     it would pickle a catalog snapshot back per posting. `build_identity` stays in the parent,
@@ -285,7 +293,29 @@ def _evaluate_in_worker(body_text: str, countries: frozenset[str]) -> Evaluation
     if _WORKER_INPUTS is None:  # the initializer runs before any task; narrowing for mypy
         raise RuntimeError("eligibility worker ran before its initializer")
     facts, policy, catalog = _WORKER_INPUTS
-    return evaluate(body_text, facts, policy, catalog, countries)
+    return [
+        evaluate(body_text, facts, policy, catalog, countries)
+        for _version_id, body_text, countries in task
+    ]
+
+
+def _evaluated_ahead(
+    pool: ProcessPoolExecutor, pending: Sequence[_Pending], workers: int
+) -> Iterator[EvaluationResult]:
+    """Every pending posting's result, in order, evaluated AHEAD of the caller's writes.
+
+    The writes are serial and in the parent. Evaluating a batch, then writing it, left every worker
+    idle for the write and waiting on the batch's slowest posting; here the next tasks are already
+    running. The window bounds how many results wait in memory."""
+    starts = iter(range(0, len(pending), TASK_SIZE))
+    window = deque(
+        pool.submit(_evaluate_in_worker, pending[start : start + TASK_SIZE])
+        for start in islice(starts, workers * TASKS_AHEAD_PER_WORKER)
+    )
+    while window:
+        yield from window.popleft().result()
+        if (start := next(starts, None)) is not None:
+            window.append(pool.submit(_evaluate_in_worker, pending[start : start + TASK_SIZE]))
 
 
 def run_eligibility(
@@ -395,21 +425,18 @@ def run_eligibility(
         if count > 1 and len(pending) >= parallel_threshold
         else None
     )
+    evaluated = (
+        _evaluated_ahead(pool, pending, count)
+        if pool is not None
+        else (
+            evaluate(body_text, facts, policy, catalog, countries)
+            for _id, body_text, countries in pending
+        )
+    )
     try:
         for chunk_start in range(0, len(pending), BATCH_SIZE):
             chunk = pending[chunk_start : chunk_start + BATCH_SIZE]
-            bodies = [body_text for _id, body_text, _countries in chunk]
-            places = [countries for _id, _body, countries in chunk]
-            # `map`, not `submit`+`as_completed`: the writes below must stay in the chunk's
-            # own order, and `map` is the ordered one.
-            results = (
-                list(pool.map(_evaluate_in_worker, bodies, places))
-                if pool is not None
-                else [
-                    evaluate(body_text, facts, policy, catalog, countries)
-                    for body_text, countries in zip(bodies, places, strict=True)
-                ]
-            )
+            results = list(islice(evaluated, len(chunk)))
             # The write stays SERIAL and in the parent: one commit per batch, so a crash
             # between batches leaves a consistent, resumable state exactly as before.
             with engine.begin() as conn:
@@ -434,7 +461,8 @@ def run_eligibility(
             progress.advance(len(chunk))  # parent-side, after the batch committed
     finally:
         if pool is not None:
-            pool.shutdown()
+            # `cancel_futures`: a failed write must not wait for the tasks already queued ahead.
+            pool.shutdown(cancel_futures=True)
     progress.finish()
     if owns_run:
         # A run minted here spans only this stage, so it is complete the moment the last
