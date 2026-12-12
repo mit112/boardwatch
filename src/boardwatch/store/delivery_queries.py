@@ -75,6 +75,7 @@ from boardwatch.rank.role_taxonomy import RoleTaxonomy, load_role_taxonomy
 from boardwatch.rank.title_band import TitleBandReader, profile_target_band, title_band_reader
 from boardwatch.store.application_destinations import effective_apply_url, verified_application_url
 from boardwatch.store.applications import APPLIED_STATUSES, STATE_EVENTS, applied_job_ids
+from boardwatch.store.lane_twins import evidence_for, proven_different
 from boardwatch.store.ledger_queries import live_dispositions
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.quarantine_queries import held_version_ids, is_quarantined
@@ -981,6 +982,22 @@ def delivered_cross_host_keys(
     return {key: tuple(ids) for key, ids in held.items()}, frozenset(delivered)
 
 
+def delivered_open_posting_ids(conn: Connection) -> tuple[frozenset[int], frozenset[int]]:
+    """(delivered open postings that may hold a copy, every delivered open posting).
+
+    `delivered_cross_host_keys`' two sets with no identity join: a posting with no location has no
+    `cross_host` key, so that read cannot see it. The same drain: a closed or reported delivery
+    holds nothing."""
+    reported = reported_job_ids(conn)
+    rows = conn.execute(
+        _delivered_select().where(postings.c.status == "open", postings.c.job_id.is_not(None))
+    ).all()
+    return (
+        frozenset(int(row.posting_id) for row in rows if int(row.job_id) not in reported),
+        frozenset(int(row.posting_id) for row in rows),
+    )
+
+
 def requisition_holder_urls(
     conn: Connection,
 ) -> tuple[dict[int, tuple[str | None, str | None, str | None]], frozenset[int]]:
@@ -1167,7 +1184,7 @@ def lane_copy_posting_ids(conn: Connection) -> set[int]:
         int(row.posting_id): posting_requisition_key(row.url, row.employer_url, row.verified_url)
         for row in rows
     }
-    out: set[int] = set()
+    twins: dict[int, tuple[int, ...]] = {}
     for row in rows:
         if str(row.provider) in PROVIDER_NAMES:
             continue
@@ -1177,9 +1194,17 @@ def lane_copy_posting_ids(conn: Connection) -> set[int]:
             # Exact requisitions use D-655's earliest delivery, not board preference. Otherwise
             # this rule could hide its survivor while the requisition rule hides the board.
             continue
-        if any(job_of[holder] != int(row.job_id) for holder in holders):
-            out.add(int(row.posting_id))
-    return out
+        others = tuple(holder for holder in holders if job_of[holder] != int(row.job_id))
+        if others:
+            twins[int(row.posting_id)] = others
+    # The ranker releases a twin proven to be another opening; filing it here as a copy would hide
+    # it again the moment it was delivered.
+    evidence = evidence_for(conn, twins)
+    return {
+        posting_id
+        for posting_id, holders in twins.items()
+        if any(not proven_different(evidence[posting_id], evidence[held]) for held in holders)
+    }
 
 
 def closed_job_ids(conn: Connection, *, rows: Sequence[QueueRow] | None = None) -> set[int]:

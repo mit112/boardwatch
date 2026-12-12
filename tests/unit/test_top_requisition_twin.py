@@ -152,6 +152,35 @@ def test_the_same_requisition_number_at_two_employers_is_two_keys() -> None:
     )
 
 
+_APPLE = "https://jobs.apple.com/en-us/details/"
+
+
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [
+        (_APPLE + "200672668-0157/machine-learning-engineer", ("apple", "jobs.apple.com", "200672668")),
+        (_APPLE + "200672668-2459?team=MLAI", ("apple", "jobs.apple.com", "200672668")),
+        ("https://jobs.apple.com/details/200672668", ("apple", "jobs.apple.com", "200672668")),
+        ("https://careers.garmin.com/jobs/18211/job?x=1", ("jibe", "careers.garmin.com", "18211")),
+        ("https://careers.garmin.com/careers-home/jobs/18211", ("jibe", "careers.garmin.com", "18211")),
+        (
+            "https://jsv3.recruitics.com/redirect?rx_cid=1&rx_url=https%3A%2F%2Fjobs.apple.com%2Fen-us"
+            "%2Fdetails%2F200672668-0157%3Frx_a%3D0",
+            ("apple", "jobs.apple.com", "200672668"),
+        ),
+        ("https://jobs.apple.com/en-us/search?team=MLAI", None),
+        (_APPLE + "200672668x", None),
+        ("https://careers.garmin.com/jobs?page=2", None),
+        ("https://jsv3.recruitics.com/redirect?rx_cid=1", None),
+        ("https://[broken/jobs/1", None),
+    ],
+)
+def test_an_apple_garmin_or_wrapped_page_reads_as_its_requisition(
+    url: str, key: tuple[str, str, str] | None
+) -> None:
+    assert requisition_key(url) == key
+
+
 @pytest.mark.parametrize(
     ("a", "b"),
     [

@@ -309,7 +309,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse, urlsplit
 
 from boardwatch.core.board_urls import parse_board_target
 
@@ -572,6 +572,17 @@ def _workday_posting_target(url: str, slug: str) -> PostingTarget:
     return PostingTarget(provider="workday", slug=slug, posting_ref=matched.group(1))
 
 
+# A Recruitics tracking redirect carries the employer's own page in `rx_url`.
+_RECRUITICS_HOST = "jsv3.recruitics.com"
+# The digits are Apple's requisition; the `-NNNN` after them is one of its locations (measured on
+# the labeled pairs of 2026-12-11: 10 pairs that differ only there, all 10 the same job).
+_APPLE_JOB = re.compile(
+    r"^https?://jobs\.apple\.com/(?:[a-z]{2}-[a-z]{2}/)?details/(\d{6,12})(?:-\d{4})?(?:[/?#]|$)",
+    re.IGNORECASE,
+)
+_GARMIN_JOB = re.compile(
+    r"^https?://careers\.garmin\.com/(?:careers-home/)?jobs/(\d+)(?:[/?#]|$)", re.IGNORECASE
+)
 # An amazon.jobs posting: `[{locale}/]jobs/{id}[/{title slug}]`. `parse_posting_target` refuses it
 # for want of a BOARD slug (above), and a requisition key needs none: the id alone names the job
 # across amazon.jobs.
@@ -598,6 +609,23 @@ def _without_form_tail(url: str) -> str | None:
     return parsed._replace(path="/" + "/".join(segments[:-1]), query="", fragment="").geturl()
 
 
+def unwrapped_redirect(url: str) -> str:
+    """The employer page a Recruitics redirect wraps, or `url` itself. A wrapper whose `rx_url`
+    is missing, repeated or not a parseable URL stays the wrapper: the mappers parse what this
+    returns, and a stored URL must never make the probe raise."""
+    parts = urlsplit(url)
+    if (parts.hostname or "").lower() != _RECRUITICS_HOST or parts.path.rstrip("/") != "/redirect":
+        return url
+    targets = parse_qs(parts.query, keep_blank_values=True).get("rx_url", [])
+    if len(targets) != 1:
+        return url
+    try:
+        urlsplit(targets[0])
+    except ValueError:
+        return url
+    return targets[0]
+
+
 def requisition_key(url: str) -> tuple[str, str, str] | None:
     """(provider, employer scope, requisition) for a posting URL, or None when it names none.
 
@@ -607,11 +635,22 @@ def requisition_key(url: str) -> tuple[str, str, str] | None:
     both on the requisition rather than the board: an amazon.jobs id, and a trailing apply-form
     segment. The scope drops a Workday or Oracle HCM career site, because the same requisition is
     published under more than one site (Oracle 341917 on CX_1 and CX_45001) and its id is unique
-    across the tenant.
+    across the tenant. A Recruitics redirect is read as the page it wraps, and an Apple or Garmin
+    job page by its requisition number: neither names a board, so `parse_posting_target` refuses
+    them, and a key needs none.
     """
-    amazon = _AMAZON_JOB.match(url.strip())
-    if amazon is not None:
-        return ("amazon", "amazon.jobs", amazon.group(1))
+    try:
+        url = unwrapped_redirect(url.strip())
+    except ValueError:
+        return None
+    for provider, scope, pattern in (
+        ("amazon", "amazon.jobs", _AMAZON_JOB),
+        ("apple", "jobs.apple.com", _APPLE_JOB),
+        ("jibe", "careers.garmin.com", _GARMIN_JOB),
+    ):
+        named = pattern.match(url)
+        if named is not None:
+            return (provider, scope, named.group(1))
     # ValueError, not only the two parser errors (both subclass it): a stored URL `urlparse`
     # cannot read must cost its key, never the run.
     try:

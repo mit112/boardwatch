@@ -15,6 +15,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Fewer copies of one job reach the list, and fewer different jobs are held back as copies.** A LinkedIn or other
+  aggregator posting that gives no place is now held when a posting with the same employer and title has almost the same
+  text. Apple and Garmin job pages, and pages behind a Recruitics link, are matched by their requisition number. A copy
+  is no longer held when its pay range differs at both ends by more than 2%, or its years requirement differs: that is
+  another opening. Nothing is suppressed in the store; a held copy ranks again once the one shown closes.
 - **Closed jobs on seven more sites are caught, and a live job is no longer dropped for its closed copy.** Greenhouse
   redirects a closed job to its board, so it read as live; the check now asks Greenhouse's own job record. Jobright,
   Paylocity, Indeed, three Taleo hosts, Paycor and Wipro pages are read for the site's own closed marking, each measured

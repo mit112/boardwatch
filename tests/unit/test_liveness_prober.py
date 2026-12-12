@@ -546,11 +546,11 @@ def test_a_stored_url_that_does_not_parse_is_UNKNOWN_and_never_raises(  # noqa: 
 
 
 def test_a_recruitics_wrapper_with_a_blank_second_target_is_not_unwrapped() -> None:
-    from boardwatch.pipeline.liveness import _unwrapped  # noqa: PLC0415
+    from boardwatch.lanes.dereference import unwrapped_redirect  # noqa: PLC0415
 
     target = _recruitics(WD_PAGE).split("rx_url=")[1]
     wrapped = f"https://jsv3.recruitics.com/redirect?rx_url=&rx_url={target}"
-    assert _unwrapped(wrapped) == wrapped
+    assert unwrapped_redirect(wrapped) == wrapped
 
 
 @pytest.mark.parametrize(
