@@ -62,10 +62,8 @@ _SCENARIOS: dict[str, tuple[str, bool]] = {
     "in_needs_sponsorship": ("in", True),
 }
 
-# KNOWN GAP, not the desired behaviour: the catalog has no identity for India (an Indian
-# tenant's jurisdiction is "other"), so both in_* scenarios abstain at home too instead of
-# deciding. Empty this set when the catalog can name the country.
-_GAP_SCENARIOS: frozenset[str] = frozenset({"in_no_sponsorship", "in_needs_sponsorship"})
+# Place -> the country a posting there names.
+_COUNTRY: dict[str, str] = {"us": "USA", "uk": "GBR", "eu": "DEU", "ca": "CAN", "in": "IND"}
 
 _SPONSORSHIP_PLACES: dict[str, str] = {
     "us": "the United States",
@@ -79,6 +77,7 @@ _RIGHT_TO_WORK_PLACES: dict[str, str] = {
     "uk": "the UK",
     "eu": "the EU",
     "ca": "Canada",
+    "in": "India",
 }
 
 _POLICY = Policy(families={"work_auth": "blocker"})
@@ -182,7 +181,7 @@ def test_the_no_sponsorship_rule_decides_only_at_home(
             if row.rule_id is not None and row.rule_id.startswith("work_auth:")
         ]
         assert len(rows) == 1, f"{tenant_id} / {place}: {sentence!r}"
-        if place == home and scenario not in _GAP_SCENARIOS:
+        if place == home:
             expected = "ineligible" if needs_sponsorship else "eligible"
         else:
             expected = "uncertain"
@@ -194,9 +193,8 @@ def test_the_right_to_work_rule_decides_only_at_home(
     tenant_id: str, catalog: RulesCatalog
 ) -> None:
     """The same shape for "You must have the right to work in {place}.", for the scenarios
-    that need no sponsorship only: `eligible` at home and `uncertain` for another of the four
-    places, neither cleared nor rejected. India is not a place here, so an in_* tenant only
-    ever takes the `uncertain` branch."""
+    that need no sponsorship only: `eligible` at home and `uncertain` for another of the five
+    places, neither cleared nor rejected."""
     tenant = _BY_ID[tenant_id]
     facts = parse_facts(tenant["facts"])
     home, _needs_sponsorship = _SCENARIOS[_scenario_of(tenant_id)]
@@ -211,3 +209,21 @@ def test_the_right_to_work_rule_decides_only_at_home(
         assert len(rows) == 1, f"{tenant_id} / {place}: {sentence!r}"
         expected = "eligible" if place == home else "uncertain"
         assert result.verdict == expected, f"{tenant_id} / {place}: {sentence!r}"
+
+
+@pytest.mark.parametrize("tenant_id", _TENANT_IDS)
+def test_a_refusal_that_names_no_place_is_read_where_the_posting_is(
+    tenant_id: str, catalog: RulesCatalog
+) -> None:
+    """The second axis: the same sentence in every country. It never clears a tenant outside their
+    home, and the rejection of one who needs a sponsor does not depend on the place."""
+    facts = parse_facts(_BY_ID[tenant_id]["facts"])
+    home, needs_sponsorship = _SCENARIOS[_scenario_of(tenant_id)]
+    for place, country in _COUNTRY.items():
+        result = evaluate(
+            "We do not offer visa sponsorship.", facts, _POLICY, catalog, frozenset({country})
+        )
+        cleared = "eligible" if place == home else "uncertain"
+        assert result.verdict == ("ineligible" if needs_sponsorship else cleared), (
+            f"{tenant_id} / {place}"
+        )

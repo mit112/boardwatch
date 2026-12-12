@@ -32,7 +32,7 @@ UNKNOWN = "unknown"
 # or it drifts silently (spec trap 5). These resolvers read declared facts only.
 DECLARED_FACT = "declared_fact"
 # The countries the posting's location names, recorded by every decision that rests on them.
-# `store/posting_country.py` re-reads these rows to find a posting that has since moved.
+# `eligibility/posting_country.py` re-reads these rows to find a posting that has since moved.
 POSTING_LOCATION = "posting_location"
 UNRESOLVED_COUNTRIES = "unresolved"
 

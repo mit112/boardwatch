@@ -46,10 +46,10 @@ from boardwatch.eligibility.engine import (
 )
 from boardwatch.eligibility.facts import Facts, Policy, parse_facts, parse_policy
 from boardwatch.eligibility.hashing import build_identity
+from boardwatch.eligibility.posting_country import countries_of, reversion_moved_postings
 from boardwatch.eligibility.resolve import declared_fields
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
-from boardwatch.store.posting_country import countries_of, reversion_moved_postings
 from boardwatch.store.quarantine_queries import drain_quarantine, sweep_bodies
 from boardwatch.store.queries import (
     ensure_run,

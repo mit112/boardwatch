@@ -1,7 +1,7 @@
 from boardwatch.store.db import schema_revision
 
 
-def test_head_is_the_board_scans_lane_revision() -> None:
+def test_head_is_the_support_posting_location_revision() -> None:
     """Pinned deliberately: a new migration must state its new head here, not inherit it.
 
     Bumping this line is the acknowledgement that the head moved.
@@ -37,4 +37,4 @@ def test_head_is_the_board_scans_lane_revision() -> None:
     # T340 slice 2 `p_board_windows` (each armed board's drained-listing watermark, and the window
     # bound a scan row was filtered on) on that, and T340 slice 3 `p_board_scans_head_scan` (a scan
     # row that listed only the board's head) on top.
-    assert schema_revision() == "p_board_scans_head_scan"
+    assert schema_revision() == "perf_support_posting_location"
