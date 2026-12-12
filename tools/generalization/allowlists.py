@@ -791,6 +791,19 @@ SHIPPED_DATA.update(
     }
 )
 
+SHIPPED_DATA["tests/unit/synthetic_tenants/tenants.json"] = DataEntry(
+    kind="fixture",
+    reason=(
+        "120 invented job seekers (8 occupations x 15 work-authorization scenarios) whose "
+        "Facts, Policy, role taxonomy and target countries load through the real schema "
+        "and whose work-authorization verdicts are checked per place by "
+        "tests/unit/test_synthetic_tenants.py. No real person."
+    ),
+    provenance="synthetic",
+    source="Invented for this test; no real person",
+    pin="sha256:59c693c724906d4d7abb737d1271cef6d2f60bef9028bcdb6c148b0e5d6e9960",
+)
+
 # The designation "the company registry" is bound to a literal path, not to a label a
 # contributor picks, so a second bulk list cannot inherit the designation by relabelling.
 # A second list CAN still be admitted under a different kind (a pinned first-party "corpus",
