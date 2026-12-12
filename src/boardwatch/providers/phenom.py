@@ -124,7 +124,7 @@ def _json_object(content: bytes) -> dict[str, Any] | None:
     """Parsed JSON iff it is an object, else None. Never raises."""
     try:
         obj = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -271,7 +271,7 @@ class PhenomProvider:
             if page_index == 0:
                 try:
                     total = max(0, int(widget["totalHits"]))
-                except (KeyError, TypeError, ValueError):
+                except (KeyError, TypeError, ValueError, OverflowError):
                     return _failed(request.url, "invalid board payload: missing 'totalHits'")
             listed.extend(rows)
             if len(rows) < _PAGE_SIZE:

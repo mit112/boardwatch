@@ -20,7 +20,7 @@ from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
-from boardwatch.providers.base import BoardHealth, count_listed_ids, health_from_failure
+from boardwatch.providers.base import BoardHealth, count_listed_ids, has_id, health_from_failure
 
 
 class LeverProvider:
@@ -58,7 +58,7 @@ class LeverProvider:
             raw_postings = json.loads(content)
             if not isinstance(raw_postings, list):
                 raise TypeError("Lever board payload is not a JSON array")
-        except (ValueError, TypeError) as exc:
+        except (ValueError, RecursionError, TypeError) as exc:
             return BoardSnapshot(
                 status="failed", postings=[], url=url,
                 observed_validators=None, error=f"invalid board payload: {exc}",
@@ -102,12 +102,14 @@ class LeverProvider:
             postings = json.loads(result.content)
             if not isinstance(postings, list):
                 raise TypeError
-        except (ValueError, TypeError):
+        except (ValueError, RecursionError, TypeError):
             return BoardHealth.ERROR
         return BoardHealth.OK if postings else BoardHealth.EMPTY
 
 
 def parse_posting(raw: dict[str, Any]) -> RawPosting:
+    if not has_id(raw["id"]):
+        raise ValueError("no usable id")
     posting_id = str(raw["id"])
     title = str(raw["text"]).strip()
     if not title:

@@ -30,6 +30,7 @@ from boardwatch.providers.amazon import parse_job as amazon_parse
 from boardwatch.providers.apple import AppleProvider
 from boardwatch.providers.apple import _posted_at as apple_posted
 from boardwatch.providers.apple import parse_posting as apple_parse
+from boardwatch.providers.base import count_or_none
 from boardwatch.providers.eightfold import EightfoldProvider
 from boardwatch.providers.eightfold import _epoch_to_naive_utc as eightfold_posted
 from boardwatch.providers.eightfold import parse_posting as eightfold_parse
@@ -52,7 +53,6 @@ from boardwatch.providers.tiktok import _stated_total as tiktok_total
 from boardwatch.providers.tiktok import parse_job as tiktok_parse
 from boardwatch.providers.workday import WorkdayProvider
 from boardwatch.providers.workday import _iso_to_naive_utc as workday_posted
-from boardwatch.providers.workday import _posting_count as workday_count
 from boardwatch.providers.workday import _stated_total as workday_stated
 from boardwatch.providers.workday import _uncapped_total as workday_uncapped
 from boardwatch.providers.workday import parse_posting as workday_parse
@@ -244,7 +244,7 @@ def test_tiktok_row_field_mutations(field: str, replacement: Any) -> None:
 @example(field="postingTitle", replacement="\u2028")
 @given(field=st.sampled_from(list(APPLE_LISTED)), replacement=_replacements())
 def test_apple_listed_field_mutations(field: str, replacement: Any) -> None:
-    # An empty positionId mints an empty id; that input is pinned by the xfail below.
+    # `fetch_board` refuses an empty positionId before this parser sees it (tested below).
     assume(not (field == "positionId" and replacement == ""))
     listed = _mutated(APPLE_LISTED, field, replacement)
     try:
@@ -493,7 +493,7 @@ def _finite(value: Any) -> bool:
 
 @given(value=_json_values())
 def test_amazon_total_never_raises_on_finite_values(value: Any) -> None:
-    # Infinity and NaN are pinned by the xfail tests below, not excluded silently.
+    # Infinity and NaN are pinned by the exact tests below, not excluded silently.
     assume(_finite(value))
     total, censored = amazon_total({"hits": value})
     assert total is None or (type(total) is int and total >= 0)
@@ -546,7 +546,7 @@ def test_workday_stated_total_never_raises_on_finite_values(value: Any) -> None:
 @given(value=_json_values())
 def test_workday_posting_count_never_raises_on_finite_values(value: Any) -> None:
     assume(_finite(value))
-    count = workday_count(value)
+    count = count_or_none(value)
     assert count is None or type(count) is int
     if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
         assert count is None
@@ -649,16 +649,15 @@ def test_workday_stated_total_exact_values(payload: dict[str, Any], expected: An
         (True, None),
         ("5", None),
         (None, None),
+        (float("inf"), None),
+        (float("nan"), None),
+        (10**400, 10**400),
     ],
 )
 def test_workday_posting_count_exact_values(raw: Any, expected: Any) -> None:
-    assert workday_count(raw) == expected
+    assert count_or_none(raw) == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an infinite listed total raises OverflowError instead of failing the board",
-)
 @respx.mock
 def test_phenom_infinite_total_served(tmp_path: Path) -> None:
     payload = copy.deepcopy(_fx("phenom", "list_normal.json"))
@@ -672,10 +671,6 @@ def test_phenom_infinite_total_served(tmp_path: Path) -> None:
     assert snapshot.status == "failed"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an infinite listed total raises OverflowError instead of failing the board",
-)
 @respx.mock
 def test_smart_infinite_total_served(tmp_path: Path) -> None:
     payload = copy.deepcopy(_fx("smartrecruiters", "list_normal.json"))
@@ -697,6 +692,8 @@ def test_workday_uncapped_total_exact_values() -> None:
         "total": 2000,
         "facets": [{"facetParameter": "g", "values": [{"count": 3000}]}],
     }
+    assert workday_uncapped(censored) == (3000, True)
+    censored["facets"][0]["values"].append({"count": float("inf")})
     assert workday_uncapped(censored) == (3000, True)
 
 
@@ -753,7 +750,7 @@ def test_eightfold_epoch_helper_reads_epoch_seconds() -> None:
     assert eightfold_posted("1788652800") is None
 
 
-# ------------------------------------------------------------------ known defects
+# ------------------------------------------------------------------ totals that are not finite
 
 @pytest.mark.parametrize(
     ("payload", "total_fn"),
@@ -763,10 +760,6 @@ def test_eightfold_epoch_helper_reads_epoch_seconds() -> None:
         ({"TotalJobsCount": float("inf")}, oracle_total),
         ({"total": float("inf")}, workday_stated),
     ],
-)
-@pytest.mark.xfail(
-    strict=True,
-    reason="an infinite stated total raises OverflowError instead of reading as no total",
 )
 def test_infinite_total_never_raises(payload: dict[str, Any], total_fn: Any) -> None:
     result = total_fn(payload)
@@ -780,10 +773,6 @@ def test_infinite_total_never_raises(payload: dict[str, Any], total_fn: Any) -> 
         ({"hits": float("nan")}, amazon_total),
         ({"totalCount": float("nan")}, jibe_total),
     ],
-)
-@pytest.mark.xfail(
-    strict=True,
-    reason="a NaN stated total raises ValueError instead of reading as no total",
 )
 def test_nan_total_never_raises(payload: dict[str, Any], total_fn: Any) -> None:
     result = total_fn(payload)
@@ -1127,12 +1116,6 @@ def test_a_page_that_cannot_be_read_never_completes(
 
 @respx.mock
 @pytest.mark.parametrize("name", ["apple", "eightfold", "oraclehcm", "smartrecruiters"])
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a row whose id is an empty string is listed and applied under the id ''; "
-    "fetch_board skips a row whose id is null or absent",
-)
 def test_a_row_with_an_empty_id_is_not_listed(tmp_path: Path, name: str) -> None:
     with respx.mock(assert_all_called=False, assert_all_mocked=False):
         snapshot = _serve(name, tmp_path, "badrow", no_id=True)

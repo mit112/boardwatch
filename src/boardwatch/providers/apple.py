@@ -119,7 +119,9 @@ from boardwatch.providers.base import (
     BoardHealth,
     apply_listing_gate,
     detail_phase_stops,
+    has_id,
     health_from_failure,
+    split_page_url,
 )
 
 _HOST = "jobs.apple.com"
@@ -216,13 +218,13 @@ def hydration_data(content: bytes) -> dict[str, Any]:
         raise ValueError("no window.__staticRouterHydrationData blob: not a jobs.apple.com page")
     try:
         inner = json.loads(f'"{match.group(1)}"')
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ValueError(f"hydration blob is not a JSON string literal: {exc}") from exc
     if not isinstance(inner, str):
         raise ValueError("hydration blob did not decode to a string")
     try:
         blob = json.loads(inner)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ValueError(f"hydration payload is not JSON: {exc}") from exc
     if not isinstance(blob, dict):
         raise ValueError("hydration payload is not a JSON object")
@@ -233,8 +235,8 @@ def detail_position_id(url: str) -> str | None:
     """The position id of a `jobs.apple.com` detail-page URL, or None if `url` is not one. The
     liveness probe asks the page itself (T382, D-753) and compares this id across a redirect: the
     site adds the title slug to a bare id, which is the same position."""
-    parts = urlsplit(url)
-    if parts.scheme != "https" or (parts.hostname or "").lower() != _HOST:
+    parts = split_page_url(url)
+    if parts is None or parts.scheme != "https" or (parts.hostname or "").lower() != _HOST:
         return None
     match = _DETAIL_PATH.match(parts.path)
     return None if match is None else match.group(1)
@@ -463,9 +465,9 @@ class AppleProvider:
         # and before a per-row parse failure drops one (D-271). An id-less row is excluded
         # rather than counted: it is a posting we cannot fetch, dedupe or close.
         listed_ids = {
-            str(row["positionId"]) for row in rows if row.get("positionId") is not None
+            str(row["positionId"]) for row in rows if has_id(row.get("positionId"))
         }
-        idless = sum(1 for row in rows if row.get("positionId") is None)
+        idless = sum(1 for row in rows if not has_id(row.get("positionId")))
         if idless:
             errors.append(f"skipped {idless} rows with no positionId")
         if reported_rows is not None and len(seen_rows) < reported_rows:
@@ -522,7 +524,7 @@ class AppleProvider:
             # with every other id-less row under UNIQUE(company_id, provider_posting_id) and is
             # absent from `listed_ids`, so `apply_board` would close it the instant it was
             # written. The D-492 defect.
-            if posting_id is None:
+            if not has_id(posting_id):
                 continue
             identifier = str(posting_id)
             if identifier in request.known_posting_ids or identifier in chosen:

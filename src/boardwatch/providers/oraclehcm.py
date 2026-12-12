@@ -94,7 +94,6 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from functools import partial
 from typing import Any
-from urllib.parse import urlsplit
 
 from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.html_text import html_to_text, unescape_html_field
@@ -106,9 +105,11 @@ from boardwatch.providers.base import (
     apply_listing_gate,
     detail_phase_stops,
     employer_label_from_host,
+    has_id,
     head_shadow,
     health_from_failure,
     listed_within_a_day,
+    split_page_url,
 )
 
 _HOST_SUFFIX = ".oraclecloud.com"
@@ -194,7 +195,7 @@ def _json_object(content: bytes) -> dict[str, Any] | None:
     can answer 200 with an HTML challenge page."""
     try:
         obj = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -264,7 +265,7 @@ class _Listing:
         repeated = 0
         for row in rows:
             posting_id = row.get("Id")
-            if posting_id is None:
+            if not has_id(posting_id):
                 self.idless += 1
                 continue
             key = str(posting_id)
@@ -372,7 +373,7 @@ def _total(item: dict[str, Any]) -> int | None:
     """`TotalJobsCount`, meaningful at offset 0 only (property 3)."""
     try:
         return max(0, int(item["TotalJobsCount"]))
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
 
@@ -846,7 +847,9 @@ def details_url_for_page(url: str) -> str | None:
     id, a redirect wrapper) is None and keeps the page probe:
     a host that is not Oracle would answer the resource path 404, and that is read as a death.
     """
-    parts_url = urlsplit(url)
+    parts_url = split_page_url(url)
+    if parts_url is None:
+        return None
     parts = [part for part in parts_url.path.split("/") if part]
     if tuple(x.lower() for x in parts[:2]) != _UI_PREFIX:
         return None

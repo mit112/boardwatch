@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import assume, example, given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from boardwatch.core.models import BoardSnapshot, RawPosting
@@ -282,10 +282,6 @@ def test_every_row_bad_is_failed_with_true_count(name: str) -> None:
     assert snap.error == f"all {total} {'postings' if name == 'lever' else 'jobs'} failed to parse"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="all-failed board drops board_enumerated; models.py counts ids before failures",
-)
 def test_workable_all_failed_board_still_enumerates() -> None:
     snap = _parse("workable", {"jobs": [{"shortcode": "AAA"}]})
     assert snap.status == "failed"
@@ -413,19 +409,25 @@ def test_unusual_but_real_title_parses(name: str, title: str) -> None:
 
 
 @pytest.mark.parametrize("name", list(PROVIDERS))
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a row with no usable id becomes a posting, keyed '' or 'None'; "
-    "count_listed_ids calls such a row one we cannot fetch, dedupe or close",
-)
-@pytest.mark.parametrize("no_id", ["", None])
+@pytest.mark.parametrize("no_id", ["", "  ", None])
 def test_a_row_with_no_usable_id_is_not_a_posting(name: str, no_id: str | None) -> None:
     payload = _load(name)
     _rows(payload)[0][ID_KEY[name]] = no_id
     snap = _parse(name, payload)
     assert [p.provider_posting_id for p in snap.postings] == EXPECTED_IDS[name][1:]
     assert snap.status == "partial"
+    assert snap.board_enumerated == len(EXPECTED_IDS[name]) - 1
+
+
+@pytest.mark.parametrize("name", list(PROVIDERS))
+def test_json_nested_past_the_parser_is_a_failed_board(name: str) -> None:
+    # `json.loads` raises RecursionError, not ValueError, past a depth that varies by version.
+    deep = b"[" * 1_000_000
+    with pytest.raises(RecursionError):
+        json.loads(deep)
+    snap = PROVIDERS[name].parse_payload(deep, url="https://example.test/board")
+    assert snap.status == "failed"
+    assert snap.postings == []
 
 
 @pytest.mark.parametrize("name", list(PROVIDERS))
@@ -866,8 +868,9 @@ def test_fuzz_any_bytes_never_raises(name: str, raw: bytes) -> None:
 
 @given(name=st.sampled_from(list(PROVIDERS)), value=_SCALARS)
 @example(name="lever", value=42)
+@example(name="ashby", value=None)
+@example(name="workable", value="")
 def test_fuzz_id_value_never_raises(name: str, value: Any) -> None:
-    assume(value != "" and value is not None)  # pinned above as a defect
     payload = _load(name)
     _rows(payload)[0][ID_KEY[name]] = value
     snap = _parse(name, payload)

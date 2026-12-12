@@ -120,6 +120,35 @@ def test_a_transport_error_is_UNKNOWN_and_is_served(tmp_path: Path) -> None:  # 
     assert "refused" in result.detail  # the reason survives, so a run can be diagnosed
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://jobs.smartrecruiters.com:99999/Acme/744000012345678-engineer",
+        "https://workforcenow.adp.com:99999/mascsr/default/mdf/recruitment/recruitment.html",
+        "https://[broken/j/42",
+    ],
+)
+def test_a_stored_URL_that_cannot_be_asked_never_stops_the_sweep(  # noqa: N802
+    tmp_path: Path, url: str
+) -> None:
+    result = build_prober(_settings(tmp_path))(42, url)
+
+    assert result.verdict == "unknown"
+    assert result.withholds is False
+
+
+@respx.mock
+def test_an_answer_nested_past_the_json_parser_is_UNKNOWN(tmp_path: Path) -> None:  # noqa: N802
+    """`json.loads` raises RecursionError there, not ValueError, and the body is read outside
+    the probe's own `try`: unhandled, one answer would stop the whole sweep."""
+    page = "https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Remote/Engineer_JR1"
+    respx.get(url__startswith="https://acme.wd5.myworkdayjobs.com/wday/cxs/").mock(
+        return_value=httpx.Response(200, content=b"[" * 1_000_000)
+    )
+
+    assert build_prober(_settings(tmp_path))(42, page).verdict == "unknown"
+
+
 @respx.mock
 def test_the_probe_requests_the_URL_it_was_GIVEN(tmp_path: Path) -> None:  # noqa: N802
     """The fake prober in the pipeline suite ignores its `url` argument, so nothing else pins

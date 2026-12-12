@@ -370,7 +370,7 @@ def _cxs_error_code(body: bytes) -> object:
     substring: a bot-blocker page that happens to contain `S22` must not read as a death."""
     try:
         payload = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return payload.get("errorCode") if isinstance(payload, dict) else None
 
@@ -390,7 +390,7 @@ def verdict_for_workday_cxs(
     if status_code == 200:
         try:
             info = json.loads(body).get("jobPostingInfo")
-        except (ValueError, AttributeError):
+        except (ValueError, RecursionError, AttributeError):
             info = None
         if isinstance(info, dict) and info.get("canApply") is not False:
             return verdict_for_status(posting_id, status_code)
@@ -436,7 +436,7 @@ def verdict_for_oracle_details(
     if status_code == 200:
         try:
             items = json.loads(body).get("items")
-        except (ValueError, AttributeError):
+        except (ValueError, RecursionError, AttributeError):
             items = None
         if isinstance(items, list) and items:
             return verdict_for_status(posting_id, status_code)
@@ -530,7 +530,7 @@ def _dead_unless_redirected(
 def _json_object(body: bytes) -> dict[str, object] | None:
     try:
         payload = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return payload if isinstance(payload, dict) else None
 

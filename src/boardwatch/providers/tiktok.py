@@ -264,7 +264,7 @@ def _data(content: bytes) -> tuple[dict[str, Any] | None, str]:
     when it is a JSON object whose `code` is 0 and whose `data` is an object. Never raises."""
     try:
         payload = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, "not JSON"
     if not isinstance(payload, dict):
         return None, "not a JSON object"

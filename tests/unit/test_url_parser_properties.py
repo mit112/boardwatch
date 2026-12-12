@@ -723,10 +723,6 @@ def test_helpers_never_raise_on_noisy_text(data: st.DataObject) -> None:
     helper = data.draw(st.sampled_from(_HELPERS))
     fn = helper[1]
     noisy = data.draw(_text_noise)
-    # an unbalanced bracket or a bad port in the authority raises a bare
-    # ValueError instead of None; those classes are pinned as xfails below
-    assume("[" not in noisy and "]" not in noisy)
-    assume(":99999" not in noisy and ":abc" not in noisy)
     result = fn(noisy)
     assert result is None or isinstance(result, (str, tuple))
 
@@ -822,9 +818,9 @@ def test_oracle_site_less_page_asks_without_a_site() -> None:
 
 
 # --------------------------------------------------------------------------
-# Helpers that raise urlsplit's bare ValueError on a bad port or bracket.
-# The modules describe their answers as "or None if url is not one"; a bad
-# port is not one, so the broad tests above pin each smallest input here.
+# `urlsplit` raises a bare ValueError on an unbalanced bracket, and reading
+# `.port` raises one on an out-of-range port. A URL with either is not a
+# posting page, so each helper answers None.
 # --------------------------------------------------------------------------
 
 _BAD_PORT_INPUTS: tuple[tuple[str, Callable[[str], object], str], ...] = (
@@ -851,14 +847,6 @@ _BRACKET_INPUTS: tuple[tuple[str, Callable[[str], object]], ...] = (
 
 
 @pytest.mark.parametrize(("name", "fn", "value"), _BAD_PORT_INPUTS)
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason=(
-        "reading .port raises a bare ValueError for an out-of-range port "
-        "instead of the promised None"
-    ),
-)
 def test_helper_returns_none_for_a_bad_port(
     name: str, fn: Callable[[str], object], value: str
 ) -> None:
@@ -866,11 +854,6 @@ def test_helper_returns_none_for_a_bad_port(
 
 
 @pytest.mark.parametrize(("name", "fn"), _BRACKET_INPUTS)
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="urlsplit raises a bare ValueError on an unbalanced bracket instead of None",
-)
 def test_helper_returns_none_for_an_unbalanced_bracket(
     name: str, fn: Callable[[str], object]
 ) -> None:

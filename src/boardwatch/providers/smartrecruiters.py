@@ -39,7 +39,6 @@ import json
 import re
 from datetime import date, datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.html_text import html_to_text, unescape_html_field
@@ -49,8 +48,10 @@ from boardwatch.providers.base import (
     BoardHealth,
     apply_listing_gate,
     detail_phase_stops,
+    has_id,
     head_shadow,
     health_from_failure,
+    split_page_url,
 )
 
 _PAGE_LIMIT = 100  # server-side maximum; a larger request is silently clamped
@@ -70,8 +71,10 @@ def posting_api_target(url: str) -> tuple[str, str] | None:
     shape the board scan stores and nothing looser: any other path, a different host, or an
     identifier outside a plain token is None and keeps the plain page probe.
     """
-    parts = urlsplit(url)
-    if parts.scheme != "https" or parts.hostname != _POSTING_HOST or parts.port is not None:
+    parts = split_page_url(url)
+    if parts is None or parts.scheme != "https" or parts.hostname != _POSTING_HOST:
+        return None
+    if parts.port is not None:
         return None
     if parts.username or parts.password:
         return None
@@ -102,7 +105,7 @@ def _json_object(content: bytes) -> dict[str, Any] | None:
     """Parsed JSON iff it is an object, else None. Never raises."""
     try:
         obj = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -167,7 +170,7 @@ class SmartRecruitersProvider:
             )
         try:
             total = max(0, int(payload["totalFound"]))
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             return _failed(
                 request.url, "invalid board payload: missing 'totalFound'", released_after=window
             )
@@ -190,7 +193,7 @@ class SmartRecruitersProvider:
             page_ends.append(len(listed))
             offset += _PAGE_LIMIT
 
-        listed_ids = {str(e["id"]) for e in listed if e.get("id") is not None}
+        listed_ids = {str(e["id"]) for e in listed if has_id(e.get("id"))}
         if len(listed_ids) < total:
             errors.append(
                 f"incomplete listing: collected {len(listed_ids)} of {total} postings; "
@@ -198,7 +201,10 @@ class SmartRecruitersProvider:
             )
 
         budget = request.detail_budget
-        unseen = [e for e in listed if str(e.get("id")) not in request.known_posting_ids]
+        unseen = [
+            e for e in listed
+            if has_id(e.get("id")) and str(e["id"]) not in request.known_posting_ids
+        ]
         if window is not None:
             # Postings released while the window pages shift its offsets, so a window repeats rows
             # more often than a full listing: one detail per id, before the budget is spent.
