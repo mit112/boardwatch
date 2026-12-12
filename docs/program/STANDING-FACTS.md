@@ -3848,6 +3848,8 @@ moves `profile_hash` (`hashing.py:86-90`).
 **Downstream obligations of a `rules_hash` move, in order.**
 1. **Full re-evaluation at the next preflight** — every stored deterministic verdict is
    invalidated. Precedent: run 146 re-wrote 138,582 of 138,677 open postings in ~10 minutes.
+   **At today's size it is about 2.6 hours:** run 3021 (2026-12-12, after #862) re-evaluated 725,119 in 9,451 s, so the
+   nightly ended at 08:11. Batch rule changes into one re-key.
 2. **Every gate row written before the change goes dead, silently.** No error, no warning.
    **And per D-537 that does not merely fail to ADD a hold — it RELEASES leads the standing queue
    was already holding.** Land catalog PRs first, then judge, then apply.
