@@ -44,6 +44,8 @@ export async function startViewer() {
     const env = {
       ...process.env,
       PYTHONUNBUFFERED: "1",
+      // The browser runs in UTC too; otherwise the two disagree about "today" for part of each day.
+      TZ: "UTC",
       BOARDWATCH_CONFIG_DIR: join(store, "config"),
       BOARDWATCH_DATA_DIR: join(store, "data"),
     };
