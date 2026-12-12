@@ -7,6 +7,9 @@ the work-authorization rules are exercised as a PORTABILITY guard: one country's
 sponsorship or right-to-work rule must never clear or reject on another country's fact. The
 oracle for that guard is the scenario NAME in the tenant id, never the tenant's facts, so a
 fact that has drifted from its scenario cannot make the expected verdict drift with it.
+
+The pack is a mechanical cross, built to cover the fact space. Some combinations could not
+exist under immigration law (a plumber on TN status), so it is no guide to who qualifies.
 """
 
 from __future__ import annotations
@@ -187,13 +190,13 @@ def test_the_no_sponsorship_rule_decides_only_at_home(
 
 
 @pytest.mark.parametrize("tenant_id", _NO_SPONSORSHIP_IDS)
-def test_the_right_to_work_rule_clears_only_at_home(
+def test_the_right_to_work_rule_decides_only_at_home(
     tenant_id: str, catalog: RulesCatalog
 ) -> None:
     """The same shape for "You must have the right to work in {place}.", for the scenarios
-    that need no sponsorship only: `eligible` at home, and never `eligible` for another of
-    the four places. India is not a place here, so an in_* tenant is only ever in the
-    never-eligible-at-another-place branch."""
+    that need no sponsorship only: `eligible` at home and `uncertain` for another of the four
+    places, neither cleared nor rejected. India is not a place here, so an in_* tenant only
+    ever takes the `uncertain` branch."""
     tenant = _BY_ID[tenant_id]
     facts = parse_facts(tenant["facts"])
     home, _needs_sponsorship = _SCENARIOS[_scenario_of(tenant_id)]
@@ -206,7 +209,5 @@ def test_the_right_to_work_rule_clears_only_at_home(
             if row.rule_id is not None and row.rule_id.startswith("work_auth:")
         ]
         assert len(rows) == 1, f"{tenant_id} / {place}: {sentence!r}"
-        if place == home:
-            assert result.verdict == "eligible", f"{tenant_id} / {place}: {sentence!r}"
-        else:
-            assert result.verdict != "eligible", f"{tenant_id} / {place}: {sentence!r}"
+        expected = "eligible" if place == home else "uncertain"
+        assert result.verdict == expected, f"{tenant_id} / {place}: {sentence!r}"
