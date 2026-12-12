@@ -128,7 +128,7 @@ _PAY_FLOOR = 20_000
 _PAY_CEILING = 2_000_000
 
 
-def _body_pay_figures(body_text: str) -> frozenset[int]:
+def body_pay_figures(body_text: str) -> frozenset[int]:
     out: set[int] = set()
     for match in _MONEY.finditer(body_text):
         for group in match.groups():
@@ -153,7 +153,7 @@ def _salary_band(evidence: PostingEvidence) -> frozenset[object]:
     annual band is not an hourly one.
     """
     if evidence.salary_min is None and evidence.salary_max is None:
-        return frozenset(_body_pay_figures(evidence.body_text))
+        return frozenset(body_pay_figures(evidence.body_text))
     return frozenset(
         {
             (
@@ -224,8 +224,8 @@ def distinguishing_evidence(a: PostingEvidence, b: PostingEvidence) -> tuple[str
         if name == "salary_band" and _has_structured_band(a) != _has_structured_band(b):
             # One provider published a band and the other did not. Falling back to body
             # figures on both sides keeps the comparison like-for-like.
-            left = frozenset(_body_pay_figures(a.body_text))
-            right = frozenset(_body_pay_figures(b.body_text))
+            left = frozenset(body_pay_figures(a.body_text))
+            right = frozenset(body_pay_figures(b.body_text))
         else:
             left = discriminator_evidence(name, a)
             right = discriminator_evidence(name, b)

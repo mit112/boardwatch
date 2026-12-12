@@ -696,3 +696,164 @@ def test_a_lane_copy_held_by_a_STANDING_board_copy_gives_its_slot_to_the_next_le
     ]
     assert results.hidden_lane_copy == 1
     assert results.hidden_below_cutoff == 0
+
+
+# ------------------------------------------------- a copy with no location, and proven twins
+
+LONG_JD = " ".join(f"duty{n} builds the billing service" for n in range(60))
+
+
+def _acme_lanes(
+    env: Path, *, bodies: tuple[str, str], located: tuple[bool, bool], title: str = "Backend Engineer"
+) -> Engine:
+    """Two lane rows at one employer, `jobapps` ranked first, with no shared `cross_host` key."""
+    first, second = _lane(0, key=None), _lane(1, provider="indeed", key=None)
+    engine = _seed(env, [
+        (*first[:5], bodies[0], None),
+        (*second[:2], title, title.lower(), second[4], bodies[1], None),
+        *FILLER,
+    ])
+    with engine.begin() as conn:
+        for slug, has_place in zip(("jobapps-acme", "indeed-acme"), located, strict=True):
+            conn.execute(companies.update().where(companies.c.slug == slug).values(name="Acme"))
+            conn.execute(
+                postings.update().where(postings.c.id == _posting_id(engine, slug))
+                .values(locations_json=["Austin, TX"] if has_place else [])
+            )
+    return engine
+
+
+@pytest.mark.parametrize("located", [(True, False), (False, True), (False, False)])
+def test_a_copy_with_no_location_is_held_when_its_text_is_the_same(
+    env: Path, located: tuple[bool, bool]
+) -> None:
+    engine = _acme_lanes(env, bodies=(LONG_JD, LONG_JD + " Apply today."), located=located)
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == 1
+    assert _providers(env, results) == ["jobapps", "greenhouse", "greenhouse"]
+
+
+@pytest.mark.parametrize(
+    ("second_body", "located", "title"),
+    [
+        (" ".join(f"task{n} runs the search platform" for n in range(60)), (True, False),
+         "Backend Engineer"),
+        # Two places stated: the `cross_host` key answers for that pair, and it says no.
+        (LONG_JD, (True, True), "Backend Engineer"),
+        (LONG_JD, (True, False), "Frontend Engineer"),
+        ("", (True, False), "Backend Engineer"),
+    ],
+    ids=["other-text", "both-located", "other-title", "no-text"],
+)
+def test_a_copy_with_no_location_is_kept_when_it_is_not_shown_to_be_the_same_job(
+    env: Path, second_body: str, located: tuple[bool, bool], title: str
+) -> None:
+    engine = _acme_lanes(env, bodies=(LONG_JD, second_body), located=located, title=title)
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == 0
+    assert "indeed" in _providers(env, results)
+
+
+def test_a_copy_with_no_location_is_held_by_a_delivered_one_until_that_one_closes(
+    env: Path,
+) -> None:
+    """Neither side has a `cross_host` key, so no identity read can see the pair."""
+    engine = _acme_lanes(env, bodies=(LONG_JD, LONG_JD), located=(False, False))
+    delivered = _posting_id(engine, "jobapps-acme")
+    _delivered_by_a_PRIOR_run(engine, delivered)
+
+    held = rank_open_postings(engine, _settings(env), limit=1)
+    assert held.hidden_lane_copy == 1
+    assert _providers(env, held) == ["greenhouse"]  # the held copy gave its slot away
+
+    with engine.begin() as conn:
+        conn.execute(
+            postings.update().where(postings.c.id == delivered)
+            .values(status="closed", closed_at=NOW)
+        )
+    assert "indeed" in _providers(env, rank_open_postings(engine, _settings(env), limit=10))
+
+
+def test_a_board_posting_with_no_location_is_never_held(env: Path) -> None:
+    engine = _acme_lanes(env, bodies=(LONG_JD, LONG_JD), located=(False, False))
+    with engine.begin() as conn:
+        conn.execute(
+            companies.update().where(companies.c.slug == "indeed-acme").values(provider="lever")
+        )
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == 0
+    assert _providers(env, results) == ["jobapps", "lever", "greenhouse", "greenhouse"]
+
+
+@pytest.mark.parametrize("delivered", [False, True], ids=["on-slate", "delivered"])
+@pytest.mark.parametrize(
+    ("first", "second", "hidden"),
+    [
+        ("Pay: $150,000 to $180,000.", "Pay: $95,000 to $120,000.", 0),
+        # An aggregator's rounding, and a range that shares one end, are the same opening.
+        ("Pay: $99,400 to $149,200.", "Pay: $99,500 to $149,300.", 1),
+        ("Pay: $99,400 to $149,200.", "Pay: $99,400 to $180,000.", 1),
+        ("Pay: $150,000 to $180,000.", "Pay is competitive.", 1),
+        ("Requires 2+ years of experience.", "Requires 7+ years of experience.", 0),
+    ],
+    ids=["other-pay", "rounded-pay", "one-end-shared", "pay-unstated", "other-years"],
+)
+def test_a_twin_proven_to_be_another_opening_holds_nothing(
+    env: Path, first: str, second: str, hidden: int, delivered: bool
+) -> None:
+    rows = [(*_lane(0)[:5], first, GROUP), (*_lane(1, provider="indeed")[:5], second, GROUP)]
+    engine = _seed(env, [*rows, *FILLER])
+    if delivered:
+        _delivered_by_a_PRIOR_run(engine, _posting_id(engine, "jobapps-acme"))
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == hidden
+    assert ("indeed" in _providers(env, results)) is (hidden == 0)
+
+
+def test_two_requisition_numbers_alone_do_not_release_a_twin(env: Path) -> None:
+    """D-757: identical text under two requisition ids is one job."""
+    engine = _seed(env, [
+        (*_lane(0)[:5], LONG_JD, GROUP), (*_lane(1, provider="indeed")[:5], LONG_JD, GROUP), *FILLER,
+    ])
+    with engine.begin() as conn:
+        for slug, req in (("jobapps-acme", 10530257), ("indeed-acme", 10567489)):
+            conn.execute(
+                postings.update().where(postings.c.id == _posting_id(engine, slug))
+                .values(url=f"https://www.amazon.jobs/en/jobs/{req}/engineer")
+            )
+
+    assert rank_open_postings(engine, _settings(env), limit=10).hidden_lane_copy == 1
+
+
+def test_a_twin_proven_different_does_not_hide_a_copy_held_by_its_text(env: Path) -> None:
+    """One candidate, two delivered leads: the one sharing its place pays differently, the one with
+    no place has its text. The second still holds it."""
+    pay = " Pay: $150,000 to $180,000."
+    engine = _seed(env, [
+        (*_lane(0, provider="adzuna")[:5], "Another team. Pay: $90,000 to $110,000.", GROUP),
+        (*_lane(1)[:5], LONG_JD + pay, None),
+        (*_lane(2, provider="indeed")[:5], LONG_JD + pay, GROUP),
+        *FILLER,
+    ])
+    with engine.begin() as conn:
+        for slug in ("adzuna-acme", "jobapps-acme", "indeed-acme"):
+            conn.execute(companies.update().where(companies.c.slug == slug).values(name="Acme"))
+        conn.execute(
+            postings.update().where(postings.c.id == _posting_id(engine, "jobapps-acme"))
+            .values(locations_json=[])
+        )
+    for slug in ("adzuna-acme", "jobapps-acme"):
+        _delivered_by_a_PRIOR_run(engine, _posting_id(engine, slug))
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == 1
+    assert "indeed" not in _providers(env, results)

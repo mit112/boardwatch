@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import unquote, urlsplit
 
 from rich.console import Console
 from sqlalchemy import Engine, select
@@ -47,6 +47,7 @@ from boardwatch.core.liveness import (
 )
 from boardwatch.core.politeness import Fetcher, FetchFailure, FetchResult
 from boardwatch.core.settings import Settings
+from boardwatch.lanes.dereference import unwrapped_redirect
 from boardwatch.lanes.linkedin import LANE_NAME as LINKEDIN_LANE
 from boardwatch.lanes.linkedin import guest_posting_url
 from boardwatch.pipeline.progress import StageProgress
@@ -68,7 +69,6 @@ from boardwatch.store.tables import postings
 # `refetch_gone_after_redirect` and can never strike; a Workday or Oracle HCM page inside one is
 # asked through its API like any other, and a page on `_DIRECT_PAGE_HOSTS` is asked itself.
 # Every other probe keeps the stored URL.
-_RECRUITICS_HOST = "jsv3.recruitics.com"
 # T382 part (1): inner hosts whose own page answers 410 for a closed or unknown job and 200 for a
 # live one (measured 2026-12-07), so the page is asked directly. Exact hosts, each measured: an
 # inner host that answers a dead job 200 (Northrop Grumman) or refuses a plain client (Meta) keeps
@@ -78,23 +78,6 @@ _RECRUITICS_HOST = "jsv3.recruitics.com"
 # 404 is not evidence either way and reads `unknown`.
 _DIRECT_PAGE_HOSTS = frozenset({"careers.rtx.com", "careers.chewy.com"})
 _DIRECT_PAGE_GONE = frozenset({410})
-
-
-def _unwrapped(url: str) -> str:
-    """The employer page a Recruitics redirect wraps, or `url` itself. A wrapper whose `rx_url`
-    is missing, repeated or not a parseable URL stays the wrapper: the mappers parse what this
-    returns, and a stored URL must never make the probe raise."""
-    parts = urlsplit(url)
-    if (parts.hostname or "").lower() != _RECRUITICS_HOST or parts.path.rstrip("/") != "/redirect":
-        return url
-    targets = parse_qs(parts.query, keep_blank_values=True).get("rx_url", [])
-    if len(targets) != 1:
-        return url
-    try:
-        urlsplit(targets[0])
-    except ValueError:
-        return url
-    return targets[0]
 
 
 # A probe of one posting. Injectable so tests never touch the network and so the pipeline does
@@ -288,7 +271,7 @@ def build_prober(settings: Settings) -> LivenessProber:
 
     def probe(posting_id: int, url: str) -> Liveness:
         try:
-            page = _unwrapped(url)
+            page = unwrapped_redirect(url)
             cxs_url = cxs_job_url(page)
             details_url = None if cxs_url is not None else details_url_for_page(page)
         except ValueError as exc:  # a stored URL that does not parse can be asked nothing

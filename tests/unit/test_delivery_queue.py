@@ -99,12 +99,13 @@ from boardwatch.store.delivery_queries import (
     QueueFolderSource,
     QueueRow,
     delivered_unapplied,
+    lane_copy_posting_ids,
     lane_decision,
     queue_detail,
     queue_folder_sources,
 )
 from boardwatch.store.form_question_queries import cached_form_questions
-from boardwatch.store.posting_blobs import insert_posting
+from boardwatch.store.posting_blobs import insert_posting, update_posting
 from boardwatch.store.quarantine_queries import record_quarantine
 from boardwatch.store.queries import (
     current_posting_versions,
@@ -3733,6 +3734,26 @@ def test_a_lane_copy_drains_when_the_employer_board_twin_is_standing(
     assert len(_folders(root / LANE_COPY_DIR)) == 1
     # The EMPLOYER's copy is the one left in front of the owner.
     assert len(_folders(root)) == 1
+
+
+def test_a_lane_lead_that_pays_differently_is_not_filed_as_the_boards_copy(
+    engine: Engine, root: Path, apps: Path
+) -> None:
+    """The ranker delivered it as another opening, so the queue must not hide it as a copy."""
+    with engine.begin() as conn:
+        board_id, _ = _deliver(conn, apps, "board", provider="greenhouse")
+        lane_id, _ = _deliver(conn, apps, "lane", provider="jobapps")
+        update_posting(conn, board_id, {"body_text": "Pay: $150,000 to $180,000."})
+        update_posting(conn, lane_id, {"body_text": "Pay: $95,000 to $120,000."})
+        for posting_id in (board_id, lane_id):
+            _cross_host(conn, posting_id, "same-place-and-title")
+
+    with engine.connect() as conn:
+        assert lane_copy_posting_ids(conn) == set()
+    with engine.begin() as conn:
+        update_posting(conn, lane_id, {"body_text": "Pay: $150,500 to $180,000."})
+    with engine.connect() as conn:
+        assert lane_copy_posting_ids(conn) == {lane_id}
 
 
 def test_two_employer_board_copies_of_one_job_BOTH_stay(

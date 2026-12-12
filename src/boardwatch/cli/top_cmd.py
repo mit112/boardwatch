@@ -86,6 +86,7 @@ from boardwatch.store.applications import applied_job_ids
 from boardwatch.store.delivery_queries import (
     EMPTY_BODY_HASH,
     delivered_cross_host_keys,
+    delivered_open_posting_ids,
     requisition_holder_urls,
     standing_board_cross_host_keys,
     standing_slate_keys,
@@ -94,6 +95,13 @@ from boardwatch.store.identity_queries import (
     identities_complete,
     load_identities,
     load_identity_inputs,
+)
+from boardwatch.store.lane_twins import (
+    evidence_for,
+    is_copy,
+    lane_postings,
+    open_copies,
+    proven_different,
 )
 from boardwatch.store.ledger_queries import live_dispositions, record_disposition
 from boardwatch.store.owner_holds import owner_holds
@@ -1626,6 +1634,13 @@ def _suppress_lane_copies(
     deferred copy ranks again on the very next run; and it reaches only groups where NO employer
     board covers the company at all, which is where two aggregators indexing one posting is far
     likelier than one employer running two identical openings only aggregators can see.
+
+    **A twin proven different holds nothing** (`store/lane_twins.proven_different`): two copies in
+    one group that state disjoint salaries or years bars are two openings.
+
+    **A copy with no location joins by its text.** With no location on one side there is no
+    `cross_host` key, so two lane rows with one company and one title are the same job when their
+    bodies nearly coincide (`store/lane_twins.is_copy`). Lane rows only, on either side.
     """
     if not visible:
         return visible, 0, set()
@@ -1650,55 +1665,87 @@ def _suppress_lane_copies(
                 posting_identities.c.posting_id.in_(ids),
             )
         ).all()
-    key_of: dict[int, str] = {}
-    board_on_slate: dict[str, list[int]] = {}
-    lane_rows: set[int] = set()
-    for row in rows:
-        posting_id, key = int(row.posting_id), str(row.identity_key)
-        key_of[posting_id] = key
-        # Which ROW a posting sits on, never the URL host: the job-apps lane writes the
-        # employer's own apply URL, so `classify_host` reads a lane copy as `ats`.
-        if str(row.provider) in PROVIDER_NAMES:
-            board_on_slate.setdefault(key, []).append(posting_id)
-        else:
-            lane_rows.add(posting_id)
+        lanes = lane_postings(conn, ids)
+        key_of: dict[int, str] = {}
+        board_on_slate: dict[str, list[int]] = {}
+        lane_members: dict[str, list[int]] = {}
+        for row in rows:
+            posting_id, key = int(row.posting_id), str(row.identity_key)
+            key_of[posting_id] = key
+            # Which ROW a posting sits on, never the URL host: the job-apps lane writes the
+            # employer's own apply URL, so `classify_host` reads a lane copy as `ats`.
+            if str(row.provider) in PROVIDER_NAMES:
+                board_on_slate.setdefault(key, []).append(posting_id)
+            else:
+                lane_members.setdefault(key, []).append(posting_id)
+        twins: dict[int, tuple[int, ...]] = {}
+        copies: dict[int, tuple[int, ...]] = {}
+        for posting_id, lane in lanes.items():
+            group = key_of.get(posting_id)
+            if group is not None:
+                twins[posting_id] = (
+                    *board_on_slate.get(group, ()),
+                    *standing_board_keys.get(group, ()),
+                    *delivered_keys.get(group, ()),
+                    *lane_members[group],
+                )
+            copies[posting_id] = tuple(
+                other.posting_id
+                for other in lanes.values()
+                if other.key == lane.key
+                and other.posting_id != posting_id
+                and not (other.located and lane.located)
+            )
+        evidence = evidence_for(
+            conn, {pid: (*twins.get(pid, ()), *copies[pid]) for pid in lanes}
+        )
     kept: list[RankedPosting] = []
     dropped: set[int] = set()
     hidden = 0
-    # Rule (b)'s survivors: the lane member of each lanes-only group that was kept FIRST. `visible`
-    # is in rank order, so "first" is "highest-ranked" with no sorting and no tie-break — the
-    # survivor is the copy the ranker already chose to put in front of the owner.
-    lane_survivor: dict[str, int] = {}
+    # The lane rows kept so far. `visible` is in rank order, so the first copy kept is the
+    # highest-ranked one, with no sorting and no tie-break: rule (b)'s survivor is the copy the
+    # ranker already chose to put in front of the owner.
+    lane_kept: set[int] = set()
     for posting in visible:
-        group = key_of.get(posting.posting_id)
-        if group is None or posting.posting_id not in lane_rows:
+        pid = posting.posting_id
+        if pid not in lanes:
             kept.append(posting)
             continue
-        holders = [
-            held
-            for held in (*board_on_slate.get(group, ()), *standing_board_keys.get(group, ()))
-            if held != posting.posting_id
-        ]
-        # The delivered-twin rule: a copy of this job already went out in an earlier run. Only
-        # for a row that was never delivered itself, so two delivered copies cannot hold each other.
-        if not holders and posting.posting_id not in delivered_ids:
-            holders = list(delivered_keys.get(group, ()))
-        # Rule (b): no employer-board member anywhere, but a HIGHER-RANKED LANE copy of the same
-        # job is already on this slate. A weaker claim than rule (a) — nothing here can point at
-        # the employer's own rendering — and `lane_copy_of` is what tells the two apart on a row.
-        if not holders and group in lane_survivor:
-            holders = [lane_survivor[group]]
+        group = key_of.get(pid)
+        holders: list[int] = []
+        if group is not None:
+            # Rule (a), then the delivered-twin rule (a copy of this job already went out in an
+            # earlier run; only for a row never delivered itself, so two delivered copies cannot
+            # hold each other), then rule (b): a HIGHER-RANKED LANE copy already on this slate. A
+            # weaker claim than rule (a) — nothing here can point at the employer's own rendering —
+            # and `lane_copy_of` is what tells the two apart on a row.
+            for candidates in (
+                (*board_on_slate.get(group, ()), *standing_board_keys.get(group, ())),
+                () if pid in delivered_ids else delivered_keys.get(group, ()),
+                tuple(other for other in lane_members[group] if other in lane_kept),
+            ):
+                holders = [
+                    held
+                    for held in candidates
+                    if held != pid and not proven_different(evidence[pid], evidence[held])
+                ]
+                if holders:
+                    break
         if not holders:
-            # Unconditional, and it cannot overwrite: this branch runs only when the group has no
-            # holder yet, and once it has a survivor every later member finds one above.
-            lane_survivor[group] = posting.posting_id
+            holders = [
+                held
+                for held in copies[pid]
+                if held in lane_kept and is_copy(evidence[pid], evidence[held])
+            ]
+        if not holders:
+            lane_kept.add(pid)
             kept.append(posting)
             continue
         if include_lane_copy:
             kept.append(replace(posting, lane_copy_of=holders[0]))
             continue
         hidden += 1
-        dropped.add(posting.posting_id)
+        dropped.add(pid)
     return kept, hidden, dropped
 
 
@@ -1714,15 +1761,17 @@ def _held_lane_copy_ids(
     Rule (a)'s standing half (an employer-board copy standing in the queue) and the delivered-twin
     rule read only the seeds, never the slate, so whether they hold a row is known before ranking.
     The slate-relative arms (a board copy or a higher-ranked lane copy on THIS slate) stay after
-    the cutoff, where their answer is defined. Same membership test as there: which ROW a posting
-    sits on, the CURRENT `algorithm_version`, and a delivered row is never held by its twins.
+    the cutoff, where their answer is defined. Both exceptions stated there (a pair proven
+    different, a copy with no location) apply here. Same membership test as there: which ROW a
+    posting sits on, the CURRENT `algorithm_version`, and a delivered row is never held by its
+    twins.
 
     Reached through the held KEYS, not the candidates: the `(kind, identity_key)` index answers
     "who else shares this key" for the few thousand delivered and standing groups, where keying
     every ranked candidate would read a `cross_host` row for most of the open corpus.
     """
     keys = sorted(standing_board_keys.keys() | delivered_keys.keys())
-    held: set[int] = set()
+    twins: dict[int, tuple[int, ...]] = {}
     for chunk in id_chunks(keys):
         rows = conn.execute(
             select(
@@ -1742,11 +1791,30 @@ def _held_lane_copy_ids(
             posting_id, key = int(row.posting_id), str(row.identity_key)
             if str(row.provider) in PROVIDER_NAMES:
                 continue
-            if standing_board_keys.get(key) or (
-                posting_id not in delivered_ids and delivered_keys.get(key)
-            ):
-                held.add(posting_id)
-    return held
+            holders = standing_board_keys.get(key, ())
+            if posting_id not in delivered_ids:
+                holders = (*holders, *delivered_keys.get(key, ()))
+            if holders:
+                twins[posting_id] = holders
+    # A copy with no location on either side has no `cross_host` key to be reached through.
+    holding, delivered = delivered_open_posting_ids(conn)
+    copies = {
+        posting_id: holders
+        for posting_id, holders in open_copies(conn, lane_postings(conn, holding).values()).items()
+        if posting_id not in delivered
+    }
+    evidence = evidence_for(
+        conn, {pid: (*twins.get(pid, ()), *copies.get(pid, ())) for pid in {*twins, *copies}}
+    )
+    return {
+        posting_id
+        for posting_id, holders in twins.items()
+        if any(not proven_different(evidence[posting_id], evidence[held]) for held in holders)
+    } | {
+        posting_id
+        for posting_id, holders in copies.items()
+        if any(is_copy(evidence[posting_id], evidence[held]) for held in holders)
+    }
 
 
 def _record_surfaced(
