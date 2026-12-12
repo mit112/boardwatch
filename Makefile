@@ -1,4 +1,4 @@
-.PHONY: check lint type test web-test generalization index-check reindex web
+.PHONY: check lint type test web-test web-e2e generalization index-check reindex web
 check: generalization index-check lint type web-test test
 lint:
 	uv run ruff check .
@@ -18,6 +18,12 @@ test:
 # nothing, which is the one failure mode this repository refuses everywhere else.
 web-test:
 	cd web && { [ -d node_modules ] || npm ci; } && npm test
+# The browser suite (Playwright, headless): the committed bundle served by the real server over a
+# synthetic store. NOT a prerequisite of `check`, which needs no browser; CI's `web-e2e` job runs it
+# on every pull request. First use on a machine: `cd web && npx playwright install chromium-headless-shell`.
+web-e2e:
+	uv sync
+	cd web && { [ -d node_modules ] || npm ci; } && npm run e2e
 generalization:
 	uv run python -m tools.generalization
 index-check:

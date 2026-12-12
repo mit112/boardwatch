@@ -1,6 +1,7 @@
 .venv/
 __pycache__/
 *.pyc
+.hypothesis/
 .coverage
 # pytest-xdist writes one data file PER WORKER as `.coverage.<host>.<pid>.<rand>`, which the
 # bare `.coverage` line above does not match. Without this a `git add -A` run while a gate is in

@@ -37,6 +37,10 @@ FIX = f"run `make web` and commit the result (the bundle and {MANIFEST_REL})"
 #                 irreproducible from a clean clone.
 EXCLUDED_DIRS = frozenset({"node_modules", "dist"})
 
+# Pruned only at the top of `web/`. The browser suite drives the built bundle and is never compiled
+# into it: nothing in `src/` can import it, and `src/index.css` keeps Tailwind from scanning it.
+EXCLUDED_ROOT_DIRS = frozenset({"e2e"})
+
 # Skipped by file name. The manifest cannot hash itself. `.DS_Store` is not a build input and
 # is gitignored, so recording one would fail this check on every machine except the one that
 # created it.
@@ -52,7 +56,10 @@ def build_inputs() -> dict[str, str]:
     """
     inputs: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(WEB_ROOT):
-        dirnames[:] = [name for name in dirnames if name not in EXCLUDED_DIRS]
+        excluded = EXCLUDED_DIRS
+        if Path(dirpath) == WEB_ROOT:
+            excluded = excluded | EXCLUDED_ROOT_DIRS
+        dirnames[:] = [name for name in dirnames if name not in excluded]
         for filename in filenames:
             if filename in EXCLUDED_FILES:
                 continue
@@ -115,6 +122,13 @@ def test_every_build_input_is_listed() -> None:
         f"{len(unlisted)} build input(s) under web/ are absent from {MANIFEST_REL}, so "
         f"editing them could never fail this check: {', '.join(unlisted)}. {FIX}"
     )
+
+
+def test_tailwind_does_not_scan_the_tree_the_manifest_skips() -> None:
+    """An unhashed file that Tailwind reads could change the shipped CSS with nothing red here."""
+    css = (WEB_ROOT / "src" / "index.css").read_text(encoding="utf-8")
+    for name in EXCLUDED_ROOT_DIRS:
+        assert f'@source not "../{name}";' in css
 
 
 def test_manifest_matches_working_tree() -> None:

@@ -394,6 +394,30 @@ jobs:
             exit 1
           fi
 
+  # The committed bundle in a real browser, served by the real server over a synthetic store. Its own
+  # job because it needs a browser download that nothing else here does.
+  web-e2e:
+    name: web e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium-headless-shell
+        working-directory: web
+      # A stray `test.only` would otherwise run one test and report green.
+      - run: npm run e2e -- --forbid-only
+        working-directory: web
+
   # The ONE required status check. Branch protection names this job and nothing else, so the job
   # graph above can be retuned — more shards, fewer shards, a new gate — without ever editing
   # protection again.
@@ -436,6 +460,7 @@ jobs:
       - perf
       - generalization
       - web-bundle
+      - web-e2e
     runs-on: ubuntu-latest
     steps:
       - name: Every gate must have run and passed

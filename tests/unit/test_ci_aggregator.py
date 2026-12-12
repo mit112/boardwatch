@@ -32,6 +32,7 @@ NEEDS = (
     "perf",
     "generalization",
     "web-bundle",
+    "web-e2e",
 )
 UBUNTU = {"test-ubuntu": "skipped", "shard-audit": "skipped", "coverage": "skipped"}
 
