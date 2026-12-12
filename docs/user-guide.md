@@ -170,6 +170,20 @@ boardwatch eligibility policy set work_auth blocker   # treat this family as dis
 Work authorization needs both its `status` and its `jurisdiction`: with either one missing, its
 rules abstain (`uncertain`) instead of deciding.
 
+`status` says what you may do today, and `needs_sponsorship` says whether a new employer would have to
+sponsor you. If you hold a work permit that lets you work now but need a sponsor to change jobs or to
+stay (OPT, STEM OPT, H-1B, TN, a UK Skilled Worker visa), set both:
+
+```bash
+boardwatch eligibility facts set work_authorization.status ead_or_similar
+boardwatch eligibility facts set work_authorization.needs_sponsorship true
+```
+
+Use the status `needs_sponsorship` only if you cannot work in that country until an employer sponsors
+you. It answers "must be authorized to work in the US" with `unmet`, so a permit holder who picks it
+loses postings that only ask for authorization. Either way, a posting that refuses sponsorship is
+`unmet`.
+
 Then `boardwatch eligibility run` reads each open posting for catalogued requirements
 (visa sponsorship, security clearance, degree, years of experience, employment type,
 internships, location, and more),
