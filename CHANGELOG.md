@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A line-separator character inside a record no longer splits it.** An imported application history, a labeled set or
+  worksheet, a job-apps folder header and a Codex judge reply were cut at a raw U+2028, U+2029 or U+0085. One history
+  row was then reported as two unreadable ones, and every later line number was off.
 - **One malformed address or board payload no longer stops more than itself.** A stored SmartRecruiters or ADP
   address with an impossible port raised out of the death check and would have ended the sweep; it now reads as
   unknown. A listing row with no id is refused instead of being saved under a blank or "None" key that every such

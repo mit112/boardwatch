@@ -1,7 +1,7 @@
 """Line readers must not invent line breaks: splitlines() also cuts at
 U+2028, U+2029, U+0085, VT, FF and RS/GS/FS, which JSON dumps only escapes
-at the default ensure_ascii=True. Raw files carrying those characters
-inside a record are the defect cases pinned as xfail below.
+at the default ensure_ascii=True. A raw file may carry those characters
+inside a record, so a JSONL reader splits on "\\n" alone.
 """
 
 from __future__ import annotations
@@ -87,12 +87,6 @@ def test_labeled_set_reads_back_every_case_via_the_product_writer(tmp_path: Path
 
 
 @pytest.mark.parametrize("ch", RAW_JSON_BREAKS, ids=[repr(c) for c in RAW_JSON_BREAKS])
-@pytest.mark.xfail(
-    strict=True,
-    reason="splitlines() cuts a raw U+2028/U+2029/U+0085 inside body_text, so one "
-    "worksheet row becomes two fragments and json.loads raises instead of "
-    "returning every row as read_worksheet's docstring promises",
-)
 def test_worksheet_survives_a_raw_line_separator(tmp_path: Path, ch: str) -> None:
     rows = [
         {"label": "one", "body_text": f"x{ch}y", "expected_verdict": None},
@@ -106,12 +100,6 @@ def test_worksheet_survives_a_raw_line_separator(tmp_path: Path, ch: str) -> Non
 
 
 @pytest.mark.parametrize("ch", RAW_JSON_BREAKS, ids=[repr(c) for c in RAW_JSON_BREAKS])
-@pytest.mark.xfail(
-    strict=True,
-    reason="splitlines() cuts a raw U+2028/U+2029/U+0085 inside body_text, so one "
-    "JSONL case becomes two lines and load_labeled_set raises 'not valid JSON' "
-    "instead of reading each non-blank line as one case",
-)
 def test_labeled_set_survives_a_raw_line_separator(tmp_path: Path, ch: str) -> None:
     rows = [
         {"label": "one", "body_text": f"x{ch}y", "facts": {}, "expected_verdict": "eligible"},
@@ -159,12 +147,6 @@ def test_history_jsonl_reads_back_every_row(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("ch", RAW_JSON_BREAKS, ids=[repr(c) for c in RAW_JSON_BREAKS])
-@pytest.mark.xfail(
-    strict=True,
-    reason="splitlines() cuts a raw U+2028/U+2029/U+0085 inside company, so one "
-    "JSONL row becomes two BAD_JSON malformed rows and the neighbour's line_no "
-    "shifts, against the one-row-in-one-bucket contract",
-)
 def test_history_jsonl_survives_a_raw_line_separator(tmp_path: Path, ch: str) -> None:
     rows = [
         {"company": f"Acme{ch}Inc", "title": "SWE", "url": "https://x.test/1"},
@@ -274,11 +256,6 @@ def test_jobapps_header_keeps_nonbreak_specials(tmp_path: Path, ch: str) -> None
 
 
 @pytest.mark.parametrize("ch", RAW_JSON_BREAKS, ids=[repr(c) for c in RAW_JSON_BREAKS])
-@pytest.mark.xfail(
-    strict=True,
-    reason="splitlines() cuts the header value at a raw break, so Company reads "
-    "only up to the break instead of the full value",
-)
 def test_jobapps_header_value_survives_a_break(tmp_path: Path, ch: str) -> None:
     root = tmp_path / "_applied"
     folder = root / "a1"

@@ -321,7 +321,8 @@ def read_worksheet(path: Path) -> list[dict[str, Any]]:
     `scoring.load_labeled_set`, which discards rows with `expected_verdict is None` — the
     whole point here is to find those rows so they can be sent to the judge (M5)."""
     rows: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    # Not `splitlines()`, which also cuts at a raw U+2028, U+2029 or U+0085 inside a record.
+    for line in path.read_text(encoding="utf-8").split("\n"):
         if line.strip():
             rows.append(json.loads(line))
     return rows

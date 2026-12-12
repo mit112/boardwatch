@@ -71,7 +71,7 @@ def _read_header(job_description: Path) -> tuple[str | None, str | None, str | N
     company: str | None = None
     title: str | None = None
     url: str | None = None
-    for line in text.splitlines()[:_HEADER_SCAN_LIMIT]:
+    for line in text.split("\n")[:_HEADER_SCAN_LIMIT]:
         stripped = line.strip()
         if not stripped:
             if company is not None or title is not None or url is not None:

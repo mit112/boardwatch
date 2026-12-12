@@ -69,6 +69,23 @@ def test_codex_dispatch_is_isolated_and_reuses_the_verdict_parser(
     assert seniority == ("answered",)
 
 
+@pytest.mark.parametrize("ch", ["\u2028", "\u2029", "\x85"])
+def test_codex_reply_carrying_a_raw_line_separator_is_one_event(
+    ch: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = {"type": "reasoning", "text": f"one{ch}two"}
+    stdout = _events().replace(
+        '{"type": "turn.started"}',
+        json.dumps({"type": "item.completed", "item": item}, ensure_ascii=False),
+    )
+    assert ch in stdout
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, stdout + "\n", ""))
+    verdicts, note, _ = gate_judge._judge_batch(BATCH, "policy", _settings(tmp_path))
+    assert note is None
+    assert verdicts is not None and [v.label for v in verdicts] == ["1"]
+
+
 @pytest.mark.parametrize("stdout", [
     "not JSON", _events({"type": "item.started", "item": {"type": "command_execution"}}),
     _events({"type": "turn.failed", "error": {"message": "failed"}}),

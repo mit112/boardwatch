@@ -257,7 +257,7 @@ def load_labeled_set(directory: Path) -> list[LabeledCase]:
         return []
     cases: list[LabeledCase] = []
     for path in sorted(directory.glob("*.jsonl")):
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
             if not line.strip():
                 continue
             where = f"{path.name}:{lineno}"

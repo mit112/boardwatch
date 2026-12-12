@@ -56,7 +56,9 @@ def call_codex(prompt: str, *, model: str, timeout_s: int, effort: str | None) -
         )
     message: str | None = None
     completed = False
-    for line in result.stdout.splitlines():
+    for line in result.stdout.split("\n"):
+        if not line.strip():
+            continue
         event = json.loads(line)
         if not isinstance(event, dict):
             raise ValueError("Codex event is not an object")
