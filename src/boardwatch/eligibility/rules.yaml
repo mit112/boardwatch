@@ -2663,11 +2663,11 @@ families:
         # drops: a graduate inside the window still resolves `met`, anyone else `unknown`.
         abstain_by_sentence:
           - '\bor\s+(?:have\s+|has\s+)?graduated\s+(?:with)?in\s+the\s+(?:last|past|previous)\b'
-        pattern: '\bgraduat\w*\s+(?:date\s+)?between\s+(?P<from_month>[A-Za-z]+)\s+(?P<from_year>20\d\d)\s+(?:and|to|through|-|–)\s+(?P<to_month>[A-Za-z]+)\s+(?P<to_year>20\d\d)'
-      # K5 sibling (named captures cannot repeat in one regex, and the resolver reads
-      # `from_month` only): "expected graduation date of December 2026 – June 2027" (Adobe)
-      # is the same closed window without `between`. A single date or an open bound
-      # ("or later") is not this arm and stays unmatched, upper-bound rule unchanged.
+        pattern: '\bgraduat\w*\s+(?:date\s+)?between\s+(?P<from_month>[A-Za-z]+)\s+(?P<from_year>20\d\d)\s*(?:\b(?:and|to|through)\b|-|–|—)\s*(?P<to_month>[A-Za-z]+)\s+(?P<to_year>20\d\d)'
+      # The same closed window without `between`, as a range or a pair of dates: "an expected
+      # graduation date of December 2026 – June 2027" (Adobe), "graduating December 2026 or
+      # May/June 2027" (Johnson Controls). A pair is read as the span it covers. One date, or an
+      # open bound ("by May 2027", "or later"), is not a window and stays unmatched.
       - id: graduation_window_expected_date
         requiredness: required
         implies: graduation_window_required
@@ -2676,4 +2676,20 @@ families:
         hedged_by_tail: [*bar_hedges]
         abstain_by_sentence:
           - '\bor\s+(?:have\s+|has\s+)?graduated\s+(?:with)?in\s+the\s+(?:last|past|previous)\b'
-        pattern: '\bexpected\s+graduation\s+date\s+of\s+(?P<from_month>[A-Za-z]+)\s+(?P<from_year>20\d\d)\s*(?:-|–|—)\s*(?P<to_month>[A-Za-z]+)\s+(?P<to_year>20\d\d)'
+          # Another arm beside the window: a recent graduate, or an equivalent, is admitted too.
+          - &cohort_escape '\brecent(?:ly)?\s+grad|\bequivalent\b|\bor\s+(?:you\s+)?(?:have|has|already|hold)\b|\bearly[-\s]career\b|\bgraduated\s+within\b|\bencouraged?\b'
+        pattern: '\b(?:(?:expected|anticipated|target|planned)\s+graduation(?:\s+dates?)?|graduation\s+dates?|graduating)\s+(?:(?:of|in|is|between)\s+)?(?P<from_month>(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|spring|summer|fall|autumn|winter)(?:/[A-Za-z]+)?\s+(?P<from_year>20\d\d)\s*(?:-|–|—|/|(?:or|and|to|through)\s)\s*(?:[A-Za-z]+/)?(?P<to_month>(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|spring|summer|fall|autumn|winter)\s+(?P<to_year>20\d\d)(?!\s+or\s+later)'
+      # A cohort by year alone ("graduating in the class of 2026 or 2027", "open to 2026 and 2027
+      # graduates", "Graduation Year: 2025 or 2026"). Years have no months, so the resolver decides
+      # it with a margin (`_resolve_cohort`). The sentence must be about who may apply: a cohort
+      # named as a title ("Software Engineer Graduate - 2027 Start") or a class that is welcomed
+      # among others is not matched.
+      - id: graduation_cohort_required
+        requiredness: required
+        implies: graduation_window_required
+        scope: sentence
+        requirement_text: "The posting restricts applicants to a graduating class"
+        hedged_by_tail: [*bar_hedges]
+        abstain_by_sentence:
+          - *cohort_escape
+        pattern: '(?:\bgraduating\s+(?:in|from|with)\s+(?:the\s+class(?:es)?\s+of\s+)?|\b(?:who\s+)?will\s+graduate\s+in\s+|\b(?:expected|anticipated)\s+graduation(?:\s+(?:date|year))?\s+(?:in|of)\s+|\bgraduation\s+year\s*:?\s*|\bcompleted\s+their\s+(?:first\s+)?degree\s+in\s+)(?P<from_year>20\d\d)(?!\s*(?:or\s+(?:later|earlier|before|beyond|after)|\+|and\s+beyond))(?:\s*(?:,\s*20\d\d\s*)*(?:,\s*)?(?:or|and|/|&|-|–|to)\s*(?P<to_year>20\d\d))?(?!\w)|\b(?:hiring|intended\s+for|open\s+(?:only\s+)?to|only\s+for|seeking)\s+(?:candidates\s+from\s+)?(?P<from_year_alt>20\d\d)\s*(?:or|and|/|&)\s*(?P<to_year_alt>20\d\d)\s+(?:new\s+|college\s+|university\s+)*grad(?:uate)?s?\b'

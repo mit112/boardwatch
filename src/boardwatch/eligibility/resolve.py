@@ -725,6 +725,24 @@ def _yyyymm(
     return int(year) * 100 + ordinal
 
 
+def _resolve_cohort(detection: Detection, graduated: int) -> Resolution:
+    """A graduating cohort named by year alone ("the class of 2026 or 2027").
+
+    Inside the years is met. A year names an academic cohort as often as a calendar one (a December
+    2025 graduate may be in the class of 2026), so within six months of either end it is undecided,
+    and only further out is it unmet."""
+    values = detection.values
+    one = int(values.get("from_year") or values["from_year_alt"])
+    other = int(values.get("to_year") or values.get("to_year_alt") or one)
+    first, last = min(one, other), max(one, other)
+    support = _fact_support("education_timing.graduation_yyyymm", graduated)
+    if first * 100 + 1 <= graduated <= last * 100 + 12:
+        return Resolution(MET, f"graduation {graduated} within {first}-{last}", support)
+    if (first - 1) * 100 + 7 <= graduated <= (last + 1) * 100 + 6:
+        return Resolution(UNKNOWN, f"graduation {graduated} borders the {first}-{last} cohort")
+    return Resolution(UNMET, f"graduation {graduated} outside the {first}-{last} cohort", support)
+
+
 @resolver("student_status", inputs=("education_timing",))
 def _resolve_student_status(
     detection: Detection, facts: Facts, family: FamilySpec
@@ -753,9 +771,11 @@ def _resolve_student_status(
         return Resolution(
             UNMET, "posting requires current enrolment; not currently enrolled", support
         )
-    # graduation_window_required
     if timing.graduation_yyyymm is None:
         return Resolution(UNKNOWN, "graduation date not declared")
+    if detection.values.get("from_month") is None:
+        return _resolve_cohort(detection, timing.graduation_yyyymm)
+    # graduation_window_required, by month
     low = _yyyymm(
         detection.values["from_month"], detection.values["from_year"],
         family.season_months, high=False,
