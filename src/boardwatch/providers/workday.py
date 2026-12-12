@@ -99,7 +99,6 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
-from urllib.parse import urlsplit
 
 from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.html_text import html_to_text
@@ -109,10 +108,12 @@ from boardwatch.providers.base import (
     HEAD_QUIET_PAGES,
     BoardHealth,
     apply_listing_gate,
+    count_or_none,
     detail_phase_stops,
     head_shadow,
     health_from_failure,
     listed_within_a_day,
+    split_page_url,
 )
 from boardwatch.rank.location_gate import resolve_countries
 
@@ -275,7 +276,9 @@ def cxs_job_url(url: str) -> str | None:
     its location segment has that shape too, and the endpoint answered 404 for all 5 locations
     asked as a ref (D-728).
     """
-    parts_url = urlsplit(url)
+    parts_url = split_page_url(url)
+    if parts_url is None:
+        return None
     host = (parts_url.hostname or "").lower()
     parts = [part for part in parts_url.path.split("/") if part]
     if parts and _is_locale(parts[0]):
@@ -331,7 +334,7 @@ def _payload(content: bytes) -> dict[str, Any] | None:
     answer 200 with an HTML maintenance page (observed on Walmart)."""
     try:
         obj = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -403,9 +406,7 @@ def _facet_sum(payload: dict[str, Any], exclude: frozenset[str] = frozenset()) -
         for value in values:
             if not isinstance(value, dict):
                 continue
-            count = value.get("count")
-            if isinstance(count, (int, float)) and not isinstance(count, bool):
-                facet_sum += int(count)
+            facet_sum += count_or_none(value.get("count")) or 0
         sums.append(facet_sum)
     non_zero = [s for s in sums if s > 0]
     return max(non_zero) if non_zero else None
@@ -507,17 +508,8 @@ def _collect_facet_group(group: Any, catalog: dict[str, list[FacetBucket]]) -> N
             continue
         if isinstance(descriptor, str) and descriptor and isinstance(facet_id, str) and facet_id:
             catalog.setdefault(parameter, []).append(
-                FacetBucket(descriptor, facet_id, _posting_count(value.get("count")))
+                FacetBucket(descriptor, facet_id, count_or_none(value.get("count")))
             )
-
-
-def _posting_count(raw: Any) -> int | None:
-    """A bucket's wire `count`, or None when it is absent, null or not a number. `bool` is
-    excluded for the reason `_facet_sum` excludes it: `True` is an `int` and would read as 1.
-    """
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        return int(raw)
-    return None
 
 
 def _named(items: list[str], limit: int = 6) -> str:
@@ -626,7 +618,7 @@ def _stated_total(payload: dict[str, Any]) -> int | None:
     """The page's own `total`, or None when it states none usable."""
     try:
         return max(0, int(payload["total"]))
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
 

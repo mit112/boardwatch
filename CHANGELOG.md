@@ -15,6 +15,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **One malformed address or board payload no longer stops more than itself.** A stored SmartRecruiters or ADP
+  address with an impossible port raised out of the death check and would have ended the sweep; it now reads as
+  unknown. A listing row with no id is refused instead of being saved under a blank or "None" key that every such
+  row on the board shared. A board that states an infinite total, or sends JSON nested past the parser's limit, reads
+  as stating no total or as a failed scan instead of raising. None of these has been seen on a live board.
 - **A page opened during the first load no longer fails at random.** The web app's server queued only five waiting
   connections and a browser opens up to six, so on a busy machine one was dropped and the page said, for example,
   "Your applied history could not be loaded". The server now queues 128.

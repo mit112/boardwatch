@@ -29,7 +29,7 @@ from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
-from boardwatch.providers.base import BoardHealth, count_listed_ids, health_from_failure
+from boardwatch.providers.base import BoardHealth, count_listed_ids, has_id, health_from_failure
 
 
 class WorkableProvider:
@@ -81,7 +81,7 @@ class WorkableProvider:
             jobs = payload["jobs"]
             if not isinstance(jobs, list):
                 raise TypeError("Workable 'jobs' is not a list")
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, RecursionError, KeyError, TypeError) as exc:
             return BoardSnapshot(
                 status="failed", postings=[], url=url,
                 observed_validators=None, error=f"invalid board payload: {exc}",
@@ -100,6 +100,7 @@ class WorkableProvider:
             return BoardSnapshot(
                 status="failed", postings=[], url=url,
                 observed_validators=None, error=f"all {len(jobs)} jobs failed to parse",
+                board_enumerated=count_listed_ids(jobs, "shortcode"),
             )
         if errors:
             status, error = "partial", (
@@ -129,12 +130,14 @@ class WorkableProvider:
             jobs = payload["jobs"]
             if not isinstance(jobs, list):
                 raise TypeError
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, RecursionError, KeyError, TypeError):
             return BoardHealth.ERROR
         return BoardHealth.OK if jobs else BoardHealth.EMPTY
 
 
 def parse_job(job: dict[str, Any]) -> RawPosting:
+    if not has_id(job["shortcode"]):
+        raise ValueError("no usable id")
     posting_id = str(job["shortcode"])
     title = str(job["title"]).strip()
     if not title:

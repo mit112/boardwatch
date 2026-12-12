@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import date, timedelta
 from enum import StrEnum
 from typing import Any, NamedTuple, Protocol, TypeVar, runtime_checkable
+from urllib.parse import SplitResult, urlsplit
 
 from boardwatch.core.clock import utcnow
 from boardwatch.core.models import BoardRequest, BoardSnapshot, GatedListing, RawPosting
@@ -31,6 +32,34 @@ def health_from_failure(exc: FetchFailure, *, dead_status: int = 404) -> BoardHe
     return BoardHealth.ERROR
 
 
+def has_id(value: Any) -> bool:
+    """Whether a listing row's id can key a posting. Null, absent and blank cannot: every such row
+    on a board would share one key, so the row is refused and never becomes a posting."""
+    return value is not None and bool(str(value).strip())
+
+
+def count_or_none(raw: Any) -> int | None:
+    """A stated JSON count as an int, or None for anything that is not a finite number: `bool` is
+    an `int` in Python, and `json.loads` accepts NaN and Infinity, which `int()` raises on."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    try:
+        return int(raw)
+    except (ValueError, OverflowError):
+        return None
+
+
+def split_page_url(url: str) -> SplitResult | None:
+    """`urlsplit(url)`, or None for a URL it cannot split or whose port is out of range.
+    `urlsplit` raises on the first and `.port` raises on the second."""
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        return None
+    return parts
+
+
 def count_listed_ids(rows: Iterable[Any], id_key: str) -> int:
     """`BoardSnapshot.board_enumerated` for a single-request provider: the number of DISTINCT
     posting ids the board listed this run.
@@ -49,7 +78,7 @@ def count_listed_ids(rows: Iterable[Any], id_key: str) -> int:
         {
             str(row[id_key])
             for row in rows
-            if isinstance(row, dict) and row.get(id_key) is not None
+            if isinstance(row, dict) and has_id(row.get(id_key))
         }
     )
 

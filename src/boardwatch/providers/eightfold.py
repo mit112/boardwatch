@@ -119,7 +119,9 @@ from boardwatch.providers.base import (
     apply_listing_gate,
     detail_phase_stops,
     employer_label_from_host,
+    has_id,
     health_from_failure,
+    split_page_url,
 )
 
 _HOST_SUFFIX = ".eightfold.ai"
@@ -255,7 +257,7 @@ def _json_object(content: bytes) -> dict[str, Any] | None:
     """Parsed JSON iff it is an object, else None. Never raises."""
     try:
         obj = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -288,8 +290,8 @@ def position_page_target(url: str) -> tuple[str, str] | None:
     the API (D-684, D-706). Exactly
     `https://{host}/careers/job/{id}`, query ignored.
     """
-    parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname or parts.port is not None:
+    parts = split_page_url(url)
+    if parts is None or parts.scheme != "https" or not parts.hostname or parts.port is not None:
         return None
     if parts.username or parts.password:
         return None
@@ -321,7 +323,7 @@ def _blob_domain(content: bytes, element: re.Pattern[bytes], name: str) -> str:
         raise ValueError(f"no <code id=\"{name}\"> element: not an Eightfold career page")
     try:
         blob = json.loads(html.unescape(match.group(1).decode("utf-8", "replace")))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ValueError(f"{name} is not JSON: {exc}") from exc
     if not isinstance(blob, dict):
         raise ValueError(f"{name} is not a JSON object")
@@ -499,7 +501,7 @@ class EightfoldProvider:
 
         listed_ids = {
             str(row["id"]) for row in listed
-            if row.get("id") is not None
+            if has_id(row.get("id"))
             and (not sample_listing or (type(row["id"]) in (int, str) and str(row["id"]).strip()))
         }
         if total is not None and len(listed_ids) < total:
@@ -510,14 +512,14 @@ class EightfoldProvider:
 
         budget = request.detail_budget
         # An id-less row is skipped here for the same reason it is kept out of `listed_ids`:
-        # it cannot be fetched, deduped or closed. Without the `is not None` test its id
+        # it cannot be fetched, deduped or closed. Without the test a null id
         # stringifies to the literal "None", which would spend a detail request on
         # `position_id=None` and, on any 200, mint a posting keyed "None" — colliding with
         # every other id-less row under `UNIQUE(company_id, provider_posting_id)` and absent
         # from `listed_ids`, so `apply_board` would close it the instant it was written.
         unseen = [] if sample_listing else [
             r for r in listed
-            if r.get("id") is not None and str(r["id"]) not in request.known_posting_ids
+            if has_id(r.get("id")) and str(r["id"]) not in request.known_posting_ids
         ]
         unseen, gated = apply_listing_gate(request, unseen, _listing_fields)
         # Captured BEFORE the detail-budget slice rebinds `unseen`, so detail_deferred

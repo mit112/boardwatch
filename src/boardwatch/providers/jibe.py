@@ -31,6 +31,7 @@ from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import (
     BoardHealth,
     count_listed_ids,
+    count_or_none,
     employer_label_from_host,
     health_from_failure,
 )
@@ -204,7 +205,7 @@ def _payload(content: bytes) -> dict[str, Any] | None:
     live careers host answers 200 with an Angular HTML shell on a path it does not recognize."""
     try:
         obj = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(obj, dict) or not isinstance(obj.get("jobs"), list):
         return None
@@ -228,10 +229,8 @@ def _data_rows(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], int]:
 def _reported_total(payload: dict[str, Any]) -> int | None:
     """`totalCount`, the board's own stated size. None means the board stated nothing --
     NEVER backfilled from the row count, which would make coverage 100% by arithmetic."""
-    raw = payload.get("totalCount")
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-        return None
-    return max(0, int(raw))
+    stated = count_or_none(payload.get("totalCount"))
+    return None if stated is None else max(0, stated)
 
 
 def parse_job(data: dict[str, Any], host: str) -> RawPosting:

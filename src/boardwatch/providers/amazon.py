@@ -46,7 +46,12 @@ from urllib.parse import quote, urlencode
 from boardwatch.core.html_text import html_to_text
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
-from boardwatch.providers.base import BoardHealth, count_listed_ids, health_from_failure
+from boardwatch.providers.base import (
+    BoardHealth,
+    count_listed_ids,
+    count_or_none,
+    health_from_failure,
+)
 
 _HOST = "www.amazon.jobs"
 _SEARCH_URL = f"https://{_HOST}/en/search.json"
@@ -374,7 +379,7 @@ def _payload(content: bytes) -> dict[str, Any] | None:
     `error`, which the caller reads first."""
     try:
         obj = json.loads(content)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return obj if isinstance(obj, dict) else None
 
@@ -401,10 +406,10 @@ def _stated_total(payload: dict[str, Any]) -> tuple[int | None, bool | None]:
     query just echoes `hits` back (measured 19/19 on 2026-09-07), so the flag is the whole
     answer. In practice this cannot fire for a catalog slug -- the largest category held 3,370 --
     which is exactly why category-per-board is the enumeration strategy."""
-    raw = payload.get("hits")
-    if raw is None or isinstance(raw, bool) or not isinstance(raw, (int, float)):
+    stated = count_or_none(payload.get("hits"))
+    if stated is None:
         return None, None
-    total = max(0, int(raw))
+    total = max(0, stated)
     if total >= _HITS_CENSOR:
         return None, True
     return total, False
@@ -516,7 +521,7 @@ def _remote_policy(job: dict[str, Any], locations: list[str]) -> RemotePolicy:
             continue
         try:
             entry = json.loads(encoded)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(entry, dict) and str(entry.get("type") or "").upper() == _VIRTUAL:
             return "remote"

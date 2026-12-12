@@ -17,7 +17,7 @@ from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
-from boardwatch.providers.base import BoardHealth, count_listed_ids
+from boardwatch.providers.base import BoardHealth, count_listed_ids, has_id
 
 
 def _meta_total(payload: dict[str, Any]) -> int | None:
@@ -112,7 +112,7 @@ class GreenhouseProvider:
             jobs = payload["jobs"]
             if not isinstance(jobs, list):
                 raise TypeError("jobs is not a list")
-        except (ValueError, KeyError, TypeError) as exc:
+        except (ValueError, RecursionError, KeyError, TypeError) as exc:
             return BoardSnapshot(
                 status="failed", postings=[], url=url,
                 observed_validators=None, error=f"invalid board payload: {exc}",
@@ -154,12 +154,14 @@ class GreenhouseProvider:
             return health_from_failure(exc)  # D27: transport → UNREACHABLE, 404 → DEAD, else ERROR
         try:
             jobs = json.loads(result.content)["jobs"]
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, RecursionError, KeyError, TypeError):
             return BoardHealth.ERROR  # 200 body that won't parse is unhealthy, not unreachable
         return BoardHealth.OK if jobs else BoardHealth.EMPTY
 
 
 def parse_job(job: dict[str, Any]) -> RawPosting:
+    if not has_id(job["id"]):
+        raise ValueError("no usable id")
     posting_id = str(job["id"])
     title = str(job["title"]).strip()
     if not title:

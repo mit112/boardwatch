@@ -14,7 +14,9 @@ exactly-empty object; `core/liveness.verdict_for_adp_requisition` reads that.
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
+
+from boardwatch.providers.base import split_page_url
 
 _PAGE_HOST = "workforcenow.adp.com"
 _PAGE_PATH = "/mascsr/default/mdf/recruitment/recruitment.html"
@@ -32,8 +34,10 @@ def requisition_url_for_page(url: str) -> str | None:
     &ccId=19000101_000001&jobId=<digits>` and nothing looser. Tracking parameters (`source=IN`,
     `jwId`, `lang`) are ignored: they are not identity.
     """
-    parts = urlsplit(url)
-    if parts.scheme != "https" or parts.hostname != _PAGE_HOST or parts.port is not None:
+    parts = split_page_url(url)
+    if parts is None or parts.scheme != "https" or parts.hostname != _PAGE_HOST:
+        return None
+    if parts.port is not None:
         return None
     if parts.username or parts.password or parts.path != _PAGE_PATH:
         return None
