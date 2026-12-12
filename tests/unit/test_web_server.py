@@ -195,6 +195,24 @@ def live(ctx: ApiContext, engine: Engine) -> Iterator[Live]:
         yield running
 
 
+def test_a_burst_of_connections_is_queued_and_none_is_reset(ctx: ApiContext) -> None:
+    """Sixteen connections arrive before the server accepts any; all sixteen are answered."""
+    server = ReviewServer(("127.0.0.1", 0), ctx=ctx, token="unused")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    clients = [socket.create_connection(server.server_address[:2], timeout=10) for _ in range(16)]
+    try:
+        for client in clients:
+            client.sendall(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n")
+        thread.start()
+        assert [client.recv(8) for client in clients] == [b"HTTP/1.1"] * 16
+    finally:
+        for client in clients:
+            client.close()
+        if thread.is_alive():
+            server.shutdown()
+        server.server_close()
+
+
 @dataclass(frozen=True)
 class Response:
     status: int

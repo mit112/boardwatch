@@ -387,9 +387,13 @@ class ReviewServer(ThreadingHTTPServer):
 
     `daemon_threads` because a browser holding a keep-alive connection open must not keep the
     process alive after Ctrl-C.
+
+    `request_queue_size` because a browser opens up to six connections at once, and the standard
+    library's 5 let macOS reset one: the page then said its list could not be loaded.
     """
 
     daemon_threads = True
+    request_queue_size = 128
 
     def __init__(self, address: tuple[str, int], *, ctx: ApiContext, token: str) -> None:
         host = address[0]
