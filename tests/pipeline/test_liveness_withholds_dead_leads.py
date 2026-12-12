@@ -33,6 +33,7 @@ from boardwatch.pipeline import runner as runner_module
 from boardwatch.pipeline.liveness import check_leads
 from boardwatch.pipeline.runner import _zero_output_guard, run_pipeline
 from boardwatch.store import tables
+from boardwatch.store.application_destinations import record_application_destination
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.ledger_queries import load_dispositions
 from boardwatch.store.posting_blobs import insert_posting
@@ -331,6 +332,27 @@ def test_a_posting_with_no_url_is_served_without_being_probed(env: Path) -> None
     assert asked == []
     assert results[ids[0]].verdict == "unknown"
     assert results[ids[0]].signal == "no_url"
+
+
+def test_a_lead_whose_employer_page_is_live_is_not_withheld_for_its_closed_copy(env: Path) -> None:
+    """The LinkedIn copy of a job closes while the employer still takes applications, and the
+    owner applies on the employer's page."""
+    ids = _ready(env, 2, urls={0: "https://copy.example.test/1", 1: "https://copy.example.test/2"})
+    engine = get_engine(env)
+    with engine.begin() as conn:
+        record_application_destination(
+            conn, posting_id=ids[0], url="https://employer.example.test/1",
+            source_url="https://copy.example.test/1", evidence_ref="test", verified_at=utcnow(),
+        )
+
+    def probe(posting_id: int, url: str) -> Liveness:
+        if "employer" in url:
+            return Liveness(posting_id, "alive", "refetch_ok", "HTTP 200")
+        return Liveness(posting_id, "dead", "linkedin_closed", "closed")
+
+    results = check_leads(engine, ids, prober=probe)
+
+    assert [results[pid].withholds for pid in ids] == [False, True]
 
 
 def test_the_funnel_artifact_still_RECONCILES_when_a_lead_is_withheld(  # noqa: N802

@@ -30,11 +30,13 @@ from boardwatch.core.liveness import (
     PAGE_CLOSED_MARKERS,
     LinkedInGuestObservation,
     Liveness,
+    apple_route_not_found,
     verdict_for_adp_requisition,
     verdict_for_apple_detail,
     verdict_for_eightfold_legacy_job,
     verdict_for_eightfold_position,
     verdict_for_failure,
+    verdict_for_greenhouse_job,
     verdict_for_linkedin_guest,
     verdict_for_marked_page,
     verdict_for_oracle_details,
@@ -54,9 +56,11 @@ from boardwatch.providers.eightfold import (
     board_api,
     position_page_target,
 )
+from boardwatch.providers.greenhouse import job_api_target
 from boardwatch.providers.oraclehcm import FRONT_END_HOSTS, details_url_for_page
 from boardwatch.providers.smartrecruiters import posting_api_target
 from boardwatch.providers.workday import cxs_job_url
+from boardwatch.store.application_destinations import verified_application_url
 from boardwatch.store.tables import postings
 
 # T282: a Recruitics tracking redirect sends the browser to the employer page in its `rx_url`
@@ -96,6 +100,17 @@ def _unwrapped(url: str) -> str:
 # A probe of one posting. Injectable so tests never touch the network and so the pipeline does
 # not have to know how a URL is fetched.
 LivenessProber = Callable[[int, str], Liveness]
+
+
+def asked_url(url: str | None, destination: str | None) -> str:
+    """The one page that says whether a lead is live: the employer's recorded destination, or the
+    posting's own URL when there is none. Empty when the posting has neither.
+
+    Never both. A LinkedIn or Indeed copy is often closed while the employer still takes
+    applications (measured 2026-12-10: the employer's page was live for 7 of the 27 leads LinkedIn
+    called closed), so a closed copy is no evidence about a job whose employer page is known, not
+    even when that page cannot be read."""
+    return destination or url or ""
 
 
 def asks_linkedin_guest(settings: Settings) -> bool:
@@ -285,6 +300,16 @@ def build_prober(settings: Settings) -> LivenessProber:
         guest_url = guest_posting_url(url) if ask_linkedin_guest else None
         if guest_url is not None:
             return probe_linkedin(posting_id, guest_url)
+        job = job_api_target(page)
+        if job is not None:
+            job_url, job_id = job
+            return ask_json(
+                posting_id,
+                job_url,
+                lambda pid, status, body, *, redirected: verdict_for_greenhouse_job(
+                    pid, status, body, job_id=job_id, redirected=redirected
+                ),
+            )
         requisition_url = requisition_url_for_page(url)
         if requisition_url is not None:
             return ask_json(posting_id, requisition_url, verdict_for_adp_requisition)
@@ -316,8 +341,11 @@ def build_prober(settings: Settings) -> LivenessProber:
             except ValueError:
                 blob = {}
             # A route that failed to load leaves `loaderData` root-only and records `errors`: that
-            # is an outage, not a closed job, so a blob with errors is read as unreadable.
-            loader = blob.get("loaderData") if blob.get("errors") is None else None
+            # is an outage, not a closed job, so a blob with errors is read as unreadable, unless
+            # the error is the route's own 404 for the job.
+            errors = blob.get("errors")
+            readable = errors is None or apple_route_not_found(errors)
+            loader = blob.get("loaderData") if readable else None
             return verdict_for_apple_detail(
                 posting_id, result.status_code, loader if isinstance(loader, dict) else None,
                 redirected=detail_position_id(result.final_url) != apple_id,
@@ -326,8 +354,8 @@ def build_prober(settings: Settings) -> LivenessProber:
         if host in _DIRECT_PAGE_HOSTS:
             return fetch_page(posting_id, page, gone=_DIRECT_PAGE_GONE)[0]
         if host in PAGE_CLOSED_MARKERS:
-            # No gone-status was measured there, so a 404 or 410 reads `unknown`.
-            verdict, result = fetch_page(posting_id, page, gone=frozenset())
+            gone = PAGE_CLOSED_MARKERS[host].gone_statuses
+            verdict, result = fetch_page(posting_id, page, gone=gone)
             if result is None:
                 return verdict
             return verdict_for_marked_page(
@@ -356,9 +384,13 @@ def check_leads(
         # past SQLite's parameter cap and dies exactly as run 70 did (D-287/D-289). If that
         # ever changes, this needs `store.param_chunks.id_chunks` like the rest.
         urls = {
-            int(row.id): (row.url or "")
+            int(row.id): asked_url(row.url, row.destination)
             for row in conn.execute(
-                select(postings.c.id, postings.c.url).where(postings.c.id.in_(posting_ids))
+                select(
+                    postings.c.id,
+                    postings.c.url,
+                    verified_application_url().label("destination"),
+                ).where(postings.c.id.in_(posting_ids))
             ).all()
         }
     results: dict[int, Liveness] = {}
@@ -373,4 +405,4 @@ def check_leads(
     return results
 
 
-__all__ = ["LivenessProber", "build_prober", "check_leads"]
+__all__ = ["LivenessProber", "asked_url", "build_prober", "check_leads"]

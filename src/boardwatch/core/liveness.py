@@ -113,7 +113,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 # Closed and ordered by confidence. `dead` is the only verdict that withholds a lead, and only
 # an explicit gone-status produces it (see SIGNALS). Adding a verdict is a catalog edit, never a
@@ -135,6 +135,7 @@ SIGNALS: tuple[str, ...] = (
     "adp_unposted",  # ADP's requisition resource answering an empty requisition — yields `dead`
     "page_marked_closed",  # a `PAGE_CLOSED_MARKERS` host's page marked closed — yields `dead`
     "apple_unposted",  # a jobs.apple.com detail page with no `jobDetails` data — yields `dead`
+    "greenhouse_unposted",  # Greenhouse's job resource 404 `Job not found` — yields `dead`
     "refetch_gone_after_redirect",  # gone, but a different URL said so — served
     "refetch_ok",
     "refetch_error",
@@ -156,6 +157,7 @@ SIGNAL_VERDICTS: dict[str, str] = {
     "adp_unposted": "dead",
     "page_marked_closed": "dead",
     "apple_unposted": "dead",
+    "greenhouse_unposted": "dead",
     "refetch_gone_after_redirect": "unknown",
     "refetch_ok": "alive",
     "refetch_error": "unknown",
@@ -214,6 +216,12 @@ ADP_EMPTY_REQUISITION_KEYS = frozenset(
 # this body, and a bare 404 is not a death on this host (providers/eightfold.py, property 6).
 EIGHTFOLD_NOT_FOUND_MESSAGE = "Position not found"
 
+# The whole 404 body of Greenhouse's public job resource for a job its board does not post,
+# measured 2026-12-12: 40 of 40 scanner-closed jobs answered it and 40 of 40 listed jobs answered
+# 200 with their own id. A board that does not exist answers the same body, so a board renamed
+# after the URL was stored reads as a death too; its stored URL is dead in that case as well.
+GREENHOUSE_NOT_FOUND = {"status": 404, "error": "Job not found"}
+
 
 @dataclass(frozen=True)
 class PageClosedMarkers:
@@ -221,18 +229,54 @@ class PageClosedMarkers:
 
     closed_markup: bytes  # exact markup on a closed job's page, at the job's own URL
     open_markup: bytes  # markup only an open job's page carries; present, it vetoes a death
-    not_found_query: tuple[str, str]  # where an unknown id is sent: this host's `/?key=value`
+    not_found_query: tuple[str, str] | None = None  # an unknown id is sent to `/?key=value`
+    not_found_path: str | None = None  # or a job that is gone is sent to this exact path
+    gone_statuses: frozenset[int] = GONE_STATUSES  # statuses that mean gone on this host
 
 
 # T382 part (1), D-751. `jobs.saic.com`, measured 2026-12-09 through the probe's own `Fetcher`: 8 of
 # 8 stored postings last listed 09-09 to 10-14 answered 200 at their own URL with the heading and
 # without `datePosted`; 4 of 4 listed 12-05 to 12-09 the reverse (and an "Apply Now" button). An id
 # the site does not have is redirected twice to `/?job_not_found=true`, a 200 (also 2026-12-07).
+#
+# The other hosts, measured 2026-12-10 and 2026-12-12 through the same `Fetcher`, each on stored
+# rows last seen long ago, rows seen that day, and pages already read as closed. No open page
+# carried a closed marking and no closed page an open one:
+#   jobright.ai 24 closed, 34 open; recruiting.paylocity.com 12 and 17; Taleo's three hosts (one
+#   application) 25 and 13; careers.wipro.com 12 and 6; recruitingbypaycor.com 4 and 8;
+#   www.indeed.com 12 and 101 (2026-12-10 only: it refuses this client more often than not, and a
+#   refusal is `unknown`).
+_TALEO_MARKERS = PageClosedMarkers(
+    closed_markup=b'aria-label="This job has moved or is no longer available.',
+    open_markup=b'JobPosting"',
+)
 PAGE_CLOSED_MARKERS: dict[str, PageClosedMarkers] = {
+    "www.indeed.com": PageClosedMarkers(
+        closed_markup=b">This job has expired on Indeed</h3>", open_markup=b'"expired":false'
+    ),
+    "jobright.ai": PageClosedMarkers(
+        closed_markup=b">This job has closed.<", open_markup=b'"isDeleted":false'
+    ),
+    "recruiting.paylocity.com": PageClosedMarkers(
+        closed_markup=b'<div class="badjob">',
+        open_markup=b'JobPosting"',
+        not_found_path="/Recruiting/Jobs/JobNotFound",
+    ),
+    "phf.tbe.taleo.net": _TALEO_MARKERS,
+    "phg.tbe.taleo.net": _TALEO_MARKERS,
+    "phh.tbe.taleo.net": _TALEO_MARKERS,
+    "careers.wipro.com": PageClosedMarkers(
+        closed_markup=b'<p class="jobErrMsg">', open_markup=b"schema.org/JobPosting"
+    ),
+    "recruitingbypaycor.com": PageClosedMarkers(
+        closed_markup=b"Sorry, this job is no longer active.",
+        open_markup=b'id="gnewtonJobDescription"',
+    ),
     "jobs.saic.com": PageClosedMarkers(
         closed_markup=b"<h4>This job posting is no longer active.</h4>",
         open_markup=b'"datePosted"',
         not_found_query=("job_not_found", "true"),
+        gone_statuses=frozenset(),  # none was measured there, so a 404 is `unknown`
     ),
 }
 
@@ -569,6 +613,33 @@ def verdict_for_smartrecruiters_posting(
     return _unknown(posting_id, "smartrecruiters posting API 200 without active false")
 
 
+def verdict_for_greenhouse_job(
+    posting_id: int,
+    status_code: int,
+    body: bytes,
+    *,
+    job_id: str,
+    redirected: bool = False,
+) -> Liveness:
+    """Classify an answer from Greenhouse's public job resource
+    (`providers/greenhouse.job_api_target`).
+
+    The hosted page cannot say it: a closed job is redirected to its board with a 200, which read
+    as `alive`. The resource answers a posted job with its record and any other id with
+    `GREENHOUSE_NOT_FOUND`. Everything else is `unknown`."""
+    record = _json_object(body)
+    if status_code == 200 and record is not None and str(record.get("id")) == job_id:
+        return verdict_for_status(posting_id, status_code)
+    if status_code == 404 and record == GREENHOUSE_NOT_FOUND:
+        return _dead_unless_redirected(
+            posting_id,
+            "greenhouse_unposted",
+            "greenhouse job resource 404 Job not found",
+            redirected=redirected,
+        )
+    return _unknown(posting_id, f"greenhouse job resource HTTP {status_code} without this job")
+
+
 def verdict_for_eightfold_position(
     posting_id: int,
     status_code: int,
@@ -668,6 +739,22 @@ def verdict_for_adp_requisition(
     return _unknown(posting_id, "adp requisition 200 that is neither posted nor empty")
 
 
+def apple_route_not_found(errors: object) -> bool:
+    """Whether a hydration blob's `errors` is the site's own 404 for the job and nothing else.
+
+    Measured 2026-12-10: 9 of 9 closed jobs carried exactly this error with a root-only
+    `loaderData`, and none of 117 pages with a job carried any. Every other recorded error is a
+    route that failed to load: an outage, not a closed job."""
+    if not isinstance(errors, dict) or set(errors) != {"jobDetails"}:
+        return False
+    error = errors["jobDetails"]
+    return (
+        isinstance(error, dict)
+        and error.get("status") == 404
+        and error.get("__type") == "RouteErrorResponse"
+    )
+
+
 def verdict_for_apple_detail(
     posting_id: int, status_code: int, loader: dict[str, object] | None, *, redirected: bool
 ) -> Liveness:
@@ -702,8 +789,10 @@ def verdict_for_marked_page(
     markers = PAGE_CLOSED_MARKERS[host]
     final, asked = urlsplit(final_url), urlsplit(asked_url)
     if status_code == 200 and (final.hostname or "").lower() == host:
-        key, value = markers.not_found_query
-        if final.path in ("", "/") and parse_qs(final.query).get(key) == [value]:
+        key, value = markers.not_found_query or ("", "")
+        if final.path == markers.not_found_path or (
+            key and final.path in ("", "/") and parse_qs(final.query).get(key) == [value]
+        ):
             return Liveness(
                 posting_id=posting_id,
                 verdict="dead",
@@ -715,7 +804,8 @@ def verdict_for_marked_page(
                 posting_id,
                 "page_marked_closed",
                 f"{host} page marked closed",
-                redirected=final.path != asked.path,
+                redirected=(final.path, unquote(final.query))
+                != (asked.path, unquote(asked.query)),
             )
     return verdict_for_status(posting_id, status_code)
 

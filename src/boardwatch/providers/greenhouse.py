@@ -10,8 +10,10 @@ raw_json; salary_* scalars stay None for Greenhouse in v1 (D25).
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.html_text import html_to_text, unescape_html_field
@@ -44,6 +46,29 @@ def _meta_total(payload: dict[str, Any]) -> int | None:
         return max(0, int(total_val))
     except (ValueError, OverflowError):  # NaN, Infinity
         return None
+
+
+_HOSTED_HOSTS = frozenset({"job-boards.greenhouse.io", "boards.greenhouse.io"})
+_HOSTED_JOB_PATH = re.compile(r"^/([A-Za-z0-9_-]+)/jobs/(\d{1,20})/?$")
+
+
+def job_api_target(url: str) -> tuple[str, str] | None:
+    """`(job resource URL, job id)` for a job page on Greenhouse's own US hosts, or None.
+
+    The liveness probe asks the resource because the page cannot say a job is closed. The EU hosts
+    (`*.eu.greenhouse.io`) and an embedded board (`?gh_jid=` on the employer's site, which does not
+    name its board) are None and keep the page probe."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or (parts.hostname or "") not in _HOSTED_HOSTS:
+        return None
+    match = _HOSTED_JOB_PATH.match(parts.path)
+    if match is None:
+        return None
+    board, job_id = match.groups()
+    return f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}", job_id
 
 
 class GreenhouseProvider:
