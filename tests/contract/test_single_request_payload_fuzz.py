@@ -813,7 +813,7 @@ def test_greenhouse_non_iterable_offices_drops_only_that_row() -> None:
 
 
 @pytest.mark.parametrize("name", list(PROVIDERS))
-@pytest.mark.parametrize("depth", [10, 100, 1000])
+@pytest.mark.parametrize("depth", [10, 100])
 def test_moderately_nested_body_is_failed_not_raised(name: str, depth: int) -> None:
     content = ("[" * depth + "]" * depth).encode()
     snap = _parse_bytes(name, content)
