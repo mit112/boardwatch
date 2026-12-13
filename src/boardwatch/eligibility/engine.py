@@ -29,7 +29,7 @@ from boardwatch.eligibility.catalog import FamilySpec, RulesCatalog
 from boardwatch.eligibility.detect import Detection, detect, jd_locator
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.eligibility.hashing import InputIdentity, verify_identity
-from boardwatch.eligibility.resolve import MET, UNKNOWN, UNMET, resolve
+from boardwatch.eligibility.resolve import MET, POSTING_LOCATION, UNKNOWN, UNMET, resolve
 from boardwatch.store.eligibility import RequirementItem, SupportItem, record_evaluation
 from boardwatch.store.tables import eligibility_evaluations, eligibility_inputs
 
@@ -245,7 +245,8 @@ def evaluate(
                         detection,
                         UNKNOWN,
                         f"the posting may waive this: {detection.abstained}",
-                        (),
+                        # Moving home can turn this abstention into a met requirement.
+                        tuple(s for s in resolution.support if s.support_kind == POSTING_LOCATION),
                     )
                 )
         else:

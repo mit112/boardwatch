@@ -39,7 +39,8 @@ def countries_of(locations: object) -> frozenset[str]:
     if not isinstance(locations, (list, tuple)):
         return frozenset()
     return resolve_countries(
-        [item for item in locations if isinstance(item, str)], AUTHORIZATION_PACKS
+        [item for item in locations if isinstance(item, str)], AUTHORIZATION_PACKS,
+        disambiguate_subdivisions=True,
     )
 
 

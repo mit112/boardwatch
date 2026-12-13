@@ -169,7 +169,10 @@ def test_a_country_named_outside_the_first_four_decides_for_its_own_people(
 
 
 @pytest.fixture()
-def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Engine, Settings, int]:
+def store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
+) -> tuple[Engine, Settings, int]:
+    body = getattr(request, "param", REFUSAL)
     monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path))
     engine = get_engine(tmp_path)
     ensure_schema(engine)
@@ -195,10 +198,10 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Engine, Sett
             normalized_title="engineer", url="https://example.test/1",
             locations_json=["Austin, TX"], remote_policy="onsite", first_seen_at=captured,
             last_seen_at=captured, status="open", consecutive_missing=0, content_hash="h",
-            body_text=REFUSAL,
+            body_text=body,
         ))
         conn.execute(insert(tables.posting_versions).values(
-            posting_id=posting, content_hash="h", body_text=REFUSAL, captured_at=captured,
+            posting_id=posting, content_hash="h", body_text=body, captured_at=captured,
             capture_reason="new",
         ))
     return engine, Settings(data_dir=tmp_path, config_dir=tmp_path), posting
@@ -334,3 +337,49 @@ def test_a_canadian_location_does_not_clear_a_uk_refusal(
     countries = countries_of([location])
     assert countries == CANADA
     assert _verdicts(catalog, REFUSAL, _facts("citizen", "uk"), (countries,)) == ["uncertain"]
+
+
+@pytest.mark.parametrize("store", [
+    (
+        "We do not intend to hire experienced or entry level job seekers who will need, "
+        "now or in the future, visa sponsorship through the H-1B lottery, except as set "
+        "forth within the following policy."
+    ),
+], indirect=True)
+def test_a_waived_refusal_is_rechecked_after_a_move_home(
+    store: tuple[Engine, Settings, int],
+) -> None:
+    engine, settings, posting = store
+    _move(engine, posting, ["Toronto, Canada"])
+    assert _verdict(engine, settings, posting) == (1, "uncertain")
+    _move(engine, posting, ["Austin, TX"])
+    assert _verdict(engine, settings, posting) == (1, "eligible")
+    assert _verdict(engine, settings, posting) == (0, "eligible")
+
+
+@pytest.mark.parametrize(("location", "country", "jurisdiction"), [
+    ("Bangalore, IN", "IND", "us"),
+    ("Office, Bengaluru, IN", "IND", "us"),
+    ("Amsterdam, NL", "NLD", "ca"),
+])
+def test_a_country_code_agreeing_with_the_city_is_not_a_subdivision(
+    catalog: RulesCatalog, location: str, country: str, jurisdiction: str
+) -> None:
+    from boardwatch.eligibility.posting_country import countries_of
+
+    places = countries_of([location])
+    assert places == {country}
+    assert _verdicts(catalog, REFUSAL, _facts("citizen", jurisdiction), (places,)) == ["uncertain"]
+    body = "Applicants must be authorized to work in the country in which they apply."
+    applicant = _facts("needs_sponsorship", jurisdiction)
+    assert _verdicts(catalog, body, applicant, (places,)) == ["uncertain"]
+
+
+def test_country_code_disambiguation_preserves_subdivisions_and_other_locations() -> None:
+    from boardwatch.eligibility.posting_country import countries_of
+    from boardwatch.rank.location_gate import classify_location
+
+    assert countries_of(["Indianapolis, IN"]) == US
+    assert countries_of(["St. John's, NL"]) == CANADA
+    assert countries_of(["Bangalore, IN / Amsterdam, NL", "Austin, TX"]) == {"IND", "NLD", "USA"}
+    assert classify_location(["Bangalore, IN"]) == "us"
