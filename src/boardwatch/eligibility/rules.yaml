@@ -2835,8 +2835,8 @@ families:
       # A cohort by year alone ("graduating in the class of 2026 or 2027", "open to 2026 and 2027
       # graduates", "Graduation Year: 2025 or 2026"). Years have no months, so the resolver decides
       # it with a margin (`_resolve_cohort`). The sentence must be about who may apply: a cohort
-      # named as a title ("Software Engineer Graduate - 2027 Start") or a class that is welcomed
-      # among others is not matched.
+      # named as a title ("Software Engineer Graduate - 2027 Start") is not matched. A welcome or alternative
+      # path can clear a matching graduate but cannot reject anyone else.
       - id: graduation_cohort_required
         requiredness: required
         implies: graduation_window_required
@@ -2845,4 +2845,6 @@ families:
         hedged_by_tail: [*bar_hedges]
         abstain_by_sentence:
           - *cohort_escape
-        pattern: '(?:\bgraduating\s+(?:in|from|with)\s+(?:the\s+class(?:es)?\s+of\s+)?|\b(?:who\s+)?will\s+graduate\s+in\s+|\b(?:expected|anticipated)\s+graduation(?:\s+(?:date|year))?\s+(?:in|of)\s+|\bgraduation\s+year\s*:?\s*|\bcompleted\s+their\s+(?:first\s+)?degree\s+in\s+)(?P<cohort>20\d\d(?:\s*(?:,\s*(?:(?:or|and)\s+)?|or|and|/|&|(?P<interval>-|–|—|to|through))\s*20\d\d)*)(?!\w|\s*(?:or\s+(?:later|earlier|before|beyond|after)|\+|and\s+beyond))|\b(?:hiring|intended\s+for|open\s+(?:only\s+)?to|only\s+for|seeking)\s+(?:candidates\s+from\s+)?(?P<cohort_alt>20\d\d\s*(?:or|and|/|&)\s*20\d\d)\s+(?:new\s+|college\s+|university\s+)*grad(?:uate)?s?\b'
+          - '\bor\s+(?:currently\s+)?pursuing\b|\bwelcom(?:e|ed)\b'
+          - '\bor\s+(?:(?:less|fewer)\s+than|up\s+to|at\s+least|under)\s+\d+\s+years?\s+of\s+(?:professional\s+)?experience\b'
+        pattern: '(?:\bgraduating\s+(?:in|from|with)\s+(?:the\s+class(?:es)?\s+of\s+)?|\b(?:who\s+)?will\s+graduate\s+in\s+|\b(?:expected|anticipated)\s+graduation(?:\s+(?:date|year))?\s+(?:in|of)\s+|\bgraduation\s+year\s*:?\s*|\bcompleted\s+their\s+(?:first\s+)?degree\s+in\s+)(?P<cohort>20\d\d(?:\s*(?:,\s*(?:(?:or|and)\s+)?|or|and|/|&|(?P<interval>-|–|—|to|through))\s*20\d\d)*+)(?!\w|\s*(?:or\s+(?:later|earlier|before|beyond|after)|\+|and\s+beyond))|\b(?:hiring|intended\s+for|open\s+(?:only\s+)?to|only\s+for|seeking)\s+(?:candidates\s+from\s+)?(?P<cohort_alt>20\d\d\s*(?:or|and|/|&)\s*20\d\d)\s+(?:new\s+|college\s+|university\s+)*grad(?:uate)?s?\b'

@@ -51,3 +51,27 @@ def test_a_graduation_cohort_is_a_set_of_years(
     body: str, graduation_yyyymm: int, expected: tuple[str, list[str]], catalog: RulesCatalog
 ) -> None:
     assert _read(body, graduation_yyyymm, catalog) == expected
+
+
+@pytest.mark.parametrize("body", [
+    "Bachelor’s degree with strong academic performance in University, graduating in 2027 "
+    "or less than 2 years of professional experience",
+    "Bachelor’s degree in Computer Science or a related technical field, or currently "
+    "pursuing a degree with an expected graduation in 2027.",
+    "Students graduating in 2027 are welcome to apply.",
+])
+def test_an_optional_cohort_cannot_reject_an_earlier_graduate(
+    body: str, catalog: RulesCatalog
+) -> None:
+    facts = Facts(
+        education_timing=EducationTimingFact(graduation_yyyymm=202505),
+        highest_degree="bachelor", total_years_experience=1,
+    )
+    result = evaluate(body, facts, POLICY, catalog)
+    cohort = [r for r in result.requirements if r.rule_id == "student_status:graduation_cohort_required"]
+    assert [r.disposition for r in cohort] == ["unknown"]
+    assert result.verdict != "ineligible"
+
+
+def test_open_ended_list_cannot_backtrack_to_a_closed_prefix(catalog: RulesCatalog) -> None:
+    assert _read("Graduating in 2026 or 2027 or later.", 202905, catalog) == ("uncertain", [])
