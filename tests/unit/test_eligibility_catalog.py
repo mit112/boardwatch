@@ -133,7 +133,8 @@ def test_the_bundled_catalog_loads(tmp_path: Path) -> None:
     # a degree's length before its `or equivalent` read as the degree bar it is, and their two carriers.
     # D-651: 69 -> 71. `bachelor_in_field_listed`, the bare list-item degree bar whose marker is its
     # heading, and `bachelor_in_field_listed_preferred`, the carrier its hedge writes.
-    assert sum(len(f.patterns) for f in catalog.families) == 71
+    # Two authorization forms, five clearance fields, seven degree forms and two date forms.
+    assert sum(len(f.patterns) for f in catalog.families) == 87
 
 
 def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> None:
@@ -171,18 +172,18 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # T200: +2, the two domain range twins, which carry their siblings' suppressors.
         # T221: +2, the two degree-length patterns' hedge lists.
         # D-651: +1, `bachelor_in_field_listed`'s hedge list.
-        "suppressed_by_unit": 26,
+        "suppressed_by_unit": 30,
         # 2026-09-22 (T157): +13 sentence, one per experience pattern carrying
         # `company_side_years`. That anchor reaches only a subject BEFORE the bar;
         # `company_tenure_after_bar` is its narrow after-span complement.
         # T200: +2, the domain range twins.
         # D-651: +1, `bachelor_in_field_listed`'s alternative and who-may-apply stand-downs.
-        "suppressed_by_sentence": 21,
+        "suppressed_by_sentence": 27,
         # T201: one per experience pattern carrying `company_tenure_after_bar`, the same set. A
         # credit or substitution rule whose subject is the bar ("One year of experience will be
         # credited ...") is matched at the span's end, which a sentence scope cannot express.
         # T200: +2, the domain range twins.
-        "suppressed_by_predicate": 15,
+        "suppressed_by_predicate": 16,
         # P9 added three BEFORE-ONLY subject suppressors. Direction is the discriminator for
         # all three: a staffing word before a contract trigger says whose contract it is, and
         # an ownership verb before an internship mention says the JD runs the programme. The
@@ -198,7 +199,7 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # 2026-09-05: +1, `labeled_years_minimum` inherits the same exposure to "Our team has
         # 25 years of experience" as every other pattern in the family.
         # T200: +2, the domain range twins.
-        "subject_suppressors": 30,
+        "subject_suppressors": 36,
         # 7 on the degree family (degree_equivalence) + 2 on the experience family
         # (degree_alternative_to_years, D-073): a degree-gated disjunctive alternative makes
         # the years bar abstain, not resolve unmet.
@@ -221,15 +222,15 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # T200: +2, the domain range twins.
         # E6: +1, `graduation_window_required`. "..., or graduated within the last 24 months"
         # opens the window for recent graduates in its own sentence only.
-        "abstain_by_sentence": 11,
+        "abstain_by_sentence": 15,
         # T104/D-531: ALL ELEVEN document-scoped escapes moved here, so `abstain_by` above is
         # now ZERO -- the field stays in the loader for an override, but no bundled pattern
         # uses it. The pair must move together: an `abstain_by` that climbs off 0 means a new
         # pattern took the UNBOUNDED reach that finding 4 exists to remove.
         # D-651: +1, `bachelor_in_field_listed` carries the degree equivalence escape.
-        "abstain_by_adjacent": 12,
-        "jurisdiction_map": 2,
-        "consumes_cues": 3,
+        "abstain_by_adjacent": 16,
+        "jurisdiction_map": 3,
+        "consumes_cues": 4,
     }
     # The doc-level idioms are stamped identically onto every pattern (prototype's
     # split-brain note: they ride on the pattern, not a module global).
@@ -331,6 +332,10 @@ def test_the_policy_map_is_materialised_from_catalog_defaults(tmp_path: Path) ->
 @pytest.mark.parametrize(
     ("mutation", "message"),
     [
+        (MINIMAL.replace("ranks:", "countries: [USA]\n        ranks:"), "must be a mapping"),
+        (MINIMAL.replace("ranks:", "countries: {none: USA}\n        ranks:"), "needs ISO-3"),
+        (MINIMAL.replace("ranks:", "countries: {none: [1]}\n        ranks:"), "needs ISO-3"),
+        (MINIMAL.replace("ranks:", "countries: {unknown: [USA]}\n        ranks:"), "not a choice"),
         ("::: not yaml :::", "invalid YAML"),
         ("version: 1\n", "'families' must be a non-empty list"),
         ('version: 1\nnegation_cues: ["not"]\nfamilies:\n  - just a string\n',

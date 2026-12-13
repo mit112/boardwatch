@@ -75,7 +75,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         "vocabularies and ranks. Describes how postings word requirements, not one "
         "user's situation. A wrong pattern is a wrong verdict, so it is pinned rather "
         "than exempted (D-P2-7). Overridable per user via {config_dir}/rules.yaml",
-        pin="sha256:a27cdae0f372edff4d10ba128dde9eca699fe5ebcb9bf16df5ec6210f2a79c37",
+        pin="sha256:9bd14277478d01fe95fc99acf8bed71d358aba15e5032fafb0b15239d3f660f8",
     ),
     "src/boardwatch/tailor/equivalences.yaml": DataEntry(
         kind="taxonomy",
@@ -801,7 +801,7 @@ SHIPPED_DATA["tests/unit/synthetic_tenants/tenants.json"] = DataEntry(
     ),
     provenance="synthetic",
     source="Invented for this test; no real person",
-    pin="sha256:59c693c724906d4d7abb737d1271cef6d2f60bef9028bcdb6c148b0e5d6e9960",
+    pin="sha256:aba7d72fa5bfb94138ce5f68213ba876a161f1f0497bfc865958cc5c206e2eff",
 )
 
 # The designation "the company registry" is bound to a literal path, not to a label a

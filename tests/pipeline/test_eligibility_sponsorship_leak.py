@@ -27,6 +27,7 @@ from boardwatch.eligibility.facts import Facts, Policy, WorkAuthFact
 
 # All six families as blockers, matching a fully-armed profile; work_auth is a blocker
 # by default anyway, so this only makes the intent explicit.
+US = frozenset({"USA"})  # every body here is a posting in the United States
 BLOCKER_ALL = Policy(
     families={
         f: "blocker"
@@ -67,7 +68,7 @@ def catalog(tmp_path_factory: pytest.TempPathFactory) -> RulesCatalog:
 
 
 def _work_auth_rows(catalog: RulesCatalog, body: str, facts: Facts) -> list[tuple[str, str]]:
-    result = evaluate(body, facts, BLOCKER_ALL, catalog)
+    result = evaluate(body, facts, BLOCKER_ALL, catalog, US)
     return [
         (req.rule_id, req.disposition)
         for req in result.requirements
@@ -76,7 +77,7 @@ def _work_auth_rows(catalog: RulesCatalog, body: str, facts: Facts) -> list[tupl
 
 
 def _verdict(catalog: RulesCatalog, body: str, facts: Facts) -> str:
-    return evaluate(body, facts, BLOCKER_ALL, catalog).verdict
+    return evaluate(body, facts, BLOCKER_ALL, catalog, US).verdict
 
 
 class TestSponsorshipLeak:
@@ -103,7 +104,7 @@ class TestSponsorshipLeak:
         resolves `jd_locator` against the body and asserts the span is the offending
         clause itself. Asserting only that the text is non-empty would pass against a
         rule that cited nothing."""
-        result = evaluate(WITHOUT_SPONSORSHIP, EAD_NEEDS_SPONSORSHIP, BLOCKER_ALL, catalog)
+        result = evaluate(WITHOUT_SPONSORSHIP, EAD_NEEDS_SPONSORSHIP, BLOCKER_ALL, catalog, US)
         offending = [
             req
             for req in result.requirements
@@ -199,7 +200,7 @@ class TestCompoundSponsorshipSurfaces:
         """Keystone: the INELIGIBLE must cite the clause that disqualifies, and the
         widened gap must not swallow the sentence. Asserting merely that a span exists
         would pass against a pattern that matched from the first character."""
-        result = evaluate(EMPLOYMENT_BASED, EAD_NEEDS_SPONSORSHIP, BLOCKER_ALL, catalog)
+        result = evaluate(EMPLOYMENT_BASED, EAD_NEEDS_SPONSORSHIP, BLOCKER_ALL, catalog, US)
         offending = [
             req
             for req in result.requirements
@@ -363,7 +364,7 @@ class TestCurrentOrFutureAndNotConsidering:
     def test_the_refusal_is_ineligible_and_cites_its_clause(
         self, catalog: RulesCatalog, body: str, rule: str, span: str
     ) -> None:
-        result = evaluate(body, EAD_NEEDS_SPONSORSHIP, BLOCKER_ALL, catalog)
+        result = evaluate(body, EAD_NEEDS_SPONSORSHIP, BLOCKER_ALL, catalog, US)
         assert result.verdict == "ineligible"
         offending = [
             req for req in result.requirements if req.rule_id == rule and req.disposition == "unmet"

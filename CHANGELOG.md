@@ -15,6 +15,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Work authorization follows the posting’s country.** When a job refuses sponsorship without naming a
+  country, applicants who need no sponsor at home now get an uncertain result abroad or where the location
+  is unreadable. A move across countries triggers a fresh evaluation even when the job text stays the same.
+- **Eligibility checks distinguish preferences and alternatives from requirements.** This covers clearance
+  labels, protected individuals, degree alternatives, graduation windows, experience and employment terms.
+  The first run after upgrading re-evaluates open postings and may take longer.
+- **Go and Spring at the end of a line** remain visible when the next line starts with a stop word or year.
+
 - **Fewer copies of one job reach the list, and fewer different jobs are held back as copies.** A LinkedIn or other
   aggregator posting that gives no place is now held when a posting with the same employer and title has almost the same
   text. Apple and Garmin job pages, and pages behind a Recruitics link, are matched by their requisition number. A copy

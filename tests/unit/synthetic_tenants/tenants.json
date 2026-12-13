@@ -1003,7 +1003,7 @@
   "facts": {
    "work_authorization": {
     "status": "citizen",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": false
    },
    "total_years_experience": 9,
@@ -1083,7 +1083,7 @@
   "facts": {
    "work_authorization": {
     "status": "needs_sponsorship",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": true
    },
    "total_years_experience": 16,
@@ -2191,7 +2191,7 @@
   "facts": {
    "work_authorization": {
     "status": "citizen",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": false
    },
    "total_years_experience": 16,
@@ -2264,7 +2264,7 @@
   "facts": {
    "work_authorization": {
     "status": "needs_sponsorship",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": true
    },
    "total_years_experience": 0,
@@ -3349,7 +3349,7 @@
   "facts": {
    "work_authorization": {
     "status": "citizen",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": false
    },
    "total_years_experience": 0,
@@ -3427,7 +3427,7 @@
   "facts": {
    "work_authorization": {
     "status": "needs_sponsorship",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": true
    },
    "total_years_experience": 2,
@@ -4526,7 +4526,7 @@
   "facts": {
    "work_authorization": {
     "status": "citizen",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": false
    },
    "total_years_experience": 2,
@@ -4605,7 +4605,7 @@
   "facts": {
    "work_authorization": {
     "status": "needs_sponsorship",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": true
    },
    "total_years_experience": 5,
@@ -5670,7 +5670,7 @@
   "facts": {
    "work_authorization": {
     "status": "citizen",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": false
    },
    "total_years_experience": 5,
@@ -5742,7 +5742,7 @@
   "facts": {
    "work_authorization": {
     "status": "needs_sponsorship",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": true
    },
    "total_years_experience": 9,
@@ -6813,7 +6813,7 @@
   "facts": {
    "work_authorization": {
     "status": "citizen",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": false
    },
    "total_years_experience": 9,
@@ -6890,7 +6890,7 @@
   "facts": {
    "work_authorization": {
     "status": "needs_sponsorship",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": true
    },
    "total_years_experience": 16,
@@ -8005,7 +8005,7 @@
   "facts": {
    "work_authorization": {
     "status": "citizen",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": false
    },
    "total_years_experience": 16,
@@ -8088,7 +8088,7 @@
   "facts": {
    "work_authorization": {
     "status": "needs_sponsorship",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": true
    },
    "total_years_experience": 0,
@@ -8748,7 +8748,7 @@
   "facts": {
    "work_authorization": {
     "status": "citizen",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": false
    },
    "total_years_experience": 0,
@@ -8788,7 +8788,7 @@
   "facts": {
    "work_authorization": {
     "status": "needs_sponsorship",
-    "jurisdiction": "other",
+    "jurisdiction": "ind",
     "needs_sponsorship": true
    },
    "total_years_experience": 2,

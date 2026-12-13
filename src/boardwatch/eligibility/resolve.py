@@ -31,6 +31,14 @@ UNKNOWN = "unknown"
 # support_kind has NO CHECK constraint in the schema, so the vocabulary is constrained here
 # or it drifts silently (spec trap 5). These resolvers read declared facts only.
 DECLARED_FACT = "declared_fact"
+# The countries the posting's location names, recorded by every decision that rests on them.
+# `eligibility/posting_country.py` re-reads these rows to find a posting that has since moved.
+POSTING_LOCATION = "posting_location"
+UNRESOLVED_COUNTRIES = "unresolved"
+
+# A pattern's `jurisdiction` for a sentence that means the posting's own country without naming it
+# ("authorized to work in the country where this role is based").
+POSTING_JURISDICTION = "posting"
 
 
 class RegistryError(ValueError):
@@ -107,11 +115,99 @@ def verify_registry(
                 )
 
 
-def resolve(detection: Detection, facts: Facts, family: FamilySpec) -> Resolution:
+def resolve(
+    detection: Detection,
+    facts: Facts,
+    family: FamilySpec,
+    countries: frozenset[str] = frozenset(),
+) -> Resolution:
+    """One detection against the facts, at a posting whose location names `countries` (ISO-3).
+
+    The default is "the location names none that can be read", which withholds a decision that
+    needed it, so a caller with no location gets the abstain and never a guess."""
     entry = _REGISTRY.get(detection.family)
     if entry is None:
         raise RegistryError(f"no resolver for family {detection.family!r}")
-    return entry.function(detection, facts, family)
+    return _at_posting_country(
+        detection, facts, family, entry.function(detection, facts, family), countries
+    )
+
+
+def recorded_countries(countries: frozenset[str]) -> str:
+    """`countries` as `POSTING_LOCATION` support quotes them."""
+    return ",".join(sorted(countries)) or UNRESOLVED_COUNTRIES
+
+
+def _at_posting_country(
+    detection: Detection,
+    facts: Facts,
+    family: FamilySpec,
+    resolution: Resolution,
+    countries: frozenset[str],
+) -> Resolution:
+    """Withhold a work-authorization decision that holds only where the applicant is at home.
+
+    "We do not sponsor visas" was cleared for anyone who needs no sponsor AT HOME, whatever country
+    the job is in (D-755). This can only turn a decision into an abstain, so it never creates a
+    rejection. A refusal that names its own country was already compared with the fact's, and that
+    reading stands. A posting whose country cannot be read abstains (D-760); a refusal already
+    `unmet` stays `unmet`, because needing a sponsor at home decides nothing better abroad."""
+    wa = facts.work_authorization
+    named = _named_jurisdiction(detection)
+    implies = detection.pattern.implies
+    decided = resolution.disposition
+    rests_on_country = (
+        implies == "sponsorship_unavailable" and named is None and decided == MET
+    ) or (named == POSTING_JURISDICTION and decided != UNKNOWN)
+    if wa is None or wa.jurisdiction is None or not rests_on_country:
+        return resolution
+    located = SupportItem(
+        profile_locator={"field": "posting.countries"},
+        evidence_quote=recorded_countries(countries),
+        support_kind=POSTING_LOCATION,
+    )
+    if countries & _home(family, wa.status, wa.jurisdiction):
+        return Resolution(decided, resolution.rationale, (*resolution.support, located))
+    reason = (
+        f"the posting is in {recorded_countries(countries)}, fact states {wa.jurisdiction}"
+        if countries
+        else "the posting's country cannot be read from its location"
+    )
+    return Resolution(UNKNOWN, reason, (located,))
+
+
+def _countries_of(family: FamilySpec, jurisdiction: str) -> frozenset[str]:
+    """The ISO-3 countries a jurisdiction choice stands for, or none."""
+    for spec in family.fields:
+        if spec.name == "jurisdiction":
+            return spec.countries.get(jurisdiction, frozenset())
+    return frozenset()
+
+
+def _home(family: FamilySpec, status: str | None, jurisdiction: str) -> frozenset[str]:
+    """Where a holder of `status` in `jurisdiction` may work.
+
+    A jurisdiction of several countries is a bloc with free movement (the EU): a citizen of it, or
+    of one of its members, is at home in all of it. A permit is issued by ONE member and is good
+    there, so a permit holder who declares only the bloc has not said where."""
+    own = _countries_of(family, jurisdiction)
+    if status == "citizen":
+        for spec in family.fields:
+            for countries in spec.countries.values():
+                if len(countries) > 1 and own and own <= countries:
+                    return countries
+        return own
+    return own if len(own) == 1 else frozenset()
+
+
+def _covers(family: FamilySpec, status: str | None, jurisdiction: str, named: str | None) -> bool:
+    """Whether a fact declared in `jurisdiction` answers a sentence that names `named`."""
+    if named == jurisdiction:
+        return True
+    if named is None:
+        return False
+    wanted = _countries_of(family, named)
+    return bool(wanted) and wanted <= _home(family, status, jurisdiction)
 
 
 def _fact_support(field: str, value: object) -> tuple[SupportItem, ...]:
@@ -160,7 +256,12 @@ def _named_jurisdiction(detection: Detection) -> str | None:
     FREE pattern behaving exactly as before.
     """
     pattern = detection.pattern
-    surface = detection.values.get("juris_pre") or detection.values.get("juris_post")
+    surface = (
+        detection.values.get("juris_pre")
+        or detection.values.get("juris_post")
+        or detection.values.get("juris_post2")
+        or detection.values.get("juris_post3")
+    )
     if surface is None:
         return pattern.jurisdiction
     return pattern.jurisdiction_map.get(re.sub(r"[^a-z]", "", surface.casefold()), "other")
@@ -174,7 +275,7 @@ def _resolve_work_auth(detection: Detection, facts: Facts, family: FamilySpec) -
     status, juris = wa.status, wa.jurisdiction
     # "other" is a catch-all, not an identity, so other == other must NOT count as equality:
     # that would return `met` for a Brazilian citizen on an Australian posting.
-    if status in (None, "prefer_not_to_say") or juris in (None, "unspecified", "other"):
+    if status in (None, "prefer_not_to_say") or juris is None or juris in ("unspecified", "other"):
         return Resolution(UNKNOWN, "status or jurisdiction not declared or not identifying")
     off_catalog = _out_of_catalog(family, "status", "work_authorization.status", status)
     if off_catalog is not None:
@@ -185,7 +286,7 @@ def _resolve_work_auth(detection: Detection, facts: Facts, family: FamilySpec) -
         # Jurisdiction equality is tested on BOTH branches and BEFORE any status test: a
         # statement about another country decides nothing here, in either direction.
         scoped_to = _named_jurisdiction(detection)
-        if scoped_to is not None and scoped_to != juris:
+        if scoped_to is not None and not _covers(family, status, juris, scoped_to):
             return Resolution(UNKNOWN, f"requirement names {scoped_to}, fact states {juris}")
         if pattern.implies == "sponsorship_available":
             # P2a: the explicit bit is authoritative here too, mirroring the unavailable
@@ -230,8 +331,9 @@ def _resolve_work_auth(detection: Detection, facts: Facts, family: FamilySpec) -
                 UNKNOWN, "authorization is conditional; a sponsorship need cannot be ruled out"
             )
         return Resolution(MET, "no sponsorship needed", support)
-    if pattern.jurisdiction != juris:
-        return Resolution(UNKNOWN, f"requirement names {pattern.jurisdiction}, fact states {juris}")
+    named = _named_jurisdiction(detection)
+    if named != POSTING_JURISDICTION and not _covers(family, status, juris, named):
+        return Resolution(UNKNOWN, f"requirement names {named}, fact states {juris}")
     if pattern.implies == "authorization_required":
         if status in ("citizen", "permanent_resident", "ead_or_similar"):
             return Resolution(MET, "authorized", support)
@@ -628,6 +730,24 @@ def _yyyymm(
     return int(year) * 100 + ordinal
 
 
+def _resolve_cohort(detection: Detection, graduated: int) -> Resolution:
+    """A graduating cohort named by year alone ("the class of 2026 or 2027").
+
+    Inside the years is met. A year names an academic cohort as often as a calendar one (a December
+    2025 graduate may be in the class of 2026), so within six months of either end it is undecided,
+    and only further out is it unmet."""
+    values = detection.values
+    cohort = values.get("cohort") or values["cohort_alt"]
+    years = {int(year) for year in re.findall(r"20\d\d", cohort)}
+    year = graduated // 100
+    support = _fact_support("education_timing.graduation_yyyymm", graduated)
+    if year in years or ("interval" in values and min(years) <= year <= max(years)):
+        return Resolution(MET, f"graduation {graduated} within {cohort}", support)
+    if any((y - 1) * 100 + 7 <= graduated <= (y + 1) * 100 + 6 for y in years):
+        return Resolution(UNKNOWN, f"graduation {graduated} borders the {cohort} cohort")
+    return Resolution(UNMET, f"graduation {graduated} outside the {cohort} cohort", support)
+
+
 @resolver("student_status", inputs=("education_timing",))
 def _resolve_student_status(
     detection: Detection, facts: Facts, family: FamilySpec
@@ -656,9 +776,11 @@ def _resolve_student_status(
         return Resolution(
             UNMET, "posting requires current enrolment; not currently enrolled", support
         )
-    # graduation_window_required
     if timing.graduation_yyyymm is None:
         return Resolution(UNKNOWN, "graduation date not declared")
+    if detection.values.get("from_month") is None:
+        return _resolve_cohort(detection, timing.graduation_yyyymm)
+    # graduation_window_required, by month
     low = _yyyymm(
         detection.values["from_month"], detection.values["from_year"],
         family.season_months, high=False,

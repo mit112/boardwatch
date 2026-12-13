@@ -45,6 +45,7 @@ from boardwatch.rank.location_data import (
     BUNDLED_PACKS,
     CITIES_BY_ISO3,
     COUNTRY_NAMES_BY_ISO3,
+    ISO3166_ALPHA2,
     NON_US_CITIES,
     NON_US_COUNTRIES,
     NON_US_ISO3,
@@ -231,13 +232,27 @@ def _resolve_segment(segment: str, packs: tuple[_CompiledPack, ...]) -> frozense
     return _NOWHERE
 
 
+def _city_country(segment: str) -> str | None:
+    """Read a two-letter suffix only when the preceding city corroborates it."""
+    prefix, comma, suffix = segment.rpartition(",")
+    code = suffix.strip()
+    if comma and len(code) == 2:
+        city = _fold(prefix.rpartition(",")[2])
+        for iso3 in _CITY_TO_ISO3.get(city, _NOWHERE):
+            if ISO3166_ALPHA2.get(iso3) == code:
+                return iso3
+    return None
+
+
 def resolve_countries(
-    locations: Sequence[str], packs: Sequence[CountryPack] = BUNDLED_PACKS
+    locations: Sequence[str], packs: Sequence[CountryPack] = BUNDLED_PACKS,
+    *, disambiguate_subdivisions: bool = False,
 ) -> frozenset[str]:
     """The ISO-3 countries a posting's locations name; empty when none can be resolved.
 
     `packs` is in PRECEDENCE order: when two packs both claim a segment, the first one wins,
     so a caller that puts the tenant's target countries first gets the target-first reading.
+    Authorization disambiguates "Bangalore, IN" before the Indiana fallback that ranking keeps.
     Policy-only segments ("Hybrid", "Remote") are skipped so a real place beside them decides.
     """
     compiled = tuple(_compiled(pack) for pack in packs)
@@ -245,6 +260,9 @@ def resolve_countries(
     for location in locations:
         for segment in _SEGMENT_SPLIT.split(location):
             if segment.strip().casefold() in POLICY_ONLY:
+                continue
+            if disambiguate_subdivisions and (country := _city_country(segment)):
+                found.add(country)
                 continue
             found |= _resolve_segment(segment, compiled)
     return frozenset(found)

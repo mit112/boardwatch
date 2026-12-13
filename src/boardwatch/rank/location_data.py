@@ -595,3 +595,19 @@ USA_PACK = CountryPack(
 
 # The packs that ship. Any other country's pack comes from the tenant's config (DESIGN-T183 Q6).
 BUNDLED_PACKS = tuple((USA_PACK,))
+
+
+# Eligibility needs the actual jurisdiction even for a tenant who has no location
+# target. A Canadian province disambiguates a city such as London, ON. This does
+# not arm a ranking target or change the precedence of the US pack.
+AUTHORIZATION_PACKS = (*BUNDLED_PACKS, CountryPack(
+    iso3="CAN",
+    markers=COUNTRY_NAMES_BY_ISO3["CAN"],
+    bare_tokens=frozenset(),
+    subdivision_names=frozenset(),
+    subdivision_codes=frozenset({
+        "AB", "BC", "MB", "NB", "NL", "NS", "NT", "NU", "ON", "PE", "QC", "SK", "YT",
+    }),
+    postal_pattern=None,
+    cities=frozenset(),
+))

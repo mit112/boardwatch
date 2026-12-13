@@ -93,10 +93,13 @@ def test_frozen_jd_decides_both_independent_requirements(
     hard = [r for r in result.requirements if r.requiredness == "required"]
     assert sorted((r.rule_id, r.disposition) for r in hard) == [
         ("clearance:clearable_leveled_required", want_clearance),
+        # "Two plus years" is a third bar. Neither profile declares experience.
+        ("experience_years:scoped_years_minimum", "unknown"),
         ("work_auth:us_citizen_standalone_required", want_auth),
     ]
     quotes = {r.rule_id: FROZEN_JD[slice(*r.jd_locator["span"])] for r in hard}
     assert quotes == {
+        "experience_years:scoped_years_minimum": "Two plus years of experience with",
         "work_auth:us_citizen_standalone_required": "US Citizenship and the ability",
         "clearance:clearable_leveled_required":
             "ability to obtain and maintain an active Secret or higher clearance",
@@ -122,10 +125,12 @@ def test_unresolvable_facts_abstain_for_both_requirements(
     result = evaluate(FROZEN_JD, facts, POLICY, catalog)
     hard = [r for r in result.requirements if r.requiredness == "required"]
     assert {r.rule_id for r in hard} == {
+        "experience_years:scoped_years_minimum",
         "work_auth:us_citizen_standalone_required", "clearance:clearable_leveled_required",
     }
     assert all(r.disposition == "unknown" for r in hard)
     assert {r.rule_id: r.rationale for r in hard} == {
+        "experience_years:scoped_years_minimum": "total years of experience not declared",
         "work_auth:us_citizen_standalone_required": auth_reason,
         "clearance:clearable_leveled_required":
             "missing_profile_field:security_clearance.obtainable",

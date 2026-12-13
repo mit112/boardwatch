@@ -1070,14 +1070,14 @@ def test_the_markdown_reports_every_catalog_rule_including_those_that_never_fire
     """Gate P0 requires per-rule abstain for EVERY rule in the catalog.
 
     The rules worth knowing about are the ones with no rows at all, and a report built by
-    grouping the data cannot show them. each of the 45 must be named, and a never-fired rule
+    grouping the data cannot show them. each rule must be named, and a never-fired rule
     must read as `never fired` rather than as 0%.
     """
     cat = catalog()
     body = funnel_to_markdown(funnel(abstain=build_abstain_report(cat, {})))
 
     ids = [pattern.rule_id for family in cat.families for pattern in family.patterns]
-    assert len(ids) == 71  # 69 -> 71: the D-651 bare degree bar and its carrier; 65 -> 69: the two degree-length patterns and their carriers (T221); 64 -> 65: the `scoped_years_preferred` carrier (T173); 62 -> 64: the two domain range twins (T200); 60 -> 62: the two ceiling twins (T178, 2026-09-24); 57 -> 59: the two months patterns (2026-09-04); 59 -> 60: `labeled_years_minimum` (2026-09-05)
+    assert len(ids) == 87
     for rule_id in ids:
         assert rule_id in body, f"{rule_id} absent from the artifact"
     assert "never fired" in body

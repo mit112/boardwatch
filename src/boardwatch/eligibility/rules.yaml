@@ -60,6 +60,10 @@ negation_cues:
 # earlier draft that included it swallowed "...unless otherwise agreed with the hiring
 # manager." That was measured, not reasoned about, and it is why this list names participles
 # of "state" and nothing else.
+# The `without restriction or sponsorship` twin of the entry below: the cue's object is
+# still sponsorship, the `or` only widens the indefinite-authorization wording, so keep
+# this IDENTICAL to the new arm of `no_sponsorship_without_clause` (a test asserts the
+# pair is one string; the authorization arm reads it through this idiom).
 negation_cue_idioms:
   - "unless\\s+otherwise\\s+(?:noted|specified|stated|indicated|mentioned)"
   # FINDING 64. "...authorized to work in the US WITHOUT sponsorship." is the commonest
@@ -75,7 +79,7 @@ negation_cue_idioms:
   # sponsorship" and its siblings (807 occurrences in open postings, measured 2026-12-07); the cue then read
   # as polarity and deleted BOTH work_auth rows. Keep this entry IDENTICAL to the `without` branch
   # of `no_sponsorship_without_clause`: a test asserts it.
-  - "without\\s+(?:(?:(?:the|a|any)\\s+)?need\\s+(?:for|of)\\s+(?:current\\s+or\\s+future\\s+)?|requiring\\s+(?:current\\s+or\\s+future\\s+)?|needing\\s+(?:current\\s+or\\s+future\\s+)?|(?:a\\s+)?current\\s+or\\s+future\\s+(?:need\\s+(?:for|of)\\s+)?)?(?:employer\\s+(?:or\\s+school\\s+)?|employer-sponsored\\s+visa\\s+|company\\s+|visa\\s+|work\\s+visa\\s+|immigration\\s+|employment[\\s-]+based\\s+(?:visa\\s+)?|employment\\s+(?:visa\\s+)?)?sponsorship"
+  - "without\\s+(?:(?:(?:the|a|any)\\s+)?need\\s+(?:for|of)\\s+(?:current\\s+or\\s+future\\s+)?|requiring\\s+(?:current\\s+or\\s+future\\s+)?|needing\\s+(?:current\\s+or\\s+future\\s+)?|(?:a\\s+)?current\\s+or\\s+future\\s+(?:need\\s+(?:for|of)\\s+)?)?(?:employer\\s+(?:or\\s+school\\s+)?|employer-sponsored\\s+visa\\s+|company\\s+|visa\\s+|work\\s+visa\\s+|immigration\\s+|employment[\\s-]+based\\s+(?:visa\\s+)?|employment\\s+(?:visa\\s+)?)?sponsorship|without\\s+restriction\\s+or\\s+sponsorship(?:\\s+is\\s+(?:required|a\\s+must))?"
   - "with\\s+no\\s+(?:need\\s+(?:for|of)\\s+)?(?:employer\\s+|company\\s+|visa\\s+)?sponsorship"
   # A COMPARATIVE FLOOR, not a negation. "no less than 5 years" and "not fewer than 5 years"
   # state the same bar as "at least 5 years", but the bare `no`/`not` cue sat outside the
@@ -101,14 +105,130 @@ families:
     # decisive `ineligible` on a genuine work-auth stop instead of 0 ineligible ever. The
     # other five families stay `preference`: they are false-skip-risky and remain opt-in.
     default_policy: blocker
-    question: "Which best describes your work authorization for the roles you are targeting?"
+    # `status` is what the person may do today, and `needs_sponsorship` is whether they need a new
+    # sponsor, so a permit holder who needs one records both (D-756).
+    question: "What may you do today, without a new sponsor, in the country you want to work in? If you hold a work permit and will need a new sponsor, choose ead_or_similar and set needs_sponsorship to yes."
     fields:
       - name: status
         type: choice
         choices: [citizen, permanent_resident, ead_or_similar, needs_sponsorship, prefer_not_to_say]
+      # `us`, `ca`, `uk` and `eu` keep their own names; every other country is its ISO-3 code. A
+      # choice with no country (`other`, `unspecified`) is never at home anywhere.
       - name: jurisdiction
         type: choice
-        choices: [us, ca, uk, eu, other, unspecified]
+        choices: [us, ca, uk, eu, other, unspecified,
+          alb, are, arg, arm, aus, aut, aze, bel, bgd, bgr, bih, blr, bol, bra, che, chl, chn,
+          civ, cmr, col, cri, cyp, cze, deu, dnk, dom, ecu, egy, esp, est, fin, fra, gha, grc,
+          gtm, hkg, hnd, hrv, hun, idn, ind, irl, isl, isr, ita, jor, jpn, kaz, ken, khm, kor,
+          lbn, lka, ltu, lux, lva, mar, mda, mex, mkd, mlt, mmr, mne, mus, mys, nga, nld, nor,
+          npl, nzl, pak, pan, per, phl, pol, prt, pry, qat, rou, rus, rwa, sau, sgp, slv, srb,
+          svk, svn, swe, tha, tun, tur, twn, uga, ukr, ury, ven, vnm, zaf]
+        # The bloc lists its members: an EU citizen is at home in all of them, a permit holder
+        # only in the member that issued the permit, so that person declares the member.
+        countries:
+          us: [USA]
+          ca: [CAN]
+          uk: [GBR]
+          eu: [AUT, BEL, BGR, CYP, CZE, DEU, DNK, ESP, EST, FIN, FRA, GRC, HRV, HUN, IRL, ITA,
+               LTU, LUX, LVA, MLT, NLD, POL, PRT, ROU, SVK, SVN, SWE]
+          alb: [ALB]
+          are: [ARE]
+          arg: [ARG]
+          arm: [ARM]
+          aus: [AUS]
+          aut: [AUT]
+          aze: [AZE]
+          bel: [BEL]
+          bgd: [BGD]
+          bgr: [BGR]
+          bih: [BIH]
+          blr: [BLR]
+          bol: [BOL]
+          bra: [BRA]
+          che: [CHE]
+          chl: [CHL]
+          chn: [CHN]
+          civ: [CIV]
+          cmr: [CMR]
+          col: [COL]
+          cri: [CRI]
+          cyp: [CYP]
+          cze: [CZE]
+          deu: [DEU]
+          dnk: [DNK]
+          dom: [DOM]
+          ecu: [ECU]
+          egy: [EGY]
+          esp: [ESP]
+          est: [EST]
+          fin: [FIN]
+          fra: [FRA]
+          gha: [GHA]
+          grc: [GRC]
+          gtm: [GTM]
+          hkg: [HKG]
+          hnd: [HND]
+          hrv: [HRV]
+          hun: [HUN]
+          idn: [IDN]
+          ind: [IND]
+          irl: [IRL]
+          isl: [ISL]
+          isr: [ISR]
+          ita: [ITA]
+          jor: [JOR]
+          jpn: [JPN]
+          kaz: [KAZ]
+          ken: [KEN]
+          khm: [KHM]
+          kor: [KOR]
+          lbn: [LBN]
+          lka: [LKA]
+          ltu: [LTU]
+          lux: [LUX]
+          lva: [LVA]
+          mar: [MAR]
+          mda: [MDA]
+          mex: [MEX]
+          mkd: [MKD]
+          mlt: [MLT]
+          mmr: [MMR]
+          mne: [MNE]
+          mus: [MUS]
+          mys: [MYS]
+          nga: [NGA]
+          nld: [NLD]
+          nor: [NOR]
+          npl: [NPL]
+          nzl: [NZL]
+          pak: [PAK]
+          pan: [PAN]
+          per: [PER]
+          phl: [PHL]
+          pol: [POL]
+          prt: [PRT]
+          pry: [PRY]
+          qat: [QAT]
+          rou: [ROU]
+          rus: [RUS]
+          rwa: [RWA]
+          sau: [SAU]
+          sgp: [SGP]
+          slv: [SLV]
+          srb: [SRB]
+          svk: [SVK]
+          svn: [SVN]
+          swe: [SWE]
+          tha: [THA]
+          tun: [TUN]
+          tur: [TUR]
+          twn: [TWN]
+          uga: [UGA]
+          ukr: [UKR]
+          ury: [URY]
+          ven: [VEN]
+          vnm: [VNM]
+          zaf: [ZAF]
       # P2a: orthogonal to `status`. Declaring this explicitly is what lets an
       # ead_or_similar holder be DECIDED against a sponsorship restriction instead of
       # forced to abstain; left unset, the resolver falls back to `status` alone.
@@ -222,6 +342,8 @@ families:
         # Requirement MARKER, mandatory. Without one the bare-comma connector added for the
         # enumeration form matched descriptive prose: "Our workforce includes US citizens,
         # permanent residents, and visa holders from 30 countries." resolved `ineligible`.
+        suppressed_by_sentence:
+          - &protected_alternative '\bor\s+(?:(?:an?|other)\s+)*protected\s+individuals?\b'
         pattern: '(?:(?:must\s+(?:be|have|hold|possess)|require[sd]?|(?:will\s+)?needs?(?:\s+to\s+(?:be|have|hold|possess))?|proof\s+of|able\s+to\s+(?:provide|show))|open\s+to|limited\s+to|restricted\s+to|only|eligible\s+applicants\s+are)\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)\w+\s+){0,3}?(?:an?\s+)?(?:(?<!\w)U\.?S\.?|United\s+States|American)\s+citizens?(?:hip)?(?:\s*,\s*(?:(?:and\s*/\s*or|or|and|/)\s*)?|\s*(?:and\s*/\s*or|or|and|/)\s*)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)\w+\s+){0,3}?(?:lawful\s+)?(?:permanent\s+residen(?:ts?|ce|cy)|green\s*cards?(?:\s+holders?)?|(?<!\w)L\.?P\.?R\.?s?)|(?:(?<!\w)U\.?S\.?|United\s+States|American)\s+citizens?(?:hip)?\s*(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[\w\x27]+\s+){0,3}?(?:required|mandatory|necessary|essential|compulsory|needed|non-?negotiable|a\s+must|a\s+requirement)\s*,?\s*(?:and\s*/\s*or|or|and|/)\s*(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)\w+\s+){0,3}?(?:lawful\s+)?(?:permanent\s+residen(?:ts?|ce|cy)|green\s*cards?(?:\s+holders?)?|(?<!\w)L\.?P\.?R\.?s?)|(?:(?<!\w)U\.?S\.?|United\s+States|American)\s+citizens?(?:hip)?(?:\s*,\s*(?:(?:and\s*/\s*or|or|and|/)\s*)?|\s*(?:and\s*/\s*or|or|and|/)\s*)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)\w+\s+){0,3}?(?:lawful\s+)?(?:permanent\s+residen(?:ts?|ce|cy)|green\s*cards?(?:\s+holders?)?|(?<!\w)L\.?P\.?R\.?s?)\s*(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[\w\x27]+\s+){0,3}?(?:required|mandatory|necessary|essential|compulsory|needed|non-?negotiable|a\s+must|a\s+requirement)'
       - id: us_citizen_required
         requiredness: required
@@ -244,6 +366,7 @@ families:
         # trade in this project's severity order. The document-scoped form never covered
         # cross-sentence waivers reliably anyway: it needs a literal adjacent `or`.
         suppressed_by_sentence:
+          - *protected_alternative
           - "(?:\\s*,\\s*(?:(?:and\\s*/\\s*or|or|and|/)\\s*)?|\\s*(?:and\\s*/\\s*or|or|and|/)\\s*)(?:\\w+\\s+){0,3}?(?:permanent\\s+residen|green\\s*card|lawful|L\\.?P\\.?R\\.?)"
           - "or\\s+(?:otherwise\\s+)?(?:legally\\s+)?(?:authori[sz]ed|eligible|permitted)\\s+to\\s+work"
         pattern: '(?:(?:must\s+(?:be|have|hold|possess)|require[sd]?|(?:will\s+)?needs?(?:\s+to\s+(?:be|have|hold|possess))?|proof\s+of|able\s+to\s+(?:provide|show))|open\s+to|limited\s+to|restricted\s+to|only|eligible\s+applicants\s+are)\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)\w+\s+){0,3}?(?:an?\s+){0,1}(?:(?<!\w)U\.?S\.?|United\s+States|American)\s+citizens?(?:hip)?|(?:(?<!\w)U\.?S\.?|United\s+States|American)\s+citizens?(?:hip)?\s*(?:(?!\b(?:and|or|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[\w\x27]+\s+){0,3}?(?:required|mandatory|necessary|essential|compulsory|needed|non-?negotiable|a\s+must|a\s+requirement)'
@@ -269,12 +392,11 @@ families:
         jurisdiction: us
         scope: sentence
         requirement_text: "Must be a US person under export-control regulations"
-        # The export-control CONTEXT is mandatory, not decoration: it is what separates this
-        # from descriptive prose naming citizens. Both orders occur in the wild, hence the
-        # two arms. `(i)`/`(1)`/`a.` enumerators are why the shared 0-3 word gap could never
-        # reach the noun -- `\w+` does not cross a parenthesis - so the gap here is `.{0,N}`
-        # bounded by the sentence scope rather than a word run.
-        pattern: '(?:(?:export\s+(?:control|regulation|administration)s?|(?<!\w)I\.?T\.?A\.?R\.?(?!\w)|(?<!\w)E\.?A\.?R\.?(?!\w))[^\n]{0,200}?(?:must\s+be|shall\s+be|required\s+to\s+be|restricted\s+to)[^\n]{0,80}?(?:(?<!\w)U\.?S\.?|United\s+States)\s*(?:citizens?|persons?|nationals?)|(?:must\s+be|shall\s+be|required\s+to\s+be)[^\n]{0,80}?(?:(?<!\w)U\.?S\.?|United\s+States)\s*(?:citizens?|persons?|nationals?)[^\n]{0,200}?(?:export\s+(?:control|regulation|administration)s?|(?<!\w)I\.?T\.?A\.?R\.?(?!\w)))'
+        # Protected individuals are a third alternative to citizenship or residence.
+        # An export licence can also satisfy a contingent offer. It is not a profile fact.
+        abstain_by_sentence:
+          - '\bor\s+(?:\d\)\s*)?[^;\n]{0,120}?\bexport\s+(?:control\s+)?licen[cs]e'
+        pattern: '(?:(?:export\s+(?:control|regulation|administration)s?|(?<!\w)I\.?T\.?A\.?R\.?(?!\w)|(?<!\w)E\.?A\.?R\.?(?!\w))[^\n]{0,200}?(?:must\s+be|shall\s+be|required\s+to\s+be|restricted\s+to)[^\n]{0,80}?(?:(?<!\w)U\.?S\.?|United\s+States)\s*(?:citizens?|persons?|nationals?)|(?:must\s+be|shall\s+be|required\s+to\s+be)[^\n]{0,80}?(?:(?<!\w)U\.?S\.?|United\s+States)\s*(?:citizens?|persons?|nationals?)[^\n]{0,200}?(?:export\s+(?:control|regulation|administration)s?|(?<!\w)I\.?T\.?A\.?R\.?(?!\w)))|(?:must\s+be|shall\s+be|required\s+to\s+be|who\s+are|open\s+to|limited\s+to)\s+(?:an?\s+)?(?:U\.?S\.?|United\s+States)\s+citizens?\b[^;\n]{0,100}?\bor\s+(?:(?:an?|other)\s+)*protected\s+individuals?\b|contingent\s+on\s+(?:the\s+applicant\s+)?(?:either\s+)?(?:\d\)\s*)?(?:being|verifying)\s+(?:that\s+the\s+applicant\s+falls\s+under\s+)?(?:(?:an?|the)\s+)?["“]?(?:U\.?S\.?|United\s+States)\s+persons?\b(?:\s+status)?|(?<!may\s)requires?\s+(?:a\s+)?(?:U\.?S\.?|United\s+States)\s+persons?\b(?:\s+status\b)?|(?:(?<!\w)U\.?S\.?|United\s+States)\s+persons?\s+status\s+required\b'
 
       - id: us_citizen_standalone_required
         requiredness: required
@@ -302,6 +424,7 @@ families:
         # corpus cases went `ineligible`/`eligible` -> `uncertain` on that alone. A recall
         # pattern that dissolves a decided sibling is a LOOSENING wearing a fix's name.
         suppressed_by_sentence:
+          - *protected_alternative
           - "Citizenship\\s+and\\s+Immigration"
           - "citizenship\\s+status"
           - "(?:not|non-?discriminat|regardless\\s+of)"
@@ -318,8 +441,9 @@ families:
         # itself, and it is how a heading's over-long reach meets sponsorship and export-control
         # boilerplate (review F5), so it stays required. `a plus` is bounded both sides: the end of
         # "diploma plus a minimum of 8 years" is not the hedge (T196).
+        # A clause-initial bare `Prefer`/`Strongly prefer` is the same imperative hedge: "Prefer 2 years of managing..." (Danaher) read required, where `we prefer` already hedged. Anchored at clause start so "candidates who prefer remote work" stays no hedge.
         hedged_by_tail:
-          - &bar_hedges "preferred|desirable|\\ba\\s+plus\\b|nice(?:\\s+|-)to(?:\\s+|-)have|ideally|bonus|advantageous|an\\s+advantage|would\\s+be\\s+nice|if\\s+possible|strongly\\s+desired|desired\\b(?!\\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\\w*)|we\\s+(?:would\\s+)?prefer|preference\\s+for"
+          - &bar_hedges "preferred|desirable|\\ba\\s+plus\\b|nice(?:\\s+|-)to(?:\\s+|-)have|ideally|bonus|advantageous|an\\s+advantage|would\\s+be\\s+nice|if\\s+possible|strongly\\s+desired|desired\\b(?!\\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\\w*)|we\\s+(?:would\\s+)?prefer|preference\\s+for|(?:^|[,;:]\\s*)(?:strongly\\s+)?prefer\\b"
         # `(` joins the terminator set: "US Citizens only (no dual citizenship)." is a LIVE
         # posting that produced ZERO work_auth rows because the clause ends in a parenthetical
         # rather than a full stop. The terminator is what stops this pattern swallowing a
@@ -340,6 +464,8 @@ families:
         # the requirement in a relative clause with no marker verb of its own; `mandates ...
         # be United States citizens` uses a marker verb (`mandates`) deliberately absent from
         # the shared vocabulary, because adding it there would apply it to all six siblings.
+        suppressed_by_sentence:
+          - *protected_alternative
         pattern: '(?:who\s+(?:are|must\s+be)\s+(?:(?<!\w)U\.?S\.?|United\s+States|American)\s+citizens?|(?:mandates?|stipulates?|dictates?)\s+[^\n]{0,90}?\bbe\s+(?:(?<!\w)U\.?S\.?|United\s+States|American)\s+citizens?)'
 
       # Both sponsorship patterns CAPTURE the jurisdiction their sentence scopes itself to.
@@ -392,18 +518,74 @@ families:
           european: eu
           europeanunion: eu
           eu: eu
-          germany: eu
-          german: eu
-          france: eu
-          french: eu
-          ireland: eu
-          irish: eu
-          netherlands: eu
-          dutch: eu
-          spain: eu
-          spanish: eu
-          poland: eu
-          polish: eu
+          germany: deu
+          german: deu
+          france: fra
+          french: fra
+          ireland: irl
+          irish: irl
+          netherlands: nld
+          dutch: nld
+          spain: esp
+          spanish: esp
+          poland: pol
+          polish: pol
+          india: ind
+          indian: ind
+          australia: aus
+          australian: aus
+          singapore: sgp
+          singaporean: sgp
+          japan: jpn
+          japanese: jpn
+          brazil: bra
+          brazilian: bra
+          mexico: mex
+          mexican: mex
+          israel: isr
+          israeli: isr
+          southkorea: kor
+          korea: kor
+          hongkong: hkg
+          newzealand: nzl
+          unitedarabemirates: are
+          uae: are
+          turkey: tur
+          trkiye: tur
+          turkiye: tur
+          costarica: cri
+          czechia: cze
+          czechrepublic: cze
+          southafrica: zaf
+          saudiarabia: sau
+          sweden: swe
+          malaysia: mys
+          taiwan: twn
+          luxembourg: lux
+          italy: ita
+          portugal: prt
+          lithuania: ltu
+          romania: rou
+          switzerland: che
+          denmark: dnk
+          norway: nor
+          finland: fin
+          belgium: bel
+          austria: aut
+          greece: grc
+          hungary: hun
+          philippines: phl
+          colombia: col
+          argentina: arg
+          chile: chl
+          vietnam: vnm
+          thailand: tha
+          indonesia: idn
+          bulgaria: bgr
+          croatia: hrv
+          slovakia: svk
+          estonia: est
+          latvia: lva
           unitedstates: us
           us: us
           usa: us
@@ -418,7 +600,9 @@ families:
         # B1's U.S. is captured by `juris_post` through a lookahead arm, B2 does not cross
         # `and|or|plus`, an `except as ...` clause abstains, B3 must end a clause, and B4
         # is narrowed to `not available|ineligible for [visa] sponsorship`, no wildcard.
-        pattern: '(?:(?:for|in)\s+(?:the\s+|our\s+)?(?:roles?|positions?|candidates?|applicants?|hires?|employees?|openings?|jobs?|vacancies|vacancy|listings?|reqs?)?\s*(?:based\s+)?(?:in\s+)?(?:the\s+)?(?<!\w)(?P<juris_pre>Canadian|Canada|United\s+Kingdom|(?<!\w)U\.?K\.?|London|England|British|Britain|European\s+Union|European|Europe|(?<!\w)E\.?U\.?|United\s+States|(?<!\w)U\.?S\.?A?\.?|American|America|Germany|German|France|French|Ireland|Irish|Netherlands|Dutch|Spain|Spanish|Poland|Polish|Indian|India|Australian|Australia|Singaporean|Singapore|Japanese|Japan|Brazilian|Brazil|Mexican|Mexico|Israeli|Israel)(?!\w)(?:-based)?\s*(?:roles?|positions?|office|jobs?|vacancies|vacancy|listings?|reqs?)?\s*[,:]?\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)\w+\s+){0,3}?)?(?:(?:un(?:able|willing)\s+to\s+(?:provide|offer|sponsor)|(?:do(?:es)?\s+not|cannot|can\x27t|will\s+not|won\x27t|(?:will\s+)?never)\s+(?:currently\s+)?(?:provide|offer|sponsor)|not\s+(?:(?:able|willing)\s+to\s+)?(?:provide|offer|sponsor)|not\s+eligible\s+for)\s*(?:[\w-]+\s+){0,4}?(?:visa\s+)?sponsorship|(?:not\s+available|ineligible)\s+for\s+(?:(?:immigration|visa|employment\s+visa|work\s+visa|H-?1B|employment[\s-]based(?:\s+visa)?)\s+)?sponsorship|(?:un(?:able|willing)\s+to|not\s+(?:able|willing)\s+to|do(?:es)?\s+not|cannot|can\x27t|will\s+not|won\x27t|(?:will\s+)?never)\s+(?:currently\s+)?sponsor\s+(?:(?:individuals?|candidates?|applicants?|employees?|persons?|people|workers?|hires?|staff)\s+for\s+)?(?:[\w-]+\s+){0,2}?(?:visas?|work\s+visas?|employment\s+visas?|H-?1B|H1-?B|TN|O-?1|E-?3|green\s*cards?|immigration|(?<!US\s)(?<!USA\s)(?<!U\.S\s)(?<!U\.S\.\s)work\s+authori[sz]ation|work\s+permits?)|(?:un(?:able|willing)\s+to|not\s+(?:able|willing)\s+to|do(?:es)?\s+not|cannot|can\x27t|will\s+not|won\x27t|(?:will\s+)?never)\s+(?:currently\s+)?sponsor\s+(?:individuals?|candidates?|applicants?|employees?|persons?|people|workers?|hires?|staff)(?=\s+for\s+(?:the\s+)?(?:U\.?S\.?A?\.?|United\s+States)\s+work\s+authori[sz]ation)|no\s+(?:visa\s+|work\s+visa\s+|employment\s+)?sponsorship(?:\s*(?:is\s+|are\s+|will\s+be\s+)?(?:available|offered|provided))?|sponsorship\s+(?:is\s+|are\s+|will\s+be\s+)?(?:(?:not|no\s+longer|never)\s+(?:currently\s+)?(?:available|offered|provided)|unavailable)|sponsorship\s+(?:is|are|will|can|would)\s+not\s+(?:be\s+)?(?:currently\s+)?(?:available|offered|provided|granted)|do(?:es)?\s+not\s+intend\s+to\s+hire\s+(?:[\w-]+\s+){0,6}?(?:job\s+seekers?|candidates?|applicants?|individuals?|people)\s+who\s+(?:will\s+)?(?:need|require)(?:\s*,\s*now\s+or\s+in\s+the\s+future\s*,)?\s+(?:(?!(?:and|or|plus)\b)[\w-]+\s+){0,2}?(?:visa\s+|H-?1B\s+)?sponsorship|not\s+a\s+position\s+for\s+which\s+(?:visa\s+|immigration\s+)?sponsorship\s+will\s+be\s+(?:provided|offered|available)(?=\s*[.;,)]|\s*$|\s+(?:in|for)\s))(?:\s+(?:for|in)\s+(?:the\s+|our\s+)?(?:roles?|positions?|candidates?|applicants?|hires?|employees?|openings?|jobs?|vacancies|vacancy|listings?|reqs?)?\s*(?:based\s+)?(?:in\s+)?(?:the\s+)?(?<!\w)(?P<juris_post>Canadian|Canada|United\s+Kingdom|(?<!\w)U\.?K\.?|London|England|British|Britain|European\s+Union|European|Europe|(?<!\w)E\.?U\.?|United\s+States|(?<!\w)U\.?S\.?A?\.?|American|America|Germany|German|France|French|Ireland|Irish|Netherlands|Dutch|Spain|Spanish|Poland|Polish|Indian|India|Australian|Australia|Singaporean|Singapore|Japanese|Japan|Brazilian|Brazil|Mexican|Mexico|Israeli|Israel)(?!\w)(?:-based)?\s*(?:roles?|positions?|office|jobs?|vacancies|vacancy|listings?|reqs?)?)?'
+        # Clearance sponsorship is separate from visa sponsorship. A refusal may
+        # name both. Keep the country in "does not sponsor U.S. work authorizations".
+        pattern: '(?:(?:for|in)\s+(?:the\s+|our\s+)?(?:roles?|positions?|candidates?|applicants?|hires?|employees?|openings?|jobs?|vacancies|vacancy|listings?|reqs?)?\s*(?:based\s+)?(?:in\s+)?(?:the\s+)?(?<!\w)(?P<juris_pre>Canadian|Canada|United\s+Kingdom|(?<!\w)U\.?K\.?|London|England|British|Britain|European\s+Union|European|Europe|(?<!\w)E\.?U\.?|United\s+States|(?<!\w)U\.?S\.?A?\.?|American|America|Germany|German|France|French|Ireland|Irish|Netherlands|Dutch|Spain|Spanish|Poland|Polish|Indian|India|Australian|Australia|Singaporean|Singapore|Japanese|Japan|Brazilian|Brazil|Mexican|Mexico|Israeli|Israel)(?!\w)(?:-based)?\s*(?:roles?|positions?|office|jobs?|vacancies|vacancy|listings?|reqs?)?\s*[,:]?\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)\w+\s+){0,3}?)?(?:(?:un(?:able|willing)\s+to\s+(?:provide|offer|sponsor)|(?:do(?:es)?\s+not|cannot|can\x27t|will\s+not|won\x27t|(?:will\s+)?never)\s+(?:currently\s+)?(?:provide|offer|sponsor)|not\s+(?:(?:able|willing)\s+to\s+)?(?:provide|offer|sponsor)|not\s+eligible\s+for)\s*(?:(?!\bclearances?\s+(?:security\s+)?sponsor\w*\b(?![^.;]{0,120}?\bvisa\b))[\w-]+\s+){0,4}?(?:visa\s+)?sponsorship|(?:not\s+available|ineligible)\s+for\s+(?:(?:immigration|visa|employment\s+visa|work\s+visa|H-?1B|employment[\s-]based(?:\s+visa)?)\s+)?sponsorship|(?:un(?:able|willing)\s+to|not\s+(?:able|willing)\s+to|do(?:es)?\s+not|cannot|can\x27t|will\s+not|won\x27t|(?:will\s+)?never)\s+(?:currently\s+)?sponsor\s+(?:(?:individuals?|candidates?|applicants?|employees?|persons?|people|workers?|hires?|staff)\s+for\s+)?(?:[\w-]+\s+){0,2}?(?:visas?|work\s+visas?|employment\s+visas?|H-?1B|H1-?B|TN|O-?1|E-?3|green\s*cards?|immigration|(?<!US\s)(?<!USA\s)(?<!U\.S\s)(?<!U\.S\.\s)work\s+authori[sz]ation|work\s+permits?)|(?:un(?:able|willing)\s+to|not\s+(?:able|willing)\s+to|do(?:es)?\s+not|cannot|can\x27t|will\s+not|won\x27t|(?:will\s+)?never)\s+(?:currently\s+)?sponsor\s+(?:individuals?|candidates?|applicants?|employees?|persons?|people|workers?|hires?|staff)(?=\s+for\s+(?:the\s+)?(?:U\.?S\.?A?\.?|United\s+States)\s+work\s+authori[sz]ation)|no\s+(?:visa\s+|work\s+visa\s+|employment\s+)?sponsorship(?:\s*(?:is\s+|are\s+|will\s+be\s+)?(?:available|offered|provided))?|(?<!clearance )(?<!clearances )sponsorship\s+(?:is\s+|are\s+|will\s+be\s+)?(?:(?:not|no\s+longer|never)\s+(?:currently\s+)?(?:available|offered|provided)|unavailable)|(?<!clearance )(?<!clearances )sponsorship\s+(?:is|are|will|can|would)\s+not\s+(?:be\s+)?(?:currently\s+)?(?:available|offered|provided|granted)|do(?:es)?\s+not\s+intend\s+to\s+hire\s+(?:[\w-]+\s+){0,6}?(?:job\s+seekers?|candidates?|applicants?|individuals?|people)\s+who\s+(?:will\s+)?(?:need|require)(?:\s*,\s*now\s+or\s+in\s+the\s+future\s*,)?\s+(?:(?!(?:and|or|plus)\b)[\w-]+\s+){0,2}?(?:visa\s+|H-?1B\s+)?sponsorship|not\s+a\s+position\s+for\s+which\s+(?:visa\s+|immigration\s+)?sponsorship\s+will\s+be\s+(?:provided|offered|available)(?=\s*[.;,)]|\s*$|\s+(?:in|for)\s))(?:\s+(?:for|in)\s+(?:the\s+|our\s+)?(?:roles?|positions?|candidates?|applicants?|hires?|employees?|openings?|jobs?|vacancies|vacancy|listings?|reqs?)?\s*(?:based\s+)?(?:in\s+)?(?:the\s+)?(?<!\w)(?P<juris_post>Canadian|Canada|United\s+Kingdom|(?<!\w)U\.?K\.?|London|England|British|Britain|European\s+Union|European|Europe|(?<!\w)E\.?U\.?|United\s+States|(?<!\w)U\.?S\.?A?\.?|American|America|Germany|German|France|French|Ireland|Irish|Netherlands|Dutch|Spain|Spanish|Poland|Polish|Indian|India|Australian|Australia|Singaporean|Singapore|Japanese|Japan|Brazilian|Brazil|Mexican|Mexico|Israeli|Israel)(?!\w)(?:-based)?\s*(?:roles?|positions?|office|jobs?|vacancies|vacancy|listings?|reqs?)?)?|(?:unable|unwilling)\s+to\s+sponsor\s+(?:(?P<juris_post2>U\.?S\.?|U\.?S\.?A\.?|United\s+States|Canada|Canadian|United\s+Kingdom|U\.?K|Europe|European\s+Union|E\.?U)\s+)?work\s+authori[sz]ation\w*|(?:does\s+not|do\s+not|cannot|can\x27t|will\s+not|won\x27t|never)\s+(?:currently\s+)?sponsor\s+(?:(?P<juris_post3>U\.?S\.?|U\.?S\.?A\.?|United\s+States|Canada|Canadian|United\s+Kingdom|U\.?K|Europe|European\s+Union|E\.?U)\s+)?work\s+authori[sz]ation\w*|(?:does\s+not|do\s+not|cannot|will\s+not)\s+(?:(?:offer\s+employment\s+to|employ|hire)\s+holders\s+of\s+F-?1,?\s+J-?1,?\s+and\s+H-?1B?\s+visas\b|sponsor\s+(?:security\s+)?clearances?\s+(?:or|and)\s+visas?\b)'
       # A SECOND determiner was missing before the captured country, on all four jurisdiction
       # sites. "We do not sponsor visas for roles in the United States." captured NOTHING and
       # read as a jurisdiction-FREE restriction, which told a Canada-targeting candidate
@@ -448,6 +632,26 @@ families:
         # "We are willing to sponsor the regional robotics championship each spring." and
         # told a candidate needing a visa that the posting had offered them one.
         pattern: '(?:(?:for|in)\s+(?:the\s+|our\s+)?(?:roles?|positions?|candidates?|applicants?|hires?|employees?|openings?|jobs?|vacancies|vacancy|listings?|reqs?)?\s*(?:based\s+)?(?:in\s+)?(?:the\s+)?(?<!\w)(?P<juris_pre>Canadian|Canada|United\s+Kingdom|(?<!\w)U\.?K\.?|London|England|British|Britain|European\s+Union|European|Europe|(?<!\w)E\.?U\.?|United\s+States|(?<!\w)U\.?S\.?A?\.?|American|America|Germany|German|France|French|Ireland|Irish|Netherlands|Dutch|Spain|Spanish|Poland|Polish|Indian|India|Australian|Australia|Singaporean|Singapore|Japanese|Japan|Brazilian|Brazil|Mexican|Mexico|Israeli|Israel)(?!\w)(?:-based)?\s*(?:roles?|positions?|office|jobs?|vacancies|vacancy|listings?|reqs?)?\s*[,:]?\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)\w+\s+){0,3}?)?(?:(?<!\w)(?:happy|able|willing|glad|prepared)\s+to\s+(?:provide\s+|offer\s+)?sponsor(?:ship\s+for)?\s+(?:\w+\s+){0,2}?(?:visas?|work\s+visas?|employment\s+visas?|employment|immigration|green\s*cards?|H-?1B|H1-?B|TN|O-?1|E-?3|work\s+permits?)|(?:visa\s+)?sponsorship\s+(?:is\s+|are\s+|will\s+be\s+)?(?:available|offered|provided)|(?:do(?:es)?|we|will)\s+(?:provide|offer)\s+(?:visa\s+)?sponsorship|we\s+sponsor\s+(?:visas|work\s+visas))(?:\s+(?:for|in)\s+(?:the\s+|our\s+)?(?:roles?|positions?|candidates?|applicants?|hires?|employees?|openings?|jobs?|vacancies|vacancy|listings?|reqs?)?\s*(?:based\s+)?(?:in\s+)?(?:the\s+)?(?<!\w)(?P<juris_post>Canadian|Canada|United\s+Kingdom|(?<!\w)U\.?K\.?|London|England|British|Britain|European\s+Union|European|Europe|(?<!\w)E\.?U\.?|United\s+States|(?<!\w)U\.?S\.?A?\.?|American|America|Germany|German|France|French|Ireland|Irish|Netherlands|Dutch|Spain|Spanish|Poland|Polish|Indian|India|Australian|Australia|Singaporean|Singapore|Japanese|Japan|Brazilian|Brazil|Mexican|Mexico|Israeli|Israel)(?!\w)(?:-based)?\s*(?:roles?|positions?|office|jobs?|vacancies|vacancy|listings?|reqs?)?)?'
+      # The posting's own country, meant and not named ("authorized to work in the country where
+      # this role is based"). `jurisdiction: posting` is read against the posting's location: at
+      # home it is decided by status, anywhere else, or where the country cannot be read, it
+      # abstains. "The country in which you reside" is not this job's country and is left out.
+      - id: posting_country_authorization_required
+        requiredness: required
+        implies: authorization_required
+        jurisdiction: posting
+        scope: sentence
+        requirement_text: "Must be authorized to work in the country the job is in"
+        pattern: '(?:must\s+(?:(?:already|currently)\s+)?(?:be|have|hold|possess)|(?:you|candidates?|applicants?)\s+(?:(?:already|currently)\s+)?(?:have|hold|are)|require[sd]?|(?:will\s+)?needs?(?:\s+to\s+(?:be|have|hold|possess))?|proof\s+of|conditional\s+upon)\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across|if|not|no)\b)\w+,?\s+){0,4}?(?:(?:legally\s+|lawfully\s+)?(?:authori[sz]ed|eligible|entitled|permitted)\s+to\s+(?:live\s+and\s+)?work|(?:the\s+)?(?:legal\s+)?(?:right|authori[sz]ation|eligibility|permission)\s+to\s+(?:live\s+and\s+)?work)\s+(?:in|from)\s+(?:(?:the\s+)?(?:country|location|region)\s+(?:(?:in|to|for)\s+which\s+(?:the|this)\s+(?:role|position|job)|(?:in|to|for)\s+which\s+(?:you|they)\s+(?:apply|are\s+applying|have\s+applied)|where\s+(?:the|this)\s+(?:role|position|job)|that\s+(?:you|they)(?:[\x27’]re|\s+are)\s+applying|of\s+(?:employment|application|hire|(?:the|this)\s+(?:role|position|job)))|this\s+(?:country|location))'
+      # A country by name, outside the four with a pattern of their own. The name is captured and
+      # mapped to its code, so one wording covers them all.
+      - id: named_country_authorization_required
+        requiredness: required
+        implies: authorization_required
+        scope: sentence
+        requirement_text: "Must be authorized to work in the country the posting names"
+        jurisdiction_map: *jurisdiction_surfaces
+        pattern: '(?:must\s+(?:(?:already|currently)\s+)?(?:be|have|hold|possess)|(?:you|candidates?|applicants?)\s+(?:(?:already|currently)\s+)?(?:have|hold|are)|require[sd]?|(?:will\s+)?needs?(?:\s+to\s+(?:be|have|hold|possess))?|proof\s+of|conditional\s+upon)\s+(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across|if|not|no)\b)\w+,?\s+){0,4}?(?:(?:legally\s+|lawfully\s+)?(?:authori[sz]ed|eligible|entitled|permitted)\s+to\s+(?:live\s+and\s+)?work|(?:the\s+)?(?:legal\s+)?(?:right|authori[sz]ation|eligibility|permission)\s+to\s+(?:live\s+and\s+)?work)\s+in\s+(?:the\s+)?(?P<juris_post>Singapore|Japan|Australia|Netherlands|Spain|India|Germany|Ireland|Mexico|Sweden|Malaysia|Hong\s+Kong|(?:South\s+)?Korea|France|Taiwan|Luxembourg|Italy|Portugal|New\s+Zealand|Lithuania|Romania|United\s+Arab\s+Emirates|UAE|Brazil|T[uü]rk(?:ey|iye)|Israel|Poland|Costa\s+Rica|Switzerland|Denmark|Norway|Finland|Belgium|Austria|Greece|Hungary|Czechia|Czech\s+Republic|South\s+Africa|Philippines|Colombia|Argentina|Chile|Saudi\s+Arabia|Vietnam|Thailand|Indonesia|Bulgaria|Croatia|Slovakia|Estonia|Latvia)(?!\w)'
       # FINDING (2026-08-30 audit): "...authorized to work in the US WITHOUT sponsorship" is the
       # commonest sponsorship-blocking sentence, and it previously produced ONLY an
       # authorization_required row -- MET for an ead_or_similar holder -- never the sponsorship
@@ -463,7 +667,7 @@ families:
         scope: sentence
         consumes_cues: ["without", "no"]
         requirement_text: "Work authorization without sponsorship is required"
-        pattern: '(?:without\s+(?:(?:(?:the|a|any)\s+)?need\s+(?:for|of)\s+(?:current\s+or\s+future\s+)?|requiring\s+(?:current\s+or\s+future\s+)?|needing\s+(?:current\s+or\s+future\s+)?|(?:a\s+)?current\s+or\s+future\s+(?:need\s+(?:for|of)\s+)?)?(?:employer\s+(?:or\s+school\s+)?|employer-sponsored\s+visa\s+|company\s+|visa\s+|work\s+visa\s+|immigration\s+|employment[\s-]+based\s+(?:visa\s+)?|employment\s+(?:visa\s+)?)?sponsorship|with\s+no\s+(?:need\s+(?:for|of)\s+)?(?:employer\s+|company\s+|visa\s+)?sponsorship)'
+        pattern: '(?:without\s+(?:(?:(?:the|a|any)\s+)?need\s+(?:for|of)\s+(?:current\s+or\s+future\s+)?|requiring\s+(?:current\s+or\s+future\s+)?|needing\s+(?:current\s+or\s+future\s+)?|(?:a\s+)?current\s+or\s+future\s+(?:need\s+(?:for|of)\s+)?)?(?:employer\s+(?:or\s+school\s+)?|employer-sponsored\s+visa\s+|company\s+|visa\s+|work\s+visa\s+|immigration\s+|employment[\s-]+based\s+(?:visa\s+)?|employment\s+(?:visa\s+)?)?sponsorship|without\s+restriction\s+or\s+sponsorship(?:\s+is\s+(?:required|a\s+must))?|with\s+no\s+(?:need\s+(?:for|of)\s+)?(?:employer\s+|company\s+|visa\s+)?sponsorship)'
       # FINDING (2026-08-30 audit): "We will not consider candidates who require sponsorship, now or
       # in the future" carries no refusal-verb frame (provide|offer|sponsor), so no_sponsorship_offered
       # never fired and the sentence cleared by silence. The "not" cue sits inside the span and is
@@ -490,7 +694,7 @@ families:
         scope: sentence
         consumes_cues: ["not", "cannot", "won't", "no", "never"]
         requirement_text: "Candidates requiring sponsorship are not considered"
-        pattern: '(?:(?:will\s+not|do(?:es)?\s+not|cannot|can\x27t|will\s+never|won\x27t|(?:are|is)\s+unable\s+to)\s+(?:(?!\b(?:and|but|while|whereas)\b)[\w-]+\s+){0,3}?(?:consider|accept|hire|employ|entertain)|(?<!\w)not\s+(?:currently\s+)?considering\s+(?:any\s+)?(?:applicants?|applications?|candidates?|individuals?|anyone|people|persons?))\s+(?:(?!\b(?:and|but|while|whereas)\b)[\w\x27-]+\s+){0,6}?(?:requir(?:e|ing|es)|need(?:s|ing)?)\s+(?:any\s+(?:type|form|kind)s?\s+of\s+)?(?:(?!\b(?:and|but|while|whereas)\b)[\w-]+\s+){0,3}?sponsorship(?:,?\s+(?:either\s+)?now\s+or\s+in\s+the\s+future)?'
+        pattern: '(?:(?:will\s+not|do(?:es)?\s+not|cannot|can\x27t|will\s+never|won\x27t|(?:are|is)\s+unable\s+to)\s+(?:(?!\b(?:and|but|while|whereas)\b)[\w-]+\s+){0,3}?(?:consider|accept|hire|employ|entertain)|(?<!\w)not\s+(?:currently\s+)?considering\s+(?:any\s+)?(?:applicants?|applications?|candidates?|individuals?|anyone|people|persons?))\s+(?:(?!\b(?:and|but|while|whereas)\b)[\w\x27-]+\s+){0,6}?(?:requir(?:e|ing|es)|need(?:s|ing)?)\s+(?:any\s+(?:type|form|kind)s?\s+of\s+)?(?:(?!\b(?:and|but|while|whereas)\b)(?!\bclearances?\s+(?:security\s+)?sponsor\w*\b(?![^.;]{0,120}?\bvisa\b))[\w-]+\s+){0,3}?sponsorship(?:,?\s+(?:either\s+)?now\s+or\s+in\s+the\s+future)?'
 
   - id: experience_years
     label: Years of experience
@@ -588,6 +792,10 @@ families:
       # were benefits and company prose
       # ("the first three years of employment and 18 days annually", "five years running",
       # "three (3) years of service"), not bars.
+      # THREE MORE WIDENINGS, same twins-together rule. `progressively|responsible` join the adjective run
+      # (`progressively` BEFORE `progressive`: read second, the run ate "progressively" as "progressive" + "ly" and died);
+      # `experience of` joins the scoped prepositions ("years' experience of related experience" was blocked by total's
+      # lookahead and read by no scoped tail); the unit takes `year(s)` and the count takes written `plus` for `+`.
       - id: total_years_minimum
         requiredness: required
         implies: total_years_minimum
@@ -599,7 +807,7 @@ families:
         # read the ceiling as a 2-year floor; it now writes no row, as "up to 2 years" does. `up` is
         # required: "3 to ~5 years of experience" is a range no range pattern reads (the tilde breaks
         # `to \d`), so this pattern's read of its high end is the only row it has.
-        pattern: '(?<![-–—\d])(?<!to\s)(?<!up\sto\s~)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)'
+        pattern: '(?<![-–—\d])(?<!to\s)(?<!up\sto\s~)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)'
         # The company-side SUBJECT is a subject suppressor, not a unit suppressor: it must both
         # PRECEDE the span and sit in the same clause. As a unit suppressor it deleted the
         # candidate-side requirement in "Our team has 25 years of experience, and candidates
@@ -616,7 +824,8 @@ families:
           # 5+ years ..." keeps its bar, so `it|that|there|here|what|...’s` are excluded. And `celebrating` a count is an anniversary, never a bar asked of the
           # candidate: "..., celebrating over 30 years of experience as design-build experts"
           # (ARCO, pv 61473) rejected every posting that carried the boilerplate.
-          - &company_side_years "(?:our|the|(?<![\\w'’])(?!(?:it|that|there|here|what|who|where|how|when|why|let|he|she|this|everyone|everybody|someone|somebody|nobody|one)['’]s)\\w+['’]s)\\s+(?:\\w+\\s+){0,2}(?:team|teams|engineers|founders|leadership|staff|architect|architects|folks|mentors)\\s+(?:has|have|brings?|is|are|was|were|average[sd]?|each)|founded\\s+by|average\\s+of|each\\s+(?:bring|brings|have|has)|we\\s+(?:bring|have|offer)|you\\s+will\\s+(?:work\\s+with|receive|gain|get)|combined\\s+experience|collectively|between\\s+us|celebrating"
+          # SPENT. "Payward ... has spent the last 15 years building ..." (the split leaves the clause opening `has spent`) and "Acme has spent 15 years building" name the company, where "You have spent..." / "Candidates who have spent..." name the candidate: the arm requires a clause-initial subject of at most three words and stands down on a candidate subject.
+          - &company_side_years "(?:our|the|(?<![\\w'’])(?!(?:it|that|there|here|what|who|where|how|when|why|let|he|she|this|everyone|everybody|someone|somebody|nobody|one)['’]s)\\w+['’]s)\\s+(?:\\w+\\s+){0,2}(?:team|teams|engineers|founders|leadership|staff|architect|architects|folks|mentors)\\s+(?:has|have|brings?|is|are|was|were|average[sd]?|each)|founded\\s+by|average\\s+of|each\\s+(?:bring|brings|have|has)|we\\s+(?:bring|have|offer)|you\\s+will\\s+(?:work\\s+with|receive|gain|get)|combined\\s+experience|collectively|between\\s+us|celebrating|(?:^|[,;]\\s*)(?!(?:you|your|candidates?|applicants?|individuals?|successful|ideal|engineers?|developers?|someone|anyone|who)\\b)(?!the\\s+(?:successful|ideal|candidates?|applicants?)\\b)(?:[\\w'’]+(?:[\\s—–-]+[\\w'’]+){0,2}[\\s—–-]+)?(?:has|have)\\s+spent\\b"
         # COMPANY TENURE AFTER THE BAR (T157, D-544 Half B). `company_side_years` only reaches a
         # subject that PRECEDES the span, so "With over 25 years of experience serving the
         # sector, our team is committed to ..." and "25 years of experience is what our team
@@ -772,7 +981,7 @@ families:
         scope: sentence
         capture: months
         requirement_text: "At least {months} months of total experience"
-        pattern: '(?<![-–—\d])(?<!to\s)\b(?P<months>\d{1,3})\s*\+?\s*(?:or\s+more\s+)?months?\b(?:(?:\s+to\s+|\s*[-–—]\s*)\d{1,2}\s*\+?\s*(?:years?|yrs?)(?!\w)\.?)?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)'
+        pattern: '(?<![-–—\d])(?<!to\s)\b(?P<months>\d{1,3})\s*\+?\s*(?:or\s+more\s+)?months?\b(?:(?:\s+to\s+|\s*[-–—]\s*)\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?)?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)'
         subject_suppressors: [*company_side_years]
         suppressed_by_sentence: [*company_tenure_after_bar]
         suppressed_by_predicate: [*credit_predicate]
@@ -787,7 +996,7 @@ families:
         scope: sentence
         capture: months
         requirement_text: "Months of experience scoped to a specific skill or domain"
-        pattern: '(?<![-–—\d])\b(?P<months>\d{1,3})\s*\+?\s*(?:or\s+more\s+)?months?\b(?:(?:\s+to\s+|\s*[-–—]\s*)\d{1,2}\s*\+?\s*(?:years?|yrs?)(?!\w)\.?)?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?:experience\s+(?:with|in|using|on|building|developing|designing|as|leading|managing|supporting)\b|(?!(?:professional|relevant|industry|work|hands-on|total|overall|full-time|experience|equivalent|of|in|with|the|a|an|and|or|to|for|as|on|at|age|old)\b)[A-Za-z][\w.+#/-]*(?:\s+[\w.+#/-]+){0,3}\s+experience\b)'
+        pattern: '(?<![-–—\d])\b(?P<months>\d{1,3})\s*\+?\s*(?:or\s+more\s+)?months?\b(?:(?:\s+to\s+|\s*[-–—]\s*)\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?)?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?:experience\s+(?:with|in|using|on|of|building|developing|designing|as|leading|managing|supporting)\b|(?!(?:professional|relevant|industry|work|hands-on|total|overall|full-time|experience|equivalent|of|in|with|the|a|an|and|or|to|for|as|on|at|age|old)\b)[A-Za-z][\w.+#/-]*(?:\s+[\w.+#/-]+){0,3}\s+experience\b)'
         subject_suppressors: [*company_side_years]
         suppressed_by_sentence: [*company_tenure_after_bar]
         suppressed_by_predicate: [*credit_predicate]
@@ -810,7 +1019,7 @@ families:
         scope: sentence
         capture: years
         requirement_text: "At least {years} years of total experience"
-        pattern: '(?<!\d[.,])\b(?P<years>\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)(?:[.,]\d)?(?:(?<=\d)\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}|(?<!\d)\s+to\s+(?:\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)|(?:(?<=between\s\d)|(?<=between\s\d\d))\sand\s\d{1,2})\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)'
+        pattern: '(?<!\d[.,])\b(?P<years>\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)(?:[.,]\d)?(?:(?<=\d)\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}|(?<!\d)\s+to\s+(?:\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)|(?:(?<=between\s\d)|(?<=between\s\d\d))\sand\s\d{1,2})\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)'
         subject_suppressors: [*company_side_years]
         suppressed_by_sentence: [*company_tenure_after_bar]
         suppressed_by_predicate: [*credit_predicate]
@@ -892,7 +1101,7 @@ families:
         # domain, so the equivalence sat INSIDE the span, where `credit_predicate` cannot see it.
         requirement_text: "Years of experience scoped to a specific skill or domain"
         # T221: a degree's LENGTH before its `or equivalent` is no years bar; the degree family reads it.
-        pattern: '(?<![-–—\d])(?<!to\s)(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?:experience\s+(?:with|in|using|on|building|developing|designing|as|leading|managing|supporting)\b|(?!(?:professional|relevant|industry|work|hands-on|total|overall|full-time|experience|equivalent|equals|degrees?|diplomas?|of|in|with|the|a|an|and|or|to|for|as|on|at|age|old)\b)[A-Za-z][\w.+#/-]*(?:\s+[\w.+#/-]+){0,3}\s+experience\b)'
+        pattern: '(?<![-–—\d])(?<!to\s)(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?:experience\s+(?:with|in|using|on|of|building|developing|designing|as|leading|managing|supporting)\b|(?!(?:professional|relevant|industry|work|hands-on|total|overall|full-time|experience|equivalent|equals|degrees?|diplomas?|of|in|with|the|a|an|and|or|to|for|as|on|at|age|old)\b)[A-Za-z][\w.+#/-]*(?:\s+[\w.+#/-]+){0,3}\s+experience\b)'
 
       # An activity GERUND standing in for the noun. "5+ years building and deploying web
       # applications" states a floor and never says "experience", so neither the total nor the
@@ -931,7 +1140,7 @@ families:
         # The sentence-scoped degree escape, as on scoped_years_minimum.
         abstain_by_sentence: [*degree_alternative_to_years]
         requirement_text: "Years of experience scoped to a specific activity"
-        pattern: '(?<![-–—\d])(?<!to\s)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?\s+(?:building|developing|writing|designing|shipping|delivering|creating|working|leading|architecting|managing|maintaining|operating|scaling)\b'
+        pattern: '(?<![-–—\d])(?<!to\s)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?\s+(?:building|developing|writing|designing|shipping|delivering|creating|working|leading|architecting|managing|maintaining|operating|scaling)\b'
 
       # FINDING (2026-08-30 queue audit): a RANGE could never reach the SCOPED tail, so the
       # commonest way a JD states a bar -- "3-6 years of professional software engineering
@@ -966,7 +1175,7 @@ families:
         abstain_by_sentence: [*degree_alternative_to_years]
         requirement_text: "Years of experience scoped to a specific skill or domain"
         # T221: a degree's LENGTH before its `or equivalent` is no years bar; the degree family reads it.
-        pattern: '(?<!\d[.,])(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)(?:[.,]\d)?(?:(?<=\d)\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}|(?<!\d)\s+to\s+(?:\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)|(?:(?<=between\s\d)|(?<=between\s\d\d))\sand\s\d{1,2})\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?:experience\s+(?:with|in|using|on|building|developing|designing|as|leading|managing|supporting)\b|(?!(?:professional|relevant|industry|work|hands-on|total|overall|full-time|experience|equivalent|degrees?|diplomas?|of|in|with|the|a|an|and|or|to|for|as|on|at|age|old)\b)[A-Za-z][\w.+#/-]*(?:\s+[\w.+#/-]+){0,3}\s+experience\b)'
+        pattern: '(?<!\d[.,])(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)(?:[.,]\d)?(?:(?<=\d)\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}|(?<!\d)\s+to\s+(?:\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)|(?:(?<=between\s\d)|(?<=between\s\d\d))\sand\s\d{1,2})\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?:experience\s+(?:with|in|using|on|of|building|developing|designing|as|leading|managing|supporting)\b|(?!(?:professional|relevant|industry|work|hands-on|total|overall|full-time|experience|equivalent|degrees?|diplomas?|of|in|with|the|a|an|and|or|to|for|as|on|at|age|old)\b)[A-Za-z][\w.+#/-]*(?:\s+[\w.+#/-]+){0,3}\s+experience\b)'
       - id: scoped_range_years_activity
         requiredness: required
         implies: activity_years_minimum
@@ -980,7 +1189,7 @@ families:
         # The sentence-scoped degree escape, as on scoped_years_minimum.
         abstain_by_sentence: [*degree_alternative_to_years]
         requirement_text: "Years of experience scoped to a specific activity"
-        pattern: '(?<!\d[.,])\b(?P<years>\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)(?:[.,]\d)?(?:(?<=\d)\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}|(?<!\d)\s+to\s+(?:\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)|(?:(?<=between\s\d)|(?<=between\s\d\d))\sand\s\d{1,2})\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?\s+(?:building|developing|writing|designing|shipping|delivering|creating|working|leading|architecting|managing|maintaining|operating|scaling)\b'
+        pattern: '(?<!\d[.,])\b(?P<years>\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)(?:[.,]\d)?(?:(?<=\d)\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}|(?<!\d)\s+to\s+(?:\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)|(?:(?<=between\s\d)|(?<=between\s\d\d))\sand\s\d{1,2})\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+of)?\s+(?:building|developing|writing|designing|shipping|delivering|creating|working|leading|architecting|managing|maintaining|operating|scaling)\b'
 
       # TWO MORE RECALL SIBLINGS (2026-08-30 queue audit, second pass). Measured against the
       # live apply lane AFTER the range fix landed: 25 postings still stated a bar and produced
@@ -1032,7 +1241,7 @@ families:
         yields_to: [scoped_years_minimum, total_years_minimum]
         requirement_text: "Years of experience scoped to a specific skill or domain"
         # T221: a degree's LENGTH before its `or equivalent` is no years bar; the degree family reads it.
-        pattern: '(?<![-–—\d])(?<!to\s)(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+(?:of|in))?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?!(?:age|ago|running(?=[ \t]*(?:[.!?)\]\n]|$)|\s+and\s+(?!\w+ing\b)[A-Za-z])|old|experience|equivalent|degrees?|diplomas?|the|a|an|and|or|to|for|as|on|at)\b)[A-Za-z][\w.+#/-]*(?:\s*(?:,|/)?\s*(?:and\s+|or\s+)?[\w.+#/-]+){0,4}?\s*(?:,\s*|\s+(?:and|or)\s+)(?:[\w.+#/-]+\s+){0,3}?experience\b'
+        pattern: '(?<![-–—\d])(?<!to\s)(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+(?:of|in))?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?!(?:age|ago|running(?=[ \t]*(?:[.!?)\]\n]|$)|\s+and\s+(?!\w+ing\b)[A-Za-z])|old|experience|equivalent|degrees?|diplomas?|the|a|an|and|or|to|for|as|on|at)\b)[A-Za-z][\w.+#/-]*(?:\s*(?:,|/)?\s*(?:and\s+|or\s+)?[\w.+#/-]+){0,4}?\s*(?:,\s*|\s+(?:and|or)\s+)(?:[\w.+#/-]+\s+){0,3}?experience\b'
 
       # The domain list's RANGE twin, as `scoped_range_years_minimum` is the scoped pattern's:
       # "3 – 5 years of product supporting a SaaS solution, appliance or equivalent experience"
@@ -1056,7 +1265,7 @@ families:
         yields_to: [scoped_range_years_minimum, range_years_minimum]
         requirement_text: "Years of experience scoped to a specific skill or domain"
         # T221: a degree's LENGTH before its `or equivalent` is no years bar; the degree family reads it.
-        pattern: '(?<!\d[.,])(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>\d{1,2})(?:[.,]\d)?\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+(?:of|in))?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?!(?:age|ago|running(?=[ \t]*(?:[.!?)\]\n]|$)|\s+and\s+(?!\w+ing\b)[A-Za-z])|old|experience|equivalent|degrees?|diplomas?|the|a|an|and|or|to|for|as|on|at)\b)[A-Za-z][\w.+#/-]*(?:\s*(?:,|/)?\s*(?:and\s+|or\s+)?[\w.+#/-]+){0,4}?\s*(?:,\s*|\s+(?:and|or)\s+)(?:[\w.+#/-]+\s+){0,3}?experience\b'
+        pattern: '(?<!\d[.,])(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>\d{1,2})(?:[.,]\d)?\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+(?:of|in))?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?!(?:age|ago|running(?=[ \t]*(?:[.!?)\]\n]|$)|\s+and\s+(?!\w+ing\b)[A-Za-z])|old|experience|equivalent|degrees?|diplomas?|the|a|an|and|or|to|for|as|on|at)\b)[A-Za-z][\w.+#/-]*(?:\s*(?:,|/)?\s*(?:and\s+|or\s+)?[\w.+#/-]+){0,4}?\s*(?:,\s*|\s+(?:and|or)\s+)(?:[\w.+#/-]+\s+){0,3}?experience\b'
 
       # SHAPE 2, NO `experience` NOUN ANYWHERE. "5+ years'' embedded SW", "15+ Years of Systems
       # Engineering:", "2 years in SaaS, PaaS, or IaaS software development", "5 years of
@@ -1138,7 +1347,8 @@ families:
         requiredness: required
         implies: activity_years_minimum
         scope: sentence
-        subject_suppressors: [*company_side_years]
+        # `Increased PTO at 3 year ... anniversary` heads the Vultr span: the PTO subject stands it down (the 10-year twin dies on the anniversary head).
+        subject_suppressors: [*company_side_years, "increased\\s+pto\\s+at|pto\\s+at\\s+(?=\\d)"]
         suppressed_by_sentence: [*company_tenure_after_bar]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
@@ -1150,7 +1360,8 @@ families:
         abstain_by_sentence: [*degree_alternative_to_years]
         requirement_text: "Years of experience scoped to a specific domain"
         # T221: a degree's LENGTH before its `or equivalent` is no years bar; the degree family reads it.
-        pattern: '(?<![-–—\d])(?<!to\s)(?<!next\s)(?<!\bour\s)(?<!\btheir\s)(?<!\bits\s)(?<!\bthe\s)(?<!\bthis\s)(?<!\bthat\s)(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)(?:[2-9]|1[0-9]))\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+(?:of|in|with))?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?![^.\n]{0,80}?\bexperience\b)(?!(?:age|ago|running(?=[ \t]*(?:[.!?)\]\n]|$)|\s+and\s+(?!\w+ing\b)[A-Za-z])|old|experience|equivalent|the|a|an|this|that|our|its|their|his|her|your|my|combined|pioneering|helping|building|developing|writing|designing|shipping|delivering|creating|working|leading|architecting|managing|maintaining|operating|scaling|college|school|university|education|graduation|degrees?|diplomas?|residency|tenure|innovation|growth|excellence|success|business|history|preferred|desirable|desired|ideally|bonus|plus|is|are|was|were|be|been|must|will|can|may|should|has|have|had|of|in|at|on|for|with|to|or|older)\b)[A-Za-z][\w.+#/-]*(?:(?!\s*[,/](?:[^.\n;:]|\.(?=\S))*?(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|\s+(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))\s*(?:,|/)?\s*(?:and\s+|or\s+)?(?:(?:a|an|the)\s+[\w.+#/-]+(?=\s*,(?:[^.\n;:]|\.(?=\S))*?(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))\s*,\s*(?!(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))[\w.+#/-]+(?=\s+(?!(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))[A-Za-z])|[\w.+#/-]+)){0,4}'
+        # PAY/TENURE PROSE (Y2/Y3): commitment/anniversary/quarterly/hire never head a domain, and a bare `service`/`employment` (end, or for/to/with/and/each) is tenure, not a domain -- `service in POS`, `service sales experience`, `employment law experience` keep their bars on the scoped/domain-list twins. PTO prose ahead of the count is a subject below.
+        pattern: '(?<![-–—\d])(?<!to\s)(?<!next\s)(?<!\bour\s)(?<!\btheir\s)(?<!\bits\s)(?<!\bthe\s)(?<!\bthis\s)(?<!\bthat\s)(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)(?:[2-9]|1[0-9]))\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+(?:of|in|with))?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?![^.\n]{0,80}?\bexperience\b)(?!(?:age|ago|running(?=[ \t]*(?:[.!?)\]\n]|$)|\s+and\s+(?!\w+ing\b)[A-Za-z])|old|experience|equivalent|the|a|an|this|that|our|its|their|his|her|your|my|combined|pioneering|helping|building|developing|writing|designing|shipping|delivering|creating|working|leading|architecting|managing|maintaining|operating|scaling|college|school|university|education|graduation|degrees?|diplomas?|residency|tenure|innovation|growth|excellence|success|business|history|preferred|desirable|desired|ideally|bonus|plus|is|are|was|were|be|been|must|will|can|may|should|has|have|had|of|in|at|on|for|with|to|or|older|commitment|anniversary|quarterly|hire|service(?=[ \t]*(?:[.!?)\]\n]|$)|[ \t]+(?:for|to|with|and|each)\b)|employment(?=[ \t]*(?:[.!?)\]\n]|$)|[ \t]+(?:for|to|with|and|each)\b))\b)[A-Za-z][\w.+#/-]*(?:(?!\s*[,/](?:[^.\n;:]|\.(?=\S))*?(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|\s+(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))\s*(?:,|/)?\s*(?:and\s+|or\s+)?(?:(?:a|an|the)\s+[\w.+#/-]+(?=\s*,(?:[^.\n;:]|\.(?=\S))*?(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))\s*,\s*(?!(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))[\w.+#/-]+(?=\s+(?!(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))[A-Za-z])|[\w.+#/-]+)){0,4}'
 
       # The domain pattern's RANGE twin: "minimum 5 – 7 years in related Business Field",
       # "Minimum of 5 – 8+ years in management consulting". Its tail is the domain pattern's,
@@ -1175,7 +1386,7 @@ families:
         abstain_by_sentence: [*degree_alternative_to_years]
         requirement_text: "Years of experience scoped to a specific domain"
         # T221: a degree's LENGTH before its `or equivalent` is no years bar; the degree family reads it.
-        pattern: '(?<!next\s)(?<!\bour\s)(?<!\btheir\s)(?<!\bits\s)(?<!\bthe\s)(?<!\bthis\s)(?<!\bthat\s)(?<!\d[.,])(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>[2-9]|1[0-9])(?:[.,]\d)?\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?[''’]?(?>\s+(?:of|in|with))?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressive|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?![^.\n]{0,80}?\bexperience\b)(?!(?:age|ago|running(?=[ \t]*(?:[.!?)\]\n]|$)|\s+and\s+(?!\w+ing\b)[A-Za-z])|old|experience|equivalent|the|a|an|this|that|our|its|their|his|her|your|my|combined|pioneering|helping|building|developing|writing|designing|shipping|delivering|creating|working|leading|architecting|managing|maintaining|operating|scaling|college|school|university|education|graduation|degrees?|diplomas?|residency|tenure|innovation|growth|excellence|success|business|history|preferred|desirable|desired|ideally|bonus|plus|is|are|was|were|be|been|must|will|can|may|should|has|have|had|of|in|at|on|for|with|to|or|older)\b)[A-Za-z][\w.+#/-]*(?:(?!\s*[,/](?:[^.\n;:]|\.(?=\S))*?(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|\s+(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))\s*(?:,|/)?\s*(?:and\s+|or\s+)?(?:(?:a|an|the)\s+[\w.+#/-]+(?=\s*,(?:[^.\n;:]|\.(?=\S))*?(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))\s*,\s*(?!(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))[\w.+#/-]+(?=\s+(?!(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))[A-Za-z])|[\w.+#/-]+)){0,4}'
+        pattern: '(?<!next\s)(?<!\bour\s)(?<!\btheir\s)(?<!\bits\s)(?<!\bthe\s)(?<!\bthis\s)(?<!\bthat\s)(?<!\d[.,])(?!(?:(?:2|two)(?!\s*[-–—]\s*\d)\s*\+?|(?:[34]|three|four)\s*\+?(?:\s*[-–—]\s*[34]\s*\+?)?)[\s-]*(?:years?|yrs?)\b\.?(?:\s+of)?\s+(?:(?:college|university|accredited|academic)\s+){0,2}degrees?(?:\s+from\s+an?\s+accredited\s+(?:college|university|institution|school))?\s*(?:,\s*)?(?:and/)?or\s+(?:an?\s+)?equivalent\b)\b(?P<years>[2-9]|1[0-9])(?:[.,]\d)?\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?[''’]?(?>\s+(?:of|in|with))?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?![^.\n]{0,80}?\bexperience\b)(?!(?:age|ago|running(?=[ \t]*(?:[.!?)\]\n]|$)|\s+and\s+(?!\w+ing\b)[A-Za-z])|old|experience|equivalent|the|a|an|this|that|our|its|their|his|her|your|my|combined|pioneering|helping|building|developing|writing|designing|shipping|delivering|creating|working|leading|architecting|managing|maintaining|operating|scaling|college|school|university|education|graduation|degrees?|diplomas?|residency|tenure|innovation|growth|excellence|success|business|history|preferred|desirable|desired|ideally|bonus|plus|is|are|was|were|be|been|must|will|can|may|should|has|have|had|of|in|at|on|for|with|to|or|older|commitment|anniversary|quarterly|hire|service(?=[ \t]*(?:[.!?)\]\n]|$)|[ \t]+(?:for|to|with|and|each)\b)|employment(?=[ \t]*(?:[.!?)\]\n]|$)|[ \t]+(?:for|to|with|and|each)\b))\b)[A-Za-z][\w.+#/-]*(?:(?!\s*[,/](?:[^.\n;:]|\.(?=\S))*?(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|\s+(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))\s*(?:,|/)?\s*(?:and\s+|or\s+)?(?:(?:a|an|the)\s+[\w.+#/-]+(?=\s*,(?:[^.\n;:]|\.(?=\S))*?(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))\s*,\s*(?!(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))[\w.+#/-]+(?=\s+(?!(?:\b(?:preferred|desirable|a\s+plus|nice(?:\s+|-)to(?:\s+|-)have|ideally|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|strongly\s+desired|we\s+(?:would\s+)?prefer|preference\s+for)\b|\bdesired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)))[A-Za-z])|[\w.+#/-]+)){0,4}'
 
       # SHAPE 3, THE NOUN FIRST. "Experience Required: 3 to 5 years", "Experience Required
       # -6+ Years". Every pattern above reads left to right from the NUMBER, so all of them
@@ -1207,7 +1418,7 @@ families:
         scope: sentence
         capture: years
         requirement_text: "At least {years} years of total experience"
-        pattern: '\bexperience(?:\s+(?:required|requirements?|needed|level|range))?\s*[:\-–—]+\s*(?:(?:at\s+least|a\s+minimum\s+of|minimum\s+of|min\.?)\s+)?(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:(?:[-–—]|\s+to\s+)\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?)(?!\w)\.?'
+        pattern: '\bexperience(?:\s+(?:required|requirements?|needed|level|range))?\s*[:\-–—]+\s*(?:(?:at\s+least|a\s+minimum\s+of|minimum\s+of|min\.?)\s+)?(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:(?:[-–—]|\s+to\s+)\s*\d{1,2})?\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?'
         subject_suppressors: [*company_side_years]
         suppressed_by_sentence: [*company_tenure_after_bar]
         suppressed_by_predicate: [*credit_predicate]
@@ -1230,7 +1441,7 @@ families:
         scope: sentence
         capture: years
         requirement_text: "{years} years of total experience is preferred"
-        pattern: '(?:(?<![-–—\d])(?<!to\s)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)(?:(?![,;:]|(?<!\w)(?:and|but|while|whereas)(?!\w))[^.]){0,25}?(?:preferred|desirable|\ba\s+plus\b|nice(?:\s+|-)to(?:\s+|-)have|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|(?:nice(?:\s+|-)to(?:\s+|-)have|ideally|preferred|desirable|bonus|advantageous|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)|we\s+(?:would\s+)?prefer|preference\s+for)\s*[:,]?\s*(?:(?:at\s+least|a\s+minimum\s+of|minimum\s+of)\s+)?(?<![-–—\d])\b(?P<years_alt>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*\+?\s*(?:or\s+more\s+)?(?:years?|yrs?)(?!\w)\.?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b))'
+        pattern: '(?:(?<![-–—\d])(?<!to\s)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)(?:(?![,;:]|(?<!\w)(?:and|but|while|whereas)(?!\w))[^.]){0,25}?(?:preferred|desirable|\ba\s+plus\b|nice(?:\s+|-)to(?:\s+|-)have|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|(?:nice(?:\s+|-)to(?:\s+|-)have|ideally|preferred|desirable|bonus|advantageous|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)|we\s+(?:would\s+)?prefer|preference\s+for)\s*[:,]?\s*(?:(?:at\s+least|a\s+minimum\s+of|minimum\s+of)\s+)?(?<![-–—\d])\b(?P<years_alt>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b))'
         subject_suppressors: [*company_side_years]
         suppressed_by_sentence: [*company_tenure_after_bar]
         suppressed_by_predicate: [*credit_predicate]
@@ -1240,7 +1451,7 @@ families:
         scope: sentence
         capture: years
         requirement_text: "{years} years of total experience is preferred"
-        pattern: '(?:\b(?P<years>\d{1,2})\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*\+?\s*(?:years?|yrs?)(?!\w)\.?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)(?:(?![,;:]|(?<!\w)(?:and|but|while|whereas)(?!\w))[^.]){0,25}?(?:preferred|desirable|\ba\s+plus\b|nice(?:\s+|-)to(?:\s+|-)have|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|(?:nice(?:\s+|-)to(?:\s+|-)have|ideally|preferred|desirable|bonus|advantageous|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)|we\s+(?:would\s+)?prefer|preference\s+for)\s*[:,]?\s*(?:(?:at\s+least|a\s+minimum\s+of|minimum\s+of)\s+)?\b(?P<years_alt>\d{1,2})\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*\+?\s*(?:years?|yrs?)(?!\w)\.?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b))'
+        pattern: '(?:\b(?P<years>\d{1,2})\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)(?:(?![,;:]|(?<!\w)(?:and|but|while|whereas)(?!\w))[^.]){0,25}?(?:preferred|desirable|\ba\s+plus\b|nice(?:\s+|-)to(?:\s+|-)have|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|(?:nice(?:\s+|-)to(?:\s+|-)have|ideally|preferred|desirable|bonus|advantageous|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)|we\s+(?:would\s+)?prefer|preference\s+for)\s*[:,]?\s*(?:(?:at\s+least|a\s+minimum\s+of|minimum\s+of)\s+)?\b(?P<years_alt>\d{1,2})\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b))'
         subject_suppressors: [*company_side_years]
         suppressed_by_sentence: [*company_tenure_after_bar]
         suppressed_by_predicate: [*credit_predicate]
@@ -1358,6 +1569,8 @@ families:
         requiredness: required
         implies: active_clearance_required
         scope: clause
+        hedged_by_tail: [*bar_hedges]
+        hedged_as: clearance_preferred
         required_scheme: unspecified
         required_level: unspecified
         required_accesses: [poly]
@@ -1365,7 +1578,7 @@ families:
         # The bare "with a polygraph" form now needs a marker BEFORE it. Unanchored it fired
         # on "Experience with polygraph examination tooling is a plus." and told a candidate
         # with no clearance they were ineligible for a role that asked for nothing.
-        pattern: '(?:current|active|recent)?\s*(?:CI|FS|full[\s-]?scope)?\s*poly(?:graph)?(?:\s+examination)?\s*(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:an?\s+)?(?:current\s+|active\s+|recent\s+)?(?:CI\s+|FS\s+|full[\s-]?scope\s+)?poly(?:graph)?(?!\w)|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:current\s+|active\s+|recent\s+)?(?:CI\s+|FS\s+|full[\s-]?scope\s+)?poly(?:graph)?(?!\w)|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:current\s+|active\s+|recent\s+)?(?:CI\s+|FS\s+|full[\s-]?scope\s+)?poly(?:graph)?(?!\w)(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)'
+        pattern: '(?:current|active|recent)?\s*(?:CI|FS|full[\s-]?scope)?\s*poly(?:graph)?(?:\s+examination)?\s*(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:an?\s+)?(?:current\s+|active\s+|recent\s+)?(?:CI\s+|FS\s+|full[\s-]?scope\s+)?poly(?:graph)?(?!\w)|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:current\s+|active\s+|recent\s+)?(?:CI\s+|FS\s+|full[\s-]?scope\s+)?poly(?:graph)?(?!\w)|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:current\s+|active\s+|recent\s+)?(?:CI\s+|FS\s+|full[\s-]?scope\s+)?poly(?:graph)?(?!\w)(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|^\s*(?:[-*•·▪◦]\s*)?(?:an?\s+)?active\s+(?:U\.?S\.?\s+)?(?:DoD\s+)?(?:Top\s+Secret|Secret|T\.?S\.?)(?:\s*[/ -]\s*S\.?C\.?I\.?)?\s+(?:with|w/)\s+(?:full[\s-]?scope\s+|CI\s+|lifestyle\s+)?poly(?:graph)?\b'
         subject_suppressors: &company_side_clearance
           - "we\\s+(?:will\\s+)?sponsor|you\\s+will\\s+work\\s+(?:in|at)|(?:our|the)\\s+(?:\\w+\\s+){0,2}(?:facility|site|office|contract\\s+vehicle)"
       # Special Access Program and NATO were declared FACT values that no pattern could ever
@@ -1393,35 +1606,43 @@ families:
         requirement_text: "A NATO clearance is required"
         pattern: '(?:(?:active|current)\s+)?NATO\s+(?:Secret\s+|Confidential\s+)?(?:security\s+)?(?:clearance|access)(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?NATO\s+(?:Secret\s+|Confidential\s+)?(?:security\s+)?(?:clearance|access)|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?NATO\s+(?:Secret\s+|Confidential\s+)?(?:security\s+)?(?:clearance|access)(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?NATO\s+(?:Secret\s+|Confidential\s+)?(?:security\s+)?(?:clearance|access)(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)'
         subject_suppressors: *company_side_clearance
+      # The last arm reads a bare active clearance in a qualifications list.
+      # A preference heading can qualify the item unless it states its own mandate.
       - id: active_ts_sci_required
         requiredness: required
         implies: active_clearance_required
         scope: clause
+        hedged_by_tail: [*bar_hedges]
+        hedged_as: clearance_preferred
         required_scheme: us_dod
         required_level: top_secret
         required_accesses: [sci]
         requirement_text: "Active TS/SCI clearance required"
-        pattern: '(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)\s*/\s*S\.?C\.?I\.?(?!\w)(?!\s+(?:facility|facilities|site|environment|program|space|area|room|network|enclave|contract|project|work|sauce)\b)(?:\s+(?:security\s+)?clearance)?(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?<!obtain\s)(?<!obtain\sa\s)(?<!obtain\san\s)(?<!maintain\s)(?<!maintain\sa\s)(?<!maintain\san\s)(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)\s*/\s*S\.?C\.?I\.?(?!\w)\s+(?:security\s+)?clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)\s*/\s*S\.?C\.?I\.?(?!\w)(?!\s+(?:facility|facilities|site|environment|program|space|area|room|network|enclave|contract|project|work|sauce)\b)|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)\s*/\s*S\.?C\.?I\.?(?!\w)\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)\s*/\s*S\.?C\.?I\.?(?!\w)\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)'
+        pattern: '(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)(?:\s*/\s*S\.?C\.?I\.?(?!\w)|\s+S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w))(?!\s+(?:facility|facilities|site|environment|program|space|area|room|network|enclave|contract|project|work|sauce)\b)(?:\s+(?:security\s+)?clearance)?(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?<!obtain\s)(?<!obtain\sa\s)(?<!obtain\san\s)(?<!maintain\s)(?<!maintain\sa\s)(?<!maintain\san\s)(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)(?:\s*/\s*S\.?C\.?I\.?(?!\w)|\s+S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w))\s+(?:security\s+)?clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)(?:\s*/\s*S\.?C\.?I\.?(?!\w)|\s+S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w))(?!\s+(?:facility|facilities|site|environment|program|space|area|room|network|enclave|contract|project|work|sauce)\b)|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)(?:\s*/\s*S\.?C\.?I\.?(?!\w)|\s+S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w))\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?:(?<!\w)T\.?S\.?|Top\s+Secret)(?:\s*/\s*S\.?C\.?I\.?(?!\w)|\s+S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w))\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<![^\n])[ \t]*(?:[-*•·▪◦]|\d{1,2}[.)])?[ \t]*(?:an?[ \t]+)?active[ \t]+(?:U\.?S\.?[ \t]+)?(?:(?:DoD|D\.?o\.?D\.?|DoW)[ \t]+)?(?:T\.?S\.?|Top[ \t]+Secret)(?:[ \t]*[/-][ \t]*|[ \t]+(?:with[ \t]+)?)S\.?C\.?I\.?(?:[ \t]+(?:with|w/)[ \t]+(?:full[ \t-]?scope[ \t]+|CI[ \t]+|lifestyle[ \t]+)?poly(?:graph)?)?(?:[ \t]+(?:security[ \t]+)?clearance)?(?:[ \t]+required)?[ \t]*\.?[ \t]*(?=\n|$)'
         subject_suppressors: *company_side_clearance
       - id: active_top_secret_required
         requiredness: required
         implies: active_clearance_required
         scope: clause
+        hedged_by_tail: [*bar_hedges]
+        hedged_as: clearance_preferred
         required_scheme: us_dod
         required_level: top_secret
         required_accesses: []
         requirement_text: "Active Top Secret clearance required"
-        pattern: '(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*/\s*S\.?C\.?I)(?!\s+(?:facility|facilities|site|environment|program|space|area|room|network|enclave|contract|project|work|sauce)\b)(?:\s+(?:security\s+)?clearance)?(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?<!obtain\s)(?<!obtain\sa\s)(?<!obtain\san\s)(?<!maintain\s)(?<!maintain\sa\s)(?<!maintain\san\s)(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*/\s*S\.?C\.?I)\s+(?:security\s+)?clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*/\s*S\.?C\.?I)(?!\s+(?:facility|facilities|site|environment|program|space|area|room|network|enclave|contract|project|work|sauce)\b)|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*/\s*S\.?C\.?I)\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*/\s*S\.?C\.?I)\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)'
+        pattern: '(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*(?:/\s*)?S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w))(?!\s+(?:facility|facilities|site|environment|program|space|area|room|network|enclave|contract|project|work|sauce)\b)(?:\s+(?:security\s+)?clearance)?(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?<!obtain\s)(?<!obtain\sa\s)(?<!obtain\san\s)(?<!maintain\s)(?<!maintain\sa\s)(?<!maintain\san\s)(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*(?:/\s*)?S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w))\s+(?:security\s+)?clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*(?:/\s*)?S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w))(?!\s+(?:facility|facilities|site|environment|program|space|area|room|network|enclave|contract|project|work|sauce)\b)|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*(?:/\s*)?S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w))\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?Top\s+Secret(?!\s*(?:/\s*)?S\.?C\.?I\.?(?!\w)|\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w)|\s*-\s*S\.?C\.?I\.?(?!\w))\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<![^\n])[ \t]*(?:[-*•·▪◦]|\d{1,2}[.)])?[ \t]*(?:an?[ \t]+)?active[ \t]+(?:U\.?S\.?[ \t]+)?(?:(?:DoD|D\.?o\.?D\.?|DoW)[ \t]+)?Top[ \t]+Secret(?![ \t]*/[ \t]*S\.?C\.?I)(?:[ \t]+(?:with|w/)[ \t]+(?:full[ \t-]?scope[ \t]+|CI[ \t]+|lifestyle[ \t]+)?poly(?:graph)?)?(?:[ \t]+(?:security[ \t]+)?clearance)?(?:[ \t]+required)?[ \t]*\.?[ \t]*(?=\n|$)'
         subject_suppressors: *company_side_clearance
       - id: active_secret_required
         requiredness: required
         implies: active_clearance_required
         scope: clause
+        hedged_by_tail: [*bar_hedges]
+        hedged_as: clearance_preferred
         required_scheme: us_dod
         required_level: secret
         required_accesses: []
         requirement_text: "Active Secret clearance required"
-        pattern: '(?<!obtain\s)(?<!obtain\sa\s)(?<!obtain\san\s)(?<!maintain\s)(?<!maintain\sa\s)(?<!maintain\san\s)(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?<!Top\s)(?<!Top-)(?<!NATO\s)Secret\s+(?:security\s+)?clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?<!Top\s)(?<!Top-)(?<!NATO\s)Secret\s+(?:security\s+)?clearance|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?<!Top\s)(?<!Top-)(?<!NATO\s)Secret\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?<!Top\s)(?<!Top-)(?<!NATO\s)Secret\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)'
+        pattern: '(?<!obtain\s)(?<!obtain\sa\s)(?<!obtain\san\s)(?<!maintain\s)(?<!maintain\sa\s)(?<!maintain\san\s)(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?<!Top\s)(?<!Top-)(?<!NATO\s)Secret\s+(?:security\s+)?clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?<!Top\s)(?<!Top-)(?<!NATO\s)Secret\s+(?:security\s+)?clearance|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?<!Top\s)(?<!Top-)(?<!NATO\s)Secret\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|Department\s+of\s+Defense|government|federal)\s+)?(?<!Top\s)(?<!Top-)(?<!NATO\s)Secret\s+(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<![^\n])[ \t]*(?:[-*•·▪◦]|\d{1,2}[.)])?[ \t]*(?:an?[ \t]+)?active[ \t]+(?:U\.?S\.?[ \t]+)?(?:(?:DoD|D\.?o\.?D\.?|DoW)[ \t]+)?(?<!Top\s)(?<!NATO\s)Secret(?:[ \t]+(?:with|w/)[ \t]+(?:full[ \t-]?scope[ \t]+|CI[ \t]+|lifestyle[ \t]+)?poly(?:graph)?)?(?:[ \t]+(?:security[ \t]+)?clearance)?(?:[ \t]+required)?[ \t]*\.?[ \t]*(?=\n|$)'
         subject_suppressors: *company_side_clearance
       # Confidential is a real DoD level, already in level.choices, and two reviewed superset
       # rows pointed at it that no pattern could ever consult. "An active Confidential
@@ -1431,6 +1652,8 @@ families:
         requiredness: required
         implies: active_clearance_required
         scope: clause
+        hedged_by_tail: [*bar_hedges]
+        hedged_as: clearance_preferred
         required_scheme: us_dod
         required_level: confidential
         required_accesses: []
@@ -1469,20 +1692,73 @@ families:
         requirement_text: "Public Trust determination required"
         pattern: '(?:(?:active|current)\s+)?Public\s+Trust\s*(?:determination\s+|clearance\s+|investigation\s+)?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?Public\s+Trust|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?Public\s+Trust(?:\s+(?:determination|clearance|investigation))?(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?Public\s+Trust(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)'
         subject_suppressors: *company_side_clearance
+      # A colon separates the field from its value. Only the value states the level.
+      - id: labeled_ts_sci_required
+        requiredness: required
+        implies: active_clearance_required
+        scope: sentence
+        required_scheme: us_dod
+        required_level: top_secret
+        required_accesses: [sci]
+        requirement_text: "Labeled minimum clearance is TS/SCI"
+        pattern: '(?:minimum\s+)?(?:security\s+)?clearance\s+required(?:\s+(?:for\s+start|to\s+start|at\s+start))?\s*:\s*(?:(?:U\.?S\.?\s+)?(?:DoD|Department\s+of\s+Defense)\s+)?(?:(?:T\.?S\.?|Top\s+Secret)\s*(?:/|-|\s+)\s*S\.?C\.?I\.?(?!\w)|(?:T\.?S\.?|Top\s+Secret)\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w))(?:\s+(?:security\s+)?clearance)?'
+        subject_suppressors: *company_side_clearance
+      - id: labeled_top_secret_required
+        requiredness: required
+        implies: active_clearance_required
+        scope: sentence
+        required_scheme: us_dod
+        required_level: top_secret
+        required_accesses: []
+        requirement_text: "Labeled minimum clearance is Top Secret"
+        pattern: '(?:minimum\s+)?(?:security\s+)?clearance\s+required(?:\s+(?:for\s+start|to\s+start|at\s+start))?\s*:\s*(?:(?:U\.?S\.?\s+)?(?:DoD|Department\s+of\s+Defense)\s+)?Top\s+Secret(?!\s*(?:/|-|\s+)\s*S\.?C\.?I\.?(?!\w))(?!\s+with\s+(?:an?\s+)?S\.?C\.?I\.?(?!\w))(?:\s+(?:security\s+)?clearance)?'
+        subject_suppressors: *company_side_clearance
+      - id: labeled_secret_required
+        requiredness: required
+        implies: active_clearance_required
+        scope: sentence
+        required_scheme: us_dod
+        required_level: secret
+        required_accesses: []
+        requirement_text: "Labeled minimum clearance is Secret"
+        pattern: '(?:minimum\s+)?(?:security\s+)?clearance\s+required(?:\s+(?:for\s+start|to\s+start|at\s+start))?\s*:\s*(?:(?:U\.?S\.?\s+)?(?:DoD|Department\s+of\s+Defense)\s+)?(?<!Top\s)(?<!Top-)Secret(?:\s+(?:security\s+)?clearance)?'
+        subject_suppressors: *company_side_clearance
+      - id: labeled_confidential_required
+        requiredness: required
+        implies: active_clearance_required
+        scope: sentence
+        required_scheme: us_dod
+        required_level: confidential
+        required_accesses: []
+        requirement_text: "Labeled minimum clearance is Confidential"
+        pattern: '(?:minimum\s+)?(?:security\s+)?clearance\s+required(?:\s+(?:for\s+start|to\s+start|at\s+start))?\s*:\s*(?:(?:U\.?S\.?\s+)?(?:DoD|Department\s+of\s+Defense)\s+)?Confidential(?:\s+(?:security\s+)?clearance)?'
+        subject_suppressors: *company_side_clearance
+      - id: labeled_polygraph_required
+        requiredness: required
+        implies: active_clearance_required
+        scope: sentence
+        required_scheme: unspecified
+        required_level: unspecified
+        required_accesses: [poly]
+        requirement_text: "Labeled minimum clearance requires a polygraph"
+        pattern: '(?:minimum\s+)?(?:security\s+)?clearance\s+required(?:\s+(?:for\s+start|to\s+start|at\s+start))?\s*:\s*(?:must\s+have\s+)?(?:T\.?S\.?|Top\s+Secret)\s*[/ -]\s*S\.?C\.?I\.?(?:\s+(?:with|w/)|\s*,)?\s+(?:an?\s+)?(?:current\s+|active\s+|recent\s+)?(?:CI\s+|FS\s+|full[\s-]?scope\s+)?poly(?:graph)?(?!\w)'
+        subject_suppressors: *company_side_clearance
       - id: generic_clearance_required
         requiredness: required
         implies: active_clearance_required
-        scope: clause
+        scope: sentence
         required_scheme: unspecified
         required_level: unspecified
         required_accesses: []
         requirement_text: "An active security clearance is required"
-        pattern: '(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:security\s+)?clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?security\s+clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:security\s+)?clearance|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?security\s+clearance|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?security\s+clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?security\s+clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?:^\s*|\b(?:an?|the|no)\s+)clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?|the)\s+clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)|(?<!which\s)(?<!that\s)requires?\s+(?:an?|the)\s+clearance(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)'
+        # Look past the colon for negative or named values. Keep the marker gap
+        # inside the clause so "clearance, as required" cannot assert a mandate.
+        pattern: '(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:security\s+)?clearance(?!\s+required(?:\s+(?:for|to|at)\s+start)?\s*:\s*(?:no|none|n/a|not\s+required|(?:DoD\s+)?(?:Top\s+Secret|Secret|Confidential|T\.?S\.?\s*[/ -]\s*S\.?C\.?I\.?))\b)(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:,]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?security\s+clearance(?!\s+required(?:\s+(?:for|to|at)\s+start)?\s*:\s*(?:no|none|n/a|not\s+required|(?:DoD\s+)?(?:Top\s+Secret|Secret|Confidential|T\.?S\.?\s*[/ -]\s*S\.?C\.?I\.?))\b)(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:,]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:security\s+)?clearance|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?\s+)?(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?security\s+clearance|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)requires?\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?security\s+clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:,]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:active|current)\s+(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:security\s+)?clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?<!which\s)(?<!that\s)(?:require[sd]?|must\s+(?:hold|possess|have))(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.;:,]){0,40}?(?:with|w/)\s+(?:(?:an?|the)\s+|(?=(?:active|current)\s))(?:(?:active|current)\s+)?(?:(?:U\.?S\.?\s+)?(?<!\w)(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?security\s+clearance(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)|(?:^\s*|\b(?:an?|the|no)\s+)clearance(?!\s+required(?:\s+(?:for|to|at)\s+start)?\s*:\s*(?:no|none|n/a|not\s+required|(?:DoD\s+)?(?:Top\s+Secret|Secret|Confidential|T\.?S\.?\s*[/ -]\s*S\.?C\.?I\.?))\b)(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice)\b)[^.;:,]){0,40}?(?:is\s+|will\s+be\s+)?(?:required|mandatory|needed|compulsory|non[\s-]?negotiable|a\s+must(?:\s*-?\s*have)?|a\s+requirement|(?<!\bas\s)(?<!\bif\s)(?<!when\s)(?<!ever\s)(?<!where\s)(?<!unless\s)(?<!deemed\s)(?<!\bonly\s)(?:necessary|essential))|(?:must\s+(?:currently\s+)?(?:hold|possess|have|maintain)(?:\s+and\s+maintain)?|must\s+be\s+in\s+possession\s+of|will\s+need|needs?|(?:are|is|be)\s+required\s+to\s+(?:have|hold|possess|maintain))\s+(?:an?|the)\s+clearance(?!\s+required(?:\s+(?:for|to|at)\s+start)?\s*:\s*(?:no|none|n/a|not\s+required|(?:DoD\s+)?(?:Top\s+Secret|Secret|Confidential|T\.?S\.?\s*[/ -]\s*S\.?C\.?I\.?))\b)(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)|(?<!which\s)(?<!that\s)requires?\s+(?:an?|the)\s+clearance(?!\s+required(?:\s+(?:for|to|at)\s+start)?\s*:\s*(?:no|none|n/a|not\s+required|(?:DoD\s+)?(?:Top\s+Secret|Secret|Confidential|T\.?S\.?\s*[/ -]\s*S\.?C\.?I\.?))\b)(?!\s+(?:program|programs|processing|process|investigation|investigations|renewal|renewals|briefing|briefings|upgrade|upgrades|experience|work|holders?|tooling|systems?|team|teams|support|documentation|paperwork|sponsorship|reimbursement|facility|facilities|site|sites|environment|environments|office|offices|location|locations|campus|campuses)\b)(?=\s*[.;:,)]|\s*$|\s+(?:is|are|was|were|and|or|at|for|in|on|by|with|from|prior|before|upon|within|to|through)\b)'
         subject_suppressors: *company_side_clearance
       - id: clearable_required
         requiredness: required
         implies: clearable_required
-        scope: clause
+        scope: sentence
         requirement_text: "Must be able to obtain a security clearance"
         # T181. "Ability to obtain a Secret clearance" is a bare noun phrase in a list, so a hedge
         # heading or a hedge predicate governs it the way it governs a years bar. Carried as
@@ -1490,6 +1766,7 @@ families:
         # writes. No clause-wide hedge: "(TS/SCI preferred)" hedges the higher level, not the bar.
         hedged_by_tail: [*bar_hedges]
         hedged_as: clearance_preferred
+        # "One" must refer to a clearance, including across a comma.
         # The OBJECT list is what makes the [active_clearance_required, clearable_required]
         # exclusive group fire, so every object a LEVELED pattern can require has to be
         # reachable here too. It was not, and the asymmetry read an OBTAINABLE clearance as a
@@ -1504,7 +1781,7 @@ families:
         # That is the honest answer, because obtain-after-hire eligibility is not a stored fact.
         # Polygraph and Public Trust are here for the same reason: "Ability to obtain a
         # polygraph is required." made a poly a HELD gate through polygraph_required.
-        pattern: '(?:able|ability|eligible|eligibility|willing|willingness)\s+to\s+obtain(?:\s+and\s+maintain)?\s+(?:a\s+|an\s+)?(?:one|(?:U\.?S\.?\s+)?(?:government\s+|security\s+|T\.?S\.?\s*/\s*S\.?C\.?I\.?\s+|T\.?S\.?|Top\s+Secret\s+|Secret\s+|Confidential\s+|NATO\s+(?:Secret\s+|Confidential\s+)?|(?:D\.?O\.?E\.?\s+)?(?<!\w)Q(?!\w)\s+|(?:D\.?O\.?E\.?\s+)?(?<!\w)L(?!\w)\s+)?clearance|(?:current\s+|CI\s+|FS\s+)?poly(?:graph)?|Public\s+Trust(?:\s+determination)?|(?<!\w)S\.?A\.?P\.?(?!\w)\s+(?:program\s+)?access|S\.?C\.?I\.?(?!\w)(?:\s+access)?)|clearance[\s-]?eligible|clearable'
+        pattern: '(?:able|ability|eligible|eligibility|willing|willingness)\s+to\s+obtain(?:\s+and\s+maintain)?\s+(?:a\s+|an\s+)?(?:(?:U\.?S\.?\s+)?(?:government\s+|security\s+|T\.?S\.?\s*/\s*S\.?C\.?I\.?\s+|T\.?S\.?|Top\s+Secret\s+|Secret\s+|Confidential\s+|NATO\s+(?:Secret\s+|Confidential\s+)?|(?:D\.?O\.?E\.?\s+)?(?<!\w)Q(?!\w)\s+|(?:D\.?O\.?E\.?\s+)?(?<!\w)L(?!\w)\s+)?clearance|(?:current\s+|CI\s+|FS\s+)?poly(?:graph)?|Public\s+Trust(?:\s+determination)?|(?<!\w)S\.?A\.?P\.?(?!\w)\s+(?:program\s+)?access|S\.?C\.?I\.?(?!\w)(?:\s+access)?)|clearance[\s-]?eligible|clearable|(?:clearance(?:\s+level)?)\s+must\s+be\s+able\s+to\s+obtain\s*:?\s*(?:(?:Top\s+Secret|Secret|Confidential)(?:\s*(?:security\s+)?clearance)?|(?:T\.?S\.?\s*/\s*S\.?C\.?I\.?)(?:\s*(?:security\s+)?clearance)?|NATO(?:\s*(?:security\s+)?clearance)?)|(?:\bclearance|Public\s+Trust)(?:\s*\([^()\n]*\))?\s*,?\s+or\s+(?:the\s+)?(?:able|ability|eligible|eligibility|willing|willingness)\s+to\s+obtain(?:\s+and\s+maintain)?\s+one\b'
       # RECALL SIBLING (2026-08-30 queue audit). Eleven apply-lane postings said
       # "Eligible to obtain and maintain an active U.S. Secret security clearance" and fired
       # NO clearance row, so a candidate whose fact declares `obtainable: false` was shown a
@@ -1541,7 +1818,7 @@ families:
         hedged_as: clearance_preferred
         subject_suppressors: *company_side_clearance
         # "Secret or higher" qualifies the obtainable level, not a clearance already held.
-        pattern: '(?:able|ability|eligible|eligibility|willing|willingness)\s+(?:to\s+obtain(?:\s+and\s+maintain)?|for)\s+(?:a\s+|an\s+)?(?:(?:active|current)\s+)?(?:U\.?S\.?\s+)?(?:(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:(?:(?:Top\s+Secret|Secret|Confidential)(?:\s+or\s+higher)?|T\.?S\.?\s*/\s*S\.?C\.?I\.?|(?<!\w)T\.?S\.?(?!\w)|(?<!\w)S\.?C\.?I\.?(?!\w)|NATO|Public\s+Trust|(?:D\.?O\.?E\.?\s+)?(?<!\w)[QL](?!\w))\s+)*(?:security\s+)?clearance'
+        pattern: '(?:able|ability|eligible|eligibility|willing|willingness)\s+(?:to\s+obtain(?:\s+and\s+maintain)?|for)\s+(?:a\s+|an\s+)?(?:(?:active|current)\s+)?(?:U\.?S\.?\s+)?(?:(?:DoD|D\.?o\.?D\.?|DOE|Department\s+of\s+(?:Defense|Energy)|government|federal)\s+)?(?:minimum\s+|at\s+least\s+)?(?:(?:(?:Top\s+Secret|Secret|Confidential)(?:(?:\s+or\s+higher)|(?:-level)|(?:\s+level))?|T\.?S\.?\s*/\s*S\.?C\.?I\.?|(?<!\w)T\.?S\.?(?!\w)|(?<!\w)S\.?C\.?I\.?(?!\w)|NATO|Public\s+Trust|(?:D\.?O\.?E\.?\s+)?(?<!\w)[QL](?!\w))(?:\s*/\s*(?:Secret|Confidential))?\s+)*(?:security\s+)?clearance|(?:able|eligible|ability)\s+to\s+obtain\s+(?:a\s+)?(?:Top\s+Secret|Secret|TS/SCI)(?=\s*(?:[.;)]|$))|(?:Top\s+Secret|Secret|Confidential|TS/SCI)\s+(?:security\s+)?clearance\s+must\s+be\s+obtainable'
 
       - id: clearance_preferred
         requiredness: preferred
@@ -1711,15 +1988,8 @@ families:
     # `require[sd]?` alone reached the LEVELED patterns through their bounded `{0,20}` gap while
     # any_degree_required and the three in-field patterns have no gap and were stranded on
     # "You are required to have a degree."
-    # WHY IT IS REPEATED rather than aliased: a YAML anchor substitutes a whole NODE and
-    # `pattern:` is one scalar, so an alias cannot reach inside a regex, and the loader does no
-    # interpolation (`re.compile(p["pattern"])`, verbatim). Same situation as the jurisdiction
-    # list, which is likewise written out twice in the sponsorship patterns. Drift is caught
-    # behaviourally, not by this comment: every token is pinned at every level in matrix.py, so
-    # dropping one from a single pattern fails a case.
-    # The other six patterns carry NO marker by design. The three *_or_equivalent patterns key
-    # on the equivalence escape and the three preferred patterns key on the hedge, so there is
-    # nothing here for them to lack.
+    # A marker before a level may belong to a previous clause ("required, PhD
+    # preferred"). Check the predicate following the level before assigning it.
     patterns:
       - id: doctorate_required
         requiredness: required
@@ -1727,7 +1997,7 @@ families:
         scope: sentence
         required_rank: 5
         requirement_text: "A doctorate is required"
-        pattern: '(?:(?P<coord_rank4_a>Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|(?<![\w.])M\.?B\.?A\.?(?!\w))\s*(?:degree)?\s*(?:,\s*)?(?:or|/)\s*)?(?:Ph\.?D\.?|Doctorate|Doctoral\s+degree|Doctor\s+of\s+(?:Philosophy|Science|Engineering))(?:\s*(?:,\s*)?(?:or|/)\s*(?P<coord_rank4_b>Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|(?<![\w.])M\.?B\.?A\.?(?!\w))\s*(?:degree)?)?\s*(?:degree\s*)?(?:is\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\s+must|a\s+requirement|non-negotiable)(?!\w)|(?:require[sd]?(?:\s+to\s+(?:have|hold|possess))?|must\s+(?:have|hold|possess|be)|(?:will\s+)?needs?|(?<!\w)mandator(?:y|ily)(?!\w))\s*:?\s*(?:at\s+least\s+|a\s+minimum\s+of\s+)?(?:(?:an?\s+)?(?P<coord_rank4_c>Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|(?<![\w.])M\.?B\.?A\.?(?!\w))\s*(?:degree)?\s*(?:,\s*)?(?:or|/)\s*)?(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.]){0,20}(?:Ph\.?D\.?|Doctorate|Doctoral\s+degree|Doctor\s+of\s+(?:Philosophy|Science|Engineering))(?:\s*(?:,\s*)?(?:or|/)\s*(?P<coord_rank4_d>Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|(?<![\w.])M\.?B\.?A\.?(?!\w)))?(?![\w-])'
+        pattern: '(?:(?P<coord_rank4_a>Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|(?<![\w.])M\.?B\.?A\.?(?!\w))\s*(?:degree)?\s*(?:,\s*)?(?:or|/)\s*)?(?:Ph\.?D\.?|Doctorate|Doctoral\s+degree|Doctor\s+of\s+(?:Philosophy|Science|Engineering))(?:\s*(?:,\s*)?(?:or|/)\s*(?P<coord_rank4_b>Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|(?<![\w.])M\.?B\.?A\.?(?!\w))\s*(?:degree)?)?\s*(?:degree\s*)?(?:is\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\s+must|a\s+requirement|non-negotiable)(?!\w)|(?:require(?:[sd]?|ments?(?=\s*(?::|include\b)))\b(?!\s*\(\s*MSc,\s*Ph\.?D\.?,?\s+or\s+equivalent\s*\))(?:\s+to\s+(?:have|hold|possess))?|must\s+(?:have|hold|possess|be)|(?:will\s+)?needs?|(?<!\w)mandator(?:y|ily)(?!\w))\s*:?\s*(?:at\s+least\s+|a\s+minimum\s+of\s+)?(?:(?:an?\s+)?(?P<coord_rank4_c>Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|(?<![\w.])M\.?B\.?A\.?(?!\w))\s*(?:degree)?\s*(?:,\s*)?(?:or|/)\s*)?(?:(?!\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\b)[^.]){0,20}(?:Ph\.?D\.?|Doctorate|Doctoral\s+degree|Doctor\s+of\s+(?:Philosophy|Science|Engineering))(?:\s*(?:,\s*)?(?:or|/)\s*(?P<coord_rank4_d>Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|(?<![\w.])M\.?B\.?A\.?(?!\w)))?(?![\w-])(?![\s.,;:''’‘]*(?:s\s*)?(?:degree\s*)?(?:is\s+)?(?:preferred|preferably|desirable|ideally)\b)'
         # THREE ROLES were conflated in one document-scoped suppressed_by list here and on every
         # other plain degree pattern, which is findings 38 and 52. They are separated by role:
         #   an EQUIVALENCE ESCAPE is cross-sentence ("A Master's degree is required.
@@ -1753,6 +2023,16 @@ families:
           - &degree_equivalence "or\\s+equivalent|equivalent\\s+(?:experience|work)|in\\s+lieu\\s+of|may\\s+be\\s+substituted|(?:equivalent|comparable|similar|appropriate|acceptable|satisfactory)\\s+combination\\s+of\\s+(?:(?:relevant|related|applicable|post[-\\s]secondary|formal)\\s+)?(?:education|experience|training|academic|work|schooling|study)|combination\\s+of\\s+(?:(?:relevant|related|applicable|formal)\\s+)?(?:education|educational\\s+background|schooling|academic\\s+background)\\s*(?:,\\s*|\\s+and\\s*/?\\s*(?:or)?\\s+|\\s*/\\s*|\\s+or\\s+|\\s*&\\s*)(?:(?:\\w+\\s+){0,2}?)?(?:experience|training)|substitut\\w*\\s+(?:(?!\\bfor\\b)\\w+\\s+){0,4}?(?:for|in\\s+place\\s+of)\\s+(?:the\\s+|a\\s+|an\\s+|any\\s+)?(?:required\\s+)?(?:degree|education(?:al)?|formal\\s+education|diploma|academic|bachelor'?s?|master'?s?)|substitut\\w*\\s+(?:for\\s+)?(?:the\\s+|a\\s+|any\\s+)?(?:required\\s+)?(?:degree|education(?:al)?|diploma|academic)|or\\s+(?:an?|any|its|the|their|some)\\s+(?:educational|academic|schooling)\\s+equivalent|or\\s+(?:an?|any|its|the|their|some)\\s+(?:(?:\\w+)\\s+){0,2}?equivalents?\\s+(?:combination|record|experience|education|training|qualifications?|credentials?|background|degree|diploma|certificate|coursework|specialty\\s+degree|work\\s+history|years)|(?:diploma|degree|ged|high\\s+school|school|education|educational|certificate|credential|coursework|university|college)\\W{1,25}equivalen(?:cy|ce)(?:\\W|$)|equivalen(?:cy|ce)\\s+(?:certificate|diploma|degree|credential|examination|of\\s+education)|equivalent\\s+(?:practical|relevant|professional|applicable|related|industry|military|hands[-\\s]?on|real[-\\s]?world|demonstrable|demonstrated|technical|on[-\\s]the[-\\s]job|life|combined|additional)(?:\\s+\\w+)?\\s+(?:experience|work\\s+experience)|commensurate\\s+(?:(?:work|professional|relevant|related|industry|practical)\\s+)?experience|(?:in\\s+place\\s+of|instead\\s+of|rather\\s+than|as\\s+an\\s+alternative\\s+to)\\s+(?:a\\s+|the\\s+|any\\s+|formal\\s+)*(?:degree|education|diploma|academic|college|university|bachelor'?s?|master'?s?)|(?:experience|training|certification|certificate|coursework|work|employment|skills|background|competenc\\w+|expertise|service|apprenticeship)(?:[^.;]{0,60}?)(?:may|can|could|might|will|would|shall)\\s+(?:also\\s+)?(?:be\\s+)?substitut\\w+"
         suppressed_by_unit:
           - &degree_in_field "degree\\s+in\\s+\\S"
+      # One marker governs both the degree and the experience.
+      - id: master_degree_and_experience_required
+        requiredness: required
+        implies: degree_required
+        scope: sentence
+        required_rank: 4
+        requirement_text: "A master's degree and experience are required"
+        pattern: "(?:Master['’‘]?s?(?:\\s+degree)?|(?<![\\w.])M\\.?S\\.?(?!\\w)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s+and\\s+(?:[\\w'-]+\\s+){0,3}?(?:experience|teaching|training)\\b\\s*(?:is\\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\\s+must|a\\s+requirement|non-negotiable)(?!\\w)"
+        abstain_by_adjacent: [*degree_equivalence]
+        suppressed_by_unit: [*degree_in_field]
       # The three *_or_equivalent patterns CAPTURE the scope of the escape rather than
       # suppressing on it. A `suppressed_by` here is structurally inert: _suppressed() only
       # drops when the suppressor match lies wholly OUTSIDE the detection span, and the word
@@ -1776,6 +2056,9 @@ families:
         # the clause scope above cannot reach. This bar and its master twin DROP: neither has a
         # preferred twin that captures the `coord_rank*` groups they capture.
         hedged_by_tail: [*degree_hedges]
+        # A parenthesis restating the preceding degree alternatives is not another bar.
+        suppressed_by_sentence:
+          - 'required\s*\(\s*MSc,\s*(?=Ph\.?D\.?,?\s+or\s+equivalent\s*\))'
         pattern: "(?:(?P<coord_rank4_a>Master['’‘]?s?|(?<![\\w.])M\\.?S\\.?(?!\\w)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:Ph\\.?D\\.?|Doctorate|Doctoral\\s+degree|Doctor\\s+of\\s+(?:Philosophy|Science|Engineering))(?:\\s*(?:,\\s*)?(?:or|/)\\s*(?P<coord_rank4_b>Master['’‘]?s?|(?<![\\w.])M\\.?S\\.?(?!\\w)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?)?\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*(?:(?P<equivalent_years>\\d{1,2})\\s*\\+?\\s*years?\\s+of\\s+)?equivalent(?P<equivalent_scope>\\s+(?:professional\\s+|relevant\\s+|industry\\s+|hands-on\\s+|work\\s+|research\\s+)?experience\\s+(?:working\\s+in|related\\s+to|focused\\s+on|specific\\s+to|within|in|with|using|on|building|developing|designing|as|leading|managing|supporting)\\b)?"
       - id: master_or_equivalent_required
         requiredness: required
@@ -1797,7 +2080,7 @@ families:
         scope: sentence
         required_rank: 4
         requirement_text: "A master's degree is required"
-        pattern: "(?:(?P<coord_rank3_a>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:(?:Master['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Business\\s+Administration|Applied\\s+Science))?|(?<![\\w.])M\\.?S\\.?(?!\\w)(?!\\s*(?:Office|Excel|Word|PowerPoint|Outlook|Project|Teams|SQL|Access|Visio|Dynamics|Azure|365|Exchange|SharePoint|Windows|Server)\\b)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?|(?<!\\w)(?:Graduate|Advanced)\\s+degree)(?:\\s*(?:,\\s*)?(?:or|/)\\s*(?P<coord_rank3_b>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?)?\\s*(?:is\\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\\s+must|a\\s+requirement|non-negotiable)(?!\\w)|(?:require[sd]?(?:\\s+to\\s+(?:have|hold|possess))?|must\\s+(?:have|hold|possess|be)|(?:will\\s+)?needs?|(?<!\\w)mandator(?:y|ily)(?!\\w))\\s*:?\\s*(?:at\\s+least\\s+|a\\s+minimum\\s+of\\s+)?(?:(?:an?\\s+)?(?P<coord_rank3_c>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:(?!\\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\\b)[^.]){0,20}(?:Master['’‘]?s?|(?<![\\w.])M\\.?S\\.?(?!\\w)(?!\\s*(?:Office|Excel|Word|PowerPoint|Outlook|Project|Teams|SQL|Access|Visio|Dynamics|Azure|365|Exchange|SharePoint|Windows|Server)\\b)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w)|(?<!\\w)(?:Graduate|Advanced)\\s+degree)(?:\\s*(?:,\\s*)?(?:or|/)\\s*(?P<coord_rank3_d>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate))?(?![\\w-])"
+        pattern: "(?:(?P<coord_rank3_a>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:(?:Master['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Business\\s+Administration|Applied\\s+Science))?|(?<![\\w.])M\\.?S\\.?(?!\\w)(?!\\s*(?:Office|Excel|Word|PowerPoint|Outlook|Project|Teams|SQL|Access|Visio|Dynamics|Azure|365|Exchange|SharePoint|Windows|Server)\\b)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?|(?<!\\w)(?:Graduate|Advanced)\\s+degree)(?:\\s*(?:,\\s*)?(?:or|/)\\s*(?P<coord_rank3_b>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?)?\\s*(?:is\\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\\s+must|a\\s+requirement|non-negotiable)(?!\\w)|(?:require(?:[sd]?|ments?(?=\\s*(?::|include\\b)))\\b(?!\\s*\\(\\s*MSc,\\s*Ph\\.?D\\.?,?\\s+or\\s+equivalent\\s*\\))(?:\\s+to\\s+(?:have|hold|possess))?|must\\s+(?:have|hold|possess|be)|(?:will\\s+)?needs?|(?<!\\w)mandator(?:y|ily)(?!\\w))\\s*:?\\s*(?:at\\s+least\\s+|a\\s+minimum\\s+of\\s+)?(?:(?:an?\\s+)?(?P<coord_rank3_c>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:(?!\\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\\b)[^.]){0,20}(?:Master['’‘]?s?|(?<![\\w.])M\\.?S\\.?(?!\\w)(?!\\s*(?:Office|Excel|Word|PowerPoint|Outlook|Project|Teams|SQL|Access|Visio|Dynamics|Azure|365|Exchange|SharePoint|Windows|Server)\\b)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w)|(?<!\\w)(?:Graduate|Advanced)\\s+degree)(?:\\s*(?:,\\s*)?(?:or|/)\\s*(?P<coord_rank3_d>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate))?(?![\\w-])(?![\\s.,;:'’‘]*(?:s\\s*)?(?:degree\\s*)?(?:(?:or|/)\\s+(?:other\\s+)?(?:(?:advanced|graduate)\\s+degree|MBA)\\s+|/MBA\\s+)?(?:is\\s+)?(?:preferred|preferably|desirable|ideally)\\b)"
         abstain_by_adjacent: [*degree_equivalence]
         suppressed_by_unit: [*degree_in_field]
       - id: bachelor_or_equivalent_required
@@ -1868,7 +2151,7 @@ families:
         scope: sentence
         required_rank: 3
         requirement_text: "A bachelor's degree is required"
-        pattern: "(?:Bachelor['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Applied\\s+Science|Business\\s+Administration))?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s*(?:is\\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\\s+must|a\\s+requirement|non-negotiable)(?!\\w)|(?:require[sd]?(?:\\s+to\\s+(?:have|hold|possess))?|must\\s+(?:have|hold|possess|be)|(?:will\\s+)?needs?|(?<!\\w)mandator(?:y|ily)(?!\\w))\\s*:?\\s*(?:at\\s+least\\s+|a\\s+minimum\\s+of\\s+)?(?:(?!\\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\\b)[^.]){0,20}(?:Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)(?![\\w-])"
+        pattern: "(?:Bachelor['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Applied\\s+Science|Business\\s+Administration))?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s*(?:is\\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\\s+must|a\\s+requirement|non-negotiable)(?!\\w)|(?:require[sd]?(?:\\s+to\\s+(?:have|hold|possess))?|must\\s+(?:have|hold|possess|be)|(?:will\\s+)?needs?|(?<!\\w)mandator(?:y|ily)(?!\\w))\\s*:?\\s*(?:at\\s+least\\s+|a\\s+minimum\\s+of\\s+)?(?:(?!\\b(?:and|but|while|whereas|preferred|desirable|ideally|bonus|plus|desired|nice|for|in|of|at|on|from|by|with|as|within|under|across)\\b)[^.]){0,20}(?:Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)(?![\\w-])(?![\\s.,;:'’‘]*(?:s\\s*)?(?:degree\\s*)?(?:is\\s+)?(?:preferred|preferably|desirable|ideally)\\b)"
         abstain_by_adjacent: [*degree_equivalence]
         suppressed_by_unit: [*degree_in_field]
       # "Bachelor's degree in X is required" is the single most common degree phrasing and
@@ -1904,7 +2187,7 @@ families:
         # its requirement marker before the level, so the marker-last form matched nothing
         # while the plain bachelor_required correctly stood down on "degree in X" -> the most
         # common degree sentence in existence produced ZERO rows.
-        pattern: "(?:Bachelor['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Applied\\s+Science|Business\\s+Administration))?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s+in\\s+(?:(?=(?P<study_field>(?:(?!\\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\\b)[^.;:]){2,160})))?(?:(?!\\b(?:preferred|desirable|desired|advantageous|nice(?:\\s+|-)to(?:\\s+|-)have|bonus|ideally|a\\s+plus|plus)\\b)[^.;:]){2,160}?(?:is\\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\\s+must|a\\s+requirement|non-negotiable)(?!\\w)|(?:require[sd]?(?:\\s+to\\s+(?:have|hold|possess))?|must\\s+(?:have|hold|possess|be)|(?:will\\s+)?needs?|(?<!\\w)mandator(?:y|ily)(?!\\w))\\s*:?\\s*(?:at\\s+least\\s+|a\\s+minimum\\s+of\\s+)?(?:an?\\s+)?(?:Bachelor['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Applied\\s+Science|Business\\s+Administration))?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s+in\\s+(?:(?=(?P<study_field_alt>(?:(?!\\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\\b)[^.;:]){2,160})))?\\S"
+        pattern: "(?:(?P<coord_rank2_a>Associate['’‘]?s?(?:\\s+degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:Bachelor['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Applied\\s+Science|Business\\s+Administration))?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate))\\s*(?:degree)?\\s+in\\s+(?:(?=(?P<study_field>(?:(?!\\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\\b)[^.;:]){2,160})))?(?:(?!\\b(?:preferred|desirable|desired|advantageous|nice(?:\\s+|-)to(?:\\s+|-)have|bonus|ideally|a\\s+plus|plus)\\b)[^.;:]){2,160}?(?:is\\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\\s+must|a\\s+requirement|non-negotiable)(?!\\w)|(?:require[sd]?(?:\\s+to\\s+(?:have|hold|possess))?|must\\s+(?:have|hold|possess|be)|(?:will\\s+)?needs?|(?<!\\w)mandator(?:y|ily)(?!\\w))\\s*:?\\s*(?:at\\s+least\\s+|a\\s+minimum\\s+of\\s+)?(?:an?\\s+)?(?:(?P<coord_rank2_c>Associate['’‘]?s?(?:\\s+degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:Bachelor['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Applied\\s+Science|Business\\s+Administration))?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate))\\s*(?:degree)?\\s+in\\s+(?:(?=(?P<study_field_alt>(?:(?!\\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\\b)[^.;:]){2,160})))?\\S"
         # No "degree\s+in\s+\S" suppressor here: on THIS pattern it is self-defeating. It
         # matches outside its own span in any posting that names a field twice, so
         # "A Bachelor's degree in CS is required. A Master's degree in Physics is preferred."
@@ -1951,12 +2234,12 @@ families:
           - "\\b(?:students|candidates|applicants|holders|majors)\\b|encouraged\\s+to\\s+apply"
           # A higher degree stands this floor down unless directly offered after `or`,
           # with an optional article. Any other higher mention still stands it down (D-672).
-          - '(?:(?<!\bor)(?<!\ba)(?<!\ban)(?<!\s)\s+(?:an?\s+)?|(?<![\w\s])an?\s+|(?<!\s))(?:master|doctora|ph\.?\s?d\.?|(?:graduate|advanced)\s+degree)'
+          - '(?:(?<!\bor)(?<!\ba)(?<!\ban)(?<!\s)(?<!preferably)\s+(?:an?\s+)?|(?<![\w\s])an?\s+|(?<!\s))(?:master|doctora|ph\.?\s?d\.?|(?:graduate|advanced)\s+degree)'
         hedged_by_tail: [*degree_hedges]
         hedged_as: bachelor_in_field_listed_preferred
         suppressed_by_unit: [*degree_hedges]
         abstain_by_adjacent: [*degree_equivalence]
-        pattern: '^\s*(?:[•‣●▪◦·*–-]\s*)?(?:an?\s+)?(?:Bachelor[''’‘]?s?(?:\s+of\s+(?:Science|Arts|Engineering|Applied\s+Science|Business\s+Administration))?|(?<![\w.])B\.?S\.?(?!\w)|(?<![\w.])B\.?A\.?(?!\w)|(?<![\w.])B\.?Sc\.?(?!\w)|(?<![\w.])B\.?Eng\.?(?!\w)|Undergraduate)(?:\s*(?:degree)?\s*(?:,\s*)?(?:or|/)\s*(?:Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|Graduate)(?:\s*(?:degree)?\s*(?:,\s*)?(?:or|/)\s*(?:Ph\.?D\.?|Doctorate|Doctoral))?)?\s*(?:degree)?(?:\s+or\s+(?:above|higher))?\s+in\s+(?:(?=(?P<study_field>(?:(?!\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\b)[^.;:]){2,160})))?\S(?![^.;:]*?(?<!\w)(?:required|mandatory|necessary|essential|compulsory|needed|a\s+must|a\s+requirement|non-negotiable)(?!\w))'
+        pattern: '^\s*(?:[•‣●▪◦·*–-]\s*)?(?:an?\s+)?(?:(?P<coord_rank2_a>Associate[''’‘]?s?(?:\s+degree)?\s*(?:,\s*)?(?:or|/)\s*)?(?:Bachelor[''’‘]?s?(?:\s+of\s+(?:Science|Arts|Engineering|Applied\s+Science|Business\s+Administration))?|(?<![\w.])B\.?S\.?(?!\w)|(?<![\w.])B\.?A\.?(?!\w)|(?<![\w.])B\.?Sc\.?(?!\w)|(?<![\w.])B\.?Eng\.?(?!\w)|Undergraduate))(?:\s*(?:degree)?\s*(?:,\s*)?(?:or|/)\s*(?:Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|Graduate)(?:\s*(?:degree)?\s*(?:,\s*)?(?:or|/)\s*(?:Ph\.?D\.?|Doctorate|Doctoral))?)?\s*(?:degree)?(?:\s+\(\s*or\s+preferably[^)]*\)|\s+or\s+(?:above|higher))?\s+in\s+(?:(?=(?P<study_field>(?:(?!\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\b)[^.;:]){2,160})))?\S(?![^.;:]*?(?<!\w)(?:required|mandatory|necessary|essential|compulsory|needed|a\s+must|a\s+requirement|non-negotiable)(?!\w))'
       # Its hedged row: no preferred wording of its own writes one, so it is carried (T173).
       - id: bachelor_in_field_listed_preferred
         requiredness: preferred
@@ -1965,6 +2248,29 @@ families:
         required_rank: 3
         carrier: true
         requirement_text: "A bachelor's degree in a named field is preferred"
+      # As with a listed bachelor's degree, a bare list item can clear but never reject.
+      - id: doctorate_in_field_listed
+        requiredness: required
+        implies: degree_listed_with_field
+        scope: sentence
+        required_rank: 5
+        requirement_text: "A doctorate in a named field is listed as a qualification"
+        unmet_abstains: true
+        suppressed_by_sentence:
+          - "\\bor\\s+(?:at\\s+least\\s+)?(?:\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\\s*\\+?\\s*(?:years?|yrs?)(?!\\w)"
+          - "\\bor\\s+(?:be\\s+)?(?:currently\\s+)?(?:pursuing|enrolled|working\\s+toward|completing|in\\s+progress)"
+        hedged_by_tail: [*degree_hedges]
+        hedged_as: doctorate_in_field_listed_preferred
+        suppressed_by_unit: [*degree_hedges]
+        abstain_by_adjacent: [*degree_equivalence]
+        pattern: '^\s*(?:[•‣●▪◦·*–-]\s*)?(?:an?\s+)?(?:Ph\.?D\.?|Doctorate|Doctoral\s+degree|Doctor\s+of\s+(?:Philosophy|Science|Engineering))(?:\s*(?:degree)?\s*(?:,\s*)?(?:or|/)\s*(?P<coord_rank4_a>Master[''’‘]?s?|(?<![\w.])M\.?S\.?(?!\w)|(?<![\w.])M\.?Sc\.?(?!\w)|(?<![\w.])M\.?Eng\.?(?!\w)|Graduate))?\s*(?:degree)?\s+in\s+(?:(?=(?P<study_field>(?:(?!\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\b)[^.;:]){2,160})))?\S(?![^.;:]*?(?<!\w)(?:required|mandatory|necessary|essential|compulsory|needed|a\s+must|a\s+requirement|non-negotiable)(?!\w))'
+      - id: doctorate_in_field_listed_preferred
+        requiredness: preferred
+        implies: degree_preferred
+        scope: sentence
+        required_rank: 5
+        carrier: true
+        requirement_text: "A doctorate in a named field is preferred"
       - id: master_in_field_required
         requiredness: required
         implies: degree_required_with_field
@@ -1974,16 +2280,29 @@ families:
         pattern: "(?:(?P<coord_rank3_a>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:(?:Master['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Business\\s+Administration|Applied\\s+Science))?|(?<![\\w.])M\\.?S\\.?(?!\\w)(?!\\s*(?:Office|Excel|Word|PowerPoint|Outlook|Project|Teams|SQL|Access|Visio|Dynamics|Azure|365|Exchange|SharePoint|Windows|Server)\\b)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?|(?<!\\w)(?:Graduate|Advanced)\\s+degree)(?:\\s*(?:,\\s*)?(?:or|/)\\s*(?P<coord_rank3_b>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?)?\\s+in\\s+(?:(?=(?P<study_field>(?:(?!\\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\\b)[^.;:]){2,160})))?(?:(?!\\b(?:preferred|desirable|desired|advantageous|nice(?:\\s+|-)to(?:\\s+|-)have|bonus|ideally|a\\s+plus|plus)\\b)[^.;:]){2,160}?(?:is\\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\\s+must|a\\s+requirement|non-negotiable)(?!\\w)|(?:require[sd]?(?:\\s+to\\s+(?:have|hold|possess))?|must\\s+(?:have|hold|possess|be)|(?:will\\s+)?needs?|(?<!\\w)mandator(?:y|ily)(?!\\w))\\s*:?\\s*(?:at\\s+least\\s+|a\\s+minimum\\s+of\\s+)?(?:an?\\s+)?(?:(?P<coord_rank3_c>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:(?:Master['’‘]?s?(?:\\s+of\\s+(?:Science|Arts|Engineering|Business\\s+Administration|Applied\\s+Science))?|(?<![\\w.])M\\.?S\\.?(?!\\w)(?!\\s*(?:Office|Excel|Word|PowerPoint|Outlook|Project|Teams|SQL|Access|Visio|Dynamics|Azure|365|Exchange|SharePoint|Windows|Server)\\b)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?|(?<!\\w)(?:Graduate|Advanced)\\s+degree)(?:\\s*(?:,\\s*)?(?:or|/)\\s*(?P<coord_rank3_d>Bachelor['’‘]?s?|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|Undergraduate)\\s*(?:degree)?)?\\s+in\\s+(?:(?=(?P<study_field_alt>(?:(?!\\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\\b)[^.;:]){2,160})))?\\S"
         # See bachelor_in_field_required: the "degree in" suppressor is self-defeating here.
         abstain_by_adjacent: [*degree_equivalence]
-      # FINDING 56: the bachelor and master levels each had an in-field pattern and the
-      # doctorate had none, so "A Ph.D. in Physics is required." produced ZERO rows and told a
-      # candidate with a bachelor's they were eligible. Modelled exactly on
-      # master_in_field_required, one rank up. `doctorate_required`'s "degree in" stand-down
-      # could never cover this: "Ph.D. in Physics" contains no token `degree`, which is also
-      # why "Must have a Ph.D. in Physics." resolved a wrong `met` for any doctorate holder
-      # regardless of field. Now both doctorate patterns fire on that sentence and the
-      # exclusive group resolves it `uncertain`, which is the honest answer: the two patterns
-      # disagree about whether the sentence names a field at all, and a conflicted group is
-      # never resolved by either arm.
+      # A parenthetical qualification can separate the level from the field.
+      - id: advanced_degree_in_field_listed
+        requiredness: required
+        implies: degree_listed_with_field
+        scope: sentence
+        required_rank: 4
+        requirement_text: "An advanced degree in a named field is listed as a qualification"
+        unmet_abstains: true
+        suppressed_by_sentence:
+          - "\\bor\\s+(?:at\\s+least\\s+)?(?:\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)\\s*\\+?\\s*(?:years?|yrs?)(?!\\w)"
+          - "\\bor\\s+(?:be\\s+)?(?:currently\\s+)?(?:pursuing|enrolled|working\\s+toward|completing|in\\s+progress)"
+        hedged_by_tail: [*degree_hedges]
+        hedged_as: advanced_degree_in_field_listed_preferred
+        suppressed_by_unit: [*degree_hedges]
+        abstain_by_adjacent: [*degree_equivalence]
+        pattern: '^\s*(?:[•‣●▪◦·*–-]\s*)?(?:an?\s+)?(?:Graduate|Advanced)\s+degree\s*\(\s*(?:Master[''’‘]?s?|M\.?S\.?c?\.?)\s*(?:or|/)\s*Ph\.?D\.?\s*\)\s+in\s+(?:(?=(?P<study_field>(?:(?!\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\b)[^.;:]){2,160})))?\S(?![^.;:]*?(?<!\w)(?:required|mandatory|necessary|essential|compulsory|needed|a\s+must|a\s+requirement|non-negotiable)(?!\w))'
+      - id: advanced_degree_in_field_listed_preferred
+        requiredness: preferred
+        implies: degree_preferred
+        scope: sentence
+        required_rank: 4
+        carrier: true
+        requirement_text: "An advanced degree in a named field is preferred"
       - id: doctorate_in_field_required
         requiredness: required
         implies: degree_required_with_field
@@ -1993,6 +2312,32 @@ families:
         pattern: "(?:(?P<coord_rank4_a>Master['’‘]?s?|(?<![\\w.])M\\.?S\\.?(?!\\w)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:Ph\\.?D\\.?|Doctorate|Doctoral\\s+degree|Doctor\\s+of\\s+(?:Philosophy|Science|Engineering))(?:\\s*(?:,\\s*)?(?:or|/)\\s*(?P<coord_rank4_b>Master['’‘]?s?|(?<![\\w.])M\\.?S\\.?(?!\\w)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?)?\\s*(?:degree)?\\s+in\\s+(?:(?=(?P<study_field>(?:(?!\\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\\b)[^.;:]){2,160})))?(?:(?!\\b(?:preferred|desirable|desired|advantageous|nice(?:\\s+|-)to(?:\\s+|-)have|bonus|ideally|a\\s+plus|plus)\\b)[^.;:]){2,160}?(?:is\\s+)?(?:required|mandatory|necessary|essential|compulsory|needed|a\\s+must|a\\s+requirement|non-negotiable)(?!\\w)|(?:require[sd]?(?:\\s+to\\s+(?:have|hold|possess))?|must\\s+(?:have|hold|possess|be)|(?:will\\s+)?needs?|(?<!\\w)mandator(?:y|ily)(?!\\w))\\s*:?\\s*(?:at\\s+least\\s+|a\\s+minimum\\s+of\\s+)?(?:an?\\s+)?(?:(?P<coord_rank4_c>Master['’‘]?s?|(?<![\\w.])M\\.?S\\.?(?!\\w)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?\\s*(?:,\\s*)?(?:or|/)\\s*)?(?:Ph\\.?D\\.?|Doctorate|Doctoral\\s+degree|Doctor\\s+of\\s+(?:Philosophy|Science|Engineering))(?:\\s*(?:,\\s*)?(?:or|/)\\s*(?P<coord_rank4_d>Master['’‘]?s?|(?<![\\w.])M\\.?S\\.?(?!\\w)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w))\\s*(?:degree)?)?\\s*(?:degree)?\\s+in\\s+(?:(?=(?P<study_field_alt>(?:(?!\\b(?:and|with|required|require|requires|mandatory|necessary|essential|compulsory|needed|preferred|desirable|desired|advantageous|nice|bonus|ideally|plus|experience)\\b)[^.;:]){2,160})))?\\S"
         # See bachelor_in_field_required: the "degree in" suppressor is self-defeating here.
         abstain_by_adjacent: [*degree_equivalence]
+      # A lower degree cannot meet a professional doctorate. Even a doctorate does
+      # not identify the profession, so leave its field unresolved.
+      - id: degree_in_progress
+        requiredness: required
+        implies: degree_required
+        scope: sentence
+        required_rank: 5
+        unmet_abstains: true
+        requirement_text: "The degree may still be in progress"
+        hedged_by_tail: [*degree_hedges]
+        pattern: '\b(?:currently\s+)?(?:has|have|holds?|possess(?:es)?)\s*,?\s+or\s+(?:(?:is|are)\s+)?in\s+the\s+process\s+of\s+obtaining\s*,?\s+(?:an?\s+)?(?:(?P<coord_rank3_a>Bachelor[\x27’‘]?s?)|(?P<coord_rank4_a>Master[\x27’‘]?s?)|Ph\.?D\.?|Doctoral)\s+degree\b'
+      - id: professional_doctorate_required
+        requiredness: required
+        implies: degree_required_with_field
+        scope: sentence
+        required_rank: 5
+        requirement_text: "A professional doctorate is required"
+        pattern: "(?<![\\w.])(?:M\\.?D\\.?\\s*,\\s*D\\.?O\\.?\\s*,?\\s+or\\s+equivalent\\s+medical\\s+degree|(?:Doctor\\s+of\\s+(?:Medicine|Physical\\s+Therapy|Osteopathic\\s+Medicine|Veterinary\\s+Medicine|Pharmacy|Dental\\s+(?:Medicine|Surgery)|Optometry|Podiatric\\s+Medicine|Nursing\\s+Practice)|Juris\\s+Doctor)(?:\\s*\\([^)]{1,12}\\))?|M\\.?D\\.?|(?-i:D\\.?O\\.?)|D\\.?P\\.?T\\.?|D\\.?V\\.?M\\.?|V\\.?M\\.?D\\.?|Pharm\\.?D\\.?|D\\.?D\\.?S\\.?|D\\.?M\\.?D\\.?|J\\.?D\\.?)(?:\\s+degree)?\\s+(?:(?:is\\s+)?(?:required|mandatory|necessary|essential)\\b|from\\s+an?\\s+(?:fully\\s+)?(?:ABA\\s+)?accredited\\b)"
+        suppressed_by_unit: [*degree_hedges]
+        hedged_by_tail: [*degree_hedges]
+        abstain_by_sentence:
+          - '\b(?:bachelor|master|B\.?S\.?\s+in)\b|\bor\s+(?:an?\s+)?(?:NP|PA)\b'
+        subject_suppressors:
+          - "\\b(?:pursue|pursuing|pursued|planning\\s+to\\s+pursue|currently\\s+pursuing|enrolled\\s+in|student\\s+in)\\b"
+        abstain_by_adjacent:
+          - "equivalent\\s+combination\\s+of\\s+(?:education|experience)|combination\\s+of\\s+education\\s*(?:,|and|or)\\s*(?:experience|training)|may\\s+be\\s+substituted|in\\s+lieu\\s+of"
       - id: any_degree_required
         requiredness: required
         implies: degree_required
@@ -2009,6 +2354,12 @@ families:
         suppressed_by_unit:
           - "bachelor|master|doctora|ph\\.?d\\.?|associate|advanced|undergraduate|graduate|(?<![\\w.])B\\.?S\\.?(?!\\w)|(?<![\\w.])B\\.?A\\.?(?!\\w)|(?<![\\w.])B\\.?Sc\\.?(?!\\w)|(?<![\\w.])B\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?S\\.?(?!\\w)(?!\\s*(?:Office|Excel|Word|PowerPoint|Outlook|Project|Teams|SQL|Access|Visio|Dynamics|Azure|365|Exchange|SharePoint|Windows|Server)\\b)|(?<![\\w.])M\\.?Sc\\.?(?!\\w)|(?<![\\w.])M\\.?Eng\\.?(?!\\w)|(?<![\\w.])M\\.?B\\.?A\\.?(?!\\w)"
           - *degree_in_field
+          - 'Doctor\s+of\s+(?:Physical\s+Therapy|Medicine|Osteopathic|Veterinary|Pharmacy|Dental|Optometry|Podiatric|Nursing\s+Practice)|\b(?:M\.?D|D\.?O|DPT|DVM|VMD|PharmD|J\.?D)\b'
+        # The degree's label or an enumerated medical degree can cross a clause break.
+        suppressed_by_sentence:
+          - 'M\.?D\.?\s*,\s*D\.?O\.?\s*,?\s+or\s+equivalent\s+medical'
+        suppressed_by_predicate:
+          - '\s*:\s*(?:bachelor|master|doctorate|ph\.?d\.?)'
       # Hedged counterparts of the two common *_or_equivalent patterns. Without them
       # "A Bachelor's degree or 6 years of equivalent experience is preferred." fired the
       # REQUIRED pattern and told a candidate with neither that they were ineligible for a
@@ -2113,12 +2464,14 @@ families:
       # under a blocker policy. Bare `this` is still allowed because "This is a contract
       # position." is the commonest true form and `this` has no other referent at the start of
       # a posting's employment note; `the` now requires an explicit role noun.
+      # Consume the whole field value before checking for a permanent alternative.
+      # Backtracking from "Freelance / Contract / Full-time" to "Freelance" loses it.
       - id: contract_engagement_declared
         requiredness: required
         implies: non_permanent_role
         scope: sentence
         requirement_text: "This is a contract engagement rather than permanent employment"
-        pattern: '(?:this(?:\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment|vacancy))?|the\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment|vacancy))\s+(?:is|will\s+be)\s+(?:(?:an?|on\s+an?)\s+)?(?:\w+\s+){0,2}?(?:\d+[-\s]?(?:month|week|year)\s+)?(?:contract|contract-to-hire|fixed[-\s]term)(?:\s+(?:position|role|engagement|assignment|opportunity|basis))?(?!\w)|\bcontract\s+(?:position|role|assignment|engagement)\b|\b\d+[-\s]?month\s+contract\b|\bfixed[-\s]term\s+(?:contract|position|role|appointment)\b'
+        pattern: '(?:this(?:\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment|vacancy))?|the\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment|vacancy))\s+(?:is|will\s+be)\s+(?:(?:an?|on\s+an?)\s+)?(?:(?!\bcontingent\b)\w+\s+){0,2}?(?:\d+[-\s]?(?:month|week|year)\s+)?(?:contract|contract-to-hire|fixed[-\s]term)(?:\s+(?:position|role|engagement|assignment|opportunity|basis))?(?!\w)|\bcontract\s+(?:position|role|assignment|engagement)\b|\b\d+[-\s]?month\s+contract\b|\bfixed[-\s]term\s+(?:contract|position|role|appointment)\b|\b(?:employment\s+type|position\s+type|job\s+type|emp\s*status|job\s+status)\s*:?\s*(?>contract(?:\s*/\s*w-?2\b|\s*\(\s*w-?2\s*\))?|freelance\s*(?:/\s*contract\b)?)(?![\w-])(?!\s*(?:,|/|\||&|or\b|and\b)\s*(?:full|permanent|fte|direct|regular))'
         # Benign nouns that make `contract` a DOCUMENT rather than an engagement. Both arms are
         # LOOKAHEAD-TERMINATED so the match ends immediately before `contract` and therefore
         # lies outside the detection span, which is the only way _suppressed can ever drop it.
@@ -2128,6 +2481,10 @@ families:
         # so the tighter scope is both sufficient and safer.
         suppressed_by_unit:
           - &contract_document '(?:customer|government|client|api|service|test|smart|social|defen[cs]e|federal|vendor|supplier|commercial|employment|labor|labour|union|lease|insurance|construction)\s+(?=contract)'
+          # BENEFITS PROSE: "Temporary employees may be eligible for ... benefits depending on
+          # their Fixed Term Contract" (Webflow) is a generic eligibility rule, not this role's
+          # declaration. Lookahead ends the match before `Fixed`, outside the span.
+          - 'depending\s+on\s+(?:their|your)\s+(?=fixed[-\s]term\s+contract\b)'
         # BEFORE-ONLY, because the direction is the whole point. The frame-free arms below
         # (`contract position`, `12 month contract`, `contract-to-hire`) carry most of this
         # family's recall -- 73 of its 105 corpus matches against the framed arm's 32 -- so
@@ -2192,7 +2549,14 @@ families:
         # both wrong. "Temporary position" and "temporary role" are what a POSTING calls itself.
         # The framed arm above still accepts `assignment`, because there the subject has already
         # established that the sentence is about this job.
-        pattern: '(?:this(?:\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment|vacancy))?|the\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment|vacancy))\s+(?:is|will\s+be)\s+(?:(?:an?|on\s+an?)\s+)?(?:\d+[-\s]?(?:month|week|year)\s+)?temporary\s+(?:position|role|engagement|assignment|opportunity|contract|employee|worker|hire)(?!\w)|\btemporary\s+(?:position|role)\b'
+        # K1/K2 labelled + duration. `non-temporary` must not fire the frame-free arm: `\b`
+        # sits between `-` and `t`, so require `temporary` not preceded by a word char or `-`.
+        # Labeled fields ("Position Type: Temporary (Fixed Term)", "Job Type: Temporary") declare
+        # the type outright. A MENU value ("Full-Time, Contract, Temporary") is not matched: the
+        # label must be followed immediately by the value, so a leading Full-time term blocks it.
+        # The `not to exceed (10) months` tail is consumed into the framed span, so declare `not`.
+        consumes_cues: ["not"]
+        pattern: '(?:this(?:\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment|vacancy))?|the\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment|vacancy))\s+(?:is|will\s+be)\s+(?:(?:an?|on\s+an?)\s+)?(?:\d+[-\s]?(?:month|week|year)\s+)?temporary\s+(?:position|role|engagement|assignment|opportunity|contract|employee|worker|hire)(?:\s+with\s+an?\s+expected\s+duration\s+not\s+to\s+exceed\s*\(?\d{1,3}\)?\s*months?)?(?!\w)|(?<![\w-])temporary\s+(?:position|role)\b|\b(?:employment\s+type|position\s+type|job\s+type|emp\s*status|job\s+status|type\s+of\s+position)\s*:?\s*temporary(?:\s*\(\s*fixed\s+term\s*\))?+(?![\w-])(?!\s*(?:,|/|\||&|or\b|and\b)\s*(?:full|permanent|fte|direct|regular))|(?<![\w-])temporary\s*\(\s*fixed\s+term\s*\)(?!\s*(?:,|/|\||&|or\b|and\b)\s*(?:full|permanent|fte|direct|regular))'
         subject_suppressors: [*contract_staffing_subject]
       - id: independent_contractor_declared
         requiredness: required
@@ -2214,7 +2578,11 @@ families:
         # `w-2 contract` is on contract_engagement_declared instead of here, because a
         # staffing-agency W-2 contract is emphatically NOT 1099 work and this pattern's
         # requirement_text is persisted immutably.
-        suppressed_by_sentence: [*contract_refusal]
+        suppressed_by_sentence:
+          - *contract_refusal
+          # 'service-to-service (C2C) auth' is authentication the role builds, not corp-to-corp.
+          # Lookahead ends the match just before `C2C`, so it lies outside the span and drops it.
+          - 'service[-\s]to[-\s]service\s*\(\s*(?=\bc2c\b)'
         pattern: '(?<!\w)(?:c2c|corp[-\s]?to[-\s]?corp(?:oration)?)(?!\w)|(?<!\w)1099\s+(?:contractor|basis|position|role|worker|employee|independent\s+contractor)|(?:this(?:\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment)?)?|the\s+(?:role|position|job|posting|opening|opportunity|engagement|assignment))\s+(?:is|will\s+be)\s+(?:(?:an?|on\s+an?)\s+)?(?:\w+\s+){0,3}?independent\s+contractor|(?:engaged|retained|classified|hired|paid|compensated)\s+as\s+(?:an?\s+)?independent\s+contractor|\bas\s+an?\s+independent\s+contractor\s+you\b|\bon\s+a\s+1099\s+basis\b'
       - id: permanent_fte_declared
         requiredness: required
@@ -2311,7 +2679,7 @@ families:
         # `as an intern ... you will` now refuses a JOB TITLE. "As an Intern Program Manager,
         # you will own the summer cohort end to end." matched it, and the mentor stand-down
         # could not help because its match starts INSIDE the span.
-        pattern: '(?:this(?:\s+(?:role|position|job|posting|opening|opportunity|internship|programme|program))?|the\s+(?:role|position|job|posting|opening|opportunity|internship))\s+(?:is|will\s+be)\s+(?:an?\s+)?(?:paid\s+|unpaid\s+|full[-\s]?time\s+|part[-\s]?time\s+|\d{1,2}[-\s]?(?:week|month)\s+|\d{4}\s+|summer\s+|fall\s+|autumn\s+|spring\s+|winter\s+){0,3}(?:internship|co-?op)(?!\w)|\bas\s+an?\s+intern(?![\s-]*(?:program|programme|manager|coordinator|lead|supervisor|director|recruiter|mentor))\b[^.]{0,40}\byou\s+will\b|(?:apply|applying|application)\s+(?:for|to)\s+(?:our\s+|the\s+)?(?:(?:\d{4}|summer|fall|autumn|spring|winter)\s+){0,3}(?:internship|co-?op)(?!\w)|\bthis\s+internship\b'
+        pattern: '(?:this(?:\s+(?:role|position|job|posting|opening|opportunity|internship|programme|program))?|the\s+(?:role|position|job|posting|opening|opportunity|internship))\s+(?:is|will\s+be)\s+(?:an?\s+)?(?:paid\s+|unpaid\s+|full[-\s]?time\s+|part[-\s]?time\s+|\d{1,2}[-\s]?(?:week|month)\s+|\d{4}\s+|summer\s+|fall\s+|autumn\s+|spring\s+|winter\s+){0,3}(?:internship|co-?op)(?!\w)|\bas\s+an?\s+intern(?![\s-]*(?:program|programme|manager|coordinator|lead|supervisor|director|recruiter|mentor))\b[^.]{0,40}\byou\s+will\b|(?:apply|applying|application)\s+(?:for|to)\s+(?:our\s+|the\s+)?(?:(?:\d{4}|summer|fall|autumn|spring|winter)\s+){0,3}(?:internship|co-?op)(?!\w)|\bthis\s+internship\b|\bentire\s+(?:\d+(?:[-\s]\d+)?[-\s]?(?:weeks?|months?)\s+)?(?:internship|co-?op)(?!\w)|(?<!if\syou\sare\s)(?<!if\syou[\x27’]re\s)(?<!if\s)\b(?:looking|seeking)\s+for\b[^.\n]{0,60}?\b(?:intern\s+to\s+help|an?\s+(?:\w+\s+){0,4}?internship\b)(?!\w)'
 
   # P10. GRADUATING-COHORT / STUDENT-STATUS GATING. Measured 2026-09-03: 1,059 open bodies
   # require current enrolment and 222 carry a cohort window, and 26 of the 537 leads in the
@@ -2415,13 +2783,18 @@ families:
           # a suppressor whose match is not outside the span cannot fire. Measured: that one
           # posting was a false `unmet` until the lookahead was added.
           - '\bor\s+(?:recently\s+)?(?:completed|graduated|finished|hold|holding|have\s+(?:completed|graduated|obtained))|\b(?:graduate|graduated|degree|alumni)\s+or\b|\bor\s+(?:are\s+)?(?=(?:actively\s+|currently\s+)?(?:pursuing|enrolled)\b)|\bor\s+(?:a\s+)?recent\s+grad'
+          # CONDITIONAL REDIRECT (Hudson River Trading): "If you are currently pursuing your
+          # Bachelor's degree, please apply to our Campus/New Grad opportunities." directs the
+          # pursuer ELSEWHERE; it does not require enrolment here. Lookahead-terminated so the
+          # match ends before `pursuing` and lies outside the span (as above).
+          - '\bif\s+you\s+are\s+(?=(?:actively\s+|currently\s+)?pursuing\b[^.\n]{0,80}?please\s+apply\s+to\b)'
         # T181. Enrolment stated as a preference ("Currently enrolled in a Master's program,
         # preferred.", or under `Nice to have:`) is not a restriction. No preferred twin exists,
         # so a hedged bar DROPS, as the years family's scoped bars do. Tail only, no clause-wide
         # hedge: "Currently enrolled in a Master's program (MBA preferred)." (pv 124909) hedges
         # the MBA, and "a Master's degree (preferred) or Bachelor's degree" (pv 17357) the arm.
         hedged_by_tail: [*bar_hedges]
-        pattern: '\b(?:actively\s+|currently\s+)?(?:enrolled\s+(?:in|at)|pursuing)\s+(?:an?\s+|the\s+|your\s+)?(?:accredited\s+|full[-\s]?time\s+)?(?:university|college|degree\s+program|academic\s+program|(?:bachelor|master|graduate|undergraduate|doctoral|b\.?s\.?|m\.?s\.?|b\.?a\.?|m\.?a\.?|ph\.?\s?d)[\w.''’]*(?:\s+degree)?)'
+        pattern: '\b(?:actively\s+|currently\s+)?(?:enrolled\s+(?:in|at)|pursuing)\s+(?:an?\s+|the\s+|your\s+)?(?:accredited\s+|full[-\s]?time\s+)?(?:university|college|degree\s+program|academic\s+program|(?:bachelor|master|graduate|undergraduate|doctoral|b\.?s\.?|m\.?s\.?|b\.?a\.?|m\.?a\.?|ph\.?\s?d)[\w.''’]*(?:\s+degree)?)|\bcurrent\s+enrollment\s+in\s+(?:an?\s+)?(?:bachelor|master)(?:\s*(?:or|and|/)\s*(?:bachelor|master))?(?:\s+of\s+(?:science|arts|engineering))?\s+(?:degree\s+)?program\b'
       - id: graduation_window_required
         requiredness: required
         implies: graduation_window_required
@@ -2443,4 +2816,35 @@ families:
         # drops: a graduate inside the window still resolves `met`, anyone else `unknown`.
         abstain_by_sentence:
           - '\bor\s+(?:have\s+|has\s+)?graduated\s+(?:with)?in\s+the\s+(?:last|past|previous)\b'
-        pattern: '\bgraduat\w*\s+(?:date\s+)?between\s+(?P<from_month>[A-Za-z]+)\s+(?P<from_year>20\d\d)\s+(?:and|to|through|-|–)\s+(?P<to_month>[A-Za-z]+)\s+(?P<to_year>20\d\d)'
+        pattern: '\bgraduat\w*\s+(?:date\s+)?between\s+(?P<from_month>[A-Za-z]+)\s+(?P<from_year>20\d\d)\s*(?:\b(?:and|to|through)\b|-|–|—)\s*(?P<to_month>[A-Za-z]+)\s+(?P<to_year>20\d\d)'
+      # The same closed window without `between`, as a range or a pair of dates: "an expected
+      # graduation date of December 2026 – June 2027" (Adobe), "graduating December 2026 or
+      # May/June 2027" (Johnson Controls). A pair is read as the span it covers. One date, or an
+      # open bound ("by May 2027", "or later"), is not a window and stays unmatched.
+      - id: graduation_window_expected_date
+        requiredness: required
+        implies: graduation_window_required
+        scope: sentence
+        requirement_text: "The posting restricts applicants to a graduation-date window"
+        hedged_by_tail: [*bar_hedges]
+        abstain_by_sentence:
+          - '\bor\s+(?:have\s+|has\s+)?graduated\s+(?:with)?in\s+the\s+(?:last|past|previous)\b'
+          # Another arm beside the window: a recent graduate, or an equivalent, is admitted too.
+          - &cohort_escape '\brecent(?:ly)?\s+grad|\bequivalent\b|\bor\s+(?:you\s+)?(?:have|has|already|hold)\b|\bearly[-\s]career\b|\bgraduated\s+within\b|\bencouraged?\b'
+        pattern: '\b(?:(?:expected|anticipated|target|planned)\s+graduation(?:\s+dates?)?|graduation\s+dates?|graduating)\s+(?:(?:of|in|is)\s+)?(?P<from_month>(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|spring|summer|fall|autumn|winter)(?:/[A-Za-z]+)?\s+(?P<from_year>20\d\d)\s*(?:-|–|—|/|(?:or|and|to|through)\s)\s*(?:[A-Za-z]+/)?(?P<to_month>(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|spring|summer|fall|autumn|winter)\s+(?P<to_year>20\d\d)(?!\s+or\s+later)'
+      # A cohort by year alone ("graduating in the class of 2026 or 2027", "open to 2026 and 2027
+      # graduates", "Graduation Year: 2025 or 2026"). Years have no months, so the resolver decides
+      # it with a margin (`_resolve_cohort`). The sentence must be about who may apply: a cohort
+      # named as a title ("Software Engineer Graduate - 2027 Start") is not matched. A welcome or alternative
+      # path can clear a matching graduate but cannot reject anyone else.
+      - id: graduation_cohort_required
+        requiredness: required
+        implies: graduation_window_required
+        scope: sentence
+        requirement_text: "The posting restricts applicants to a graduating class"
+        hedged_by_tail: [*bar_hedges]
+        abstain_by_sentence:
+          - *cohort_escape
+          - '\bor\s+(?:currently\s+)?pursuing\b|\bwelcom(?:e|ed)\b'
+          - '\bor\s+(?:(?:less|fewer)\s+than|up\s+to|at\s+least|under)\s+\d+\s+years?\s+of\s+(?:professional\s+)?experience\b'
+        pattern: '(?:\bgraduating\s+(?:in|from|with)\s+(?:the\s+class(?:es)?\s+of\s+)?|\b(?:who\s+)?will\s+graduate\s+in\s+|\b(?:expected|anticipated)\s+graduation(?:\s+(?:date|year))?\s+(?:in|of)\s+|\bgraduation\s+year\s*:?\s*|\bcompleted\s+their\s+(?:first\s+)?degree\s+in\s+)(?P<cohort>20\d\d(?:\s*(?:,\s*(?:(?:or|and)\s+)?|or|and|/|&|(?P<interval>-|–|—|to|through))\s*20\d\d)*+)(?!\w|\s*(?:or\s+(?:later|earlier|before|beyond|after)|\+|and\s+beyond))|\b(?:hiring|intended\s+for|open\s+(?:only\s+)?to|only\s+for|seeking)\s+(?:candidates\s+from\s+)?(?P<cohort_alt>20\d\d\s*(?:or|and|/|&)\s*20\d\d)\s+(?:new\s+|college\s+|university\s+)*grad(?:uate)?s?\b'

@@ -61,6 +61,9 @@ class FieldSpec:
     type: str
     choices: tuple[str, ...]
     ranks: dict[str, int]
+    # Choice -> the ISO-3 countries it stands for, for a field whose values are places. A choice
+    # with no entry names no country.
+    countries: dict[str, frozenset[str]]
 
 
 @dataclass(frozen=True)
@@ -134,7 +137,7 @@ class PatternSpec:
     # Sibling patterns of this family whose row over EXACTLY this pattern's span, abstained or not
     # alike, is the same bar read another way: this pattern then writes no row there (T234).
     yields_to: tuple[str, ...] = ()
-    # D-651. A bar whose requiredness the posting states only by LAYOUT (a bare list item) can
+    # D-651. An ambiguous bar (a bare list item or a degree still in progress) can
     # clear but never fail: the engine renders its `unmet` as `unknown`. Its heading may be one
     # the detector does not read as a preference ("Desired Education:"), and a wrong `unmet`
     # there would be an `ineligible` the posting never stated.
@@ -778,7 +781,28 @@ def _fields(raw: object, where: str, answer_type: str) -> tuple[FieldSpec, ...]:
                 raise CatalogError(
                     f"{where}: field {name!r} ranks a value that is not a choice: {ranked!r}"
                 )
-        fields.append(FieldSpec(name=name, type=field_type, choices=choices, ranks=ranks))
+        raw_countries = entry.get("countries", {})
+        if not isinstance(raw_countries, dict):
+            raise CatalogError(f"{where}: field {name!r} countries must be a mapping")
+        countries: dict[str, frozenset[str]] = {}
+        for choice, codes in raw_countries.items():
+            if choice not in choices:
+                raise CatalogError(
+                    f"{where}: field {name!r} gives countries to a value that is not a choice: "
+                    f"{choice!r}"
+                )
+            if not isinstance(codes, list) or not codes or not all(
+                isinstance(code, str) and re.fullmatch("[A-Z]{3}", code) for code in codes
+            ):
+                raise CatalogError(
+                    f"{where}: field {name!r} choice {choice!r} needs ISO-3 country codes"
+                )
+            countries[choice] = frozenset(codes)
+        fields.append(
+            FieldSpec(
+                name=name, type=field_type, choices=choices, ranks=ranks, countries=countries
+            )
+        )
     if answer_type == "structured":
         if len(fields) < 2:
             raise CatalogError(f"{where}: a structured family needs at least two fields")
