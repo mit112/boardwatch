@@ -226,7 +226,8 @@ def _hedge_opens_an_adjunct(text: str, hi: int, start: int, end: int) -> bool:
         and _ADJUNCT_AFTER_ADVERB.match(text, end) is not None
     )
 _TAIL_NEW_HEAD = re.compile(
-    r"(?<!\w)experiences?\s+(?:in|with|of|on|at|using|as|for|across|within)(?!\w)", re.IGNORECASE
+    r"(?<!\w)experiences?\s+(?:in|with|of|on|at|using|as|for|across|within)(?!\w)|"
+    r"\band\s+(?:a\s+)?poly(?:graph)?\b", re.IGNORECASE
 )
 # C6's other shape: a BARE `experience`, no preposition glued to it, so `_TAIL_NEW_HEAD` above
 # does not see it (`... primary packaging experience is a plus`). It is a second head only when
@@ -389,7 +390,7 @@ def _bounded_above(
 
 def _hedged_tail_end(
     body_text: str,
-    sentences: list[tuple[int, str]],
+    units_by_scope: dict[str, list[tuple[int, str]]],
     pattern: PatternSpec,
     unit: str,
     lo: int,
@@ -406,16 +407,16 @@ def _hedged_tail_end(
     holds its clause: "Ability to obtain a Secret clearance, preferred." splits at the comma and
     the clause alone never shows the hedge (T181). A sentence-scoped unit is that sentence
     already; an unjoined one is read across an inline ` - ` cut to the unit after it (T174).
-    `sentences` is filled on first use and shared across patterns.
+    Reuse the same sentence split as the sentence-scoped patterns.
     """
     if pattern.scope == "sentence" or join is not None:
         text = unit if join is not None else _through_inline_dash(body_text, units, index)
         hedged = _hedged_tail(text, lo, hi, pattern.hedged_by_tail)
         return None if hedged is None else (at(hedged[0]), hedged[1])
-    if not sentences:
-        sentences.extend(split_units(body_text, "sentence"))
+    if "sentence" not in units_by_scope:
+        units_by_scope["sentence"] = split_units(body_text, "sentence")
     start, stop = at(lo), at(hi)
-    for offset, sentence in sentences:
+    for offset, sentence in units_by_scope["sentence"]:
         if offset <= start and stop <= offset + len(sentence):
             hedged = _hedged_tail(sentence, start - offset, stop - offset, pattern.hedged_by_tail)
             return None if hedged is None else (offset + hedged[0], hedged[1])
@@ -1260,8 +1261,6 @@ def detect(
     units_by_scope: dict[str, list[tuple[int, str]]] = {}
     # Heading context, computed once per scope beside the units and never folded into them.
     context_by_scope: dict[str, tuple[list[int | None], list[str | None]]] = {}
-    # The sentence split a narrower-scoped pattern's tail hedge is read over, split on first use.
-    sentences: list[tuple[int, str]] = []
     for family in catalog.families:
         if family.id not in enabled_families:
             continue
@@ -1271,6 +1270,7 @@ def detect(
             carries = pattern.hedged_as is not None and twins[pattern.hedged_as].carrier
             if (units := units_by_scope.get(pattern.scope)) is None:
                 units = units_by_scope[pattern.scope] = split_units(body_text, pattern.scope)
+            if pattern.scope not in context_by_scope:
                 governing = governing_headings(body_text, units)
                 context_by_scope[pattern.scope] = (
                     governing, alternative_groups(body_text, units, governing)
@@ -1392,7 +1392,8 @@ def detect(
                         tail: tuple[int, bool] | None = (at(hi), True)
                     elif abstained is None and pattern.hedged_by_tail:
                         tail = _hedged_tail_end(
-                            body_text, sentences, pattern, unit, lo, hi, at, join, units, index
+                            body_text, units_by_scope, pattern, unit, lo, hi, at, join,
+                            units, index
                         )
                     else:
                         tail = None

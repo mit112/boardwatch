@@ -203,3 +203,37 @@ def test_a_menu_with_a_permanent_option_does_not_require_contract_work(
     catalog: RulesCatalog, field: str
 ) -> None:
     assert not _rules(catalog, field, Facts(employment_type_preference="fte_only"), "contract_not_fte")
+
+
+@pytest.mark.parametrize(
+    ("body", "rule"),
+    [
+        ("Minimum requirements include a PhD in a related field.", "doctorate_required"),
+        ("Requirements: Master’s degree or foreign equivalent.", "master_required"),
+    ],
+)
+def test_a_requirements_heading_can_still_introduce_a_degree(
+    catalog: RulesCatalog, body: str, rule: str
+) -> None:
+    assert rule in _rules(catalog, body, Facts(), "degree")
+
+
+@pytest.mark.parametrize("tail", ["MBA or other advanced degree", "Master’s/MBA"])
+def test_a_preferred_degree_pair_cannot_borrow_the_previous_marker(
+    catalog: RulesCatalog, tail: str
+) -> None:
+    body = f"Bachelor’s degree required; {tail} preferred."
+    assert _verdict(catalog, body, Facts(highest_degree="bachelor")) == "eligible"
+
+
+def test_a_polygraph_preference_cannot_weaken_a_required_clearance(catalog: RulesCatalog) -> None:
+    body = "Top Secret SCI clearance required, and polygraph preferred"
+    assert _rules(catalog, body, Facts(), "clearance") == {"active_ts_sci_required"}
+
+
+def test_an_obtain_and_maintain_alternative_needs_a_clearance_noun(catalog: RulesCatalog) -> None:
+    tail = " or the ability to obtain and maintain one."
+    assert _rules(catalog, "Active Secret clearance" + tail, Facts(), "clearance") == {
+        "clearable_required",
+    }
+    assert not _rules(catalog, "A medical license" + tail, Facts(), "clearance")

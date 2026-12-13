@@ -75,7 +75,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         "vocabularies and ranks. Describes how postings word requirements, not one "
         "user's situation. A wrong pattern is a wrong verdict, so it is pinned rather "
         "than exempted (D-P2-7). Overridable per user via {config_dir}/rules.yaml",
-        pin="sha256:1d710cd4ea28e7b5598463b23b81399215ae75fa6e049469e28d711df2db99a0",
+        pin="sha256:6fd31357eee3dfd0620e208fb1829a337a5166b6f45ca83b587777b57b9d5c32",
     ),
     "src/boardwatch/tailor/equivalences.yaml": DataEntry(
         kind="taxonomy",
