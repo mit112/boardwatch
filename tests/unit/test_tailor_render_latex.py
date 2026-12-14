@@ -338,6 +338,32 @@ def test_validate_template_rejects_bundled_placeholder_phrase(tmp_path):
         resolve_template(tmp_path)
 
 
+def test_resolve_template_refuses_a_template_saved_with_crlf_and_a_locale_encoding(tmp_path):
+    """A Windows editor (or a locale-encoding copy) can leave `resume_template.tex` as CRLF
+    bytes that are not valid UTF-8: the bundled template's em dashes in cp1252. It is refused
+    as the typed `TemplateArtifactError` every caller already routes, not an uncaught
+    `UnicodeDecodeError` that escapes `resolve_template`'s callers."""
+    from boardwatch.tailor.render.latex import TemplateArtifactError, resolve_template
+
+    text = resolve_template(None)
+    (tmp_path / "resume_template.tex").write_bytes(
+        text.replace("\n", "\r\n").encode("cp1252")
+    )
+    with pytest.raises(TemplateArtifactError, match="not saved as UTF-8"):
+        resolve_template(tmp_path)
+
+
+def test_resolve_template_refuses_an_edited_template_that_is_not_utf8(tmp_path):
+    """An EDITED template in a locale encoding is refused too, never loaded with replacement
+    characters: "José" saved as cp1252 would otherwise render as "Jos\ufffd" on every résumé."""
+    from boardwatch.tailor.render.latex import TemplateArtifactError, resolve_template
+
+    text = resolve_template(None).replace("Your Name", "José Núñez")
+    (tmp_path / "resume_template.tex").write_bytes(text.encode("cp1252"))
+    with pytest.raises(TemplateArtifactError, match="not saved as UTF-8"):
+        resolve_template(tmp_path)
+
+
 def test_placeholder_refusal_names_every_phrase_and_the_marker_at_once(tmp_path):
     """T268: one refusal lists everything left to edit, so a newcomer does not rerun once per
     phrase. The unedited starter carries all eight catalog phrases and the marker line."""
