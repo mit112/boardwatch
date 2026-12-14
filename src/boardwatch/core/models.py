@@ -38,6 +38,52 @@ class GatedListing(NamedTuple):
     reason: str
 
 
+#: Why a posting has no detail yet (T354). Closed catalog: an out-of-catalog kind can never
+#: become a new bucket in `pending_details`.
+PendingKind = Literal["failed", "deferred"]
+
+
+class PendingDetail(NamedTuple):
+    """T354: one listing row whose detail read has not landed, kept OUT of `postings` so
+    ranking, eligibility and delivery never see a posting with no evidence.
+
+    `listing` is the listing row as served (what `parse_posting` needs beside the detail).
+    `first_seen_at`/`last_seen_at` are LISTING sightings, never detail-read times: a healed
+    detail inserts with these, because a detail read is not a sighting (`scan.apply`).
+    """
+
+    provider_posting_id: str
+    listing: dict[str, Any]
+    kind: PendingKind
+    first_seen_at: datetime
+    last_seen_at: datetime
+    failed_nights: int
+    last_tried_at: datetime | None = None
+    last_status: int | None = None
+
+
+#: What one scan did with a pending record (T354). `failed`/`deferred` keep or create the
+#: record (upserted with the sighting and counters carried here); `healed` drops it because
+#: the posting now exists; `gone`/`expired`/`dropped` drop it with no live posting: the
+#: detail answered gone, the 14-day bound ran out, or a full sweep no longer lists the id.
+PendingDisposition = Literal["failed", "deferred", "healed", "gone", "expired", "dropped"]
+
+
+class PendingDetailOutcome(NamedTuple):
+    """One pending record's account of this scan, written back by `scan.apply` in the
+    board's own transaction. Provider-neutral: the store never learns what a detail URL is."""
+
+    provider_posting_id: str
+    listing: dict[str, Any]
+    kind: PendingKind
+    first_seen_at: datetime
+    last_seen_at: datetime
+    failed_nights: int
+    last_tried_at: datetime | None
+    last_status: int | None
+    disposition: PendingDisposition
+
+
 class BoardRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -60,6 +106,10 @@ class BoardRequest(BaseModel):
     released_after: datetime | None = None
     # T340: list only the board's head, stopping at T338's rule (`scan/sweep.head_scan`).
     head_scan: bool = False
+    # T354: this board's pending-detail records (`store.pending_details`), handed over at
+    # dispatch so the provider retries them by direct detail read after the board's own new
+    # rows, without rediscovering them in the listing. Empty for a provider with no retry.
+    pending_details: tuple[PendingDetail, ...] = ()
 
 
 # The structured fields an observation can declare it is NOT the record of truth for (D-414(a)).
@@ -186,6 +236,11 @@ class RawPosting(BaseModel):
     # nothing: a provider is still the only observer its own board will ever have, so freezing a
     # column it cannot report just pins whatever happened to land there first.
     secondhand: frozenset[SecondhandField] = frozenset()
+    # T354: the LISTING sightings a healed pending detail carries, in place of the retry's
+    # own time. `None` on an ordinary observation, whose sighting is the apply's `now`.
+    # Private on purpose: these are apply bookkeeping, not provider evidence.
+    _pending_first_seen_at: datetime | None = None
+    _pending_last_seen_at: datetime | None = None
 
 
 class BoardSnapshot(BaseModel):
@@ -271,6 +326,10 @@ class BoardSnapshot(BaseModel):
     # T340: the request's `head_scan`, carried the same way: a head listed the board's newest
     # pages, states no board totals, no run count and no shadow, and is never a full listing.
     head_scan: bool = False
+    # T354: pending-detail records this scan opened, kept, dropped or healed, reconciled
+    # into `pending_details` by `scan.apply` in this board's transaction. Typed, so the
+    # outcome never has to be recovered by parsing `error`.
+    pending_outcomes: tuple[PendingDetailOutcome, ...] = ()
 
     @model_validator(mode="after")
     def _postings_empty_for_unchanged_and_failed(self) -> BoardSnapshot:

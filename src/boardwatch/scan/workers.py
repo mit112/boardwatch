@@ -62,6 +62,10 @@ def fetch_board_job(
 _CARRIED_COUNTS = (
     "board_reported_total", "board_enumerated", "detail_deferred", "board_total_censored",
     "throttle_retries", "throttle_exhausted", "fetch_requests", "request_seconds", "detail_fetches",
+    # T354: a board its cap cut still records the pending outcomes it reached — the
+    # records it opened are real acquisition state, and dropping them would re-lose the
+    # row the whole mechanism exists to keep.
+    "pending_outcomes",
 )
 
 

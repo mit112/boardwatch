@@ -788,6 +788,45 @@ quarantined_bodies = Table(
     Index("ix_quarantined_bodies_reopened_at", "reopened_at"),
 )
 
+# T354. One row per listing whose detail has not landed: keyed on
+# `(company_id, provider_posting_id)`, it is NOT a `postings` row, so ranking, eligibility and
+# delivery never see a posting with no evidence. `listing_json` is the listing row as served —
+# what a provider's `parse_posting(host, site, row, detail)` needs beside the detail — which is
+# what lets a retry re-read the detail directly without the listing ever naming the row again.
+#
+# The drain is designed with the quarantine: a detail retry rides on the board's own scan
+# (`BoardRequest.pending_details`), after the board's new rows, under its cooldown and age
+# bound (`providers.workday`); the record drops when the detail answers gone, when the bound
+# runs out, or when a full sweep no longer lists the id (`scan.apply`). `first_seen_at` and
+# `last_seen_at` are LISTING sightings, NEVER detail-read times: a healed detail takes them,
+# because a detail read is not a sighting — the rule `scan.apply.apply_refetched` already
+# follows. The wipe is a real DELETE (unlike `job_dispositions`/`quarantined_bodies`, which
+# set a timestamp): a pending record is transient acquisition state, and its absence IS the
+# drain's answer, which the next scan reads.
+pending_details = Table(
+    "pending_details",
+    metadata,
+    Column("company_id", Integer, ForeignKey("companies.id"), nullable=False),
+    Column("provider_posting_id", Text, nullable=False),
+    # The listing row as served, as JSON. Provider's own shape (Workday's `externalPath`,
+    # title, locations, postedOn...), stored verbatim so a retry needs no listing.
+    Column("listing_json", JSON, nullable=False),
+    Column("kind", Text, nullable=False),
+    # The first LISTING sighting of this id, ever. The healed posting's `first_seen_at`.
+    Column("first_seen_at", DateTime, nullable=False),
+    # The latest LISTING sighting. The healed posting's `last_seen_at` until one lands in
+    # a listing proper.
+    Column("last_seen_at", DateTime, nullable=False),
+    # Nights whose detail try FAILED (a deferred night never counts: nothing was asked).
+    Column("failed_nights", Integer, nullable=False, default=0),
+    # The last detail try and its typed HTTP status (None = transport, or not tried yet).
+    Column("last_tried_at", DateTime, nullable=True),
+    Column("last_status", Integer, nullable=True),
+    PrimaryKeyConstraint("company_id", "provider_posting_id"),
+    CheckConstraint("kind IN ('failed', 'deferred')", name="kind_enum"),
+    Index("ix_pending_details_company", "company_id"),
+)
+
 body_precondition_checks = Table(
     "body_precondition_checks",
     metadata,

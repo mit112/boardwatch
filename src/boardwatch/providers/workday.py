@@ -102,7 +102,14 @@ from typing import Any, NamedTuple
 
 from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.html_text import html_to_text
-from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
+from boardwatch.core.models import (
+    BoardRequest,
+    BoardSnapshot,
+    PendingDetail,
+    PendingDetailOutcome,
+    RawPosting,
+    RemotePolicy,
+)
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import (
     HEAD_QUIET_PAGES,
@@ -249,6 +256,18 @@ def split_target(slug: str) -> tuple[str, str, str, FacetSlice | None]:
         raise ValueError(f"facet group {parameter!r} contains whitespace")
     return host, tenant, site, FacetSlice(parameter, descriptor)
 
+
+# T354: a failed or deferred detail is KEPT as a pending record (the listing row as
+# served), and retried by direct detail read on a later night, after the board's own new
+# rows — never by rediscovering the row in a listing that, under a head scan, may stop
+# before its page. These are starting constants to revisit after a month of records, not
+# settings: at most 20 retries a board a night (Opportun's per-host figure, and only what
+# `detail_fetch_budget` has left), 3 failed nights before a weekly retry (ApplYourself's
+# cooldown), and a record gone at 14 days in total (Opportun's age bound).
+_PENDING_PER_NIGHT = 20
+_PENDING_AGE_DAYS = 14
+_PENDING_MAX_FAILED_NIGHTS = 3
+_PENDING_COOLDOWN = timedelta(days=7)
 
 # The second public host family. Its career-site URLs carry the tenant in the PATH
 # (`/recruiting/{tenant}/{site}/job/...`) instead of in the first host label.
@@ -963,6 +982,10 @@ class WorkdayProvider:
     # Skips the detail read for an id the store holds open (T350): the scan loads the set only
     # for a provider that declares this.
     reads_known_ids = True
+    # T354: pending-detail records ride on this board's own scan, retried by direct detail
+    # read after its new rows. The coordinator hands them over only to a provider that
+    # declares this, and reads them at dispatch like the known ids.
+    retries_pending = True
     # Discards rows through the listing gate unstored, so its validators are bound to the gate's
     # key (T355).
     gates_listings = True
@@ -1186,6 +1209,10 @@ class WorkdayProvider:
                     f"board total censored at {_TOTAL_CENSOR}; facet sum reports {board_total}"
                 )
         listed = listing.listed
+        # Whether this scan read the whole board (T354's full-sweep drain): the same
+        # endings `apply_board` treats as complete inventory — a short page, or a split
+        # that certified (no notes) — never a head, a cap, a wrap or a failed page.
+        swept_in_full = not errors and not request.head_scan
 
         # The FULL live inventory, computed BEFORE the detail phase: known and
         # budget-skipped postings must stay in it or apply_board's _process_missing closes
@@ -1219,9 +1246,39 @@ class WorkdayProvider:
         # smartrecruiters.py): parse_posting raises on a row with no title, and one bad row
         # must not fail the whole board. This is what `errors` is for — a bare list
         # comprehension here lets a ValueError escape fetch_board.
+        #
+        # T354: a detail that fails, or a row the budget or the board deadline deferred,
+        # becomes a pending record (`pending_outcomes`), keyed on the listing sighting, so
+        # a later night retries it directly. The counters ride on the outcome: a fresh row
+        # starts at one failed night (or zero when nothing was asked), and a row already
+        # pending carries its count forward.
+        now = utcnow()
+        prior: dict[str, PendingDetail] = {
+            p.provider_posting_id: p for p in request.pending_details
+        }
         postings: list[RawPosting] = []
         detail_failures = 0
         first_failure: str | None = None
+        outcomes: dict[str, PendingDetailOutcome] = {}
+
+        def _record(pid: str, row: dict[str, Any], kind: str, disposition: str,
+                    status: int | None, *, failed: bool) -> None:
+            prev = prior.get(pid)
+            outcome = PendingDetailOutcome(
+                provider_posting_id=pid,
+                listing=row,
+                kind=kind,  # type: ignore[arg-type]
+                first_seen_at=prev.first_seen_at if prev else now,
+                last_seen_at=now,
+                failed_nights=(prev.failed_nights if prev else 0) + (1 if failed else 0),
+                last_tried_at=(
+                    now if disposition == "failed" else (prev.last_tried_at if prev else None)
+                ),
+                last_status=status,
+                disposition=disposition,  # type: ignore[arg-type]
+            )
+            outcomes[pid] = outcome
+
         for index, (pid, row) in enumerate(unseen):
             # T243: a board its cap cuts is failed and keeps nothing, so a detail phase longer
             # than the cap re-fetched the same details every scan. Stop starting them here
@@ -1238,17 +1295,27 @@ class WorkdayProvider:
                 detail_failures += 1
                 errors.append(f"posting {pid} detail: {exc}")
                 first_failure = first_failure or errors[-1]
+                _record(pid, row, "failed", "failed", exc.status_code, failed=True)
                 continue
             detail = _payload(detail_res.content)
             if detail is None:
                 detail_failures += 1
                 errors.append(f"posting {pid} detail: malformed payload")
                 first_failure = first_failure or errors[-1]
+                _record(pid, row, "failed", "failed", 200, failed=True)
                 continue
             try:
                 postings.append(parse_posting(host, site, row, detail))
             except Exception as exc:  # per-posting isolation
                 errors.append(f"posting {pid}: {exc}")
+
+        # Rows the budget cut before this loop, and rows the board deadline stopped it
+        # before: nothing was asked, so nothing failed — deferred, with their record.
+        attempted = {pid for pid, _ in unseen}
+        attempted |= set(outcomes)
+        for pid, row in unseen_before_truncation:
+            if pid not in attempted and pid not in outcomes:
+                _record(pid, row, "deferred", "deferred", None, failed=False)
 
         if unseen and detail_failures == len(unseen):
             return _failed(
@@ -1258,9 +1325,135 @@ class WorkdayProvider:
                 board_total_censored=board_censored,
             )
 
+        # T354 retry sweep: this board's pending records, oldest first, by direct detail
+        # read of the stored `externalPath` — after the board's own new rows, under the
+        # same host lock and pacing, bounded by the per-board cap and by what is left of
+        # `detail_fetch_budget`. A healed posting joins this snapshot with its sightings,
+        # never the retry's time; a detail read alone never closes or reopens anything.
+        healed: list[RawPosting] = []
+        remaining = max(0, request.detail_budget - len(unseen))
+        retries_spent = 0
+        sweeps = swept_in_full
+        for rec in request.pending_details:
+            if rec.provider_posting_id in listed_ids:
+                continue  # listed this scan: its own detail attempt above owns its record
+            if rec.provider_posting_id in outcomes:
+                continue
+            if sweeps:
+                # This scan read the whole board and did not list the id: the record
+                # drops with the requisition, without asking for its detail.
+                outcomes[rec.provider_posting_id] = PendingDetailOutcome(
+                    provider_posting_id=rec.provider_posting_id,
+                    listing=rec.listing,
+                    kind=rec.kind,
+                    first_seen_at=rec.first_seen_at,
+                    last_seen_at=rec.last_seen_at,
+                    failed_nights=rec.failed_nights,
+                    last_tried_at=rec.last_tried_at,
+                    last_status=rec.last_status,
+                    disposition="dropped",
+                )
+                continue
+            if now - rec.first_seen_at >= timedelta(days=_PENDING_AGE_DAYS):
+                outcomes[rec.provider_posting_id] = PendingDetailOutcome(
+                    provider_posting_id=rec.provider_posting_id,
+                    listing=rec.listing,
+                    kind=rec.kind,
+                    first_seen_at=rec.first_seen_at,
+                    last_seen_at=rec.last_seen_at,
+                    failed_nights=rec.failed_nights,
+                    last_tried_at=rec.last_tried_at,
+                    last_status=rec.last_status,
+                    disposition="expired",
+                )
+                continue
+            if (
+                rec.failed_nights >= _PENDING_MAX_FAILED_NIGHTS
+                and rec.last_tried_at is not None
+                and now - rec.last_tried_at < _PENDING_COOLDOWN
+            ):
+                continue  # in cooldown: the record simply rides along untouched
+            if remaining <= 0 or retries_spent >= _PENDING_PER_NIGHT:
+                # Caps spent: this record and the rest stay pending, untouched.
+                continue
+            path = str(rec.listing.get("externalPath") or "")
+            if not path:
+                continue
+            if detail_phase_stops(fetcher, kept=True, left=1, errors=errors):
+                break
+            remaining -= 1
+            retries_spent += 1
+            try:
+                detail_res = fetcher.get(self._detail_url(host, tenant, site, path))
+            except FetchFailure as exc:
+                disposition = "gone" if exc.status_code in (404, 410) else "failed"
+                outcomes[rec.provider_posting_id] = PendingDetailOutcome(
+                    provider_posting_id=rec.provider_posting_id,
+                    listing=rec.listing,
+                    kind="failed",
+                    first_seen_at=rec.first_seen_at,
+                    last_seen_at=rec.last_seen_at,
+                    failed_nights=rec.failed_nights + (1 if disposition == "failed" else 0),
+                    last_tried_at=now,
+                    last_status=exc.status_code,
+                    disposition=disposition,  # type: ignore[arg-type]
+                )
+                if disposition == "failed":
+                    errors.append(f"posting {rec.provider_posting_id} detail: {exc}")
+                continue
+            detail = _payload(detail_res.content)
+            if detail is None:
+                outcomes[rec.provider_posting_id] = PendingDetailOutcome(
+                    provider_posting_id=rec.provider_posting_id,
+                    listing=rec.listing,
+                    kind="failed",
+                    first_seen_at=rec.first_seen_at,
+                    last_seen_at=rec.last_seen_at,
+                    failed_nights=rec.failed_nights + 1,
+                    last_tried_at=now,
+                    last_status=200,
+                    disposition="failed",
+                )
+                errors.append(f"posting {rec.provider_posting_id} detail: malformed payload")
+                continue
+            try:
+                raw = parse_posting(host, site, rec.listing, detail)
+            except Exception as exc:  # per-posting isolation: one throw stops nothing
+                outcomes[rec.provider_posting_id] = PendingDetailOutcome(
+                    provider_posting_id=rec.provider_posting_id,
+                    listing=rec.listing,
+                    kind="failed",
+                    first_seen_at=rec.first_seen_at,
+                    last_seen_at=rec.last_seen_at,
+                    failed_nights=rec.failed_nights + 1,
+                    last_tried_at=now,
+                    last_status=200,
+                    disposition="failed",
+                )
+                errors.append(f"posting {rec.provider_posting_id}: {exc}")
+                continue
+            healed.append(
+                raw.model_copy(update={
+                    "secondhand": raw.secondhand | {"liveness"},
+                    "_pending_first_seen_at": rec.first_seen_at,
+                    "_pending_last_seen_at": rec.last_seen_at,
+                })
+            )
+            outcomes[rec.provider_posting_id] = PendingDetailOutcome(
+                provider_posting_id=rec.provider_posting_id,
+                listing=rec.listing,
+                kind=rec.kind,
+                first_seen_at=rec.first_seen_at,
+                last_seen_at=rec.last_seen_at,
+                failed_nights=rec.failed_nights,
+                last_tried_at=now,
+                last_status=200,
+                disposition="healed",
+            )
+
         return BoardSnapshot(
             status="complete" if not errors else "partial",
-            postings=postings,
+            postings=postings + healed,
             url=request.url,
             observed_validators=observed,
             error=None if not errors else "; ".join(errors),
@@ -1275,6 +1468,7 @@ class WorkdayProvider:
             head_pages=None if split else shadow.head_pages,
             head_missed=None if split else shadow.head_missed,
             listing_runs=None if split else shadow.listing_runs,
+            pending_outcomes=tuple(outcomes.values()),
         )
 
     def fetch_posting(
