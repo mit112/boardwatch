@@ -174,7 +174,19 @@ def resolve_template(config_dir: Path | None, *, allow_bundled_default: bool = F
     if config_dir is not None:
         candidate = config_dir / "resume_template.tex"
         if candidate.is_file():
-            text = candidate.read_text(encoding="utf-8")
+            # A template saved in a locale encoding (a Windows editor writes cp1252, where the
+            # bundled template's em dashes are not valid UTF-8) raised an uncaught
+            # `UnicodeDecodeError` past every caller that routes `TemplateArtifactError`, so the
+            # run exited 1 with no message. Refuse it in words instead. Decoding with
+            # replacement would let an edited template render "\ufffd" for every accented
+            # letter in a name, which is worse than a refusal.
+            try:
+                text = candidate.read_text(encoding="utf-8")
+            except UnicodeDecodeError as exc:
+                raise TemplateArtifactError(
+                    f"{candidate} is not saved as UTF-8 (byte {exc.start}): save it as UTF-8 "
+                    "and run again"
+                ) from exc
             _validate_template(text)
             return text
         if not allow_bundled_default:

@@ -8,6 +8,12 @@ server. Verify there, never on the owner's viewer (port 8799) or the live store.
 
 **Never** touch the live store, port 8799, or `--port 0`; use a scratch dir and a fixed free port (8811).
 
+**Start with the browser suite: `make web-e2e`.** It runs the committed bundle on the real server over a synthetic
+store in headless Playwright (`web/e2e/*.spec.ts`: smoke, browse, record/undo/skip, layout/focus/theme, the applied,
+rejected and runs pages), and CI runs it on every pull request. First use on a machine:
+`cd web && npx playwright install chromium-headless-shell`. Add or extend a spec for the behaviour you changed. Drive
+the server by hand (below) only to look at something no spec covers yet.
+
 1. Rebuild only if `web/` changed: `cd web && npm run build` then
    `.venv/bin/python tests/unit/test_web_bundle_freshness.py` (node 20; the worktree needs `uv sync --frozen`).
 2. Seed a store: `.venv/bin/python .claude/skills/verify/seed_store.py <scratch>/store`. It reuses the server test's
