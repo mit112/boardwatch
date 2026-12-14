@@ -114,6 +114,34 @@ The sort key is SQL and the budget's `LIMIT` is applied **after** it — re-sort
 result would rank only the rows the limit had already admitted, and a lead one place past the
 budget's edge would be cut before the priority ever saw it.
 
+**T416: a struck row waits weeks for its second strike, in the URL path only.** Measured on
+the live store 2026-12-14 (run 3031): the URL probe asked 600 of 65,464 due rows and closed
+only 26 postings in two nights, while 2,680 open rows held ONE strike. The URL due set ordered
+by `held_by_a_standing_lead`, then `last_death_probe_at ASC` with never-asked (NULL) rows
+first, so a row struck yesterday — due again once its 24 h TTL lapsed — sorted behind tens of
+thousands of never-asked and older rows, and the second probe, the one that can close it,
+waited for weeks. A quarter of the URL budget is now a reserved SLICE for due rows holding a
+strike (`death_strikes > 0`), least-recently-probed first, built exactly like the T284
+never-asked reserve and disjoint from it and from the handed-over reserve; unused slice
+capacity flows back to the main order. The slice is bounded because the obvious alternative —
+a strike sort key — is a starvation: an `unknown` answer keeps the strike AND re-stamps the
+row, so a struck row answering unknown is due again every 24 h and, as a key, would sit ahead
+of every unstruck row in the main order forever. The pool (LinkedIn 1,431 struck rows, ~38%
+unknown; IBM 23 of 23) can exceed the main budget and take it permanently, so
+previously-probed rows with no strike would never be re-checked again — the D-325
+round-robin gone. The slice asks the pool's longest-unasked rows each night and caps it at a
+quarter of the budget, so the rest of the class is always reached. It only REORDERS the due
+set — the TTL (`_past_ttl`) still gates every row, so a row struck an hour ago is not due
+and is not asked again, by the slice or by anything else. The T284 never-asked reserve is
+unchanged.
+
+The listing path is not changed, and does not need the same fix: its candidate unit is the
+COMPANY (one GET answers every open row), and a struck row's company is due whenever ANY of
+its rows is past TTL — a struck row never waits behind a never-asked backlog there, because
+the GET that reaches the company strikes every past-TTL absent row on the board. Its order
+(standing-lead company, never-asked-holding company, oldest probe, id) has no NULL-first
+per-row ranking to fix.
+
 **And the listing path gets a per-row TTL, which the URL path always had.** A COMPANY is due
 when ANY of its open rows is due, so the rows it holds are not all due. One row a lane added
 today re-asks the board inside the TTL, and every other open row was then struck and stamped
@@ -449,6 +477,17 @@ def _past_ttl(cutoff: datetime) -> ColumnElement[bool]:
 # T284 (D-696): `budget // 5` of the URL budget goes to never-asked rows no standing lead holds.
 NEVER_ASKED_RESERVE_DIVISOR = 5
 
+# T416: `budget // 4` of the URL budget goes to due rows HOLDING A STRIKE, least-recently-probed
+# first. A struck row is one probe from closing, and leaving it behind the never-asked backlog
+# starved it for weeks (measured 2026-12-14: 2,680 open rows holding ONE strike, 26 closes in
+# two nights). A bounded slice, not a sort key: an `unknown` answer keeps the strike AND
+# re-stamps the row, so a struck row that keeps answering unknown is due again every 24 h and
+# as a key would sit ahead of every unstruck row in the main order forever — the pool
+# (LinkedIn 1,431 struck rows, ~38% unknown; IBM 23 of 23) can exceed the main budget and take
+# it permanently, starving previously-probed unstruck rows. The slice caps that at a quarter
+# of the budget and rotates the pool by last probe, so the rest of the class is always reached.
+STRUCK_RESERVE_DIVISOR = 4
+
 # T334 (D-705). A watched board is handed to the URL probe after this many CONSECUTIVE nights on
 # which the empty-complete guard refused its scan (`board_scans.empty_guarded`). Distinct
 # calendar days, not scans: a manual run on the same day is the same night. Measured on four
@@ -603,12 +642,26 @@ def sweep_unwatched_deaths(
     the part of them that came from this population. Up to `budget // 10` is reserved for them
     (those no standing lead holds, least-recently-probed first), so the leads and the never-asked
     reserve cannot starve the drain and it cannot starve either of them: with none handed over
-    the split is T284's, and with some the leads' share is `budget - budget // 5 - budget // 10`.
+    the split is T284's plus T416's struck slice, and with some the leads' share is
+    `budget - budget // 5 - budget // 4 - budget // 10` (each reserve capped, unused capacity
+    flowing back to the main order).
 
     `priority_ids` (D-691) is a second, prior reordering inside the same budget: a layer wrapper
     whose only employer twin is closed is asked about before the rest of the due set. It is a
     suspicion, not a close — the probe's own answer decides — and the due set is untouched, so a
     priority row that comes back alive leaves for `ttl_hours` like any other.
+
+    T416: up to `budget // STRUCK_RESERVE_DIVISOR` (a quarter) of the URL budget is reserved
+    for due rows HOLDING A STRIKE (`death_strikes > 0`), least-recently-probed first, built
+    exactly like the never-asked reserve below and disjoint from it and from the
+    handed-over rows' reserve. A bounded slice, not a sort key: an `unknown` answer keeps
+    the strike AND re-stamps the row, so a struck row answering unknown is due again every
+    24 h and as a key would sit ahead of every unstruck row in the main order forever — the
+    pool (LinkedIn 1,431 struck rows, ~38% unknown; IBM 23 of 23) can exceed the main budget
+    and take it permanently, starving previously-probed unstruck rows. The slice caps that
+    at a quarter of the budget and rotates the pool by last probe. It reorders the due set
+    only — `_past_ttl` still gates every row, so a row struck an hour ago is not due and is
+    not asked again.
 
     `linkedin_can_close` says whether `prober` asks a LinkedIn job-view URL through the guest
     endpoint (D-653). Without it those rows go last (`PROBED_LAST_PROVIDERS`).
@@ -616,8 +669,8 @@ def sweep_unwatched_deaths(
     `last_hosts` (T344, D-718) are hosts whose answer has never closed anything (an aggregator
     that answers every closed job 200, a page that blocks the probe). Their rows are asked after
     every other due row, the standing-lead and priority orders included, and take no slot of
-    either reserve (the never-asked one, or the handed-over rows'). The due set is unchanged:
-    they are still asked when budget is left.
+    any reserve (the never-asked one, the struck one, or the handed-over rows'). The due set
+    is unchanged: they are still asked when budget is left.
     """
     now = utcnow()
     cutoff = now - timedelta(hours=ttl_hours)
@@ -765,6 +818,39 @@ def sweep_unwatched_deaths(
             .order_by(postings.c.id.asc())
             .limit(budget // NEVER_ASKED_RESERVE_DIVISOR)
         ).all()
+        # T416: due rows HOLDING A STRIKE, least-recently-probed first, up to `budget // 4`. A
+        # struck row is one probe from closing and waits weeks behind the never-asked backlog
+        # under the main order alone. A bounded slice, not a sort key: an `unknown` answer
+        # keeps the strike AND re-stamps the row, so a struck row that keeps answering unknown
+        # is due again every 24 h and as a key would sit ahead of every unstruck row in the
+        # main order forever — the pool (LinkedIn 1,431 struck rows, ~38% unknown; IBM 23 of
+        # 23) can exceed the main budget and take it permanently, starving previously-probed
+        # unstruck rows and breaking the D-325 round-robin. The slice caps that at a quarter
+        # of the budget and rotates the pool by last probe. `_past_ttl` gates every row here
+        # too (via `url_due`), so a row inside its TTL is never asked by the slice. A row a
+        # standing lead holds is NOT excluded — unlike the never-asked reserve it cannot ride
+        # the main order to the head without the strike guarantee, and excluding it would
+        # strand held struck rows behind the backlog. Same outer exclusions as the
+        # never-asked reserve: last-host rows and, while the guest check is off, LinkedIn
+        # job-view rows never take a slice slot.
+        struck_where = [
+            due_predicate,
+            has_url,
+            on_url_path,
+            postings.c.death_strikes > 0,
+            postings.c.id.notin_([row.id for row in reserved]),
+        ]
+        if not linkedin_can_close:
+            struck_where.append(~linkedin_job_view)
+        if last_hosts:
+            struck_where.append(~on_last_host)
+        struck_reserved = conn.execute(
+            select(*row_columns)
+            .select_from(board)
+            .where(and_(*struck_where))
+            .order_by(postings.c.last_death_probe_at.asc(), postings.c.id.asc())
+            .limit(budget // STRUCK_RESERVE_DIVISOR)
+        ).all()
         # T334 (D-705): the handed-over rows no standing lead holds, round-robin by last ask.
         # `company_id IN` the judgeable boards restates what `url_due` and `guard_row` already
         # say; it gives the planner a direct company seek instead of the union.
@@ -779,6 +865,9 @@ def sweep_unwatched_deaths(
                     postings.c.company_id.in_(judgeable_ids),
                     ~has_a_standing_lead,
                     ~on_last_host,
+                    postings.c.id.notin_(
+                        [row.id for row in (*reserved, *struck_reserved)]
+                    ),
                 )
             )
             .order_by(postings.c.last_death_probe_at.asc(), postings.c.id.asc())
@@ -791,13 +880,15 @@ def sweep_unwatched_deaths(
                 and_(
                     url_due,
                     has_url,
-                    postings.c.id.notin_([row.id for row in (*reserved, *guard_reserved)]),
+                    postings.c.id.notin_(
+                        [row.id for row in (*reserved, *struck_reserved, *guard_reserved)]
+                    ),
                 )
             )
             .order_by(*url_order)
-            .limit(budget - len(reserved) - len(guard_reserved))
+            .limit(budget - len(reserved) - len(struck_reserved) - len(guard_reserved))
         ).all()
-        candidates = [*ordered, *reserved, *guard_reserved]
+        candidates = [*ordered, *reserved, *struck_reserved, *guard_reserved]
         # What the drain did NOT hand to the URL probe, and what it did: one pass over the open
         # rows of the boards past the threshold. The blind providers' rows are counted here and
         # nowhere else, because they never become candidates.
@@ -1122,6 +1213,7 @@ __all__ = [
     "ShortlistStrikes",
     "strike_from_shortlist",
     "CLOSING_SIGNALS",
+    "STRUCK_RESERVE_DIVISOR",
     "GUARD_DRAIN_NIGHTS",
     "GUARD_DRAIN_RESERVE_DIVISOR",
     "GuardedBoard",
