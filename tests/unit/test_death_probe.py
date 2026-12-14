@@ -749,6 +749,40 @@ def _struck(engine: Engine, posting_id: int, *, hours: int = 25) -> None:
         )
 
 
+def test_two_struck_rows_are_asked_from_behind_forty_never_asked(tmp_path: Path) -> None:
+    """The slice is the only thing that reaches these rows. Budget 8 (slice `8 // 4 = 2`),
+    forty never-asked rows seeded first (lower ids, NULL probes) and two struck rows past
+    TTL seeded last. Under the main order alone (`last_death_probe_at ASC` NULL-first) the
+    eight slots all go to never-asked rows and neither struck row is asked — the starvation
+    measured on run 3031. The slice takes both struck rows despite sitting behind the whole
+    backlog. Mutation watched failing: with the slice disabled (main's code) neither struck
+    row is asked."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    never_asked = [
+        _posting(engine, company_id, pid=f"n-{n}", url=f"https://boards.example.test/n/{n}")
+        for n in range(40)
+    ]
+    struck = [
+        _posting(
+            engine, company_id, pid=f"s-{n}", url=f"https://boards.example.test/s/{n}"
+        )
+        for n in range(2)
+    ]
+    for posting_id in struck:
+        _struck(engine, posting_id)
+
+    url = _url_prober_that_records(_error)
+    report = _sweep(engine, url, budget=8)
+
+    asked = url.asked  # type: ignore[attr-defined]
+    assert set(asked) & set(struck) == set(struck), (
+        "neither struck row was asked from behind the never-asked backlog"
+    )
+    assert (report.due, report.attempted, report.budget_refused) == (42, 8, 34)
+    assert all(_row(engine, i)[1] == 0 for i in never_asked[:6])
+
+
 def test_a_struck_row_is_asked_when_the_main_order_would_miss_it(tmp_path: Path) -> None:
     """Budget 4: the struck slice is `4 // 4 = 1` row. One never-asked row (lower id, NULL
     probe) and one row holding a strike whose last probe is past TTL. Under the main order
@@ -775,9 +809,10 @@ def test_a_struck_row_is_asked_when_the_main_order_would_miss_it(tmp_path: Path)
 
 def test_the_struck_slice_never_overrides_the_ttl(tmp_path: Path) -> None:
     """Control: a struck row INSIDE its TTL is not due and is not asked — by the slice any
-    more than by anything else; the never-asked row is. The slice only reorders the due set,
-    and a row struck an hour ago never enters it — the two-strike rule's 24 h separation is
-    untouched by this change."""
+    more than by anything else; the never-asked row is. Budget 4 gives the slice a real
+    slot (`4 // 4 = 1`), so the slice is live and the row is still excluded — it never
+    enters the due set, slice included. The two-strike rule's 24 h separation is untouched
+    by this change."""
     engine = _store(tmp_path)
     company_id = _company(engine, slug="acme", watched=False)
     struck = _posting(
@@ -789,7 +824,7 @@ def test_the_struck_slice_never_overrides_the_ttl(tmp_path: Path) -> None:
     )
 
     url = _url_prober_that_records(_error)
-    report = _sweep(engine, url, budget=1)
+    report = _sweep(engine, url, budget=4)
 
     assert url.asked == [never_asked]  # type: ignore[attr-defined]
     assert (report.due, report.attempted) == (1, 1)
@@ -851,18 +886,16 @@ def test_a_struck_row_on_a_last_host_takes_no_slice_slot(tmp_path: Path) -> None
 def test_a_row_struck_on_night_one_closes_on_night_two_despite_the_backlog(
     tmp_path: Path,
 ) -> None:
-    """End to end, through the SLICE. Night 1: the whole class answers gone once and every
-    row earns its first strike. Night 2, clock past the TTL and the backlog grown with
-    fresh never-asked rows: budget 8 gives the struck slice `8 // 4 = 2` rows — the two
-    longest-unasked struck rows, `backlog[0]` and `backlog[1]` by id — each earning its
-    second strike and closing ahead of the fresh backlog, which the main order would
-    otherwise have asked first. The target is one of the remaining struck rows; it closes
-    on a later night once the slice reaches it, which is the guarantee T416 actually makes:
-    its second strike arrives within `ceil(struck_pool / slice)` due nights, not weeks
-    behind the never-asked backlog. Under the main order alone night 2's eight slots were
-    the five fresh rows (NULL first) and then three struck rows by id — the slice is what
-    asks the longest-unasked struck rows first, ahead of the backlog, and guarantees two
-    closes a night however deep the backlog grows."""
+    """End to end, through the SLICE, oversubscribed. Night 1: the whole class answers gone
+    once and every row earns its first strike. Night 2, clock past the TTL and the backlog
+    grown to forty fresh never-asked rows: budget 8 gives the struck slice `8 // 4 = 2`
+    rows — the two longest-unasked struck rows, `backlog[0]` and `backlog[1]` by id — each
+    earning its second strike and closing, while all eight slots would otherwise go to
+    fresh rows. The target is one of the remaining struck rows; it closes on a later night
+    once the slice reaches it, which is the guarantee T416 actually makes: its second
+    strike arrives within `ceil(struck_pool / slice)` due nights, not weeks behind the
+    never-asked backlog. On main's code (no slice) night 2 asks eight fresh rows, nothing
+    closes, and this test fails at the exact-slot assertion below."""
     engine = _store(tmp_path)
     company_id = _company(engine, slug="acme", watched=False)
     backlog = [
@@ -879,42 +912,51 @@ def test_a_row_struck_on_night_one_closes_on_night_two_despite_the_backlog(
     assert _row(engine, backlog[0]) == ("open", 1, None)
     for posting_id in backlog:
         assert _row(engine, posting_id)[1] == 1
-    # Night 2: move every recorded probe past the TTL, then grow the backlog with fresh
-    # never-asked rows, so the night-2 budget is smaller than the row count again.
+    # Night 2: move every recorded probe past the TTL, then grow the backlog with FORTY fresh
+    # never-asked rows, so the night-2 budget (8) is far smaller than the due set (46) and
+    # the main order alone would ask only never-asked rows. Oversubscribed on purpose: with
+    # a small backlog the main order reaches struck rows anyway and the slice is untested.
     _age_the_probe(engine)
     fresh = [
         _posting(engine, company_id, pid=f"f-{n}", url=f"https://boards.example.test/f/{n}")
-        for n in range(5)
+        for n in range(40)
     ]
 
     night_two = _url_prober_that_records(_gone)
     report = _sweep(engine, night_two, budget=8)
 
     asked = night_two.asked  # type: ignore[attr-defined]
-    # Night 2's eight slots: reserve 1 (`fresh[0]`, lowest-id never-asked), slice 2
+    # Night 2's eight slots, exact: reserve 1 (`fresh[0]`, lowest-id never-asked), slice 2
     # (`backlog[0]`, `backlog[1]` — longest-unasked struck rows; every aged probe shares one
-    # timestamp, so id breaks the tie), main 5 (remaining fresh rows first by NULL, then the
-    # still-open struck rows by last probe then id). Every asked row answers gone, so the
-    # two slice rows earn their second strike and close. Without the slice the same rows are
-    # reached only after the five fresh rows — two nights of main order later for the
-    # deepest ones, and weeks behind a 65k backlog live. `report.closed` counts slice closes
-    # plus any main-order struck closes the budget happened to reach; the slice guarantee is
-    # the floor: two closes a night however deep the backlog grows.
-    assert {backlog[0], backlog[1]} <= set(asked)
+    # timestamp, so id breaks the tie), main 5 (the next five fresh never-asked rows by
+    # NULL/id). Every asked row answers gone, so the two slice rows earn their second strike
+    # and close, and `report.closed == 2` is the slice's whole contribution: without it
+    # (main's code) all eight slots go to fresh rows and nothing closes. `backlog[2..4]`,
+    # `target` and `fresh[6..]` stay unasked.
+    assert set(asked) == {fresh[0], backlog[0], backlog[1], *fresh[1:6]}
     assert _row(engine, backlog[0])[:2] == ("closed", 2)
     assert _row(engine, backlog[1])[:2] == ("closed", 2)
     assert _row(engine, fresh[0])[1] == 1
     assert _row(engine, target) == ("open", 1, None)
-    assert report.closed >= 2, "the slice rows closed on night 2 despite the backlog"
+    assert report.closed == 2, "only the two slice rows closed on night 2"
 
-    # The target is still open at one strike after night 2 (it was behind the slice's two
-    # and the main order's never-asked rows), and closes on the next night the slice
-    # reaches it: move every recorded probe past the TTL again and ask at budget 4, whose
-    # single slice slot goes to the longest-unasked struck row still open.
-    _age_the_probe(engine)
-    night_three = _url_prober_that_records(_gone)
-    _sweep(engine, night_three, budget=4)
-    assert target in night_three.asked  # type: ignore[attr-defined]
+    # The target is still open at one strike after night 2. Each further night at budget 4
+    # gives the slice one slot — the longest-unasked struck row still open, `backlog[2]`,
+    # then `backlog[3]`, then `backlog[4]`, then the target — so the target closes four
+    # nights later however deep the forty-row backlog still is. That bounded wait is the
+    # guarantee; on main's code the slice slot does not exist and the target waits behind
+    # the whole backlog indefinitely.
+    closed_by_slice: list[int] = [backlog[0], backlog[1]]
+    for _night in range(6):
+        _age_the_probe(engine)
+        night = _url_prober_that_records(_gone)
+        _sweep(engine, night, budget=4)
+        for posting_id in (*backlog, target):
+            if _row(engine, posting_id)[0] == "closed" and posting_id not in closed_by_slice:
+                closed_by_slice.append(posting_id)
+        if _row(engine, target)[0] == "closed":
+            break
+    assert closed_by_slice == [*backlog, target]
     assert _row(engine, target)[:2] == ("closed", 2)
     assert _events(engine, target) == ["closed"]
 
