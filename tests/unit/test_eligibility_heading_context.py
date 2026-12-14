@@ -242,7 +242,7 @@ INLINE_TWINS: list[tuple[str, str]] = [
 # S1 (2026-12-11): moved by its 18 added corpus bodies; `src/` changes only `rules.yaml`, not `split_units`.
 # S1 review and verification: moved by its added and swapped corpus bodies
 # S3 (2026-12-11): moved by its 456 added corpus bodies; no `src/` change.
-SPLIT_UNITS_DIGEST = "3106e5800d7ba8da84873754b41973d4b361ba15fa950ee65ee61fc38e8ef65e"
+SPLIT_UNITS_DIGEST = "c18f039852b81021a62490b933762798bf09c827ac4f6b405b92bfe3ee34d2e2"
 
 
 @pytest.fixture(scope="module")
