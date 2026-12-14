@@ -72,6 +72,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -164,6 +165,19 @@ PROMOTION_TEMP_PREFIX: Final = ".tmp-promotion-"
 #: destination is and `os.replace` needs both on one filesystem; a leftover is genuinely outside the
 #: closed root grammar and `inventory` reports it as an undeclared entry.
 CURRENT_TEMP_PREFIX: Final = ".tmp-current-"
+
+#: How long step 8 waits out a `CURRENT` a lock-free reader is momentarily holding open
+#: before calling the denial a real failure. Windows denies `os.replace` over an open
+#: destination with `PermissionError` (WinError 5, Access is denied) (T414, the writer
+#: side of D-535's race): only a `CURRENT` read holds the file that briefly, so a
+#: denial here has not found a broken bundle — it has arrived while a reader is still
+#: inside its one pointer read, and the same bounded wait the reader performs
+#: (`validation.digest._POINTER_SWAP_DEADLINE_SECONDS`, 1.0s) answers it. Bounded,
+#: because a denial past the deadline is a genuine permission problem and must still
+#: surface as `io_error` under the bundle lock rather than hang every other writer.
+#: Only `PermissionError` is retried; every other `OSError` propagates at once.
+_POINTER_REPLACE_DEADLINE_SECONDS: Final = 1.0
+_POINTER_REPLACE_PAUSE_SECONDS: Final = 0.01
 
 #: The placeholder `bundle_digest` the manifest carries while its own digest is being computed.
 #: `canonical._manifest_with` blanks this field before hashing the manifest leaf, so its value
@@ -987,10 +1001,36 @@ def _replace_pointer(bundle_root: Path, prepared: _Prepared) -> None:
     staged = Path(temporary)
     try:
         _write_file(staged, current_pointer_bytes(pointer))
-        os.replace(staged, current_path(bundle_root))
+        _replace_through_a_reader_hold(staged, current_path(bundle_root))
     except BaseException:
         staged.unlink(missing_ok=True)
         raise
+
+
+def _replace_through_a_reader_hold(staged: Path, destination: Path) -> None:
+    """`os.replace` the staged pointer, waiting out the instant a reader holds `CURRENT` open.
+
+    T414: D-535 fixed the reader side of the Windows pointer-swap race
+    (`validation.digest._read_through_a_pointer_swap` waits out a promotion's swap),
+    but the writer called `os.replace` exactly once. On Windows a lock-free reader's
+    open `CURRENT` handle denies that replace with `PermissionError` (WinError 5),
+    so a promotion that needed only a retry was reported as exit 3 (`io_error`) —
+    the `assert 3 == 0` in
+    `test_a_reader_is_never_handed_a_revision_the_pointer_does_not_name`, where the
+    *promoter subprocess* was the failing side, not the reader. The denial is waited
+    out here, bounded, `PermissionError` only: every other `OSError` is a genuine
+    failure and propagates at once, and a denial past the deadline still surfaces as
+    `io_error` under the lock rather than hanging every other writer behind it.
+    """
+    deadline = time.monotonic() + _POINTER_REPLACE_DEADLINE_SECONDS
+    while True:
+        try:
+            os.replace(staged, destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(_POINTER_REPLACE_PAUSE_SECONDS)
 
 
 def _select(
