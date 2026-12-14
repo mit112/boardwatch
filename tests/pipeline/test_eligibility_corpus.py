@@ -5,7 +5,7 @@ verdict and requirement rows were captured from proto.evaluate and cross-checked
 EQUAL to the production evaluate at generation time (AC4). Regenerate with
 scratchpad/gen_corpus.py; do NOT hand-edit.
 
-ONE HUNDRED TWO rows were ADDED 2026-12-13 (m1994-m2095) for the second eligibility batch: "N years or more"
+ONE HUNDRED FIVE rows were ADDED 2026-12-13 (m1994-m2098) for the second eligibility batch: "N years or more"
 bars, spaced-hyphen graduation windows and preferred graduation windows, vesting and years-of-service prose,
 a sponsorship refusal split by emphasis markers, consumer-to-consumer (C2C) prose, a Public Trust obtain field,
 a bare clearance level "or the ability to obtain one", degree alternatives with a preferred MBA or PhD tail,
@@ -16,7 +16,8 @@ profile that meets the bar, a look-alike) read the same. Every pre-existing row 
 first, and `split_units` is byte-identical over the 1,990 earlier bodies. m2073-m2095 came from two
 independent reviews of the batch: a real Mass General Brigham bachelor bar and Stryker's associate-with-years
 alternative, "M.D."/"JD" with an equivalence, another subject or a state abbreviation, a preferred window beside an
-exclusion, tenure prose beside a real minimum, and a field named in an in-progress degree.
+exclusion, tenure prose beside a real minimum, a field named in an in-progress degree, and
+(m2096-m2098, the verification round) a team leader's years, a minimum beside pay prose and MD as a state.
 
 Added 186 rows (m1808-m1993) for work authorization, clearance, degrees, graduation,
 employment terms and experience. Each uses the all-blocker policy. Where the posting
@@ -2555,6 +2556,9 @@ CASES: list[tuple] = [
     ('m2093:r6-ctl1: in-process Nursing degree still clears nursing bachelor (control)', "Must have, or be in the process of obtaining, a Bachelor's degree in Nursing.", {'highest_degree': 'bachelor', 'field_of_study': 'nursing'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker', 'student_status': 'blocker', 'contract_not_fte': 'blocker', 'internship': 'blocker'}, 'eligible', [['degree:degree_in_progress', 'required', 'met']]),
     ('m2094:r7-oct: spaced-hyphen May-October window rejects 2025 grad (fails if october| removed from _GRAD_HIGH)', 'Applicants must be graduating between May 2027 - October 2027.', {'education_timing': {'currently_enrolled': False, 'graduation_yyyymm': 202505}}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker', 'student_status': 'blocker', 'contract_not_fte': 'blocker', 'internship': 'blocker'}, 'ineligible', [['student_status:graduation_window_required', 'required', 'unmet']]),
     ('m2095:r7-needs: This role needs an M.D. rejects bachelor (fails if needs? removed from prof-doctorate arm)', 'This role needs an M.D.', {'highest_degree': 'bachelor'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker', 'student_status': 'blocker', 'contract_not_fte': 'blocker', 'internship': 'blocker'}, 'ineligible', [['degree:professional_doctorate_required', 'required', 'unmet']]),
+    ("m2096:eb2-r3: a team leader's years are not the applicant's bar", "Bachelor's degree required. Our team is led by a CPA with 15 years of experience.", {'highest_degree': 'bachelor', 'field_of_study': 'computer_science', 'total_years_experience': 2}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker', 'student_status': 'blocker', 'contract_not_fte': 'blocker', 'internship': 'blocker'}, 'eligible', [['degree:bachelor_required', 'required', 'met']]),
+    ('m2097:eb2-r3: a domain minimum beside pay prose still decides', "Bachelor's degree required. Minimum 5 years in accounting required, pay is $35 per hour.", {'highest_degree': 'bachelor', 'field_of_study': 'computer_science', 'total_years_experience': 2}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker', 'student_status': 'blocker', 'contract_not_fte': 'blocker', 'internship': 'blocker'}, 'ineligible', [['degree:bachelor_required', 'required', 'met'], ['experience_years:domain_years_minimum', 'required', 'unmet']]),
+    ("m2098:eb2-r3: MD as a state on a driver's licence is not a medical doctorate", "Must have MD, VA or DC driver's license.", {'highest_degree': 'bachelor', 'field_of_study': 'computer_science', 'total_years_experience': 2}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'blocker', 'student_status': 'blocker', 'contract_not_fte': 'blocker', 'internship': 'blocker'}, 'uncertain', [['degree:professional_doctorate_required', 'required', 'unknown']]),
 ]
 
 
@@ -2585,4 +2589,4 @@ def test_corpus_case(catalog, label, body, facts, policy, verdict, rows) -> None
 
 
 def test_the_corpus_is_complete() -> None:
-    assert len(CASES) == 2092
+    assert len(CASES) == 2095

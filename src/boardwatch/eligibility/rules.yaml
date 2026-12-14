@@ -825,7 +825,7 @@ families:
           # candidate: "..., celebrating over 30 years of experience as design-build experts"
           # (ARCO, pv 61473) rejected every posting that carried the boilerplate.
           # SPENT. "Payward ... has spent the last 15 years building ..." (the split leaves the clause opening `has spent`) and "Acme has spent 15 years building" name the company, where "You have spent..." / "Candidates who have spent..." name the candidate: the arm requires a clause-initial subject of at most three words and stands down on a candidate subject.
-          - &company_side_years "(?:our|the|(?<![\\w'’])(?!(?:it|that|there|here|what|who|where|how|when|why|let|he|she|this|everyone|everybody|someone|somebody|nobody|one)['’]s)\\w+['’]s)\\s+(?:\\w+\\s+){0,2}(?:team|teams|engineers|founders|leadership|staff|architect|architects|folks|mentors|company|firm|organisation|organization)(?!\\s+(?:are|is)\\s+(?:required|hiring|looking|seeking)\\b)\\s+(?:has|have|brings?|average[sd]?|each)|founded\\s+by|average\\s+of|each\\s+(?:bring|brings|have|has)|we\\s+(?:bring|have|offer)|you\\s+will\\s+(?:work\\s+with|receive|gain|get)|combined\\s+experience|collectively|between\\s+us|celebrating|(?:^|[,;]\\s*)(?!(?:you|your|candidates?|applicants?|individuals?|successful|ideal|engineers?|developers?|someone|anyone|who)\\b)(?!the\\s+(?:successful|ideal|candidates?|applicants?)\\b)(?:[\\w'’]+(?:[\\s—–-]+[\\w'’]+){0,2}[\\s—–-]+)?(?:has|have)\\s+spent\\b"
+          - &company_side_years "(?:our|the|(?<![\\w'’])(?!(?:it|that|there|here|what|who|where|how|when|why|let|he|she|this|everyone|everybody|someone|somebody|nobody|one)['’]s)\\w+['’]s)\\s+(?:\\w+\\s+){0,2}(?:team|teams|engineers|founders|leadership|staff|architect|architects|folks|mentors|company|firm|organisation|organization)(?!\\s+(?:are|is)\\s+(?:required|hiring|looking|seeking)\\b)\\s+(?:has|have|brings?|is|are|was|were|average[sd]?|each)|founded\\s+by|average\\s+of|each\\s+(?:bring|brings|have|has)|we\\s+(?:bring|have|offer)|you\\s+will\\s+(?:work\\s+with|receive|gain|get)|combined\\s+experience|collectively|between\\s+us|celebrating|(?:^|[,;]\\s*)(?!(?:you|your|candidates?|applicants?|individuals?|successful|ideal|engineers?|developers?|someone|anyone|who)\\b)(?!the\\s+(?:successful|ideal|candidates?|applicants?)\\b)(?:[\\w'’]+(?:[\\s—–-]+[\\w'’]+){0,2}[\\s—–-]+)?(?:has|have)\\s+spent\\b"
         # COMPANY TENURE AFTER THE BAR (T157, D-544 Half B). `company_side_years` only reaches a
         # subject that PRECEDES the span, so "With over 25 years of experience serving the
         # sector, our team is committed to ..." and "25 years of experience is what our team
@@ -1350,7 +1350,7 @@ families:
         # `Increased PTO at 3 year ... anniversary` heads the Vultr span: the PTO subject stands it down (the 10-year twin dies on the anniversary head).
         subject_suppressors: [*company_side_years, "increased\\s+pto\\s+at|pto\\s+at\\s+(?=\\d)"]
         suppressed_by_sentence: [*company_tenure_after_bar]
-        suppressed_by_predicate: [*credit_predicate, "\\s*\\$|\\bpay\\s+is\\b"]
+        suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
         bounded_above_by: [*years_ceiling]
@@ -1379,7 +1379,7 @@ families:
         scope: sentence
         subject_suppressors: [*company_side_years]
         suppressed_by_sentence: [*company_tenure_after_bar]
-        suppressed_by_predicate: [*credit_predicate, "\\s*\\$|\\bpay\\s+is\\b"]
+        suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
         hedged_as: scoped_years_preferred
@@ -2353,7 +2353,7 @@ families:
         suppressed_by_unit: [*degree_hedges]
         hedged_by_tail: [*degree_hedges]
         abstain_by_sentence:
-          - '\b(?:bachelor|master|B\.?S\.?\s+in)\b|\bor\s+(?:an?\s+)?(?:NP|PA)\b|\bor\s+equivalent(?!\s+medical\s+degree\b)|\band\s+(?:board\s+)?certification\b|\band\s+(?:a\s+)?(?:valid\s+)?(?:driver[\x27’]s\s+)?licen[cs]e\b'
+          - '\b(?:bachelor|master|B\.?S\.?\s+in)\b|\bor\s+(?:an?\s+)?(?:NP|PA)\b|\bor\s+equivalent(?!\s+medical\s+degree\b)|\band\s+(?:board\s+)?certification\b|\band\s+(?:a\s+)?(?:valid\s+)?(?:driver[\x27’]s\s+)?licen[cs]e\b|\bdriver[\x27’]?s\s+licen[cs]e\b'
         subject_suppressors:
           - "\\b(?:pursue|pursuing|pursued|planning\\s+to\\s+pursue|currently\\s+pursuing|enrolled\\s+in|student\\s+in)\\b"
           - "(?:^|[,;]\\s*)(?:our|the|all|these|those)?\\s*(?:supervising\\s+)?(?:physicians?|treatment\\s+plans?|plans?|orders?|patients?|prescriptions?|care\\s+plans?|teams?|staff|employees?|personnel|workers?|providers?|clinicians?|nurses?|therapists?|surgeons?|doctors?)\\b[^.;:]{0,60}?(?=\\b(?:require[sd]?|must|needs?)\\b)"
