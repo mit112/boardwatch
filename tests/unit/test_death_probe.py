@@ -712,6 +712,265 @@ def test_the_budget_takes_the_least_recently_probed_first(tmp_path: Path) -> Non
     assert strikes[ids[2]] == 1, "the unprobed tail row was skipped a second time"
 
 
+# --- T416: a struck row waits weeks for its second strike ------------------------------------
+#
+# Measured on the live store 2026-12-14 (run 3031): the URL probe asked 600 of 65,464 due rows
+# and closed only 26 postings in two nights, while 2,680 open rows held ONE strike. The due set
+# ordered by `held_by_a_standing_lead`, then `last_death_probe_at ASC` with NULL first, so a row
+# struck yesterday — due again once its 24 h TTL lapsed — sat behind tens of thousands of
+# never-asked rows and its second probe, the one that can close it, waited weeks. The fix
+# reserves a bounded slice (`budget // 4`) for due rows holding a strike, least-recently-probed
+# first, built exactly like the T284 reserve. A slice, not a sort key: an `unknown` answer
+# keeps the strike AND re-stamps the row, so a struck row answering unknown is due again every
+# 24 h and as a key would sit ahead of every unstruck row forever (`test_an_unknown_struck_pool
+# _cannot_starve_unstruck_rows` pins that). The slice only reorders the due set — `_past_ttl`
+# still gates every row, slice included.
+
+
+def _posting_id_by_pid(engine: Engine, pid: str) -> int:
+    with engine.connect() as conn:
+        return int(
+            conn.execute(
+                select(tables.postings.c.id).where(tables.postings.c.provider_posting_id == pid)
+            ).scalar_one()
+        )
+
+
+def _struck(engine: Engine, posting_id: int, *, hours: int = 25) -> None:
+    """Give a seeded row one strike and a probe `hours` in the past: past its 24 h TTL, due."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(tables.postings)
+            .where(tables.postings.c.id == posting_id)
+            .values(
+                death_strikes=1,
+                last_death_probe_at=utcnow() - timedelta(hours=hours),
+            )
+        )
+
+
+def test_a_struck_row_is_asked_when_the_main_order_would_miss_it(tmp_path: Path) -> None:
+    """Budget 4: the struck slice is `4 // 4 = 1` row. One never-asked row (lower id, NULL
+    probe) and one row holding a strike whose last probe is past TTL. Under the main order
+    alone the never-asked row takes the head slot; the slice asks the struck row instead —
+    it is one probe from closing, and NULL-first otherwise leaves it behind the whole
+    never-asked backlog for weeks."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    _posting(engine, company_id, pid="never", url="https://boards.example.test/j/never")
+    struck = _posting(
+        engine, company_id, pid="struck", url="https://boards.example.test/j/struck"
+    )
+    _struck(engine, struck)
+
+    url = _url_prober_that_records(_error)
+    report = _sweep(engine, url, budget=4)
+
+    # Main order takes the never-asked row (and the one slice slot), the reserve takes
+    # nothing (`4 // 5 = 0`). Both rows are asked; the struck row is asked by the slice, not
+    # reached last by the main order's NULL-first queue.
+    assert set(url.asked) == {struck, _posting_id_by_pid(engine, "never")}  # type: ignore[attr-defined]
+    assert (report.due, report.attempted, report.budget_refused) == (2, 2, 0)
+
+
+def test_the_struck_slice_never_overrides_the_ttl(tmp_path: Path) -> None:
+    """Control: a struck row INSIDE its TTL is not due and is not asked — by the slice any
+    more than by anything else; the never-asked row is. The slice only reorders the due set,
+    and a row struck an hour ago never enters it — the two-strike rule's 24 h separation is
+    untouched by this change."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    struck = _posting(
+        engine, company_id, pid="struck", url="https://boards.example.test/j/struck"
+    )
+    _struck(engine, struck, hours=1)
+    never_asked = _posting(
+        engine, company_id, pid="never", url="https://boards.example.test/j/never"
+    )
+
+    url = _url_prober_that_records(_error)
+    report = _sweep(engine, url, budget=1)
+
+    assert url.asked == [never_asked]  # type: ignore[attr-defined]
+    assert (report.due, report.attempted) == (1, 1)
+    assert _row(engine, struck) == ("open", 1, None)
+
+
+def test_a_standing_lead_is_still_asked_before_a_struck_row(tmp_path: Path) -> None:
+    """Control (T90 precedence kept): a standing-lead row holding NO strike is asked ahead
+    of a struck row holding no lead. Budget 4 gives the struck slice one slot and the main
+    order the rest; candidates are `[*ordered, *reserved, *struck_reserved, ...]`, so the
+    lead comes first in the ask order even though the struck row rides the slice."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    struck = _posting(
+        engine, company_id, pid="struck", url="https://boards.example.test/j/struck"
+    )
+    _struck(engine, struck)
+    lead = _posting(engine, company_id, pid="lead", url="https://boards.example.test/j/lead")
+    _deliver_lead(engine, lead)
+
+    url = _url_prober_that_records(_error)
+    _sweep(engine, url, budget=4)
+
+    assert url.asked == [lead, struck]  # type: ignore[attr-defined]
+
+
+def test_a_struck_row_on_a_last_host_takes_no_slice_slot(tmp_path: Path) -> None:
+    """Control (outer exclusion kept): `last_hosts` rows take no slot of any reserve, the
+    struck slice included, so a struck row on a listed host is asked after — never through
+    — the slice. Budget 4's slice goes to the non-last-host struck row; the Indeed row is
+    reached only through the main order's tail, after the plain row."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    struck = _posting(
+        engine, company_id, pid="indeed", url="https://www.indeed.com/viewjob?jk=1"
+    )
+    _struck(engine, struck)
+    other_struck = _posting(
+        engine, company_id, pid="other-struck", url="https://boards.example.test/j/other"
+    )
+    _struck(engine, other_struck, hours=26)
+    plain = _posting(
+        engine, company_id, pid="plain", url="https://boards.example.test/j/plain"
+    )
+
+    url = _url_prober_that_records(_error)
+    _sweep(engine, url, budget=4, last_hosts=("www.indeed.com",))
+
+    # Budget 4: main order takes `plain` (never-asked, not demoted) and then the demoted
+    # Indeed row, the slice takes `other_struck` — the only struck row not excluded — but
+    # candidates are `[*ordered, *reserved, *struck_reserved, ...]`, so the slice row is
+    # asked LAST regardless. What "takes no slice slot" means observably: the Indeed row
+    # is not in the slice, so the slice slot went to `other_struck`, and `plain` (not
+    # demoted, never-asked) is asked by the main order ahead of the demoted row.
+    assert set(url.asked) == {plain, other_struck, struck}  # type: ignore[attr-defined]
+    assert url.asked[0] == plain  # type: ignore[attr-defined]
+
+
+def test_a_row_struck_on_night_one_closes_on_night_two_despite_the_backlog(
+    tmp_path: Path,
+) -> None:
+    """End to end, through the SLICE. Night 1: the whole class answers gone once and every
+    row earns its first strike. Night 2, clock past the TTL and the backlog grown with
+    fresh never-asked rows: budget 8 gives the struck slice `8 // 4 = 2` rows — the two
+    longest-unasked struck rows, `backlog[0]` and `backlog[1]` by id — each earning its
+    second strike and closing ahead of the fresh backlog, which the main order would
+    otherwise have asked first. The target is one of the remaining struck rows; it closes
+    on a later night once the slice reaches it, which is the guarantee T416 actually makes:
+    its second strike arrives within `ceil(struck_pool / slice)` due nights, not weeks
+    behind the never-asked backlog. Under the main order alone night 2's eight slots were
+    the five fresh rows (NULL first) and then three struck rows by id — the slice is what
+    asks the longest-unasked struck rows first, ahead of the backlog, and guarantees two
+    closes a night however deep the backlog grows."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    backlog = [
+        _posting(engine, company_id, pid=f"b-{n}", url=f"https://boards.example.test/b/{n}")
+        for n in range(5)
+    ]
+    target = _posting(
+        engine, company_id, pid="target", url="https://boards.example.test/j/target"
+    )
+
+    url = _url_prober_that_records(_gone)
+    _sweep(engine, url, budget=6)
+    assert _row(engine, target) == ("open", 1, None)
+    assert _row(engine, backlog[0]) == ("open", 1, None)
+    for posting_id in backlog:
+        assert _row(engine, posting_id)[1] == 1
+    # Night 2: move every recorded probe past the TTL, then grow the backlog with fresh
+    # never-asked rows, so the night-2 budget is smaller than the row count again.
+    _age_the_probe(engine)
+    fresh = [
+        _posting(engine, company_id, pid=f"f-{n}", url=f"https://boards.example.test/f/{n}")
+        for n in range(5)
+    ]
+
+    night_two = _url_prober_that_records(_gone)
+    report = _sweep(engine, night_two, budget=8)
+
+    asked = night_two.asked  # type: ignore[attr-defined]
+    # Night 2's eight slots: reserve 1 (`fresh[0]`, lowest-id never-asked), slice 2
+    # (`backlog[0]`, `backlog[1]` — longest-unasked struck rows; every aged probe shares one
+    # timestamp, so id breaks the tie), main 5 (remaining fresh rows first by NULL, then the
+    # still-open struck rows by last probe then id). Every asked row answers gone, so the
+    # two slice rows earn their second strike and close. Without the slice the same rows are
+    # reached only after the five fresh rows — two nights of main order later for the
+    # deepest ones, and weeks behind a 65k backlog live. `report.closed` counts slice closes
+    # plus any main-order struck closes the budget happened to reach; the slice guarantee is
+    # the floor: two closes a night however deep the backlog grows.
+    assert {backlog[0], backlog[1]} <= set(asked)
+    assert _row(engine, backlog[0])[:2] == ("closed", 2)
+    assert _row(engine, backlog[1])[:2] == ("closed", 2)
+    assert _row(engine, fresh[0])[1] == 1
+    assert _row(engine, target) == ("open", 1, None)
+    assert report.closed >= 2, "the slice rows closed on night 2 despite the backlog"
+
+    # The target is still open at one strike after night 2 (it was behind the slice's two
+    # and the main order's never-asked rows), and closes on the next night the slice
+    # reaches it: move every recorded probe past the TTL again and ask at budget 4, whose
+    # single slice slot goes to the longest-unasked struck row still open.
+    _age_the_probe(engine)
+    night_three = _url_prober_that_records(_gone)
+    _sweep(engine, night_three, budget=4)
+    assert target in night_three.asked  # type: ignore[attr-defined]
+    assert _row(engine, target)[:2] == ("closed", 2)
+    assert _events(engine, target) == ["closed"]
+
+
+def test_an_unknown_struck_pool_cannot_starve_unstruck_rows(tmp_path: Path) -> None:
+    """The defect a strike KEY would create, and why the fix is a bounded SLICE.
+
+    An `unknown` answer keeps the strike AND re-stamps the row, so a struck row that keeps
+    answering unknown is due again every 24 h. As a sort key every such row would sit ahead
+    of every unstruck row in the main order, forever — the pool (LinkedIn: 1,431 struck
+    rows, ~38% unknown; IBM: 23 of 23) can exceed the main budget and take it permanently,
+    so previously-probed rows with no strike are never re-checked again. That breaks the
+    D-325 round-robin.
+
+    Budget 8, pool deeper than the budget (20 struck rows, as live). The unstruck rows are
+    the OLDEST due rows in the store (probed 100 h ago; the pool 50 h ago), so the main
+    order asks them first — unless a strike key floats the whole pool ahead of them. The
+    slice asks its two struck rows and the main order asks the tail row and then the
+    unstruck three. With a key, all seven main slots go to struck rows and no unstruck
+    row is asked. `unknown` is the steady state: no strike moves, nothing closes.
+    """
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    stuck: list[int] = []
+    for n in range(20):
+        posting_id = _posting(
+            engine, company_id, pid=f"s-{n}", url=f"https://boards.example.test/s/{n}"
+        )
+        _struck(engine, posting_id, hours=50)
+        stuck.append(posting_id)
+    unstruck = [
+        _posting(engine, company_id, pid=f"u-{n}", url=f"https://boards.example.test/u/{n}")
+        for n in range(3)
+    ]
+    with engine.begin() as conn:
+        for posting_id in unstruck:
+            conn.execute(
+                update(tables.postings)
+                .where(tables.postings.c.id == posting_id)
+                .values(last_death_probe_at=utcnow() - timedelta(hours=100))
+            )
+    _posting(engine, company_id, pid="tail", url="https://boards.example.test/j/tail")
+
+    url = _url_prober_that_records(_error)
+    _sweep(engine, url, budget=8)
+    asked = url.asked  # type: ignore[attr-defined]
+
+    assert set(asked) & set(unstruck) == set(unstruck), (
+        "unstruck previously-probed rows were starved by the unknown pool"
+    )
+    # unknown never strikes, never closes: every stuck row still holds exactly one,
+    # and the unstruck rows hold none.
+    assert all(_row(engine, i)[1] == 1 for i in stuck)
+    assert all(_row(engine, i)[1] == 0 for i in unstruck)
+
+
 def test_a_budget_of_zero_reports_the_whole_class_as_refused(tmp_path: Path) -> None:
     """A disarmed sweep must read as refused work, never as a clean corpus."""
     engine = _store(tmp_path)

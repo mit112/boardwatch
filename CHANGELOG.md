@@ -23,6 +23,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A job that answered "gone" once is checked again the next night instead of weeks later.** A closed posting needs two
+  "gone" answers on different nights; the second check waited behind tens of thousands of postings never checked before.
+  A quarter of each night's check budget now goes to postings holding one "gone" answer, oldest check first.
 - **More requirement wordings read as meant (T412).** A years or clearance bar that "is a big plus", that is offered
   beside an alternative such as a portfolio, or that describes a team rather than the applicant no longer rejects.
   A degree bar scoped to supervisors or offered beside a certification now reads as undecided, and a degree's field
