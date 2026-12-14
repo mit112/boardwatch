@@ -532,7 +532,11 @@ def split_units(text: str, scope: str) -> list[tuple[int, str]]:
 # Qualifications`, `**Preferred Qualifications:**`, `## Requirements`. Explicit ranges --
 # Python `re` has no \p. The prefix is shared by `_QUAL_HEADER`, `_HEDGE_HEADING` and
 # `_looks_like_header` so a prefixed heading reads as the same heading everywhere.
-_HEADING_PREFIX = "[\\s•‣●\\-\\*#>]*(?:[\u2190-\u2bff\u2600-\u27bf\U0001F000-\U0001FAFF#*_\u2013\u2014]|[\u2190-\u2bff\u2600-\u27bf\U0001F000-\U0001FAFF#*_\u2013\u2014][\\s•‣●\\-\\*#>]*)?"
+_HEADING_PREFIX = (
+    "[\\s•‣●\\-\\*#>]*"
+    "(?:[\u2190-\u2bff\u2600-\u27bf\U0001F000-\U0001FAFF#*_\u2013\u2014]"
+    "|[\u2190-\u2bff\u2600-\u27bf\U0001F000-\U0001FAFF#*_\u2013\u2014][\\s•‣●\\-\\*#>]*)?"
+)
 _HEADING_PREFIX_RE = re.compile(rf"^{_HEADING_PREFIX}")
 
 # A line matching one of the qualifications-section header phrasings the spec names.
@@ -734,9 +738,9 @@ _HEDGE_HEADING = re.compile(
 # Sized first: 179 export bodies carry `Qualifications We Prefer/Desire` as a heading line, and
 # every one is a genuine preference heading. The noun is the hedge heading's own closed list,
 # the hedge words are `prefer|desire|desired|preferred` after optional `we`, and the line must
-# read as a heading (`_looks_like_header` is checked by the caller where it matters): `Qualifications
-# We Prefer` failed that test on today's path-1 (`We` is capitalized but the line is not
-# title-case), so it must be admitted here too or the hedge would never be reached.
+# read as a heading (`_looks_like_header` is checked by the caller where it matters):
+# `Qualifications We Prefer` failed that test on today's path-1 (`We` is capitalized but the
+# line is not title-case), so it must be admitted here too or the hedge would never be reached.
 _POSTPOSITIVE_HEDGE_HEADING = re.compile(
     rf"^{_HEADING_PREFIX}(?:{_HEDGE_HEADING_NOUN})"
     r"(?:\s+(?:(?:we\s+)?(?:prefer|desire)|desired|preferred))\s*:?\s*[\*_]*\s*$",
@@ -801,7 +805,9 @@ def _heading_text(head: str) -> str:
         # the noun before it, no delimiter-only gap separates hedge from bar. The reduction
         # keeps the hedge word's own span of the body (`... Prefer:`), a prefix of the
         # heading up to the word, so offsets still slice the stored body.
-        hedge = re.search(r"(?:prefer|desire|desired|preferred)\s*:?\s*[\*_]*\s*$", head, re.IGNORECASE)
+        hedge = re.search(
+            r"(?:prefer|desire|desired|preferred)\s*:?\s*[\*_]*\s*$", head, re.IGNORECASE
+        )
         # Drop everything before the hedge word: with the section noun in front of it no
         # delimiter-only gap separates hedge from bar, so the allowance cannot reach. The
         # word is normalised to the families' own hedge form (`Preferred:`), since bare
