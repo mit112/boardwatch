@@ -103,6 +103,50 @@ def test_codex_malformed_incomplete_or_tool_using_calls_fail_open(
     assert seniority == ()
 
 
+@pytest.mark.parametrize("failed_event, marker", [
+    ({"type": "turn.failed", "error": {"message": "codex-turn-failed-marker"}},
+     "codex-turn-failed-marker"),
+    ({"type": "error", "message": "codex-error-event-marker"},
+     "codex-error-event-marker"),
+])
+def test_codex_failed_turn_message_appears_in_fail_open_note(
+    failed_event: dict[str, object], marker: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, _events(failed_event), ""))
+    verdicts, note, seniority = gate_judge._judge_batch(BATCH, "policy", _settings(tmp_path))
+    assert verdicts is None
+    assert note is not None and marker in note
+    assert seniority == ()
+
+
+def test_codex_failed_turn_message_is_cut_to_300_chars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failed_event: dict[str, object] = {
+        "type": "turn.failed", "error": {"message": "x" * 400},
+    }
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, _events(failed_event), ""))
+    verdicts, note, seniority = gate_judge._judge_batch(BATCH, "policy", _settings(tmp_path))
+    assert verdicts is None
+    assert note is not None and "x" * 300 in note and "x" * 301 not in note
+    assert seniority == ()
+
+
+def test_codex_failed_turn_without_a_message_keeps_the_plain_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failed_event: dict[str, object] = {"type": "turn.failed"}
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a[0], 0, _events(failed_event), ""))
+    verdicts, note, seniority = gate_judge._judge_batch(BATCH, "policy", _settings(tmp_path))
+    assert verdicts is None
+    assert note == "unusable codex response (ValueError): Codex turn failed"
+    assert seniority == ()
+
+
 @pytest.mark.parametrize("exc", [FileNotFoundError(),
     subprocess.TimeoutExpired("codex", 300),
     subprocess.CalledProcessError(1, "codex", stderr="access denied"),

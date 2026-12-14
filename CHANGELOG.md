@@ -32,7 +32,7 @@ All notable changes to this project are documented here. The format follows
   "Must Be Able to Obtain: Public Trust" field, are now read. The first run after upgrading re-evaluates open postings.
 - **A judge call that fails now says why.** When `claude` refuses a batch (a usage limit, an expired login), the run's
   note quotes its message, such as "You've hit your weekly limit", instead of the first 300 characters of the JSON
-  around it.
+  around it. A failed Codex turn, when Codex is the judge, quotes its error message the same way.
 - **A résumé template that is not saved as UTF-8 is refused in words.** A template saved by a Windows editor in its
   local encoding made `boardwatch run` exit 1 with no message. It now stops before the run with "save it as UTF-8".
 
