@@ -528,39 +528,17 @@ def split_units(text: str, scope: str) -> list[tuple[int, str]]:
 # The heading vocabulary is shared with tailor/requirement_echo.py and lives here so that
 # ENGINE_VERSION covers it.
 
-# Emoji/symbol and markdown prefix before a heading's words (T413 B): `📌 Preferred
-# Qualifications`, `**Preferred Qualifications:**`, `## Requirements`. Explicit ranges --
-# Python `re` has no \p. The prefix is shared by `_QUAL_HEADER`, `_HEDGE_HEADING` and
-# `_looks_like_header` so a prefixed heading reads as the same heading everywhere.
-# A bullet marker (`-`, `*`, `•`, …) is NEVER a heading prefix: `- Python` is a skill
-# bullet, not a heading word with a bullet glued on, and stripping the marker let it end
-# the hedge that governs the bullets after it (fix-1). Only emoji/symbol/markdown before
-# heading WORDS may be stripped -- whitespace and `>` (a blockquote), `#`/`**`/`__`
-# (markdown), or an emoji/symbol run with its joiners -- and the line must still pass the
-# header tests on what remains.
-_HEADING_PREFIX = (
-    r"(?:[\s>]|#+\s*|\*\*\s*|__\s*"
-    r"|[\u2190-\u24ff\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff\ufe0f\u200d][\s\u200d\ufe0f]*)*"
-)
+# Markdown prefix before a heading's words (T413 B): `**Preferred Qualifications:**`,
+# `## Requirements`. The prefix is shared by `_QUAL_HEADER`, `_HEDGE_HEADING` and
+# `_looks_like_header` so a prefixed heading reads as the same heading everywhere. ONLY
+# markdown counts: a bullet marker (`-`, `*`, `•`) is never a heading prefix (fix-1:
+# `- Python` is a skill bullet, and stripping the marker let it end the hedge governing
+# the bullets after it), and an emoji/symbol prefix is no prefix either (fix-7:
+# `✅ Compensation` read as a heading and ended the hedge -- an emoji-prefixed line
+# is treated exactly as on main). Whitespace and `>` (a blockquote) ride along as they
+# always did.
+_HEADING_PREFIX = r"(?:[\s>]|#+\s+|\*\*\s*|__\s*)*"
 _HEADING_PREFIX_RE = re.compile(rf"^{_HEADING_PREFIX}")
-# What an emoji/symbol strip may leave behind: heading vocabulary only. An emoji before
-# content words (`✅ Python`) is a decorated bullet, and a bare `Python` read as a heading
-# whenever one word stands alone (`_ANY_HEADER` + path 1) -- so the strip is admitted only
-# when the remainder is made of section words and hedge/binding words (fix-1). Markdown
-# prefixes carry no such gate: `**Python**` is not a heading because the rest still fails
-# the header tests (the closing `**` / `.` keeps it out), never because of the print.
-_HEADING_VOCABULARY = re.compile(
-    r"(?:qualifications?|skills?|requirements?|experiences?|knowledge|abilities|attributes|"
-    r"competenc(?:y|ies)|education|expertise|background|certifications?|certificates?|"
-    r"licen[cs]es?|licensure|registrations?|credentials?|capabilities|aptitudes|training|"
-    r"responsibilities|duties|tasks|benefits|compensation|perks|traits|interests|equivalency|"
-    r"preferred|desired|desirable|bonus|nice-to-haves?|recommended|required|minimum|basic|"
-    r"mandatory|essential|additional|technical|professional|key|core|other|general|specialized|"
-    r"relevant|work|job|roles?|nice|to|has|have|must|what|you|ll|will|get|gets|the|bring|"
-    r"looking|for|are|we|our|your|us|a|an|overview|summary|about|team|role|position|opening|"
-    r"opportunity|company|join|why|who|with|and|will)",
-    re.IGNORECASE,
-)
 
 # A line matching one of the qualifications-section header phrasings the spec names.
 # `(?:Basic|Preferred|Minimum)\s+` is optional so "Requirements" and "Basic Qualifications"
@@ -613,31 +591,16 @@ _SECTION_WORD = re.compile(
 )
 
 
-def _is_heading_vocabulary(rest: str) -> bool:
-    """Whether an emoji/symbol-stripped remainder is heading vocabulary (fix-1): every
-    word a section word, a hedge/binding word, or closed-class glue -- `📌 Preferred
-    Qualifications` passes, `✅ Python` does not."""
-    words = rest.rstrip(":").split()
-    return bool(words) and all(
-        _HEADING_VOCABULARY.fullmatch(word) is not None for word in words
-    )
-
-
 def _looks_like_header(line: str) -> bool:
     stripped = line.strip()
     if not stripped:
         return False
     if _QUAL_HEADER.match(stripped):
         return True
-    # An emoji/symbol strip (fix-1): what remains must be heading vocabulary -- an emoji
-    # before content words (`✅ Python`) is a decorated skill bullet, never a heading, even
-    # though a lone capitalised word passes the title-case test below. A line with nothing
-    # stripped reads exactly as it did before the prefix existed, so a bare `Python` keeps
-    # main's reading and only a decorated one is newly refused.
-    rest = _HEADING_PREFIX_RE.sub("", stripped, count=1).strip()
-    if rest != stripped and not _is_heading_vocabulary(rest):
-        return False
-    stripped = rest
+    # Only a markdown prefix may be stripped (fix-7): what remains must still pass the
+    # header tests below, so `**Python**` is no heading because the closing `**` keeps
+    # it out, never because of any vocabulary gate.
+    stripped = _HEADING_PREFIX_RE.sub("", stripped, count=1).strip()
     stripped = _SPACED_NICE_TO_HAVE.sub(lambda m: "-".join(m.group(0).split()), stripped)
     if not _ANY_HEADER.match(stripped):
         return False
@@ -813,32 +776,28 @@ def _item_start(unit: str) -> int:
     return label.end()
 
 
-# A heading unit on its own list line keeps its bullet (`* Preferred Qualifications:`):
-# the bullet is the splitter's, not the heading's, and never part of the hedge reading.
-_HEADING_BULLET = re.compile(r"[\s•‣●\-\*]+")
-
-
 def _heading_text(head: str) -> str:
     """The heading as its hedge reads: `Preferred Qualifications:` -> `Preferred:`.
 
-    A PREFIX of the heading, never a rewrite, so an offset into it is an offset into the body's
-    own heading and a span `_views` builds across it stays a slice of the stored body. Every
-    family's own hedge vocabulary then decides, exactly as it does for `Preferred: 5 years`.
-
-    The one exception is a leading bullet (`* Preferred Qualifications:`): the returned
-    form slices from the heading's own words (`Preferred:`), still a stored-body slice,
-    only without the bullet the splitter left on the unit (UST 1112117, the fix-1 fallout).
-    The reduction fires only when what follows the bullet is itself a hedge heading, so a
-    bullet before heading words hedges and a bullet before content words never does.
+    ALWAYS a prefix of the heading (`head[:k] + ":"`), bullet included, never a rewrite:
+    `_views` keeps the heading unit's original offset and maps positions in the returned
+    form back onto the stored body, so dropping the bullet the splitter left on the unit
+    (`* Preferred Qualifications:` -> `Preferred:`) shifted every span that crossed it.
+    Every family's own hedge vocabulary then decides, exactly as it does for
+    `Preferred: 5 years`.
     """
     match = _HEDGE_HEADING.match(head)
     if match is not None:
         return f"{head[: match.end()]}:"
-    lead = _HEADING_BULLET.match(head)
-    if lead is not None:
+    # A heading unit on its own list line keeps its bullet (`* Preferred
+    # Qualifications:`): the reduction slices from the heading's own start, bullet
+    # included (`* Preferred:`), so it stays a prefix -- and fires only when what
+    # follows the bullet is itself a hedge heading.
+    lead = _BULLET_LEAD.match(head)
+    if lead is not None and lead.end() < len(head):
         rest = _HEDGE_HEADING.match(head[lead.end() :])
         if rest is not None:
-            return f"{head[lead.end() : lead.end() + rest.end()]}:"
+            return f"{head[: lead.end() + rest.end()]}:"
     return head
 
 
@@ -1358,18 +1317,33 @@ def _hedged_by_heading(
     # would drop the preferred twin's own row under a Recommended heading (HP 1146223).
     if not hedges:
         return None
-    sup_rec = _suppressed(
-        intro, lo, hi, (_RECOMMENDED_SUPPLEMENT,),
-        bounds=(clo, clo if introducer_only else chi), introducer=True, aside_owned=True,
-        muted=_muted_heading(heading, (_RECOMMENDED_SUPPLEMENT,)),
-    )
-    return sup_rec
+    # `Recommended` counts ONLY in the heading text itself (fix-6): a bar whose own item
+    # text says "implementing recommended security controls" must behave exactly as on
+    # main, where the word hedges nothing. Searching the whole twin let the item's own
+    # "recommended" hedge its bar (false clear). The heading match is then held to the
+    # same introducer allowance `_suppressed` applies to every other hedge word: the gap
+    # between the heading's hedge and the bar's clause must be delimiters only, so
+    # `- Required: ...` (blocker 2) still refuses, and a hedge muted past the heading's
+    # first coordinator (T215) still governs nothing.
+    rec = _RECOMMENDED_SUPPLEMENT.search(heading)
+    if rec is None:
+        return None
+    muted = _muted_heading(heading, (_RECOMMENDED_SUPPLEMENT,))
+    if muted is not None and muted[0] <= rec.start() < muted[1]:
+        return None
+    if _hedge_owned_by_an_aside(intro, lo, hi, rec.start(), rec.end(), (_RECOMMENDED_SUPPLEMENT,)):
+        return None
+    if rec.end() <= clo and not any(
+        gap.match(intro[rec.end() : clo]) is not None for gap in (_ONLY_DELIMS, _NEGATED_ASIDE_GAP)
+    ):
+        return None
+    return "Recommended"
 
 
-# The heading-only `Recommended` hedge (T413 D): admitted in `_hedged_by_heading` through
-# the same `_suppressed` + `_muted_heading` + `_item_mandates` checks as every other hedge
-# word, never in a pattern's own list -- so it hedges a list under a `Recommended` heading
-# and never inside a sentence. `_heading_text` reduces the heading to its prefix
+# The heading-only `Recommended` hedge (T413 D): admitted in `_hedged_by_heading` only
+# when the word stands in the HEADING text itself (fix-6) -- never in the item, never in
+# a pattern's own list -- behind the same `_item_mandates` and `_muted_heading` checks as
+# every other hedge word. `_heading_text` reduces the heading to its prefix
 # (`Recommended Qualifications` -> `Recommended:`), exactly as it does for `Preferred:`.
 _RECOMMENDED_SUPPLEMENT = re.compile(r"recommended", re.IGNORECASE)
 

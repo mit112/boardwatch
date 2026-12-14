@@ -409,15 +409,57 @@ def test_a_recommended_heading_carries_through_its_same_checks(
         ("• Python", False),
         ("✅ Python", False),
         ("- Requirements", False),
-        ("📌 Preferred Qualifications", True),
+        ("📌 Preferred Qualifications", False),
         ("**Preferred Qualifications:**", True),
         ("## Requirements", True),
+        ("#LI-AW", False),
     ],
 )
 def test_a_bullet_marker_is_never_a_heading_prefix(line: str, header: bool) -> None:
-    """T413 fix-1: only emoji/symbol/markdown before heading WORDS may be stripped, and
-    what remains must still read as a heading."""
+    """T413 fix-1/fix-7: a bullet marker is never a heading prefix, and neither is an
+    emoji/symbol -- only markdown before heading WORDS may be stripped, and the line
+    must still pass the header tests on what remains."""
     assert _looks_like_header(line) is header
+
+
+# T413 final round (verification review): `Recommended` counts ONLY in the governing
+# heading text itself, never inside the item (false clear); an emoji/symbol prefix is no
+# heading prefix at all -- treated exactly as on main (false reject); `_heading_text`
+# always returns a prefix of its input.
+FINAL_ROUND_CASES: list[tuple[str, str, dict, str, list]] = [
+    ("fix6-a-recommended-inside-the-item-never-hedges", "Minimum Requirements\n- Required: 5 years of experience implementing recommended security controls.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("fix6-b-recommended-inside-the-item-under-a-binding-heading", "Requirements:\n- 5 years of experience implementing recommended security controls.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("fix6-control-recommended-in-the-heading-still-hedges", "Recommended Qualifications\n- 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
+    ("fix7-a-an-emoji-skill-line-never-ends-the-hedge", "Preferred Qualifications\n✅ Compensation\n✅ Payroll\n✅ 5 years of experience in HR.", _YEARS_2, "eligible", [["experience_years:scoped_years_preferred", "preferred", "unmet"]]),
+    ("fix7-b-an-emoji-heading-is-no-heading", "📌 Preferred Qualifications\n- 5 years of experience.", {"total_years_experience": 1}, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("fix7-control-a-markdown-heading-still-governs", "**Preferred Qualifications:**\n- 5 years of experience.", {"total_years_experience": 1}, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
+    ("fix7-control-a-checkmarked-bar-still-takes-the-hedge", "Preferred Qualifications\n✅ 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
+]
+
+
+@pytest.mark.parametrize(
+    "label,body,facts,verdict,rows", FINAL_ROUND_CASES, ids=[case[0] for case in FINAL_ROUND_CASES]
+)
+def test_the_t413_final_round_cases(catalog, label, body, facts, verdict, rows) -> None:
+    assert _run(catalog, body, facts, ALL_BLOCKERS) == (verdict, sorted(rows))
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "* Preferred Qualifications:",
+        "- Preferred Qualifications:",
+        "* Recommended Qualifications",
+        "Preferred Qualifications:",
+        "**Preferred Qualifications:**",
+        "## Requirements",
+        "Minimum Requirements",
+    ],
+)
+def test_heading_text_is_always_a_prefix_of_the_heading(head: str) -> None:
+    """`_views` maps offsets in the reduced heading back onto the stored body, so the
+    reduction must keep the bullet the splitter left on the unit (fix-3)."""
+    assert head.startswith(_heading_text(head).rstrip(":"))
 
 
 def test_the_surface_is_complete() -> None:
