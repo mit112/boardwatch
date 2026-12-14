@@ -1382,14 +1382,8 @@ def detect(
                         unit, lo, hi, pattern.suppressed_by_unit,
                         bounds=bounds, introducer=True, aside_owned=True,
                     )
-                    # T412. A heading hedge still reaches a waived bar whose twin is a CARRIER
-                    # (`carries`): the carrier reads no wording of its own, so the heading is the
-                    # only hedge that can ever carry it, and the abstain that waived it must not
-                    # silence it into a required `unknown`. A non-carrier twin keeps T175: its
-                    # abstain wins over the heading. Inline and tail hedges still lose to any
-                    # abstain (m1119), as before.
                     headed = (
-                        (not waived or carries) and not inline and join is None and heading is not None
+                        not waived and not inline and join is None and heading is not None
                         and _hedged_by_heading(
                             _heading_text(units[heading][1]), unit, lo, hi,
                             pattern.suppressed_by_unit or pattern.hedged_by_tail,
