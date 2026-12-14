@@ -293,6 +293,68 @@ def test_a_non_zero_exit_with_empty_stderr_keeps_stdout_in_the_note(
     assert note is not None and "usage limit" in note
 
 
+def test_a_non_zero_exit_notes_the_result_inside_a_large_claude_json_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real 2026-12-13 shape: `result` sits after ~2 KB of `usage`, so the 300-char
+    stdout cut dropped the cause and every note read `claude exited 1: {"duration_api_ms":0,...`
+    — the weekly usage limit was invisible for a whole day."""
+    envelope = {
+        "duration_api_ms": 0,
+        "usage": {"input_tokens": 0, "cache_creation": {"ephemeral_5m": "x" * 2048}},
+        "is_error": True,
+        "result": "You've hit your weekly limit · resets 6pm (America/Chicago)",
+        "api_error_status": 429,
+        "type": "result",
+    }
+    _raises(
+        monkeypatch,
+        subprocess.CalledProcessError(
+            returncode=1, cmd="claude", output=json.dumps(envelope), stderr=""
+        ),
+    )
+
+    verdicts, note, _ = _judge_batch(_batch("1"), "policy", _settings(tmp_path))
+
+    assert verdicts is None
+    assert note is not None and "weekly limit" in note
+    assert "429" in note
+    assert "xxxx" not in note, "the usage blob must not lead the note"
+
+
+def test_a_non_zero_exit_with_non_json_stdout_keeps_the_300_char_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control for the envelope case: stdout that is not that JSON object keeps today's
+    behaviour exactly — stderr first, then stdout, cut at 300 chars."""
+    plain = "plain stdout failure " + "y" * 400
+    _raises(
+        monkeypatch,
+        subprocess.CalledProcessError(returncode=1, cmd="claude", output=plain, stderr=""),
+    )
+
+    verdicts, note, _ = _judge_batch(_batch("1"), "policy", _settings(tmp_path))
+
+    assert verdicts is None
+    assert note == f"claude exited 1: {plain[:300]}"
+
+
+def test_a_non_zero_exit_prefers_stderr_over_non_json_stdout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _raises(
+        monkeypatch,
+        subprocess.CalledProcessError(
+            returncode=1, cmd="claude", output="stdout boom", stderr="stderr boom"
+        ),
+    )
+
+    verdicts, note, _ = _judge_batch(_batch("1"), "policy", _settings(tmp_path))
+
+    assert verdicts is None
+    assert note == "claude exited 1: stderr boom"
+
+
 # -------------------------------------------------- the same three, through the whole stage
 
 

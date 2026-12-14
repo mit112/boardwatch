@@ -368,6 +368,35 @@ def _parse_verdicts(
     return verdicts, missing, tuple(seniority)
 
 
+def _failure_detail(exc: subprocess.CalledProcessError) -> str:
+    """What a non-zero judge exit should SAY in the fail-open note.
+
+    `claude -p --output-format json` reports an auth or usage-limit failure as ONE JSON
+    object on STDOUT with an empty stderr, and its `result` string sits after ~2 KB of
+    `usage` data — so the plain 300-char stdout cut dropped the cause entirely (2026-12-13:
+    every note read `claude exited 1: {"duration_api_ms":0,...` while the weekly limit went
+    unnamed for a day). When stdout parses as that object, its `result` (plus
+    `api_error_status` when the CLI sends one) IS the detail. Anything else — non-JSON
+    stdout, no usable `result` — keeps the older behaviour verbatim: stderr first, then
+    stdout, cut at 300 chars. Codex's `--json` stream is JSONL, which `json.loads` refuses
+    as a whole, so this extraction simply never fires on that path.
+    """
+    stdout = exc.stdout or ""
+    try:
+        envelope = json.loads(stdout)
+    except ValueError:
+        envelope = None
+    if isinstance(envelope, Mapping):
+        result = envelope.get("result")
+        if isinstance(result, str) and result.strip():
+            detail = result.strip()
+            status = envelope.get("api_error_status")
+            if status is not None:
+                detail = f"{detail} (api_error_status {status})"
+            return detail[:300]
+    return ((exc.stderr or "").strip() or stdout.strip())[:300]
+
+
 def _judge_batch(
     batch: list[dict[str, object]], judging_policy: str, settings: Settings,
     *, seniority_asked: bool = True,
@@ -403,10 +432,7 @@ def _judge_batch(
     except subprocess.TimeoutExpired:
         return None, f"{binary} timed out after {settings.gate.call_timeout_s}s", ()
     except subprocess.CalledProcessError as exc:
-        # `claude -p --output-format json` reports an auth or usage-limit failure as a JSON
-        # result on STDOUT with an empty stderr, so stderr alone leaves the note blank.
-        detail = ((exc.stderr or "").strip() or (exc.stdout or "").strip())[:300]
-        return None, f"{binary} exited {exc.returncode}: {detail}", ()
+        return None, f"{binary} exited {exc.returncode}: {_failure_detail(exc)}", ()
     except OSError as exc:
         # Everything else `subprocess.run` can raise launching a process: EACCES on a binary
         # that is not executable, ENOMEM under fork. `FileNotFoundError` is an `OSError` too, so
