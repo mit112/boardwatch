@@ -23,6 +23,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **More requirement wordings read as meant (T412).** A years or clearance bar that "is a big plus", that is offered
+  beside an alternative such as a portfolio, or that describes a team rather than the applicant no longer rejects.
+  A degree bar scoped to supervisors or offered beside a certification now reads as undecided, and a degree's field
+  is checked in the "or above" in-progress wording. The first run after upgrading re-evaluates open postings.
 - **Work authorization follows the posting’s country.** When a job refuses sponsorship without naming a
   country, applicants who need no sponsor at home now get an uncertain result abroad or where the location
   is unreadable. A move across countries triggers a fresh evaluation even when the job text stays the same.
