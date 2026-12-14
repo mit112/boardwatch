@@ -52,6 +52,11 @@ def upgrade() -> None:
                 "kind IN ('failed', 'deferred')", name=op.f("ck_pending_details_kind_enum")
             ),
         )
+    # The index is created separately from the table (T354 review): an interrupted
+    # upgrade after CREATE TABLE must still get it on retry, so its presence is
+    # checked on every run — never assumed from the table's.
+    indexes = {idx["name"] for idx in inspector.get_indexes("pending_details")}
+    if "ix_pending_details_company" not in indexes:
         op.create_index(
             "ix_pending_details_company", "pending_details", ["company_id"],
             unique=False,

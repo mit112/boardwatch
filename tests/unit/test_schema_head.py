@@ -39,4 +39,6 @@ def test_head_is_the_pending_details_revision() -> None:
     # row that listed only the board's head) on top.
     # T354 `p_pending_details` (a Workday listing row whose detail failed or was deferred, held
     # for a bounded retry, never a posting) on top of `perf_support_posting_location`.
+    # Review round 1: `upgrade()`'s index creation is checked independently of the
+    # table's presence, so an interrupted run's retry still gets the index.
     assert schema_revision() == "p_pending_details"

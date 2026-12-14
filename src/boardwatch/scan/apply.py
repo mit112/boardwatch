@@ -109,7 +109,10 @@ def apply_board(
         if snapshot.status == "failed":
             # With its counts: a board failed at its cap carries the provider's (T248), and so
             # does a board whose every detail failed (T252); every other failed snapshot has
-            # none, so its coverage columns stay NULL.
+            # none, so its coverage columns stay NULL. Its pending outcomes reconcile too
+            # (T354 review): a failed board's records are real acquisition state — the
+            # listing-age expiries ride on them even when nothing else did.
+            reconcile_pending(conn, company_id, snapshot.pending_outcomes)
             _scan_row(
                 conn, run_id, company_id, started_at, "failed", 0, snapshot.error,
                 snapshot=snapshot, scan_kind=scan_kind, lane=lane,
@@ -117,6 +120,7 @@ def apply_board(
             )
             return ApplyResult(status="failed")
         if snapshot.status == "unchanged":
+            reconcile_pending(conn, company_id, snapshot.pending_outcomes)
             _scan_row(
                 conn, run_id, company_id, started_at, "unchanged", 0, None,
                 costs=snapshot, scan_kind=scan_kind, lane=lane,
@@ -132,7 +136,6 @@ def apply_board(
                 conn, snapshot.postings, snapshot.listed_ids, company_id
             )
         if snapshot.status == "complete":
-            _reconcile_pending(conn, snapshot, company_id)
             if _empty_complete_is_evidence_of_nothing(conn, snapshot, company_id):
                 # A `complete` snapshot listing ZERO postings for a board that currently holds
                 # open ones. `CLOSE_AFTER_MISSES` is 2, so two of these in a row closed the whole
@@ -162,6 +165,9 @@ def apply_board(
                 # closes only on that proof, never on this snapshot.
                 result.empty_complete_guarded = True
             else:
+                # The full-sweep pending drain rides the same verdict as closure
+                # (T354 review): a guarded-empty board drains nothing.
+                _reconcile_pending(conn, snapshot, company_id)
                 result.closed = _process_missing(
                     conn, snapshot.postings, snapshot.listed_ids, company_id, run_id
                 )
