@@ -205,7 +205,7 @@ CORPUS_ROWS = 2136
 # and a human-reviewed row count read by ast.
 HEADING_CASES_PATH = "tests/unit/test_eligibility_heading_context.py"
 HEADING_CASES_SYMBOL = "HEADING_CASES"
-HEADING_CASES_PIN = "sha256:09658191cff5f7a799b6cc2650c6df80f8840196dc57e86ba59ae4ced64cd3e6"
+HEADING_CASES_PIN = "sha256:6cf2830c3dcedc494c6c6dd106d606e26107513233c1be1387e9ad4132b3e8d8"
 HEADING_CASES_ROWS = 136
 
 

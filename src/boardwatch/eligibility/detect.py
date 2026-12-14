@@ -532,8 +532,35 @@ def split_units(text: str, scope: str) -> list[tuple[int, str]]:
 # Qualifications`, `**Preferred Qualifications:**`, `## Requirements`. Explicit ranges --
 # Python `re` has no \p. The prefix is shared by `_QUAL_HEADER`, `_HEDGE_HEADING` and
 # `_looks_like_header` so a prefixed heading reads as the same heading everywhere.
-_HEADING_PREFIX = "[\\s•‣●\\-\\*#>]*(?:[\u2190-\u2bff\u2600-\u27bf\U0001F000-\U0001FAFF#*_\u2013\u2014]|[\u2190-\u2bff\u2600-\u27bf\U0001F000-\U0001FAFF#*_\u2013\u2014][\\s•‣●\\-\\*#>]*)?"
+# A bullet marker (`-`, `*`, `•`, …) is NEVER a heading prefix: `- Python` is a skill
+# bullet, not a heading word with a bullet glued on, and stripping the marker let it end
+# the hedge that governs the bullets after it (fix-1). Only emoji/symbol/markdown before
+# heading WORDS may be stripped -- whitespace and `>` (a blockquote), `#`/`**`/`__`
+# (markdown), or an emoji/symbol run with its joiners -- and the line must still pass the
+# header tests on what remains.
+_HEADING_PREFIX = (
+    r"(?:[\s>]|#+\s*|\*\*\s*|__\s*"
+    r"|[\u2190-\u24ff\u2600-\u27bf\u2b00-\u2bff\U0001f000-\U0001faff\ufe0f\u200d][\s\u200d\ufe0f]*)*"
+)
 _HEADING_PREFIX_RE = re.compile(rf"^{_HEADING_PREFIX}")
+# What an emoji/symbol strip may leave behind: heading vocabulary only. An emoji before
+# content words (`✅ Python`) is a decorated bullet, and a bare `Python` read as a heading
+# whenever one word stands alone (`_ANY_HEADER` + path 1) -- so the strip is admitted only
+# when the remainder is made of section words and hedge/binding words (fix-1). Markdown
+# prefixes carry no such gate: `**Python**` is not a heading because the rest still fails
+# the header tests (the closing `**` / `.` keeps it out), never because of the print.
+_HEADING_VOCABULARY = re.compile(
+    r"(?:qualifications?|skills?|requirements?|experiences?|knowledge|abilities|attributes|"
+    r"competenc(?:y|ies)|education|expertise|background|certifications?|certificates?|"
+    r"licen[cs]es?|licensure|registrations?|credentials?|capabilities|aptitudes|training|"
+    r"responsibilities|duties|tasks|benefits|compensation|perks|traits|interests|equivalency|"
+    r"preferred|desired|desirable|bonus|nice-to-haves?|recommended|required|minimum|basic|"
+    r"mandatory|essential|additional|technical|professional|key|core|other|general|specialized|"
+    r"relevant|work|job|roles?|nice|to|has|have|must|what|you|ll|will|get|gets|the|bring|"
+    r"looking|for|are|we|our|your|us|a|an|overview|summary|about|team|role|position|opening|"
+    r"opportunity|company|join|why|who|with|and|will)",
+    re.IGNORECASE,
+)
 
 # A line matching one of the qualifications-section header phrasings the spec names.
 # `(?:Basic|Preferred|Minimum)\s+` is optional so "Requirements" and "Basic Qualifications"
@@ -586,13 +613,31 @@ _SECTION_WORD = re.compile(
 )
 
 
+def _is_heading_vocabulary(rest: str) -> bool:
+    """Whether an emoji/symbol-stripped remainder is heading vocabulary (fix-1): every
+    word a section word, a hedge/binding word, or closed-class glue -- `📌 Preferred
+    Qualifications` passes, `✅ Python` does not."""
+    words = rest.rstrip(":").split()
+    return bool(words) and all(
+        _HEADING_VOCABULARY.fullmatch(word) is not None for word in words
+    )
+
+
 def _looks_like_header(line: str) -> bool:
     stripped = line.strip()
     if not stripped:
         return False
     if _QUAL_HEADER.match(stripped):
         return True
-    stripped = _HEADING_PREFIX_RE.sub("", stripped, count=1).strip()
+    # An emoji/symbol strip (fix-1): what remains must be heading vocabulary -- an emoji
+    # before content words (`✅ Python`) is a decorated skill bullet, never a heading, even
+    # though a lone capitalised word passes the title-case test below. A line with nothing
+    # stripped reads exactly as it did before the prefix existed, so a bare `Python` keeps
+    # main's reading and only a decorated one is newly refused.
+    rest = _HEADING_PREFIX_RE.sub("", stripped, count=1).strip()
+    if rest != stripped and not _is_heading_vocabulary(rest):
+        return False
+    stripped = rest
     stripped = _SPACED_NICE_TO_HAVE.sub(lambda m: "-".join(m.group(0).split()), stripped)
     if not _ANY_HEADER.match(stripped):
         return False
@@ -620,15 +665,11 @@ def _looks_like_header(line: str) -> bool:
     # never glue-only, so this path never swallows one.
     if all(w.lower() in _HEADER_GLUE_WORDS for w in words[1:]):
         return True
-    # T413 C/D: a postpositive hedge heading (`Qualifications We Prefer`) is a heading, and
-    # a `Recommended` hedge heading (`Recommended Qualifications`, esri) reads as one too.
-    # NARROW: only these two shapes are admitted here -- a generic `_HEDGE_HEADING` match
-    # would admit sentence-case lines (`Preferred skills and experience`, h104's pin),
-    # which the title-case test deliberately excludes.
-    return (
-        _POSTPOSITIVE_HEDGE_HEADING.match(stripped) is not None
-        or _RECOMMENDED_HEADING.match(stripped) is not None
-    )
+    # A `Recommended` hedge heading (`Recommended Qualifications`, esri) reads as a heading
+    # here too. NARROW: only this shape is admitted -- a generic `_HEDGE_HEADING` match would
+    # admit sentence-case lines (`Preferred skills and experience`, h104's pin), which the
+    # title-case test deliberately excludes.
+    return _RECOMMENDED_HEADING.match(stripped) is not None
 
 
 def qualifications_span(body_text: str) -> list[str]:
@@ -730,18 +771,6 @@ _HEDGE_HEADING = re.compile(
     r"\s*:?\s*[\*_]*\s*$)",
     re.IGNORECASE,
 )
-# A postpositive hedge heading (T413 C): `Qualifications We Prefer`, `Education Desired\n- ...`.
-# Sized first: 179 export bodies carry `Qualifications We Prefer/Desire` as a heading line, and
-# every one is a genuine preference heading. The noun is the hedge heading's own closed list,
-# the hedge words are `prefer|desire|desired|preferred` after optional `we`, and the line must
-# read as a heading (`_looks_like_header` is checked by the caller where it matters): `Qualifications
-# We Prefer` failed that test on today's path-1 (`We` is capitalized but the line is not
-# title-case), so it must be admitted here too or the hedge would never be reached.
-_POSTPOSITIVE_HEDGE_HEADING = re.compile(
-    rf"^{_HEADING_PREFIX}(?:{_HEDGE_HEADING_NOUN})"
-    r"(?:\s+(?:(?:we\s+)?(?:prefer|desire)|desired|preferred))\s*:?\s*[\*_]*\s*$",
-    re.IGNORECASE,
-)
 # A `Recommended` hedge heading (T413 D): `recommended` as a hedge word in the patterns'
 # own lists would fire inside sentences (`5 years of experience with LabView recommended` rescued
 # a floor on main) and is measured to change real verdicts that way; as a heading shape it
@@ -784,40 +813,32 @@ def _item_start(unit: str) -> int:
     return label.end()
 
 
+# A heading unit on its own list line keeps its bullet (`* Preferred Qualifications:`):
+# the bullet is the splitter's, not the heading's, and never part of the hedge reading.
+_HEADING_BULLET = re.compile(r"[\s•‣●\-\*]+")
+
+
 def _heading_text(head: str) -> str:
     """The heading as its hedge reads: `Preferred Qualifications:` -> `Preferred:`.
 
     A PREFIX of the heading, never a rewrite, so an offset into it is an offset into the body's
     own heading and a span `_views` builds across it stays a slice of the stored body. Every
     family's own hedge vocabulary then decides, exactly as it does for `Preferred: 5 years`.
+
+    The one exception is a leading bullet (`* Preferred Qualifications:`): the returned
+    form slices from the heading's own words (`Preferred:`), still a stored-body slice,
+    only without the bullet the splitter left on the unit (UST 1112117, the fix-1 fallout).
+    The reduction fires only when what follows the bullet is itself a hedge heading, so a
+    bullet before heading words hedges and a bullet before content words never does.
     """
     match = _HEDGE_HEADING.match(head)
     if match is not None:
         return f"{head[: match.end()]}:"
-    post = _POSTPOSITIVE_HEDGE_HEADING.match(head)
-    if post is not None:
-        # A postpositive hedge (`Qualifications We Prefer`) reduces to its hedge word, so
-        # the introducer allowance reaches the bullet exactly as `Preferred:` does: with
-        # the noun before it, no delimiter-only gap separates hedge from bar. The reduction
-        # keeps the hedge word's own span of the body (`... Prefer:`), a prefix of the
-        # heading up to the word, so offsets still slice the stored body.
-        hedge = re.search(r"(?:prefer|desire|desired|preferred)\s*:?\s*[\*_]*\s*$", head, re.IGNORECASE)
-        # Drop everything before the hedge word: with the section noun in front of it no
-        # delimiter-only gap separates hedge from bar, so the allowance cannot reach. The
-        # word is normalised to the families' own hedge form (`Preferred:`), since bare
-        # `prefer`/`desire` are in no pattern's hedge list.
-        if hedge is None:
-            return head
-        word = head[hedge.start():hedge.end()].rstrip(":*_ ").casefold()
-        form = "Preferred" if word.startswith("prefer") else "Desired"
-        return f"{form}:"
-    rec = _RECOMMENDED_HEADING.match(head)
-    if rec is not None:
-        # Heading-only hedge (T413 D, see `_RECOMMENDED_HEADING`): reduce to the word
-        # itself (`Recommended Qualifications` -> `Recommended:`), so `_hedged_by_heading`
-        # reads it as it reads `Preferred:`. The word hedges ONLY here, as a heading.
-        word = re.search(r"recommended", head, re.IGNORECASE)
-        return f"{head[:word.end()]}:" if word else head
+    lead = _HEADING_BULLET.match(head)
+    if lead is not None:
+        rest = _HEDGE_HEADING.match(head[lead.end() :])
+        if rest is not None:
+            return f"{head[lead.end() : lead.end() + rest.end()]}:"
     return head
 
 
@@ -916,19 +937,29 @@ def governing_headings(text: str, units: list[tuple[int, str]]) -> list[int | No
         elif current is not None and line != prev_line:
             marked = _LIST_MARK.match(text, line) is not None
             end = text.find("\n", line)
-            if not marked and _OR_LEAD.match(unit) is None and (
+            # A bare sub-label as the FIRST line(s) after the heading does not end the
+            # reach (T413 A). `sublabel_open` is cleared by the first governed content
+            # line, so a sub-label after content still ends the reach, and h13's
+            # plain-list bound (blank line after governed lines) is kept. The check
+            # applies on EVERY path -- not only inside the section-break condition --
+            # because a sub-label that reaches here after governed content has already
+            # spent its pass (fix-3): `Experience with cloud platforms\nExperience\n5
+            # years ...` must keep its bar required, exactly as on main, where the bare
+            # `Experience` line is a heading in its own right.
+            bare_passthrough = sublabel_open and _is_bare_sublabel(text, line)
+            if bare_passthrough:
+                pass
+            elif _is_bare_sublabel(text, line):
+                # Past its bound a bare sub-label ends the reach, like any other
+                # header-like line -- it does not become a heading that governs what
+                # follows, so only a hedge heading's own reach is spent here.
+                current = None
+            elif not marked and _OR_LEAD.match(unit) is None and (
                 listed
                 or (governed and _BLANK_LINE.search(text, prev_end, offset))
                 or _SECTION_BREAK.fullmatch(text[line : len(text) if end < 0 else end].strip())
             ):
-                # A bare sub-label as the FIRST line(s) after the heading does not end
-                # the reach (T413 A). `sublabel_open` is cleared by the first governed
-                # content line, so a sub-label after content still ends the reach, and
-                # h13's plain-list bound (blank line after governed lines) is kept.
-                if sublabel_open and _is_bare_sublabel(text, line):
-                    pass
-                else:
-                    current = None
+                current = None
             listed = listed or marked
         governing.append(None if heading else current)
         governed = governed or (current is not None and not heading)
@@ -1310,20 +1341,37 @@ def _hedged_by_heading(
     clo, chi = _clause_bounds(intro, lo, hi)
     if _item_mandates(intro, lo, hi, len(heading) + 1, hedges):
         return None
-    found = _suppressed(
+    sup = _suppressed(
         intro, lo, hi, hedges,
         bounds=(clo, clo if introducer_only else chi), introducer=True, aside_owned=True,
         muted=_muted_heading(heading, hedges),
     )
-    if found is not None:
-        return found
-    # T413 D: a `Recommended` heading hedges here even though no family's hedge list
-    # carries the word -- in a sentence it must not hedge (the D-control row), so the
-    # word is admitted ONLY as this heading shape, never in a pattern's own list. The
-    # caller passes `_heading_text`, which reduces the heading to `Recommended:`.
-    if re.match(r"^(?:Recommended|.*Recommended)\s*:\s*$", heading, re.IGNORECASE):
-        return "recommended"
-    return None
+    if sup is not None:
+        return sup
+    # T413 D (fix-2): `Recommended` hedges through exactly the same checks as `Preferred`
+    # -- the binding-label and coordinator (T215 `_muted_heading`) rules above have already
+    # run, so a bare `Recommended:` heading hedges here while `Required / Recommended:`
+    # (muted past its coordinator) and `- Required: ...` (mandate) do not. The word stays
+    # out of every pattern's own hedge list, so it never hedges inside a sentence. A pattern
+    # declaring no hedge vocabulary is never heading-hedged under `Preferred` either (its
+    # own list is empty above), so the supplement fires only where a list exists -- else it
+    # would drop the preferred twin's own row under a Recommended heading (HP 1146223).
+    if not hedges:
+        return None
+    sup_rec = _suppressed(
+        intro, lo, hi, (_RECOMMENDED_SUPPLEMENT,),
+        bounds=(clo, clo if introducer_only else chi), introducer=True, aside_owned=True,
+        muted=_muted_heading(heading, (_RECOMMENDED_SUPPLEMENT,)),
+    )
+    return sup_rec
+
+
+# The heading-only `Recommended` hedge (T413 D): admitted in `_hedged_by_heading` through
+# the same `_suppressed` + `_muted_heading` + `_item_mandates` checks as every other hedge
+# word, never in a pattern's own list -- so it hedges a list under a `Recommended` heading
+# and never inside a sentence. `_heading_text` reduces the heading to its prefix
+# (`Recommended Qualifications` -> `Recommended:`), exactly as it does for `Preferred:`.
+_RECOMMENDED_SUPPLEMENT = re.compile(r"recommended", re.IGNORECASE)
 
 
 # A count the catalog's years patterns read spelled out (T193): "five (5) years", "Five years". The
@@ -1527,12 +1575,19 @@ def detect(
                     # own wording may not read the heading form ("Preferred Qualifications:\n-
                     # Ability to obtain a Secret clearance" wrote no row at all), and a row the twin
                     # did write over the same bar absorbs the carried one below (T235).
+                    # `Recommended` carries exactly as `Preferred` does (fix-5):
+                    # `_hedged_by_heading` has already run the mandate/muted/suppressed
+                    # checks, so the carry test reads the heading's hedge word through
+                    # the Preferred-equivalent -- a non-carrier twin carries a
+                    # Recommended bar as it carries a Preferred one, and nothing
+                    # bypasses those checks (blocker 2 stays shut: a binding label or
+                    # a muted heading never reaches here with `headed` set).
+                    headed_carried = (
+                        _RECOMMENDED_SUPPLEMENT.sub("Preferred", str(headed)) if headed else ""
+                    )
                     carried_by_heading = (
                         bool(headed) and pattern.hedged_as is not None
-                        and (
-                            any(rx.search(str(headed)) for rx in pattern.hedged_by_tail)
-                            or str(headed) == "recommended"
-                        )
+                        and any(rx.search(headed_carried) for rx in pattern.hedged_by_tail)
                     )
                     if hedged and not (carries or carried_by_heading):
                         continue
