@@ -62,6 +62,10 @@ def fetch_board_job(
 _CARRIED_COUNTS = (
     "board_reported_total", "board_enumerated", "detail_deferred", "board_total_censored",
     "throttle_retries", "throttle_exhausted", "fetch_requests", "request_seconds", "detail_fetches",
+    # T354: a board its cap cut still records the pending outcomes it reached — the
+    # records it opened are real acquisition state, and dropping them would re-lose the
+    # row the whole mechanism exists to keep.
+    "pending_outcomes",
 )
 
 
@@ -84,6 +88,18 @@ def board_deadline_snapshot(
     `head_scan` the request's head scan (T340) for the same reason.
     """
     counts = {} if counts_from is None else {k: getattr(counts_from, k) for k in _CARRIED_COUNTS}
+    # T354 review round 3: a cap-failed board keeps NO postings, so a carried
+    # `healed` outcome would delete its pending record while the healed posting
+    # is never stored — and a carried `dropped` would delete on a board that was
+    # not fully read. Only outcomes that never needed the snapshot's postings
+    # (`failed`/`deferred` upserts and the `gone`/`expired` deletes, each a fact
+    # about the record itself) ride on the cap's verdict.
+    if "pending_outcomes" in counts:
+        counts["pending_outcomes"] = tuple(
+            outcome
+            for outcome in counts["pending_outcomes"]
+            if outcome.disposition not in ("healed", "dropped")
+        )
     return BoardSnapshot(
         status="failed", postings=[], url=url, observed_validators=None,
         error=f"board deadline {cap:g}s exceeded", fetch_seconds=fetch_seconds,

@@ -209,6 +209,22 @@ def test_workday_detail_404_is_gone(tmp_path: Path) -> None:
     assert WorkdayProvider().fetch_posting(_fetcher(tmp_path), WD_SLUG, WD_PID) is None
 
 
+@respx.mock
+def test_a_workday_refetch_detail_without_evidence_is_refused(tmp_path: Path) -> None:
+    """Blocker 1's third seam: an error-payload detail on the refetch path raises
+    instead of manufacturing an empty-body posting."""
+    respx.post(WD_SEARCH).mock(
+        return_value=httpx.Response(200, json=_fx("workday", "list_normal.json"))
+    )
+    respx.get(f"https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/AcmeCareers{WD_PATH}").mock(
+        return_value=httpx.Response(200, json={"errorCode": "maintenance"})
+    )
+    import pytest
+
+    with pytest.raises(ValueError, match="detail payload is not an object"):
+        WorkdayProvider().fetch_posting(_fetcher(tmp_path), WD_SLUG, WD_PID)
+
+
 # ---------------------------------------------------------------- eightfold
 
 EF_SLUG = "careers.acme.test"

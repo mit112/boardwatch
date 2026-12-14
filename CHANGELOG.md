@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A failed job-page read is retried from the saved listing instead of being rediscovered.** When a
+  Workday posting's details fail to load on one night, the listing row is kept and the details are
+  asked for again on a later night, after that night's new postings, at most 20 a night and only
+  with what the night's detail budget has left. A posting that keeps failing is asked at most once
+  a week after three failures and dropped after 14 days; pages that answer gone, and postings a
+  full listing no longer shows, drop the record. Nothing is shown in results until the details
+  arrive, and the recovered posting carries the night it was first listed, not the night its
+  details succeeded.
 - **A morning alert when nearly every posting asked on one host comes back gone.** A site-wide page change on a
   careers host would strike all its postings in one run and close them all in the next. When a host has 20 or more
   postings asked and 90% or more answer gone, the run's soft alerts name the host, the counts and what struck them, so

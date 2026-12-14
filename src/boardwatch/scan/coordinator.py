@@ -63,6 +63,7 @@ from boardwatch.scan.sweep import (
 from boardwatch.scan.workers import board_deadline_snapshot, fetch_board_job
 from boardwatch.store.app_state import HostBusy, get_host_busy, set_host_busy
 from boardwatch.store.db import ensure_schema
+from boardwatch.store.pending_details import load_pending_details
 from boardwatch.store.queries import (
     RUN_FAILED,
     RUN_OK,
@@ -653,6 +654,11 @@ def _gates_listings(provider: Provider) -> bool:
     return bool(getattr(provider, "gates_listings", False))
 
 
+def _retries_pending(provider: Provider | None) -> bool:
+    """Whether the provider retries pending details from the stored listing row (T354)."""
+    return bool(getattr(provider, "retries_pending", False))
+
+
 def _known_posting_ids(engine: Engine, company_id: int) -> frozenset[str]:
     """One board's open ids, read when the board is handed to the pool (T350 item 1).
 
@@ -1002,10 +1008,16 @@ def _scan_body(
             for row, prov, request in take_ready(
                 queues, busy, settings.scan_workers - len(future_map) - len(abandoned), in_flight
             ):
+                updates: dict[str, Any] = {}
                 if _reads_known_ids(prov):
-                    request = request.model_copy(
-                        update={"known_posting_ids": _known_posting_ids(engine, row.id)}
-                    )
+                    updates["known_posting_ids"] = _known_posting_ids(engine, row.id)
+                if _retries_pending(prov):
+                    # T354: the board's pending-detail records at dispatch, beside its
+                    # known ids — a record written by an earlier board cannot be this
+                    # board's, and only this board's apply changes its own.
+                    updates["pending_details"] = load_pending_details(engine, row.id)
+                if updates:
+                    request = request.model_copy(update=updates)
                 # ONE instant for both halves of the cap: this loop's `wait` and the thread's
                 # own clock inside `Fetcher` (T192c).
                 start = time.monotonic()

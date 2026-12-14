@@ -232,6 +232,7 @@ def detail_phase_stops(fetcher: Fetcher, *, kept: bool, left: int, errors: list[
     return False
 
 
+
 # Subdomain labels that name a CAREER SITE rather than an employer. CLOSED catalog: a host
 # whose every label is in here derives NO employer name at all, rather than falling through to
 # the next label along and returning a vendor's or a registrar's word for it.

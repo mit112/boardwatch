@@ -100,9 +100,20 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
+import httpx
+
 from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.html_text import html_to_text
-from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
+from boardwatch.core.models import (
+    BoardRequest,
+    BoardSnapshot,
+    PendingDetail,
+    PendingDetailOutcome,
+    PendingDisposition,
+    PendingKind,
+    RawPosting,
+    RemotePolicy,
+)
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import (
     HEAD_QUIET_PAGES,
@@ -250,6 +261,18 @@ def split_target(slug: str) -> tuple[str, str, str, FacetSlice | None]:
     return host, tenant, site, FacetSlice(parameter, descriptor)
 
 
+# T354: a failed or deferred detail is KEPT as a pending record (the listing row as
+# served), and retried by direct detail read on a later night, after the board's own new
+# rows — never by rediscovering the row in a listing that, under a head scan, may stop
+# before its page. These are starting constants to revisit after a month of records, not
+# settings: at most 20 retries a board a night (Opportun's per-host figure, and only what
+# `detail_fetch_budget` has left), 3 failed nights before a weekly retry (ApplYourself's
+# cooldown), and a record gone at 14 days in total (Opportun's age bound).
+_PENDING_PER_NIGHT = 20
+_PENDING_AGE_DAYS = 14
+_PENDING_MAX_FAILED_NIGHTS = 3
+_PENDING_COOLDOWN = timedelta(days=7)
+
 # The second public host family. Its career-site URLs carry the tenant in the PATH
 # (`/recruiting/{tenant}/{site}/job/...`) instead of in the first host label.
 _SITE_HOST_SUFFIX = ".myworkdaysite.com"
@@ -339,6 +362,62 @@ def _payload(content: bytes) -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
+def _detail_evidence(detail: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The detail object itself iff it carries evidence of a posting: a `jobPostingInfo`
+    mapping with a non-empty title AND a non-empty body. Anything else — an error object
+    (`{"errorCode": ...}`), an empty info, a title-only stub — is NOT a detail that
+    landed: the stored listing title must never manufacture a posting from it (T354
+    review: a 200 error payload healed an empty-body posting). Ordinary parses keep
+    their permissive shape; only the fetch loops gate on this."""
+    if detail is None:
+        return None
+    info = detail.get("jobPostingInfo")
+    if not isinstance(info, dict):
+        return None
+    if str(info.get("title") or "").strip() and _body_text(info):
+        return detail
+    return None
+
+
+def _pending_outcome(
+    rec: PendingDetail,
+    disposition: PendingDisposition,
+    *,
+    listing: dict[str, Any] | None = None,
+    kind: PendingKind | None = None,
+    last_seen_at: datetime | None = None,
+    failed_nights: int | None = None,
+    last_tried_at: datetime | None = None,
+    last_status: int | None = None,
+) -> PendingDetailOutcome:
+    """One record's outcome carrying ITS sightings and counters forward unless the
+    caller moves them — the retry sweep's outcomes never re-stamp a sighting."""
+    return PendingDetailOutcome(
+        provider_posting_id=rec.provider_posting_id,
+        listing=listing if listing is not None else rec.listing,
+        kind=kind if kind is not None else rec.kind,
+        first_seen_at=rec.first_seen_at,
+        last_seen_at=last_seen_at if last_seen_at is not None else rec.last_seen_at,
+        failed_nights=failed_nights if failed_nights is not None else rec.failed_nights,
+        last_tried_at=last_tried_at if last_tried_at is not None else rec.last_tried_at,
+        last_status=last_status if last_status is not None else rec.last_status,
+        disposition=disposition,
+    )
+
+
+def _expired_outcomes(
+    records: tuple[PendingDetail, ...], at: datetime
+) -> tuple[PendingDetailOutcome, ...]:
+    """The age-bound drops a scan that never reached its detail phase still owes
+    (T354): expiry is a fact about the record's age, not about the listing, so a
+    failed listing must not let aged records ride forever."""
+    return tuple(
+        _pending_outcome(rec, "expired")
+        for rec in records
+        if at - rec.first_seen_at >= timedelta(days=_PENDING_AGE_DAYS)
+    )
+
+
 def _postings_list(content: bytes) -> list[dict[str, Any]] | None:
     """The page's jobPostings rows, or None if the payload is not a usable page."""
     payload = _payload(content)
@@ -351,14 +430,20 @@ def _failed(
     url: str, error: str, *, dead: bool = False, board_reported_total: int | None = None,
     board_enumerated: int | None = None, detail_deferred: int | None = None,
     board_total_censored: bool | None = None,
+    pending_outcomes: tuple[PendingDetailOutcome, ...] = (),
 ) -> BoardSnapshot:
     """A failed snapshot. A board whose every detail failed also carries its listing counts
     (T252): the cap's verdict for a board its clock cut at the first detail takes the provider's
-    counts, and these are all it has. Every other failure happens before there is a listing."""
+    counts, and these are all it has. Every other failure happens before there is a listing.
+
+    `pending_outcomes` (T354): the records this scan already opened — a board the deadline
+    cut still recorded them, and dropping them would re-lose the row the mechanism exists
+    to keep."""
     return BoardSnapshot(
         status="failed", postings=[], url=url, observed_validators=None, error=error, dead=dead,
         board_reported_total=board_reported_total, board_enumerated=board_enumerated,
         detail_deferred=detail_deferred, board_total_censored=board_total_censored,
+        pending_outcomes=pending_outcomes,
     )
 
 
@@ -963,6 +1048,10 @@ class WorkdayProvider:
     # Skips the detail read for an id the store holds open (T350): the scan loads the set only
     # for a provider that declares this.
     reads_known_ids = True
+    # T354: pending-detail records ride on this board's own scan, retried by direct detail
+    # read after its new rows. The coordinator hands them over only to a provider that
+    # declares this, and reads them at dispatch like the known ids.
+    retries_pending = True
     # Discards rows through the listing gate unstored, so its validators are bound to the gate's
     # key (T355).
     gates_listings = True
@@ -1107,9 +1196,15 @@ class WorkdayProvider:
             try:
                 applied = {facet.parameter: [_resolve_facet(fetcher, post_url, facet)]}
             except FetchFailure as exc:
-                return _failed(request.url, f"facet catalog: {exc}")
+                return _failed(
+                    request.url, f"facet catalog: {exc}",
+                    pending_outcomes=_expired_outcomes(request.pending_details, utcnow()),
+                )
             except FacetUnavailable as exc:
-                return _failed(request.url, str(exc))
+                return _failed(
+                    request.url, str(exc),
+                    pending_outcomes=_expired_outcomes(request.pending_details, utcnow()),
+                )
 
         # The offset-0 page: the only one that carries `total` and `facets` (trap 2), and the only
         # one that sends validators. Every page POSTs to the SAME url; only the body moves. That
@@ -1120,16 +1215,23 @@ class WorkdayProvider:
                 post_url, _search_body(0, applied), validators=request.validators
             )
         except FetchFailure as exc:
-            return _failed(request.url, str(exc), dead=exc.status_code == 404)
+            return _failed(
+                request.url, str(exc), dead=exc.status_code == 404,
+                pending_outcomes=_expired_outcomes(request.pending_details, utcnow()),
+            )
         if page.not_modified:
             return BoardSnapshot(
                 status="unchanged", postings=[], url=request.url,
                 observed_validators=None, error=None,
+                pending_outcomes=_expired_outcomes(request.pending_details, utcnow()),
             )
         observed = page.observed_validators
         rows = _postings_list(page.content)
         if rows is None:
-            return _failed(request.url, "invalid board payload: missing 'jobPostings' list")
+            return _failed(
+                request.url, "invalid board payload: missing 'jobPostings' list",
+                pending_outcomes=_expired_outcomes(request.pending_details, utcnow()),
+            )
         payload = _payload(page.content) or {}
         total = _stated_total(payload)
         board_total, board_censored = _uncapped_total(payload, frozenset(applied))
@@ -1186,6 +1288,10 @@ class WorkdayProvider:
                     f"board total censored at {_TOTAL_CENSOR}; facet sum reports {board_total}"
                 )
         listed = listing.listed
+        # Whether this scan read the whole board (T354's full-sweep drain): the same
+        # endings `apply_board` treats as complete inventory — a short page, or a split
+        # that certified (no notes) — never a head, a cap, a wrap or a failed page.
+        swept_in_full = not errors and not request.head_scan
 
         # The FULL live inventory, computed BEFORE the detail phase: known and
         # budget-skipped postings must stay in it or apply_board's _process_missing closes
@@ -1197,8 +1303,14 @@ class WorkdayProvider:
                 by_id[_posting_id(path)] = row
         listed_ids = frozenset(by_id)
 
+        # A pending id owning its retry must never be re-asked by the ordinary loop:
+        # it would bypass cooldown, the age bound, the gone handling and the
+        # per-night cap, and its success would neither delete nor preserve its
+        # record (T354 review). The retry sweep owns listed pending rows too.
+        pending_ids = {rec.provider_posting_id for rec in request.pending_details}
         unseen = [
-            (pid, row) for pid, row in by_id.items() if pid not in request.known_posting_ids
+            (pid, row) for pid, row in by_id.items()
+            if pid not in request.known_posting_ids and pid not in pending_ids
         ]
         unseen, gated = apply_listing_gate(request, unseen, _listing_fields)
         shadow = head_shadow(
@@ -1219,9 +1331,42 @@ class WorkdayProvider:
         # smartrecruiters.py): parse_posting raises on a row with no title, and one bad row
         # must not fail the whole board. This is what `errors` is for — a bare list
         # comprehension here lets a ValueError escape fetch_board.
+        #
+        # T354: a detail that fails, or a row the budget or the board deadline deferred,
+        # becomes a pending record (`pending_outcomes`), keyed on the listing sighting, so
+        # a later night retries it directly. The counters ride on the outcome: a fresh row
+        # starts at one failed night (or zero when nothing was asked), and a row already
+        # pending carries its count forward.
+        now = utcnow()
+        prior: dict[str, PendingDetail] = {
+            p.provider_posting_id: p for p in request.pending_details
+        }
         postings: list[RawPosting] = []
         detail_failures = 0
         first_failure: str | None = None
+        outcomes: dict[str, PendingDetailOutcome] = {}
+
+        def _record(pid: str, row: dict[str, Any], kind: PendingKind,
+                    disposition: PendingDisposition, status: int | None, *,
+                    failed: bool) -> None:
+            # A row already pending carries its ORIGINAL first sighting forward;
+            # `_pending_outcome` is the sweep's builder, this is the ordinary one.
+            prev = prior.get(pid)
+            outcome = PendingDetailOutcome(
+                provider_posting_id=pid,
+                listing=row,
+                kind=kind,
+                first_seen_at=prev.first_seen_at if prev else now,
+                last_seen_at=now,
+                failed_nights=(prev.failed_nights if prev else 0) + (1 if failed else 0),
+                last_tried_at=(
+                    now if disposition == "failed" else (prev.last_tried_at if prev else None)
+                ),
+                last_status=status,
+                disposition=disposition,
+            )
+            outcomes[pid] = outcome
+
         for index, (pid, row) in enumerate(unseen):
             # T243: a board its cap cuts is failed and keeps nothing, so a detail phase longer
             # than the cap re-fetched the same details every scan. Stop starting them here
@@ -1238,17 +1383,28 @@ class WorkdayProvider:
                 detail_failures += 1
                 errors.append(f"posting {pid} detail: {exc}")
                 first_failure = first_failure or errors[-1]
+                _record(pid, row, "failed", "failed", exc.status_code, failed=True)
                 continue
-            detail = _payload(detail_res.content)
+            detail = _detail_evidence(_payload(detail_res.content))
             if detail is None:
                 detail_failures += 1
                 errors.append(f"posting {pid} detail: malformed payload")
                 first_failure = first_failure or errors[-1]
+                _record(pid, row, "failed", "failed", 200, failed=True)
                 continue
             try:
                 postings.append(parse_posting(host, site, row, detail))
             except Exception as exc:  # per-posting isolation
                 errors.append(f"posting {pid}: {exc}")
+                _record(pid, row, "failed", "failed", 200, failed=True)
+
+        # Rows the budget cut before this loop, and rows the board deadline stopped it
+        # before: nothing was asked, so nothing failed — deferred, with their record.
+        attempted = {pid for pid, _ in unseen}
+        attempted |= set(outcomes)
+        for pid, row in unseen_before_truncation:
+            if pid not in attempted and pid not in outcomes:
+                _record(pid, row, "deferred", "deferred", None, failed=False)
 
         if unseen and detail_failures == len(unseen):
             return _failed(
@@ -1256,11 +1412,154 @@ class WorkdayProvider:
                 board_reported_total=board_total, board_enumerated=len(listed_ids),
                 detail_deferred=len(unseen_before_truncation) - len(unseen),
                 board_total_censored=board_censored,
+                pending_outcomes=tuple(outcomes.values()),
             )
+
+        # T354 retry sweep: this board's pending records, oldest first, by direct detail
+        # read of the stored `externalPath` — after the board's own new rows, under the
+        # same host lock and pacing, bounded by the per-board cap and by what is left of
+        # `detail_fetch_budget`. A healed posting joins this snapshot with its sightings,
+        # never the retry's time; a detail read alone never closes or reopens anything.
+        # The sweep owns EVERY pending record, listed this scan or not (listed rows were
+        # excluded from the ordinary loop above precisely so this sweep governs them:
+        # cooldown, age bound, gone and the cap all apply, and a heal deletes the record).
+        # A listed row pending tonight refreshes its listing row and last sighting here
+        # unless it healed — its first sighting never moves.
+        healed: list[RawPosting] = []
+        remaining = max(0, request.detail_budget - len(unseen))
+        retries_spent = 0
+        # A zero-row listing makes NO retry fetches (T354 review round 3): a healed
+        # posting in `snapshot.postings` would defeat apply's empty-board guard
+        # (`_empty_complete_is_evidence_of_nothing` reads postings as well as
+        # listed_ids), and every open posting would take a normal miss on evidence
+        # the guard exists to refuse. Records still get their age-bound `expired`
+        # outcome below; nothing else moves on a board that listed nothing.
+        # The drain itself is read off the FINAL error list (T354 review): a board
+        # that turned partial after a clean listing — a detail error, a budget
+        # truncation — did not read the whole board for pending purposes and drops
+        # nothing by sweep. Drop candidates are therefore only COLLECTED here and
+        # appended after the loop, when the error list is final (a late retry error
+        # or the deadline break must un-drop them).
+        drop_candidates: list[PendingDetailOutcome] = []
+        sweep_cut = False
+        for rec in request.pending_details:
+            if rec.provider_posting_id in outcomes:
+                continue
+            listed_tonight = rec.provider_posting_id in listed_ids
+            tonight_row = by_id.get(rec.provider_posting_id) if listed_tonight else None
+            if not listed_ids:
+                # Zero rows listed: no fetch, no drop — expiry only (below).
+                if now - rec.first_seen_at >= timedelta(days=_PENDING_AGE_DAYS):
+                    outcomes[rec.provider_posting_id] = _pending_outcome(rec, "expired")
+                continue
+            if (
+                swept_in_full
+                and not errors
+                and not listed_tonight
+                and rec.provider_posting_id not in outcomes
+            ):
+                # This scan read the whole board and did not list the id: a drop
+                # CANDIDATE, appended after the loop only if the board is still
+                # clean then — without asking for its detail either way.
+                drop_candidates.append(_pending_outcome(rec, "dropped"))
+                continue
+            if now - rec.first_seen_at >= timedelta(days=_PENDING_AGE_DAYS):
+                outcomes[rec.provider_posting_id] = _pending_outcome(rec, "expired")
+                continue
+            if (
+                rec.failed_nights >= _PENDING_MAX_FAILED_NIGHTS
+                and rec.last_tried_at is not None
+                and now - rec.last_tried_at < _PENDING_COOLDOWN
+            ):
+                # In cooldown: not asked tonight. A listed row still refreshes its
+                # listing sighting; failed_nights and last_tried_at do not move.
+                if tonight_row is not None:
+                    outcomes[rec.provider_posting_id] = _pending_outcome(
+                        rec, "deferred", listing=tonight_row, last_seen_at=now,
+                    )
+                continue
+            if remaining <= 0 or retries_spent >= _PENDING_PER_NIGHT:
+                # Caps spent: not asked tonight. A listed row seen tonight still
+                # refreshes its record (sighting + listing row); counters stay.
+                if tonight_row is not None:
+                    outcomes[rec.provider_posting_id] = _pending_outcome(
+                        rec, "deferred", listing=tonight_row, last_seen_at=now,
+                    )
+                continue
+            path = str(rec.listing.get("externalPath") or "")
+            if not path:
+                continue
+            if detail_phase_stops(fetcher, kept=True, left=1, errors=errors):
+                sweep_cut = True
+                break
+            remaining -= 1
+            retries_spent += 1
+            try:
+                detail_res = fetcher.get(self._detail_url(host, tenant, site, path))
+            except httpx.InvalidURL:
+                # A stored path the URL builder cannot even build (a newline in a
+                # budget-deferred row): one record's failed try, never the sweep's
+                # abort (T354 review). No status: nothing was asked.
+                outcomes[rec.provider_posting_id] = _pending_outcome(
+                    rec, "failed", kind="failed",
+                    failed_nights=rec.failed_nights + 1,
+                    last_tried_at=now, last_status=None,
+                )
+                errors.append(f"posting {rec.provider_posting_id} detail: invalid URL")
+                continue
+            except FetchFailure as exc:
+                disposition: PendingDisposition = (
+                    "gone" if exc.status_code in (404, 410) else "failed"
+                )
+                outcomes[rec.provider_posting_id] = _pending_outcome(
+                    rec, disposition, kind="failed",
+                    failed_nights=rec.failed_nights + (1 if disposition == "failed" else 0),
+                    last_tried_at=now, last_status=exc.status_code,
+                )
+                if disposition == "failed":
+                    errors.append(f"posting {rec.provider_posting_id} detail: {exc}")
+                continue
+            detail = _detail_evidence(_payload(detail_res.content))
+            if detail is None:
+                outcomes[rec.provider_posting_id] = _pending_outcome(
+                    rec, "failed", kind="failed",
+                    failed_nights=rec.failed_nights + 1,
+                    last_tried_at=now, last_status=200,
+                )
+                errors.append(f"posting {rec.provider_posting_id} detail: malformed payload")
+                continue
+            try:
+                raw = parse_posting(host, site, rec.listing, detail)
+            except Exception as exc:  # per-posting isolation: one throw stops nothing
+                outcomes[rec.provider_posting_id] = _pending_outcome(
+                    rec, "failed", kind="failed",
+                    failed_nights=rec.failed_nights + 1,
+                    last_tried_at=now, last_status=200,
+                )
+                errors.append(f"posting {rec.provider_posting_id}: {exc}")
+                continue
+            healed.append(
+                raw.model_copy(update={
+                    "secondhand": raw.secondhand | {"liveness"},
+                    "_pending_first_seen_at": rec.first_seen_at,
+                    "_pending_last_seen_at": rec.last_seen_at,
+                })
+            )
+            outcomes[rec.provider_posting_id] = _pending_outcome(
+                rec, "healed", last_tried_at=now, last_status=200,
+            )
+
+        # The drops land only now, if the board is still clean: no error anywhere
+        # (retry errors included) and the loop was not cut by the deadline. A
+        # candidate whose record was meanwhile resolved (it cannot be — candidates
+        # are skipped, never fetched) is still filtered, so this stays a set-union.
+        if swept_in_full and not errors and not sweep_cut:
+            for candidate in drop_candidates:
+                outcomes.setdefault(candidate.provider_posting_id, candidate)
 
         return BoardSnapshot(
             status="complete" if not errors else "partial",
-            postings=postings,
+            postings=postings + healed,
             url=request.url,
             observed_validators=observed,
             error=None if not errors else "; ".join(errors),
@@ -1275,6 +1574,7 @@ class WorkdayProvider:
             head_pages=None if split else shadow.head_pages,
             head_missed=None if split else shadow.head_missed,
             listing_runs=None if split else shadow.listing_runs,
+            pending_outcomes=tuple(outcomes.values()),
         )
 
     def fetch_posting(
@@ -1314,7 +1614,7 @@ class WorkdayProvider:
             if exc.status_code == 404:
                 return None
             raise
-        detail = _payload(result.content)
+        detail = _detail_evidence(_payload(result.content))
         if detail is None:
             raise ValueError("detail payload is not an object")
         return parse_posting(host, site, listed, detail)

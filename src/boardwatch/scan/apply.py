@@ -40,6 +40,7 @@ from boardwatch.core.posting_identity import IdentityInputs, compute_identities
 from boardwatch.store.db import write_connection
 from boardwatch.store.events import append_event
 from boardwatch.store.identity_queries import write_identities
+from boardwatch.store.pending_details import drop_pending_not_listed, reconcile_pending
 from boardwatch.store.posting_blobs import insert_posting, update_posting
 from boardwatch.store.queries import open_as_filter
 from boardwatch.store.sources import record_version_source
@@ -108,7 +109,10 @@ def apply_board(
         if snapshot.status == "failed":
             # With its counts: a board failed at its cap carries the provider's (T248), and so
             # does a board whose every detail failed (T252); every other failed snapshot has
-            # none, so its coverage columns stay NULL.
+            # none, so its coverage columns stay NULL. Its pending outcomes reconcile too
+            # (T354 review): a failed board's records are real acquisition state — the
+            # listing-age expiries ride on them even when nothing else did.
+            reconcile_pending(conn, company_id, snapshot.pending_outcomes)
             _scan_row(
                 conn, run_id, company_id, started_at, "failed", 0, snapshot.error,
                 snapshot=snapshot, scan_kind=scan_kind, lane=lane,
@@ -116,6 +120,7 @@ def apply_board(
             )
             return ApplyResult(status="failed")
         if snapshot.status == "unchanged":
+            reconcile_pending(conn, company_id, snapshot.pending_outcomes)
             _scan_row(
                 conn, run_id, company_id, started_at, "unchanged", 0, None,
                 costs=snapshot, scan_kind=scan_kind, lane=lane,
@@ -124,6 +129,8 @@ def apply_board(
             return ApplyResult(status="unchanged")
         result = _apply_listed(conn, snapshot.postings, company_id, run_id, snapshot.url)
         result.status = snapshot.status
+        if snapshot.status in ("complete", "partial", "head"):
+            reconcile_pending(conn, company_id, snapshot.pending_outcomes)
         if snapshot.status in ("complete", "partial", "head"):  # `head` closes nothing (T340)
             _reset_listed_but_unrefreshed(
                 conn, snapshot.postings, snapshot.listed_ids, company_id
@@ -158,6 +165,9 @@ def apply_board(
                 # closes only on that proof, never on this snapshot.
                 result.empty_complete_guarded = True
             else:
+                # The full-sweep pending drain rides the same verdict as closure
+                # (T354 review): a guarded-empty board drains nothing.
+                _reconcile_pending(conn, snapshot, company_id)
                 result.closed = _process_missing(
                     conn, snapshot.postings, snapshot.listed_ids, company_id, run_id
                 )
@@ -173,6 +183,13 @@ def apply_board(
         if watermark_at is not None and gate_key is not None:
             _advance_window(conn, snapshot, company_id, gate_key, watermark_at, result)
         return result
+
+
+def _reconcile_pending(conn: Connection, snapshot: BoardSnapshot, company_id: int) -> None:
+    """The full-sweep half of the pending-detail drain (T354): a record a COMPLETE listing
+    no longer names drops here, having closed nothing — `_process_missing` owns closure and
+    never sees a pending record, because it was never a posting."""
+    drop_pending_not_listed(conn, company_id, snapshot.listed_ids)
 
 
 def apply_refetched(
@@ -261,12 +278,19 @@ def _apply_listed(
         if row is None:
             job_id = int(conn.execute(insert(jobs).values(created_at=now)).inserted_primary_key[0])  # type: ignore[index]
             fields = _inserted_fields(raw, now)
+            # T354: a healed pending detail inserts with the LISTING sightings the record
+            # holds, never the detail read's time — a detail read is not a sighting
+            # (`apply_refetched` already follows this rule). An ordinary observation has
+            # no stored sighting and takes `now`, exactly as before.
+            first_seen = raw._pending_first_seen_at or now
+            last_seen = raw._pending_last_seen_at or now
+            fields["last_seen_at"] = last_seen
             posting_id = insert_posting(
                 conn,
                 company_id=company_id,
                 job_id=job_id,
                 provider_posting_id=raw.provider_posting_id,
-                first_seen_at=now,
+                first_seen_at=first_seen,
                 status="open",
                 consecutive_missing=0,
                 content_hash=new_hash,
@@ -284,12 +308,16 @@ def _apply_listed(
                 conn, raw, posting_id=posting_id, company_id=company_id,
                 company_name=company_name, title=fields["title"],
                 locations=fields["locations_json"],
-                content_hash=new_hash, body_text=raw.body_text, first_seen_at=now, now=now,
+                content_hash=new_hash, body_text=raw.body_text, first_seen_at=first_seen, now=now,
             )
             result.new += 1
             continue
         # D25: regardless of content_hash — minus whatever this observation declared secondhand.
         values: dict[str, Any] = _refreshed_fields(raw, now)
+        # T354: a healed detail replaying off a stored listing sighting is not a sighting
+        # of its own either — `last_seen_at` stays the listing's, never this read's.
+        if "last_seen_at" in values and raw._pending_last_seen_at is not None:
+            values["last_seen_at"] = raw._pending_last_seen_at
         # Everything below this line is what a SIGHTING does, and an observation that declared
         # `"liveness"` is not one — it re-listed a record it read out of a static local directory
         # (`lanes/jobapps.py`), so it has no more to say about whether the posting is still

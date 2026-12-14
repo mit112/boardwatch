@@ -823,7 +823,9 @@ BADROW_FRAGMENT: dict[str, str] = {
     "oraclehcm": "empty title",
     "phenom": "empty title",
     "smartrecruiters": "empty title",
-    "workday": "empty title",
+    # T354 review: an evidenced-less detail is a malformed payload, not a parse
+    # raise — `parse_posting` is never called on it.
+    "workday": "malformed payload",
 }
 PROVIDERS = list(BADROW_KEPT)
 

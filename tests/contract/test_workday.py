@@ -182,14 +182,15 @@ def test_a_row_with_no_title_is_partial_not_an_exception(tmp_path: Path) -> None
     payload["jobPostings"].append(untitled)
     respx.post(LIST_URL).mock(return_value=httpx.Response(200, json=payload))
     _mock_all_details()
-    # its detail carries no title either, so parse_posting still raises — inside the detail
-    # loop, which is where the per-row try/except now lives
+    # its detail carries no title either, so there is no detail evidence at all —
+    # the row is a failed try inside the detail loop, not an exception out of it
+    # (T354 review: an evidenced-less detail must never manufacture a posting)
     respx.get(_detail_url(untitled["externalPath"])).mock(
         return_value=httpx.Response(200, json={"jobPostingInfo": {}})
     )
     snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
     assert snapshot.status == "partial"
-    assert "empty title" in (snapshot.error or "")
+    assert "malformed payload" in (snapshot.error or "")
     assert len(snapshot.postings) == 3          # the three good rows still applied
     # a row that FAILS TO PARSE still belongs to the live inventory, or _process_missing
     # closes a posting that is demonstrably still listed
