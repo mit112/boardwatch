@@ -189,7 +189,7 @@ FIXTURE_PROVENANCE: dict[str, FixtureProvenance] = {
 # @pytest.mark.parametrize further down the file, so a digest over the literal alone stays green
 # while a `CASES[0] = (...)` line appended below rewrites the oracle. Byte-stable across
 # platforms because .gitattributes pins eol=lf repo-wide for exactly this reason.
-CORPUS_PIN = "sha256:04ca72f21689d012ea971dc7cb56579651ce1a9e4c19552083de964e09e606be"
+CORPUS_PIN = "sha256:c0c3c3b8bb562334a2961801f6f6993be3d4699d2728fb1a0e08a999c7affafb"
 
 # A HUMAN-REVIEWED constant, and that is the whole of its value. It is counted by ast rather than
 # by bytes, but that alone would not make it a second path: an earlier version let
@@ -198,14 +198,14 @@ CORPUS_PIN = "sha256:04ca72f21689d012ea971dc7cb56579651ce1a9e4c19552083de964e09e
 # it prints the measured count and stops, and a human edits it. The independence is the human,
 # not the ast. The corpus asserts this number itself at its own tail; that assert lives INSIDE
 # the file being tampered with, which is why it is restated out here.
-CORPUS_ROWS = 2069
+CORPUS_ROWS = 2092
 
 # The multi-line eligibility surface (T105). The corpus holds no newline, so heading context is
 # pinned from its own file, in the same two ways and for the same reasons: a whole-file byte pin,
 # and a human-reviewed row count read by ast.
 HEADING_CASES_PATH = "tests/unit/test_eligibility_heading_context.py"
 HEADING_CASES_SYMBOL = "HEADING_CASES"
-HEADING_CASES_PIN = "sha256:cad88f0f810e7642de68c24ad87a32ad35f00aa2a9bbb6d6f39b03c52b2fc05e"
+HEADING_CASES_PIN = "sha256:f3a4aaba45cffe2ddb5fc12dc05a8b659f4c6bbe4124801aa63096d7c5e75cb0"
 HEADING_CASES_ROWS = 136
 
 
