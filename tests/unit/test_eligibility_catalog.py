@@ -172,13 +172,13 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # T200: +2, the two domain range twins, which carry their siblings' suppressors.
         # T221: +2, the two degree-length patterns' hedge lists.
         # D-651: +1, `bachelor_in_field_listed`'s hedge list.
-        "suppressed_by_unit": 30,
+        "suppressed_by_unit": 33,
         # 2026-09-22 (T157): +13 sentence, one per experience pattern carrying
         # `company_side_years`. That anchor reaches only a subject BEFORE the bar;
         # `company_tenure_after_bar` is its narrow after-span complement.
         # T200: +2, the domain range twins.
         # D-651: +1, `bachelor_in_field_listed`'s alternative and who-may-apply stand-downs.
-        "suppressed_by_sentence": 27,
+        "suppressed_by_sentence": 30,
         # T201: one per experience pattern carrying `company_tenure_after_bar`, the same set. A
         # credit or substitution rule whose subject is the bar ("One year of experience will be
         # credited ...") is matched at the span's end, which a sentence scope cannot express.
@@ -199,7 +199,7 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # 2026-09-05: +1, `labeled_years_minimum` inherits the same exposure to "Our team has
         # 25 years of experience" as every other pattern in the family.
         # T200: +2, the domain range twins.
-        "subject_suppressors": 36,
+        "subject_suppressors": 39,
         # 7 on the degree family (degree_equivalence) + 2 on the experience family
         # (degree_alternative_to_years, D-073): a degree-gated disjunctive alternative makes
         # the years bar abstain, not resolve unmet.

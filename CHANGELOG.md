@@ -22,6 +22,14 @@ All notable changes to this project are documented here. The format follows
   labels, protected individuals, degree alternatives, graduation windows, experience and employment terms.
   The first run after upgrading re-evaluates open postings and may take longer.
 - **Go and Spring at the end of a line** remain visible when the next line starts with a stop word or year.
+- **More requirement wordings are read the way they are meant.** "5 years or more of experience" is now a years bar; a
+  graduation window written "December 2026 - June 2027" is read as one window, and a preferred one never rejects;
+  vesting schedules and "years of service" no longer read as experience. A bachelor's bar followed by a preferred
+  MBA or PhD is met by a bachelor's degree, "Associate's or Bachelor's" accepts the associate degree, "in the process
+  of obtaining" is met by a holder and undecided for anyone else, "Master's degree or above" is met by a doctorate,
+  and "M.D." or "DPT" required is a professional doctorate. "If you are currently pursuing a degree, see our student
+  program" no longer reads as an enrollment requirement. A sponsorship refusal broken up by emphasis markers, and a
+  "Must Be Able to Obtain: Public Trust" field, are now read. The first run after upgrading re-evaluates open postings.
 - **A judge call that fails now says why.** When `claude` refuses a batch (a usage limit, an expired login), the run's
   note quotes its message, such as "You've hit your weekly limit", instead of the first 300 characters of the JSON
   around it.
