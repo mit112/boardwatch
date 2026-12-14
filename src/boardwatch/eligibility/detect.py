@@ -528,25 +528,13 @@ def split_units(text: str, scope: str) -> list[tuple[int, str]]:
 # The heading vocabulary is shared with tailor/requirement_echo.py and lives here so that
 # ENGINE_VERSION covers it.
 
-# Markdown prefix before a heading's words (T413 B): `**Preferred Qualifications:**`,
-# `## Requirements`. The prefix is shared by `_QUAL_HEADER`, `_HEDGE_HEADING` and
-# `_looks_like_header` so a prefixed heading reads as the same heading everywhere. ONLY
-# markdown counts: a bullet marker (`-`, `*`, `•`) is never a heading prefix (fix-1:
-# `- Python` is a skill bullet, and stripping the marker let it end the hedge governing
-# the bullets after it), and an emoji/symbol prefix is no prefix either (fix-7:
-# `✅ Compensation` read as a heading and ended the hedge -- an emoji-prefixed line
-# is treated exactly as on main). Whitespace and `>` (a blockquote) ride along as they
-# always did.
-_HEADING_PREFIX = r"(?:[\s>]|#+\s+|\*\*\s*|__\s*)*"
-_HEADING_PREFIX_RE = re.compile(rf"^{_HEADING_PREFIX}")
-
 # A line matching one of the qualifications-section header phrasings the spec names.
 # `(?:Basic|Preferred|Minimum)\s+` is optional so "Requirements" and "Basic Qualifications"
 # are both recognized by one pattern.
 _QUAL_HEADER = re.compile(
-    rf"^{_HEADING_PREFIX}(?:(?:Basic|Preferred|Minimum)\s+)?"
+    r"^\s*(?:(?:Basic|Preferred|Minimum)\s+)?"
     r"(?:Requirements|Qualifications|What You'?ll Need|Nice to Have|"
-    r"You(?:'ll Have| Have)|Must Have)\s*:?\s*[\*_]*\s*$",
+    r"You(?:'ll Have| Have)|Must Have)\s*:?\s*$",
     re.IGNORECASE,
 )
 
@@ -597,10 +585,6 @@ def _looks_like_header(line: str) -> bool:
         return False
     if _QUAL_HEADER.match(stripped):
         return True
-    # Only a markdown prefix may be stripped (fix-7): what remains must still pass the
-    # header tests below, so `**Python**` is no heading because the closing `**` keeps
-    # it out, never because of any vocabulary gate.
-    stripped = _HEADING_PREFIX_RE.sub("", stripped, count=1).strip()
     stripped = _SPACED_NICE_TO_HAVE.sub(lambda m: "-".join(m.group(0).split()), stripped)
     if not _ANY_HEADER.match(stripped):
         return False
@@ -628,11 +612,7 @@ def _looks_like_header(line: str) -> bool:
     # never glue-only, so this path never swallows one.
     if all(w.lower() in _HEADER_GLUE_WORDS for w in words[1:]):
         return True
-    # A `Recommended` hedge heading (`Recommended Qualifications`, esri) reads as a heading
-    # here too. NARROW: only this shape is admitted -- a generic `_HEDGE_HEADING` match would
-    # admit sentence-case lines (`Preferred skills and experience`, h104's pin), which the
-    # title-case test deliberately excludes.
-    return _RECOMMENDED_HEADING.match(stripped) is not None
+    return False
 
 
 def qualifications_span(body_text: str) -> list[str]:
@@ -729,24 +709,10 @@ _HEDGE_HEADING_NOUN = (
     r"competencies|education|expertise|background|certifications?|capabilities|aptitudes|training)"
 )
 _HEDGE_HEADING = re.compile(
-    rf"^{_HEADING_PREFIX}(?:preferred|desired|desirable|bonus|nice[\s-]to[\s-]have|recommended)"
+    r"^[\s•‣●\-\*]*(?:preferred|desired|desirable|bonus|nice[\s-]to[\s-]have)"
     rf"(?=(?:\s+{_HEDGE_HEADING_NOUN}(?:(?:\s*[&/+]\s*|\s+and\s+){_HEDGE_HEADING_NOUN})*)?"
-    r"\s*:?\s*[\*_]*\s*$)",
+    r"\s*:?\s*$)",
     re.IGNORECASE,
-)
-# A `Recommended` hedge heading (T413 D): `recommended` as a hedge word in the patterns'
-# own lists would fire inside sentences (`5 years of experience with LabView recommended` rescued
-# a floor on main) and is measured to change real verdicts that way; as a heading shape it
-# can only hedge a list. The heading reduces (`_heading_text`) to `Recommended:`, which the
-# families' existing hedge vocabulary reads -- a heading is the one place the word states a
-# preference for the whole list. Sized first: ~50 export bodies carry `Recommended
-# <section-noun>` heading lines (esri ×38, `Recommended General/Managerial Experience` ×12)
-# plus `Education & Experience Recommended:` postpositive ×33, every one a genuine
-# preference heading. Sentence-case (`recommended qualifications`) is deliberately NOT
-# admitted, matching h104's pin for the other hedge headings.
-_RECOMMENDED_HEADING = re.compile(
-    rf"^{_HEADING_PREFIX}(?:[Rr]ecommended\s+{_HEDGE_HEADING_NOUN}|{_HEDGE_HEADING_NOUN}\s+(?:[Rr]ecommended|[Dd]esired))"
-    r"\s*:?\s*[\*_]*\s*$",
 )
 
 
@@ -836,7 +802,7 @@ def _muted_heading(heading: str, hedges: tuple[re.Pattern[str], ...]) -> tuple[i
 # (or a chain of such labels) passes through, and any other header-like line -- above all a
 # BINDING one, `Requirements:` (h18/h20) -- ends the reach exactly as today.
 _BARE_SUBLABEL = re.compile(
-    rf"^{_HEADING_PREFIX}(?:formal\s+)?"
+    r"^\s*(?:formal\s+)?"
     r"(?:education|experience|skills?|certifications?|licenses?|licences?|training|background|knowledge)"
     r"\s*:?\s*$",
     re.IGNORECASE,
@@ -897,21 +863,20 @@ def governing_headings(text: str, units: list[tuple[int, str]]) -> list[int | No
             marked = _LIST_MARK.match(text, line) is not None
             end = text.find("\n", line)
             # A bare sub-label as the FIRST line(s) after the heading does not end the
-            # reach (T413 A). `sublabel_open` is cleared by the first governed content
-            # line, so a sub-label after content still ends the reach, and h13's
-            # plain-list bound (blank line after governed lines) is kept. The check
-            # applies on EVERY path -- not only inside the section-break condition --
-            # because a sub-label that reaches here after governed content has already
-            # spent its pass (fix-3): `Experience with cloud platforms\nExperience\n5
-            # years ...` must keep its bar required, exactly as on main, where the bare
-            # `Experience` line is a heading in its own right.
+            # reach (T413 A) -- the passthrough may only ADD reach, in that position,
+            # never remove it anywhere: past its bound a bare sub-label behaves exactly
+            # as main's header test decides for that line (`Experience` is a heading
+            # there and ends the reach; a lowercase `experience` is governed content and
+            # must not) (breaker B2). `sublabel_open` is cleared by the first governed
+            # content line, and h13's plain-list bound is kept.
             bare_passthrough = sublabel_open and _is_bare_sublabel(text, line)
             if bare_passthrough:
                 pass
-            elif _is_bare_sublabel(text, line):
-                # Past its bound a bare sub-label ends the reach, like any other
-                # header-like line -- it does not become a heading that governs what
-                # follows, so only a hedge heading's own reach is spent here.
+            elif _is_bare_sublabel(text, line) and _looks_like_header(
+                text[line : len(text) if end < 0 else end]
+            ):
+                # Past its bound a header-like bare sub-label ends the reach without
+                # becoming a heading that governs what follows.
                 current = None
             elif not marked and _OR_LEAD.match(unit) is None and (
                 listed
@@ -1307,45 +1272,7 @@ def _hedged_by_heading(
     )
     if sup is not None:
         return sup
-    # T413 D (fix-2): `Recommended` hedges through exactly the same checks as `Preferred`
-    # -- the binding-label and coordinator (T215 `_muted_heading`) rules above have already
-    # run, so a bare `Recommended:` heading hedges here while `Required / Recommended:`
-    # (muted past its coordinator) and `- Required: ...` (mandate) do not. The word stays
-    # out of every pattern's own hedge list, so it never hedges inside a sentence. A pattern
-    # declaring no hedge vocabulary is never heading-hedged under `Preferred` either (its
-    # own list is empty above), so the supplement fires only where a list exists -- else it
-    # would drop the preferred twin's own row under a Recommended heading (HP 1146223).
-    if not hedges:
-        return None
-    # `Recommended` counts ONLY in the heading text itself (fix-6): a bar whose own item
-    # text says "implementing recommended security controls" must behave exactly as on
-    # main, where the word hedges nothing. Searching the whole twin let the item's own
-    # "recommended" hedge its bar (false clear). The heading match is then held to the
-    # same introducer allowance `_suppressed` applies to every other hedge word: the gap
-    # between the heading's hedge and the bar's clause must be delimiters only, so
-    # `- Required: ...` (blocker 2) still refuses, and a hedge muted past the heading's
-    # first coordinator (T215) still governs nothing.
-    rec = _RECOMMENDED_SUPPLEMENT.search(heading)
-    if rec is None:
-        return None
-    muted = _muted_heading(heading, (_RECOMMENDED_SUPPLEMENT,))
-    if muted is not None and muted[0] <= rec.start() < muted[1]:
-        return None
-    if _hedge_owned_by_an_aside(intro, lo, hi, rec.start(), rec.end(), (_RECOMMENDED_SUPPLEMENT,)):
-        return None
-    if rec.end() <= clo and not any(
-        gap.match(intro[rec.end() : clo]) is not None for gap in (_ONLY_DELIMS, _NEGATED_ASIDE_GAP)
-    ):
-        return None
-    return "Recommended"
-
-
-# The heading-only `Recommended` hedge (T413 D): admitted in `_hedged_by_heading` only
-# when the word stands in the HEADING text itself (fix-6) -- never in the item, never in
-# a pattern's own list -- behind the same `_item_mandates` and `_muted_heading` checks as
-# every other hedge word. `_heading_text` reduces the heading to its prefix
-# (`Recommended Qualifications` -> `Recommended:`), exactly as it does for `Preferred:`.
-_RECOMMENDED_SUPPLEMENT = re.compile(r"recommended", re.IGNORECASE)
+    return None
 
 
 # A count the catalog's years patterns read spelled out (T193): "five (5) years", "Five years". The
@@ -1549,19 +1476,9 @@ def detect(
                     # own wording may not read the heading form ("Preferred Qualifications:\n-
                     # Ability to obtain a Secret clearance" wrote no row at all), and a row the twin
                     # did write over the same bar absorbs the carried one below (T235).
-                    # `Recommended` carries exactly as `Preferred` does (fix-5):
-                    # `_hedged_by_heading` has already run the mandate/muted/suppressed
-                    # checks, so the carry test reads the heading's hedge word through
-                    # the Preferred-equivalent -- a non-carrier twin carries a
-                    # Recommended bar as it carries a Preferred one, and nothing
-                    # bypasses those checks (blocker 2 stays shut: a binding label or
-                    # a muted heading never reaches here with `headed` set).
-                    headed_carried = (
-                        _RECOMMENDED_SUPPLEMENT.sub("Preferred", str(headed)) if headed else ""
-                    )
                     carried_by_heading = (
                         bool(headed) and pattern.hedged_as is not None
-                        and any(rx.search(headed_carried) for rx in pattern.hedged_by_tail)
+                        and any(rx.search(str(headed)) for rx in pattern.hedged_by_tail)
                     )
                     if hedged and not (carries or carried_by_heading):
                         continue

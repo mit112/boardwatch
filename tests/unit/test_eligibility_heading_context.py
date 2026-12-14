@@ -343,9 +343,10 @@ def test_an_open_noun_after_the_hedge_is_no_hedge_heading() -> None:
 
 
 # T413 fix round (Codex blockers found at 4e6e5606): a bullet marker is never a heading
-# prefix (1); `Recommended` hedges only through the same checks as `Preferred` (2); a bare
-# sub-label passes through only as the first non-blank line(s) after its heading (3); the
-# postpositive rewrite is gone, so `We Desire` no longer hedges (4).
+# prefix (1); a binding label beats any hedge heading (2); a bare sub-label passes through
+# only as the first non-blank line(s) after its heading (3); the postpositive rewrite is
+# gone, so `We Desire` no longer hedges (4). Scope cut: `Recommended`/`Required /
+# Recommended:` rows below pin main's reading (no hedge), not a T413 hedge.
 _YEARS_2 = {"total_years_experience": 2}
 FIX_ROUND_CASES: list[tuple[str, str, dict, str, list]] = [
     ("fix1-a-bullet-skill-line-does-not-end-the-hedge", "Preferred Qualifications\n- Python\n- 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
@@ -353,7 +354,7 @@ FIX_ROUND_CASES: list[tuple[str, str, dict, str, list]] = [
     ("fix1-control-a-checkmarked-bar-still-takes-the-hedge", "Preferred Qualifications\n✅ 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
     ("fix2-a-a-binding-label-beats-a-recommended-heading", "Recommended Qualifications\n- Required: 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
     ("fix2-b-a-coordinated-recommended-heading-hedges-nothing", "Required / Recommended:\n- 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
-    ("fix2-control-a-recommended-heading-still-carries-a-scoped-bar", "Recommended Qualifications\n- 5 years of experience in audit.", _YEARS_2, "eligible", [["experience_years:scoped_years_preferred", "preferred", "unmet"]]),
+    ("fix2-control-a-recommended-heading-is-no-hedge", "Recommended Qualifications\n- 5 years of experience in audit.", _YEARS_2, "ineligible", [["experience_years:scoped_years_minimum", "required", "unmet"]]),
     ("fix3-a-a-sub-label-past-its-bound-ends-the-reach", "Preferred Qualifications\nExperience with cloud platforms\nExperience\n5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
     ("fix3-control-a-first-line-sub-label-still-passes-through", "Preferred Qualifications\nEducation\n5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
     ("fix4-control-we-prefer-still-hedges-by-its-own-vocabulary", "Qualifications We Prefer\n- 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
@@ -368,34 +369,22 @@ def test_the_t413_fix_round_cases(catalog, label, body, facts, verdict, rows) ->
     assert _run(catalog, body, facts, ALL_BLOCKERS) == (verdict, sorted(rows))
 
 
-# T413 follow-up: a `Recommended` heading must CARRY exactly as `Preferred` does, for a
-# non-carrier twin too (HP 14023 shape: a postpositive Recommended heading over a range
-# bar dropped to `uncertain []` while its Preferred twin carried `range_years_preferred`).
-# The carry stays behind `_item_mandates`/`_suppressed`/`_muted_heading` (blocker-2 rows).
-_HP_REC = (
-    "Education & Experience Recommended\n"
-    "• Four-year Degree in Computer Science, Information Systems, Electrical Engineering, "
-    "or any other related discipline or commensurate work experience or demonstrated competence.\n"
-    "• Typically has 0-2 years of work experience, preferably in firmware development, or a related field."
-)
-RECOMMENDED_CARRY_CASES: list[tuple[str, str, dict, str, list]] = [
-    ("fix5-hp-positive-a-recommended-heading-carries-a-range-bar", _HP_REC, _YEARS_2, "eligible", [["experience_years:range_years_preferred", "preferred", "met"]]),
-    ("fix5-hp-control-the-preferred-twin-carries-the-same-bar", _HP_REC.replace("Recommended", "Preferred"), _YEARS_2, "eligible", [["experience_years:range_years_preferred", "preferred", "met"]]),
-    ("fix5-control-blocker2-a-binding-label-still-beats-recommended", "Recommended Qualifications\n- Required: 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
-    ("fix5-control-blocker2-b-a-coordinated-recommended-still-hedges-nothing", "Required / Recommended:\n- 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
-    ("fix5-minimal-a-recommended-heading-carries-a-total-bar", "Recommended Qualifications\n- 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
-    ("fix5-minimal-a-recommended-heading-carries-a-clearance-bar", "Recommended Qualifications:\n- Ability to obtain a Secret clearance", _YEARS_2, "eligible", [["clearance:clearance_preferred", "preferred", "unknown"]]),
-    ("fix5-hp2-a-recommended-heading-does-not-drop-the-preferred-row-itself", "Education & Experience Recommended:\nBachelor’s degree is preferred but not required.", {"highest_degree": "bachelor", "field_of_study": "computer_science", "total_years_experience": 2}, "eligible", [["degree:degree_preferred", "preferred", "met"]]),
-    ("fix5-hp2-control-the-preferred-twin-keeps-the-same-row", "Education & Experience Preferred:\nBachelor’s degree is preferred but not required.", {"highest_degree": "bachelor", "field_of_study": "computer_science", "total_years_experience": 2}, "eligible", [["degree:degree_preferred", "preferred", "met"]]),
+# Scope cut: `Recommended` is no hedge heading at all -- it reads exactly as on main.
+# These rows pin main's reading so the removal cannot quietly drift back.
+RECOMMENDED_MAIN_CASES: list[tuple[str, str, dict, str, list]] = [
+    ("cut-rec-a-a-recommended-heading-is-no-hedge", "Recommended Qualifications\n- 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("cut-rec-b-a-binding-label-under-recommended-still-binds", "Recommended Qualifications\n- Required: 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("cut-rec-c-a-coordinated-recommended-heading-hedges-nothing", "Required / Recommended:\n- 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("cut-rec-d-a-recommended-heading-carries-no-clearance-bar", "Recommended Qualifications:\n- Ability to obtain a Secret clearance", _YEARS_2, "uncertain", [["clearance:clearable_leveled_required", "required", "unknown"], ["clearance:clearable_required", "required", "unknown"]]),
 ]
 
 
 @pytest.mark.parametrize(
     "label,body,facts,verdict,rows",
-    RECOMMENDED_CARRY_CASES,
-    ids=[case[0] for case in RECOMMENDED_CARRY_CASES],
+    RECOMMENDED_MAIN_CASES,
+    ids=[case[0] for case in RECOMMENDED_MAIN_CASES],
 )
-def test_a_recommended_heading_carries_through_its_same_checks(
+def test_a_recommended_heading_reads_as_on_main(
     catalog, label, body, facts, verdict, rows
 ) -> None:
     assert _run(catalog, body, facts, ALL_BLOCKERS) == (verdict, sorted(rows))
@@ -410,29 +399,28 @@ def test_a_recommended_heading_carries_through_its_same_checks(
         ("✅ Python", False),
         ("- Requirements", False),
         ("📌 Preferred Qualifications", False),
-        ("**Preferred Qualifications:**", True),
-        ("## Requirements", True),
+        ("**Preferred Qualifications:**", False),
+        ("## Requirements", False),
         ("#LI-AW", False),
     ],
 )
 def test_a_bullet_marker_is_never_a_heading_prefix(line: str, header: bool) -> None:
-    """T413 fix-1/fix-7: a bullet marker is never a heading prefix, and neither is an
-    emoji/symbol -- only markdown before heading WORDS may be stripped, and the line
-    must still pass the header tests on what remains."""
+    """fix-1/fix-7 plus the scope cut: no bullet, emoji, or markdown prefix is ever
+    stripped -- heading recognition outside a bare sub-label is main's, byte for byte."""
     assert _looks_like_header(line) is header
 
 
-# T413 final round (verification review): `Recommended` counts ONLY in the governing
-# heading text itself, never inside the item (false clear); an emoji/symbol prefix is no
-# heading prefix at all -- treated exactly as on main (false reject); `_heading_text`
-# always returns a prefix of its input.
+# T413 final round (verification review): `recommended` inside an item never hedges
+# (false clear); an emoji/symbol prefix is no heading prefix at all -- treated exactly
+# as on main (false reject); `_heading_text` always returns a prefix of its input.
+# Scope cut: what remains is main's reading throughout (see RECOMMENDED_MAIN_CASES).
 FINAL_ROUND_CASES: list[tuple[str, str, dict, str, list]] = [
     ("fix6-a-recommended-inside-the-item-never-hedges", "Minimum Requirements\n- Required: 5 years of experience implementing recommended security controls.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
     ("fix6-b-recommended-inside-the-item-under-a-binding-heading", "Requirements:\n- 5 years of experience implementing recommended security controls.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
-    ("fix6-control-recommended-in-the-heading-still-hedges", "Recommended Qualifications\n- 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
+    ("fix6-control-a-recommended-heading-is-no-hedge", "Recommended Qualifications\n- 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
     ("fix7-a-an-emoji-skill-line-never-ends-the-hedge", "Preferred Qualifications\n✅ Compensation\n✅ Payroll\n✅ 5 years of experience in HR.", _YEARS_2, "eligible", [["experience_years:scoped_years_preferred", "preferred", "unmet"]]),
     ("fix7-b-an-emoji-heading-is-no-heading", "📌 Preferred Qualifications\n- 5 years of experience.", {"total_years_experience": 1}, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
-    ("fix7-control-a-markdown-heading-still-governs", "**Preferred Qualifications:**\n- 5 years of experience.", {"total_years_experience": 1}, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
+    ("fix7-control-a-markdown-heading-is-no-heading", "**Preferred Qualifications:**\n- 5 years of experience.", {"total_years_experience": 1}, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
     ("fix7-control-a-checkmarked-bar-still-takes-the-hedge", "Preferred Qualifications\n✅ 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
 ]
 
@@ -460,6 +448,25 @@ def test_heading_text_is_always_a_prefix_of_the_heading(head: str) -> None:
     """`_views` maps offsets in the reduced heading back onto the stored body, so the
     reduction must keep the bullet the splitter left on the unit (fix-3)."""
     assert head.startswith(_heading_text(head).rstrip(":"))
+
+
+# Scope cut (breaker swarm): T413 ships only its proven core -- the bare sub-label
+# passthrough and the whitespace-only-line handling. Past its first-line bound a bare
+# sub-label behaves exactly as main's header test decides (B2): a lowercase `experience`
+# main never treated as a heading must not end the reach.
+SCOPE_CUT_CASES: list[tuple[str, str, dict, str, list]] = [
+    ("cut-b2-a-lowercase-sub-label-past-its-bound-keeps-the-reach", "Nice to have:\nGo experience\nexperience\n- 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
+    ("cut-b2-b-lowercase-sub-label-past-its-bound-keeps-the-degree-bar-hedged", "Nice to have:\nGo experience\nexperience\nBachelor's degree in Computer Science.", {"highest_degree": "none", "field_of_study": "computer_science"}, "eligible", [["degree:bachelor_in_field_listed_preferred", "preferred", "unmet"]]),
+    ("cut-b2-c-capitalised-sub-label-past-its-bound-still-ends-it", "Preferred Qualifications\nExperience with cloud platforms\nExperience\n5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("cut-control-first-line-sub-label-still-passes-through", "Preferred Qualifications\nEducation\n5 years of experience.", {"total_years_experience": 1}, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
+]
+
+
+@pytest.mark.parametrize(
+    "label,body,facts,verdict,rows", SCOPE_CUT_CASES, ids=[case[0] for case in SCOPE_CUT_CASES]
+)
+def test_the_t413_scope_cut_cases(catalog, label, body, facts, verdict, rows) -> None:
+    assert _run(catalog, body, facts, ALL_BLOCKERS) == (verdict, sorted(rows))
 
 
 def test_the_surface_is_complete() -> None:
