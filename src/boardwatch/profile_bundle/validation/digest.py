@@ -106,8 +106,13 @@ _MANIFEST_ADAPTER: Final[TypeAdapter[BundleManifest]] = TypeAdapter(BundleManife
 #: for the instant of the swap and every concurrent open is denied — so a reader there sees
 #: neither the old pointer nor the new one, which is the third outcome §6 clause 1 says cannot
 #: happen. The window is one file replacement, so this only has to outlast a scheduling hiccup;
-#: it is deliberately not a budget for a busy disk, because the cost of a generous deadline is
-#: paid entirely by a bundle whose `CURRENT` is genuinely unreadable.
+#: it is deliberately not a budget for a busy disk, because the cost of a genuinely unreadable
+#: `CURRENT` is paid entirely by that bundle. T414: the writer waits the same window out
+#: (`_POINTER_REPLACE_DEADLINE_SECONDS` in `promotion`, same 1.0s/0.01s shape), because the
+#: denial is symmetric — a lock-free reader's open `CURRENT` handle makes the writer's
+#: `os.replace` fail with `PermissionError` (WinError 5) on Windows, once, and promotion
+#: reported exit 3 for a commit that needed only a retry. Both windows are named in their
+#: own module because a test must patch the consumer it exercises (`lock_reclaim.py`).
 _POINTER_SWAP_DEADLINE_SECONDS: Final = 1.0
 _POINTER_SWAP_PAUSE_SECONDS: Final = 0.01
 

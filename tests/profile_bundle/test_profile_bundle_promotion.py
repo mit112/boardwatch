@@ -23,6 +23,7 @@ existed to say otherwise. It does now, so the loose form is refused here.
 from __future__ import annotations
 
 import copy
+import errno
 import json
 import os
 import shutil
@@ -533,6 +534,95 @@ def test_a_pointer_carrying_an_extra_key_is_refused(scene: Scene) -> None:
 
     with pytest.raises(PointerError, match="extra_forbidden"):
         read_current(scene.bundle_root)
+
+
+def test_a_pointer_replace_denied_by_a_reader_is_waited_out(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows denies `os.replace(CURRENT)` while a lock-free reader holds it open (T414).
+
+    The writer side of the D-535 race: `_read_through_a_pointer_swap` already waits out
+    the symmetric reader denial, but `_replace_pointer` called `os.replace` exactly
+    once, so a transient reader hold turned a promotion into exit 3 (`io_error`) on
+    Windows. This test patches `promotion.os.replace` to raise `PermissionError`
+    (WinError 5, Access is denied) the first two times the destination is `CURRENT`
+    and then delegate to the real syscall. Against the unfixed code the first denial
+    propagates and `promote` returns exit 3; after the fix the swap lands and the
+    promotion succeeds at exit 0.
+    """
+    first = _promoted(scene)
+    checkout_outcome = checkout_current(scene.bundle_root, name=SECOND_DRAFT)
+    assert checkout_outcome.exit_code == 0
+    draft = draft_root(scene.bundle_root, SECOND_DRAFT)
+    _edit(draft, SKILLS_PATH, _rename_skill("Denied Once"))
+    _approve(scene.bundle_root, draft, parent=first, stamp_id="approval-stamp.000002")
+
+    real_replace = os.replace
+    pointer = current_path(scene.bundle_root)
+    attempts = 0
+
+    def denying_replace(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        if Path(dst) == pointer:
+            attempts += 1
+            if attempts <= 2:
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(dst))
+        return real_replace(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(promotion_module.os, "replace", denying_replace)
+
+    outcome = promote(scene.bundle_root, _request(SECOND_DRAFT))
+
+    assert outcome.exit_code == 0, outcome.diagnostics
+    assert attempts == 3
+    assert outcome.value is not None
+    assert read_current_once(scene.bundle_root).revision == 2
+    assert selected_documents(outcome.value).manifest.bundle_digest == outcome.value.bundle_digest
+
+
+def test_a_pointer_replace_denied_forever_is_still_a_refusal(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The retry is bounded: a `CURRENT` denied past the deadline is still exit 3.
+
+    Defends the bound against an unbounded retry (which would hang holding the bundle
+    lock) and proves only `PermissionError` is retried — the refusal is the deadline's,
+    not the first try's, so the attempt count is asserted above one (against the
+    unfixed code this fails on that count: one ask, exit 3). The ceiling in the fake
+    turns "the deadline was lost" into a failure rather than a hang, the same shape
+    as `test_profile_bundle_locking._ScriptedLock`. Its reader-side twin is
+    `test_a_denial_that_outlives_the_deadline_is_still_a_refusal`.
+    """
+    first = _promoted(scene)
+    checkout_outcome = checkout_current(scene.bundle_root, name=SECOND_DRAFT)
+    assert checkout_outcome.exit_code == 0
+    draft = draft_root(scene.bundle_root, SECOND_DRAFT)
+    _edit(draft, SKILLS_PATH, _rename_skill("Denied Forever"))
+    _approve(scene.bundle_root, draft, parent=first, stamp_id="approval-stamp.000003")
+
+    pointer = current_path(scene.bundle_root)
+    real_replace = os.replace
+    attempts = 0
+
+    def always_denying_replace(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
+        nonlocal attempts
+        if Path(dst) == pointer:
+            attempts += 1
+            if attempts > 1_000:
+                raise AssertionError(
+                    f"_replace_pointer asked {attempts} times: the wait has lost its deadline"
+                )
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(dst))
+        return real_replace(src, dst, *args, **kwargs)
+
+    # Keep the deadline short so this test is fast; the count assertion proves the
+    # refusal still came from retrying, not from the first denial.
+    monkeypatch.setattr(promotion_module, "_POINTER_REPLACE_DEADLINE_SECONDS", 0.05, raising=False)
+    monkeypatch.setattr(promotion_module.os, "replace", always_denying_replace)
+
+    outcome = promote(scene.bundle_root, _request(SECOND_DRAFT))
+
+    assert outcome.exit_code == 3
+    assert _codes(outcome) == [IssueCode.IO_ERROR]
+    assert attempts > 1
+    # Nothing was committed: the old selection still resolves.
+    assert read_current_once(scene.bundle_root).revision == 1
 
 
 # --------------------------------------------------------------------------------------

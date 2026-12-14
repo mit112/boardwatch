@@ -22,6 +22,9 @@ All notable changes to this project are documented here. The format follows
   labels, protected individuals, degree alternatives, graduation windows, experience and employment terms.
   The first run after upgrading re-evaluates open postings and may take longer.
 - **Go and Spring at the end of a line** remain visible when the next line starts with a stop word or year.
+- **On Windows, saving a profile no longer fails while another process is reading it.** Windows refuses to replace a
+  file another process has open; the pointer to the selected profile revision now waits up to a second for the reader,
+  as the reader already waited for the writer.
 - **More requirement wordings are read the way they are meant.** "5 years or more of experience" is now a years bar; a
   graduation window written "December 2026 - June 2027" is read as one window, and a preferred one never rejects;
   vesting schedules and "years of service" no longer read as experience. A bachelor's bar followed by a preferred
