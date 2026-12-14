@@ -852,7 +852,10 @@ def governing_headings(text: str, units: list[tuple[int, str]]) -> list[int | No
         # ws line after governed content ends the reach exactly as an empty line does.
         if not heading and not unit.strip():
             governing.append(current)
-            prev_end, prev_line = offset + len(unit), line
+            # `prev_end` stays at the last real unit, so the blank-line bound below still
+            # sees a blank line this ws line follows (breaker swarm: "...\n\n  \nWe require"
+            # revived an ended hedge and turned a binding bar preferred).
+            prev_line = line
             continue
         if heading:
             if key != current_key:
