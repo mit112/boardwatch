@@ -35,13 +35,30 @@ def _bundled_template() -> str:
     )
 
 
-@pytest.mark.parametrize("template", [None, "bundled"], ids=["missing", "unedited"])
+def _write_as_windows_does(path: Path, text: str) -> None:
+    """Write `text` the way a Windows `write_text` without an encoding writes it: in the locale
+    encoding (cp1252 there, UTF-8 here) with `\\n` translated to `\\r\\n`.
+
+    The bundled template carries a non-ASCII em dash, so the locale-encoded bytes are not valid
+    UTF-8 — exactly the bytes a Windows user's editor or copy can leave on disk beside CRLF
+    endings. `write_bytes` makes the byte shape deterministic on every OS."""
+    path.write_bytes(text.replace("\n", "\r\n").encode("cp1252"))
+
+
+@pytest.mark.parametrize(
+    "template", [None, "bundled", "windows"],
+    ids=["missing", "unedited", "unedited-windows-bytes"],
+)
 def test_run_refuses_the_template_before_touching_the_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: str | None
 ) -> None:
     (tmp_path / "config").mkdir()
     if template == "bundled":
         (tmp_path / "config" / "resume_template.tex").write_text(_bundled_template())
+    elif template == "windows":
+        _write_as_windows_does(
+            tmp_path / "config" / "resume_template.tex", _bundled_template()
+        )
     code, said = _invoke(tmp_path, monkeypatch)
     assert code == 2, said  # no run row, so not exit 1 (RUN_CONTRACT.md)
     assert "résumé template refused" in said
