@@ -919,6 +919,19 @@ def _resolve_degree(detection: Detection, facts: Facts, family: FamilySpec) -> R
                 MET, f"rank {rank} >= {bar}; field of study not compared (policy)", support
             )
         return _resolve_field_of_study(detection, facts, family)
+    # A degree-in-progress bar that NAMES a field ("... obtaining a Bachelor's degree in
+    # Nursing") must not clear on rank alone: the field comparison decides it, exactly as
+    # the with-field patterns do, and an unmatched field abstains (never clears wrong).
+    if pattern.id == "degree_in_progress" and (
+        detection.values.get("study_field") or detection.values.get("study_field_alt")
+    ):
+        if bar is not None and rank < bar:
+            return Resolution(UNMET, f"rank {rank} < {bar}", support)
+        if bar is not None and not family.compare_field_of_study:
+            return Resolution(
+                MET, f"rank {rank} >= {bar}; field of study not compared (policy)", support
+            )
+        return _resolve_field_of_study(detection, facts, family)
     if bar is None:
         if rank == 0:
             return Resolution(UNMET, "no degree completed", support)
