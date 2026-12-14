@@ -7,6 +7,25 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
+def _codex_failure_detail(event: dict[str, object]) -> str:
+    """The message a failed Codex turn carries, cut to 300 chars — or "".
+
+    `codex exec --json` reports a failed turn as a JSONL event: `turn.failed` nests its
+    message under `error.message`, a bare `error` event carries it top-level. Without it the
+    fail-open note read only "Codex turn failed" (the same loss PR #891 fixed for `claude` in
+    `gate_judge._failure_detail`).
+    """
+    error = event.get("error")
+    candidates: list[object] = [
+        error.get("message") if isinstance(error, dict) else None,
+        event.get("message"),
+    ]
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()[:300]
+    return ""
+
+
 def call_codex(prompt: str, *, model: str, timeout_s: int, effort: str | None) -> str:
     """Return the existing gate envelope from a fresh, JD-and-facts-only session.
 
@@ -63,7 +82,8 @@ def call_codex(prompt: str, *, model: str, timeout_s: int, effort: str | None) -
         if not isinstance(event, dict):
             raise ValueError("Codex event is not an object")
         if event.get("type") in {"error", "turn.failed"}:
-            raise ValueError("Codex turn failed")
+            detail = _codex_failure_detail(event)
+            raise ValueError(f"Codex turn failed: {detail}" if detail else "Codex turn failed")
         if "item" in event:
             item = event["item"]
             if isinstance(item, dict) and item.get("type") == "error":
