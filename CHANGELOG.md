@@ -23,6 +23,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A Preferred or Recommended heading now governs more of the list under it (T413).** It reaches a bar through a bare
+  sub-label such as "Education", through an emoji or bold prefix on the heading, and through whitespace-only lines, and
+  "Recommended Qualifications" hedges a list exactly as "Preferred Qualifications" does. A binding label such as
+  "Required:" still ends the heading's reach. The first run after upgrading re-evaluates open postings.
 - **A job that answered "gone" once is checked again within days, not weeks.** A posting closes after two "gone" answers
   on different nights, and the second check waited behind tens of thousands of postings never checked before. A quarter
   of each night's check budget now goes to postings holding one "gone" answer, the longest-unchecked first.
