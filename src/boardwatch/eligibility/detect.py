@@ -456,13 +456,30 @@ _RANGE_HIGH = re.compile(
     r"(?P<unit>years?|yrs?|months?)(?!\w)",
     re.IGNORECASE,
 )
+# The same ` - ` between two DATES is a window, not a bullet: "expected graduation date of
+# December 2026 - June 2027" split after `2026`, and neither graduation pattern could see both
+# dates in one unit (the en-dash twin never split, which is why only the ASCII form was missed).
+# Joined only when the piece before ends in `<month> <year>` and the piece after opens on
+# `<month> <year>`, so `Python - 5 years` and a requisition id keep their cut.
+_GRAD_LOW = re.compile(
+    r"(?i:(?:january|february|march|april|may|june|july|august|september|october|november|"
+    r"december|spring|summer|fall|autumn|winter)(?:/[A-Za-z]+)?\s+20\d\d)[ \t]*\Z"
+)
+_GRAD_HIGH = re.compile(
+    r"(?i:(?:january|february|march|april|may|june|july|august|september|october|november|"
+    r"december|spring|summer|fall|autumn|winter)(?:/[A-Za-z]+)?\s+20\d\d)(?!\d)"
+)
 
 
 def _range_dash(text: str, before: tuple[int, str], start: int, piece: str) -> bool:
     """Whether the cut between the piece `before` and `piece` (at `start`) is a range's dash."""
     offset, prior = before
+    if not _INLINE_DASH.fullmatch(text, offset + len(prior), start):
+        return False
+    if _GRAD_LOW.search(prior) and _GRAD_HIGH.match(piece):
+        return True
     low, high = _RANGE_LOW.search(prior), _RANGE_HIGH.match(piece)
-    if low is None or high is None or not _INLINE_DASH.fullmatch(text, offset + len(prior), start):
+    if low is None or high is None:
         return False
     in_months = high["unit"].lower().startswith("m")
     low_months = float(low["low"]) * (1 if low["months"] or in_months else 12)
