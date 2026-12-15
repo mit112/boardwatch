@@ -53,6 +53,9 @@ All notable changes to this project are documented here. The format follows
   404 on its own page for every job of such an employer, so the liveness check withheld all of them, every night. It now
   asks the page Ashby embeds on the careers site, and links the lead to that page. Emptied Ashby boards can close their old
   postings again.
+- **Closed jobs on boards that can no longer close them stop taking places on the shortlist (T419).** A board that has gone,
+  or that is too large to read whole, never closed its old jobs, so the same dead ones were checked and withheld every night.
+  Two "gone" answers on different nights now close such a job, as they already did for a job found through a search.
 - **More requirement wordings read as meant (T412).** A years or clearance bar that "is a big plus", that is offered
   beside an alternative such as a portfolio, or that describes a team rather than the applicant no longer rejects.
   A degree bar scoped to supervisors or offered beside a certification now reads as undecided, and a degree's field

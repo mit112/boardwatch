@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy import insert, select
+import pytest
+from sqlalchemy import insert, select, update
 
 from boardwatch.core.models import BoardSnapshot, RawPosting, ResponseValidators
 from boardwatch.scan.apply import apply_board
@@ -44,6 +45,29 @@ def _open_ids(engine, company_id: int) -> set[str]:
             )
         ).all()
     return {r.provider_posting_id for r in rows}
+
+
+@pytest.mark.parametrize("status", ["complete", "partial"])
+def test_a_listed_posting_loses_its_death_strike(tmp_path: Path, status: str) -> None:
+    """T419: a watched posting can be struck. A listing is stronger evidence than a failed probe
+    (D-325), so a strike never outlives one."""
+    engine = get_engine(tmp_path)
+    ensure_schema(engine)
+    company_id = _insert_company(engine)
+    url = "https://api.smartrecruiters.com/v1/companies/acme/postings?limit=100&offset=0"
+    first = _complete(url, [_posting("A"), _posting("B")], frozenset({"A", "B"}))
+    apply_board(engine, first, company_id, insert_run(engine))
+    with engine.begin() as conn:
+        conn.execute(update(tables.postings).values(death_strikes=1))
+
+    again = _complete(url, [], frozenset({"A"})).model_copy(update={"status": status})
+    apply_board(engine, again, company_id, insert_run(engine))
+
+    with engine.connect() as conn:
+        strikes = dict(conn.execute(
+            select(tables.postings.c.provider_posting_id, tables.postings.c.death_strikes)
+        ).tuples().all())
+    assert strikes == {"A": 0, "B": 1}
 
 
 def test_known_postings_survive_when_details_are_skipped(tmp_path: Path) -> None:

@@ -18,6 +18,7 @@ from boardwatch.core.clock import utcnow
 from boardwatch.core.liveness import Liveness, verdict_for_eightfold_legacy_job
 from boardwatch.pipeline.death_probe import (
     CLOSING_SIGNALS,
+    GUARD_DRAIN_NIGHTS,
     LISTING_ENDPOINTS,
     strike_from_shortlist,
 )
@@ -232,6 +233,82 @@ def test_a_watched_board_keeps_its_own_closing_path(engine: Engine) -> None:
     assert _strike(engine, _dead(dead), _alive(alive)) == (0, 0, 0)
     assert _row(engine, dead)[:2] == ("open", 1)
     assert _row(engine, alive)[:2] == ("open", 1)
+
+
+_PARTIAL = {"status": "partial"}
+_FAILED = {"status": "failed", "dead": True}
+_GUARDED = {"status": "complete", "empty_guarded": True}
+_COMPLETE = {"status": "complete", "empty_guarded": False}
+_UNCHANGED = {"status": "unchanged"}
+
+
+def _nights(engine: Engine, pid: int, scans: list[dict[str, object]], **extra: object) -> None:
+    """One pipeline scan of the posting's board a day, oldest first, the last one today."""
+    with engine.begin() as conn:
+        board = conn.execute(
+            select(tables.postings.c.company_id).where(tables.postings.c.id == pid)
+        ).scalar_one()
+    for ago, scan in zip(range(len(scans) - 1, -1, -1), scans, strict=True):
+        at = utcnow() - timedelta(days=ago)
+        run_id = insert_run(engine)
+        with engine.begin() as conn:
+            conn.execute(insert(tables.board_scans).values(
+                {"run_id": run_id, "company_id": board, "started_at": at, "finished_at": at,
+                 "scan_kind": "board", "pipeline_scan": True, **scan, **extra}
+            ))
+
+
+@pytest.mark.parametrize("provider", ["ashby", "greenhouse", "lever", "oraclehcm", "workday"])
+@pytest.mark.parametrize("night", [_PARTIAL, _FAILED, _GUARDED], ids=["partial", "404", "guarded"])
+def test_a_watched_board_that_never_vouches_is_closed_by_the_answer(
+    engine: Engine, night: dict[str, object], provider: str
+) -> None:
+    """T419: the same dead postings were withheld every night and nothing could close them."""
+    pid = _posting(engine, provider=provider, watched=True)
+    _nights(engine, pid, [_COMPLETE] + [night] * GUARD_DRAIN_NIGHTS)
+    assert _strike(engine, _dead(pid)) == (1, 0, 0)
+    assert _row(engine, pid)[:2] == ("open", 1)
+    with engine.begin() as conn:
+        conn.execute(update(tables.postings).values(
+            last_death_probe_at=utcnow() - timedelta(hours=TTL + 1)
+        ))
+    assert _strike(engine, _dead(pid)) == (1, 1, 0)
+    assert _row(engine, pid)[0] == "closed"
+    assert _closed_events(engine, pid) == 1
+
+
+@pytest.mark.parametrize(
+    "scans",
+    [
+        [_PARTIAL] * (GUARD_DRAIN_NIGHTS - 1),
+        [_PARTIAL] * GUARD_DRAIN_NIGHTS + [_COMPLETE],
+        [_PARTIAL] * GUARD_DRAIN_NIGHTS + [_UNCHANGED],
+        [_PARTIAL] * GUARD_DRAIN_NIGHTS + [_COMPLETE] + [_PARTIAL] * (GUARD_DRAIN_NIGHTS - 1),
+    ],
+    ids=["too few nights", "complete tonight", "unchanged tonight", "vouched 13 nights ago"],
+)
+def test_a_board_that_vouched_lately_keeps_its_own_closing_path(
+    engine: Engine, scans: list[dict[str, object]]
+) -> None:
+    pid = _posting(engine, watched=True, strikes=1, probed_hours_ago=TTL + 1)
+    _nights(engine, pid, scans)
+    assert _strike(engine, _dead(pid)) == (0, 0, 0)
+    assert _row(engine, pid)[:2] == ("open", 1)
+
+
+@pytest.mark.parametrize("extra", [{"pipeline_scan": False}, {"scan_kind": "lane"}])
+def test_only_the_pipelines_own_board_scans_make_a_streak(
+    engine: Engine, extra: dict[str, object]
+) -> None:
+    pid = _posting(engine, watched=True, strikes=1, probed_hours_ago=TTL + 1)
+    _nights(engine, pid, [_PARTIAL] * GUARD_DRAIN_NIGHTS, **extra)
+    assert _strike(engine, _dead(pid)) == (0, 0, 0)
+
+
+def test_many_scans_in_one_day_are_one_night(engine: Engine) -> None:
+    pid = _posting(engine, watched=True, strikes=1, probed_hours_ago=TTL + 1)
+    _nights(engine, pid, [_PARTIAL] * GUARD_DRAIN_NIGHTS, started_at=utcnow())
+    assert _strike(engine, _dead(pid)) == (0, 0, 0)
 
 
 @pytest.mark.parametrize("provider", sorted(LISTING_ENDPOINTS))
