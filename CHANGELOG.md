@@ -51,6 +51,11 @@ All notable changes to this project are documented here. The format follows
   labels, protected individuals, degree alternatives, graduation windows, experience and employment terms.
   The first run after upgrading re-evaluates open postings and may take longer.
 - **Go and Spring at the end of a line** remain visible when the next line starts with a stop word or year.
+- **A lead no longer shows "re-posted" unless a whole-board scan saw the board without the older posting (T402).**
+  Two rare paths left an older posting's last sighting stale while both were listed: a scan that saved the new posting but
+  could not read the older one, and a failed scan followed by a lane finding the new one. The note now needs a complete
+  scan of the board between the older posting's last sighting and the new one's first. Measured on a live store: 13 of
+  13,485 notes drop.
 - **On Windows, saving a profile no longer fails while another process is reading it.** Windows refuses to replace a
   file another process has open; the pointer to the selected profile revision now waits up to a second for the reader,
   as the reader already waited for the writer.
