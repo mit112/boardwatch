@@ -281,16 +281,107 @@ def test_a_note_between_a_change_and_its_correction_does_not_block_it() -> None:
 
 
 def test_a_correction_never_removes_the_cycles_entry() -> None:
-    """An application recorded as rejected from the start, then corrected: the entry stays, so
-    the cycle is never empty. A known limit, not a claim (ticket, group D): it still reads as
-    answered. Mutation watched failing: dropping the guard (an empty cycle)."""
+    """An application recorded as rejected from the start, then corrected: the entry is never
+    removed (the cycle is never empty), it is rewritten as `applied` at its own date, so it
+    reads exactly as an application that entered as `applied`. (Group D follow-up: the entry
+    used to stay `rejected` and still read as answered.) Mutation watched failing: dropping
+    the rewrite (the entry stays `rejected`, still answered)."""
     t0 = NOW - timedelta(days=3)
     events = (
         oc.Event("rejected", t0, t0, event_type="created"),
         oc.Event("applied", t0 + timedelta(hours=1), t0 + timedelta(hours=1),
                  from_status="rejected"),
     )
-    assert [e.to_status for e in oc.cycle(events)] == ["rejected"]
+    current = oc.cycle(events)
+    assert [(e.event_type, e.to_status, e.occurred_at) for e in current] == [("created", "applied", t0)]
+    assert oc.fold(oc.Record(1, "applied", None, current, None), NOW).responded is False
+
+
+@pytest.mark.parametrize("entry_status", ["rejected", "interviewing", "offer"])
+def test_an_application_that_entered_as_an_answer_and_was_corrected_never_answered(
+    entry_status: str,
+) -> None:
+    """Entered as an answer 30 days ago, corrected to `applied` an hour later: not answered,
+    not interviewed, no offer, no days to an answer, and aged from the entry's date (resolved,
+    past the 21-day window). Mutation watched failing: keeping the entry answer (responded,
+    and for interviewing/offer the tier credited)."""
+    t0 = NOW - timedelta(days=30)
+    events = (
+        oc.Event(entry_status, t0, t0, event_type="created"),
+        oc.Event("applied", t0 + timedelta(hours=1), t0 + timedelta(hours=1),
+                 from_status=entry_status),
+    )
+    current = oc.cycle(events)
+    assert [(e.to_status, e.occurred_at) for e in current] == [("applied", t0)]
+    rec = oc.Record(1, "applied", None, current, None)
+    f = oc.fold(rec, NOW)
+    assert (f.responded, f.interviewed, f.offer, f.resolved, f.days_to_answer) == (
+        False, False, False, True, None,
+    )
+    report = outcomes_report([rec], NOW)
+    assert report["overall"]["responded"]["k"] == 0
+    assert report["overall"]["interviewed"]["k"] == 0
+    assert report["overall"]["offer"]["k"] == 0
+    assert report["days_to_answer"] == {
+        "median_days": None, "n": 0, "still_waiting": 1,
+        "catch_up_excluded": 0, "timing_unknown": 0,
+    }
+
+
+def test_a_later_real_answer_after_an_entry_correction_counts_normally() -> None:
+    """Entered as `rejected`, corrected to `applied` a day later, then really rejected 10 days
+    after the entry: responded, with the 10 days counted from the entry (not the correction).
+    Mutation watched failing: the correction rewriting the start to the correction date
+    (9 days), or the later rejection still reading through the entry answer."""
+    t0 = NOW - timedelta(days=30)
+    events = (
+        oc.Event("rejected", t0, t0, event_type="created"),
+        oc.Event("applied", t0 + timedelta(days=1), t0 + timedelta(days=1),
+                 from_status="rejected"),
+        oc.Event("rejected", t0 + timedelta(days=10), t0 + timedelta(days=10),
+                 from_status="applied"),
+    )
+    current = oc.cycle(events)
+    assert [e.to_status for e in current] == ["applied", "rejected"]
+    f = oc.fold(oc.Record(1, "rejected", None, current, None), NOW)
+    assert (f.responded, f.days_to_answer, f.timing_unknown) == (True, pytest.approx(10.0), False)
+    assert outcomes_report([oc.Record(1, "rejected", None, current, None)], NOW)["days_to_answer"][
+        "median_days"
+    ] == pytest.approx(10.0)
+
+
+def test_an_undo_of_an_entry_as_an_answer_rewrites_the_entry_as_applied() -> None:
+    """An Undo (`revert`) of an entry recorded as `interviewing`: rewritten as `applied` at the
+    entry's date, and no interview is credited. Mutation watched failing: a revert of the sole
+    entry leaving the entry answer standing (interviewed)."""
+    t0 = NOW - timedelta(days=30)
+    events = (
+        oc.Event("interviewing", t0, t0, event_type="created"),
+        oc.Event("applied", t0 + timedelta(hours=1), t0 + timedelta(hours=1),
+                 from_status="interviewing", revert=True),
+    )
+    current = oc.cycle(events)
+    assert [(e.event_type, e.to_status, e.occurred_at) for e in current] == [
+        ("created", "applied", t0),
+    ]
+    f = oc.fold(oc.Record(1, "applied", None, current, None), NOW)
+    assert (f.responded, f.interviewed) == (False, False)
+
+
+def test_a_note_between_an_entry_answer_and_its_correction_does_not_block_it() -> None:
+    """Entered as `rejected`, a note, then the correction to `applied`: the entry is rewritten
+    and the note stays. Mutation watched failing: matching only the last kept event (the note
+    blocks the rewrite, so the entry still reads as answered)."""
+    t0 = NOW - timedelta(days=30)
+    events = (
+        oc.Event("rejected", t0, t0, event_type="created"),
+        oc.Event(None, t0 + timedelta(hours=1), t0 + timedelta(hours=1), event_type="note"),
+        oc.Event("applied", t0 + timedelta(hours=2), t0 + timedelta(hours=2),
+                 from_status="rejected", revert=True),
+    )
+    assert [(e.event_type, e.to_status) for e in oc.cycle(events)] == [
+        ("created", "applied"), ("note", None),
+    ]
 
 
 def test_an_answer_on_the_creation_event_counts_but_has_no_timing() -> None:

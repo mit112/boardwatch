@@ -52,6 +52,10 @@ All notable changes to this project are documented here. The format follows
   and "M.D." or "DPT" required is a professional doctorate. "If you are currently pursuing a degree, see our student
   program" no longer reads as an enrollment requirement. A sponsorship refusal broken up by emphasis markers, and a
   "Must Be Able to Obtain: Public Trust" field, are now read. The first run after upgrading re-evaluates open postings.
+- **An application entered as already answered and then corrected to applied now reads as applied.** Moving an
+  answer back to `applied` was already read as a correction, except when the answer was how the application was first
+  recorded (an import, or a record created as rejected); that one still counted as answered. It now reads like an
+  application entered as applied, aged from its entry date, and a later real answer counts normally.
 - **A judge call that fails now says why.** When `claude` refuses a batch (a usage limit, an expired login), the run's
   note quotes its message, such as "You've hit your weekly limit", instead of the first 300 characters of the JSON
   around it. A failed Codex turn, when Codex is the judge, quotes its error message the same way.

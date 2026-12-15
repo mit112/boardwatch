@@ -91,6 +91,20 @@ def test_a_rejection_undone_by_a_move_back_to_applied_is_not_listed() -> None:
     assert [r.application_id for r, _h in fr.select_fast_rejections([rec])] == [1]
 
 
+def test_an_application_that_entered_as_rejected_and_was_corrected_is_not_listed() -> None:
+    """Entered as `rejected`, corrected to `applied` 5 h later, then really rejected 30 h after
+    the entry: the real rejection is the first answer, listed at 30 h from the entry. Through
+    `cycle`, the corrected entry reads as `applied`, so the entry itself is no fast rejection.
+    Mutation watched failing: the entry answer standing (the record is skipped, never listed)."""
+    from boardwatch.reports.outcomes import cycle
+
+    raw = _record(1, path=(("applied", 5.0), ("rejected", 30.0)), entry="rejected")
+    corrected = Record(1, "rejected", SENT, cycle(raw.events), None)
+    assert [(r.application_id, round(h, 1)) for r, h in fr.select_fast_rejections([corrected])] == [
+        (1, 30.0),
+    ]
+
+
 def test_an_imported_rejection_is_excluded() -> None:
     """A rejection event written by an import is not a dated answer. Mutation watched failing:
     the source check dropped."""

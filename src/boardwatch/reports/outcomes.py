@@ -41,7 +41,7 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -144,17 +144,24 @@ def cycle(events: Sequence[Event]) -> tuple[Event, ...]:
     withdrawal). With no such move, every event.
 
     A correction (`_corrects`) is not an event of the cycle: it removes the change it undoes (the
-    latest kept status event, notes skipped, when that is the status it moves away from, and never
-    the cycle's entry) and never starts a cycle, so
+    latest kept status event, notes skipped, when that is the status it moves away from) and
+    never starts a cycle, so
     an Undo after a withdrawal keeps the cycle and its submission, and an Undo after a mis-clicked
-    rejection leaves no answer behind."""
+    rejection leaves no answer behind. When the change it undoes is the cycle's own entry — an
+    application that entered as an answer and was corrected to `applied` — the entry is rewritten
+    as `applied` at its own date, so it reads exactly as an application that entered as `applied`
+    from that date."""
     kept: list[Event] = []
     for e in events:
         if _corrects(e):
-            # The latest status event kept, skipping notes; never the cycle's own entry.
+            # The latest status event kept, skipping notes.
             moves = [i for i, k in enumerate(kept) if k.event_type != "note"]
-            if len(moves) > 1 and kept[moves[-1]].to_status == e.from_status:
-                del kept[moves[-1]]
+            if moves and kept[moves[-1]].to_status == e.from_status:
+                if len(moves) > 1:
+                    del kept[moves[-1]]
+                elif e.to_status == "applied" and kept[moves[-1]].to_status in RESPONSE_STATUSES:
+                    kept[moves[-1]] = replace(kept[moves[-1]], to_status="applied",
+                                               from_status=None)
             continue
         entered = e.to_status in APPLIED_STATUSES and (
             e.event_type == "created" or e.from_status not in APPLIED_STATUSES
