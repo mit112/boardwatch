@@ -380,6 +380,44 @@ def test_total_records_is_read_from_page_one_only(tmp_path: Path) -> None:
 
 
 @respx.mock
+def test_two_requisitions_for_one_position_and_location_are_two_rows(tmp_path: Path) -> None:
+    """T420. Apple lists them side by side and counts both, so reading the second as a repeat left
+    the US board short of its total, and unable to close a posting, on every scan."""
+    blob = _fx("search_normal.json")
+    search = blob["loaderData"]["search"]
+    rows = search["searchResults"]
+    twin = {**rows[0], "id": f"{rows[0]['positionId']}-7141"}
+    rows.insert(1, twin)
+    search["totalRecords"] = len(rows)
+    _mock_search(1, blob)
+    _mock_details(*rows)
+
+    snap = provider.fetch_board(_fetcher(tmp_path), _request())
+
+    assert (snap.status, snap.error) == ("complete", None)
+    ids = [p.provider_posting_id for p in snap.postings]
+    assert len(ids) == len(set(ids)) == len({str(r["positionId"]) for r in rows})
+
+
+@respx.mock
+def test_a_row_served_twice_still_counts_once(tmp_path: Path) -> None:
+    """The same row on two pages means the listing moved and another row may have been skipped."""
+    blob = _fx("search_normal.json")
+    search = blob["loaderData"]["search"]
+    rows = search["searchResults"]
+    for row in rows:
+        row["id"] = f"{row['positionId']}-{row['locations'][0]['postLocationId']}"
+    rows.append(dict(rows[0]))
+    search["totalRecords"] = len(rows)
+    _mock_search(1, blob)
+    _mock_details(*rows)
+
+    snap = provider.fetch_board(_fetcher(tmp_path), _request())
+
+    assert snap.status == "partial"
+
+
+@respx.mock
 def test_a_short_walk_against_the_stated_row_count_forces_partial(tmp_path: Path) -> None:
     """A short page is not proof the board ended: a degraded backend serving 3 rows on a full
     page would otherwise terminate the walk with `complete` and a truncated inventory, and

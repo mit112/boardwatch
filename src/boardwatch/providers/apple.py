@@ -57,7 +57,7 @@ SEVEN MEASURED PROPERTIES DRIVE THIS DESIGN. Each has a regression test; none is
    POSTING IDS, and a row count in that subtraction would report a permanent ~25% shortfall
    that no scan could ever close -- an unfailable ratio, which D-271 calls worse than no
    ratio. The board's own number is not discarded: the walk compares it against DISTINCT ROWS
-   (`(positionId, postLocationIds)`, unique across all 160 measured rows) and forces `partial`
+   (`_row_key`: the position, its locations and the row's own `id`, T420) and forces `partial`
    when the walk came up short, which is the check that actually catches a truncated listing.
 
 5. THE PAGE SIZE IS 20 AND IS NOT SETTABLE. `limit`, `pageSize` and `perPage` are all ignored
@@ -259,12 +259,14 @@ def _loader(content: bytes, key: str) -> dict[str, Any]:
     return section
 
 
-def _row_key(row: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
-    """The natural key of a LISTING ROW: its posting id plus the locations that row names.
+def _row_key(row: dict[str, Any]) -> tuple[str, tuple[str, ...], str]:
+    """The natural key of a LISTING ROW: its posting id, the locations that row names, and its `id`.
 
     Rows are position-LOCATION pairs (property 4), so the posting id alone does not identify
-    one and `totalRecords` is a count of these. Unique across all 160 rows measured over 8
-    consecutive pages, which is what makes it usable as the completeness denominator.
+    one and `totalRecords` is a count of these. A position can be listed twice at one location
+    under two requisitions (`id` 200692542 and 200692542-7141): without `id` the second read as a
+    repeat, the walk came up 6 or 7 rows short of `totalRecords` every night, and the US board
+    was never `complete` (T420). Measured 2026-12-15: 4,790 rows served of 4,790 stated.
     """
     locations = row.get("locations")
     codes = (
@@ -276,7 +278,7 @@ def _row_key(row: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
         if isinstance(locations, list)
         else ()
     )
-    return str(row.get("positionId")), codes
+    return str(row.get("positionId")), codes, str(row.get("id") or "")
 
 
 def _post_location_id(loc: dict[str, Any]) -> str:
@@ -383,7 +385,7 @@ class AppleProvider:
 
         errors: list[str] = []
         rows: list[dict[str, Any]] = []
-        seen_rows: set[tuple[str, tuple[str, ...]]] = set()
+        seen_rows: set[tuple[str, tuple[str, ...], str]] = set()
         reported_rows: int | None = None
         observed = None
 

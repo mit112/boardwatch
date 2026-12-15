@@ -74,6 +74,8 @@ All notable changes to this project are documented here. The format follows
 - **Eligibility checks distinguish preferences and alternatives from requirements.** This covers clearance
   labels, protected individuals, degree alternatives, graduation windows, experience and employment terms.
   The first run after upgrading re-evaluates open postings and may take longer.
+- **Closed Apple jobs leave the list (T420).** Apple can list one job twice at one location, under two requisition numbers.
+  boardwatch counted the pair once, always came up short of Apple's total, and so never closed an Apple job.
 - **Go and Spring at the end of a line** remain visible when the next line starts with a stop word or year.
 - **A lead no longer shows "re-posted" unless a whole-board scan saw the board without the older posting (T402).**
   Two rare paths left an older posting's last sighting stale while both were listed: a scan that saved the new posting but
