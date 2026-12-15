@@ -354,7 +354,7 @@ FIX_ROUND_CASES: list[tuple[str, str, dict, str, list]] = [
     ("fix1-control-a-checkmarked-bar-still-takes-the-hedge", "Preferred Qualifications\n✅ 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
     ("fix2-a-a-binding-label-beats-a-recommended-heading", "Recommended Qualifications\n- Required: 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
     ("fix2-b-a-coordinated-recommended-heading-hedges-nothing", "Required / Recommended:\n- 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
-    ("fix2-control-a-recommended-heading-is-no-hedge", "Recommended Qualifications\n- 5 years of experience in audit.", _YEARS_2, "ineligible", [["experience_years:scoped_years_minimum", "required", "unmet"]]),
+    ("fix2-control-recommended-now-hedges-as-preferred", "Recommended Qualifications\n- 5 years of experience in audit.", _YEARS_2, "eligible", [["experience_years:scoped_years_preferred", "preferred", "unmet"]]),
     ("fix3-a-a-sub-label-past-its-bound-ends-the-reach", "Preferred Qualifications\nExperience with cloud platforms\nExperience\n5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
     ("fix3-control-a-first-line-sub-label-still-passes-through", "Preferred Qualifications\nEducation\n5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
     ("fix4-control-we-prefer-still-hedges-by-its-own-vocabulary", "Qualifications We Prefer\n- 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
@@ -369,13 +369,13 @@ def test_the_t413_fix_round_cases(catalog, label, body, facts, verdict, rows) ->
     assert _run(catalog, body, facts, ALL_BLOCKERS) == (verdict, sorted(rows))
 
 
-# Scope cut: `Recommended` is no hedge heading at all -- it reads exactly as on main.
-# These rows pin main's reading so the removal cannot quietly drift back.
+# T413 follow-up (b): `Recommended` now hedges exactly as `Preferred` does (rows are
+# the Preferred twins, computed on base); the binding-label and mixed rows stay.
 RECOMMENDED_MAIN_CASES: list[tuple[str, str, dict, str, list]] = [
-    ("cut-rec-a-a-recommended-heading-is-no-hedge", "Recommended Qualifications\n- 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("cut-rec-a-recommended-now-hedges-as-preferred", "Recommended Qualifications\n- 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
     ("cut-rec-b-a-binding-label-under-recommended-still-binds", "Recommended Qualifications\n- Required: 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
     ("cut-rec-c-a-coordinated-recommended-heading-hedges-nothing", "Required / Recommended:\n- 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
-    ("cut-rec-d-a-recommended-heading-carries-no-clearance-bar", "Recommended Qualifications:\n- Ability to obtain a Secret clearance", _YEARS_2, "uncertain", [["clearance:clearable_leveled_required", "required", "unknown"], ["clearance:clearable_required", "required", "unknown"]]),
+    ("cut-rec-d-recommended-now-carries-the-clearance-bar", "Recommended Qualifications:\n- Ability to obtain a Secret clearance", _YEARS_2, "eligible", [["clearance:clearance_preferred", "preferred", "unknown"]]),
 ]
 
 
@@ -414,13 +414,15 @@ def test_a_bullet_marker_is_never_a_heading_prefix(line: str, header: bool) -> N
 # (false clear); an emoji/symbol prefix is no heading prefix at all -- treated exactly
 # as on main (false reject); `_heading_text` always returns a prefix of its input.
 # Scope cut: what remains is main's reading throughout (see RECOMMENDED_MAIN_CASES).
+# T413 follow-up (a): the closed presentation envelope is now recognised, so an emoji
+# or Markdown heading hedges its list (the two fix7 rows below are superseded).
 FINAL_ROUND_CASES: list[tuple[str, str, dict, str, list]] = [
     ("fix6-a-recommended-inside-the-item-never-hedges", "Minimum Requirements\n- Required: 5 years of experience implementing recommended security controls.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
     ("fix6-b-recommended-inside-the-item-under-a-binding-heading", "Requirements:\n- 5 years of experience implementing recommended security controls.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
-    ("fix6-control-a-recommended-heading-is-no-hedge", "Recommended Qualifications\n- 5 years of experience.", _YEARS_2, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("fix6-control-recommended-now-hedges-as-preferred", "Recommended Qualifications\n- 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
     ("fix7-a-an-emoji-skill-line-never-ends-the-hedge", "Preferred Qualifications\n✅ Compensation\n✅ Payroll\n✅ 5 years of experience in HR.", _YEARS_2, "eligible", [["experience_years:scoped_years_preferred", "preferred", "unmet"]]),
-    ("fix7-b-an-emoji-heading-is-no-heading", "📌 Preferred Qualifications\n- 5 years of experience.", {"total_years_experience": 1}, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
-    ("fix7-control-a-markdown-heading-is-no-heading", "**Preferred Qualifications:**\n- 5 years of experience.", {"total_years_experience": 1}, "ineligible", [["experience_years:total_years_minimum", "required", "unmet"]]),
+    ("fix7-b-emoji-heading-now-hedges", "📌 Preferred Qualifications\n- 5 years of experience.", {"total_years_experience": 1}, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
+    ("fix7-control-markdown-heading-now-hedges", "**Preferred Qualifications:**\n- 5 years of experience.", {"total_years_experience": 1}, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
     ("fix7-control-a-checkmarked-bar-still-takes-the-hedge", "Preferred Qualifications\n✅ 5 years of experience.", _YEARS_2, "eligible", [["experience_years:total_years_preferred", "preferred", "unmet"]]),
 ]
 
