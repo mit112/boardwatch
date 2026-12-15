@@ -518,6 +518,102 @@ def test_pagination_follows_a_full_page_and_stops_on_a_short_one(tmp_path: Path)
     assert snapshot.status == "complete"
 
 
+@pytest.mark.parametrize(
+    ("total", "status"),
+    [
+        (202, "complete"),
+        (203, "complete"),
+        (205, "complete"),  # 3 short, the most measured
+        (206, "partial"),
+        (245, "partial"),  # 43 short: a listing that was cut off
+    ],
+)
+@respx.mock
+def test_a_total_that_counts_rows_never_served_is_still_a_whole_listing(
+    tmp_path: Path, total: int, status: str
+) -> None:
+    """Property 8. Reading the gap as a cut-off listing left nine boards unable to close anything."""
+    first = _fx_json("list_page_full.json")
+    first["items"][0]["TotalJobsCount"] = total
+    known = {str(r["Id"]) for n in ("full", "short") for r in _rows(f"list_page_{n}.json")}
+    respx.get(LIST_URL).mock(return_value=httpx.Response(200, json=first))
+    respx.get(_page_url(200)).mock(
+        return_value=httpx.Response(200, content=_fx("list_page_short.json"))
+    )
+
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request(known=frozenset(known)))
+
+    assert snapshot.status == status
+    assert (snapshot.board_reported_total, snapshot.board_enumerated) == (total, 202)
+    assert snapshot.listed_ids == known
+
+
+@pytest.mark.parametrize(("served", "total", "status"), [
+    (147, 150, "complete"),  # exactly 2%
+    (146, 149, "partial"),
+])
+@respx.mock
+def test_the_gap_is_bounded_by_the_size_of_the_board(
+    tmp_path: Path, served: int, total: int, status: str
+) -> None:
+    page = _fx_json("list_page_full.json")
+    rows = page["items"][0]["requisitionList"]
+    del rows[served:]
+    page["items"][0]["TotalJobsCount"] = total
+    respx.get(LIST_URL).mock(return_value=httpx.Response(200, json=page))
+
+    snapshot = provider.fetch_board(
+        _fetcher(tmp_path), _request(known=frozenset(str(r["Id"]) for r in rows))
+    )
+
+    assert (snapshot.status, snapshot.board_enumerated) == (status, served)
+
+
+@respx.mock
+def test_a_row_that_is_not_an_object_does_not_end_the_listing(tmp_path: Path) -> None:
+    """Dropped before the page was measured, it made 200 rows read as 199: the last page was never
+    asked for, and with a small enough gap the cut-off listing would count as whole."""
+    first = _fx_json("list_page_full.json")
+    rows = first["items"][0]["requisitionList"]
+    rows[7] = None
+    respx.get(LIST_URL).mock(return_value=httpx.Response(200, json=first))
+    last = respx.get(_page_url(200)).mock(
+        return_value=httpx.Response(200, content=_fx("list_page_short.json"))
+    )
+    tail = {str(r["Id"]) for r in _rows("list_page_short.json")}
+    known = frozenset(str(r["Id"]) for r in rows if r) | tail
+
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request(known=known))
+
+    assert last.called
+    assert tail <= snapshot.listed_ids
+    assert snapshot.status == "partial"
+
+
+@pytest.mark.parametrize("fault", ["repeated row", "row without an id", "small board"])
+@respx.mock
+def test_a_small_gap_with_any_sign_of_a_bad_read_stays_partial(tmp_path: Path, fault: str) -> None:
+    """The gap is only the total's fault when nothing else is wrong: a row served twice means the
+    listing moved, and one row in five is not a counting error."""
+    first, second = _fx_json("list_page_full.json"), _fx_json("list_page_short.json")
+    rows, tail = first["items"][0]["requisitionList"], second["items"][0]["requisitionList"]
+    if fault == "repeated row":
+        tail[0] = rows[0]
+    elif fault == "row without an id":
+        del tail[0]["Id"]
+    else:
+        del rows[4:]
+        first["items"][0]["TotalJobsCount"] = 5
+    respx.get(LIST_URL).mock(return_value=httpx.Response(200, json=first))
+    respx.get(_page_url(200)).mock(return_value=httpx.Response(200, json=second))
+    known = frozenset(str(r["Id"]) for r in (*rows, *tail) if "Id" in r)
+
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request(known=known))
+
+    assert snapshot.status == "partial"
+    assert snapshot.error is not None and "incomplete listing" in snapshot.error
+
+
 @respx.mock
 def test_a_missing_requisition_list_fails_rather_than_reading_as_an_empty_board(
     tmp_path: Path,
