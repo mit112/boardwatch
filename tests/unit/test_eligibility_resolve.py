@@ -1132,6 +1132,141 @@ def test_a_level_that_is_absent_abstains_for_its_OWN_reason_not_the_catalog_one(
     )
 
 
+def test_a_missing_profile_field_names_the_absent_field_and_not_the_declined_twin(
+    catalog,
+) -> None:
+    """Uniform abstain rationales (T400): each resolver names the absent dotted path as
+    `missing_profile_field:<path>`, while a field that is declared but declined or
+    unidentifying keeps a distinct non-missing rationale. Both read `unknown`, so only
+    the rationale separates them — which is exactly what `fast_rejections.abstains()`
+    extracts `missing_fact` from, so a lumped rationale would report `missing_fact: None`
+    for a fact the profile simply has not stated.
+    """
+    from boardwatch.eligibility.facts import EducationTimingFact
+    from boardwatch.eligibility.resolve import Resolution
+
+    def one(
+        pattern_id: str, facts: Facts, families: frozenset[str]
+    ) -> Resolution:
+        bodies = {
+            "us_citizen_required": "Applicants must be US citizens.",
+            "bachelor_required": "Bachelor's degree required.",
+            "total_years_minimum": "5+ years of experience required.",
+            "generic_clearance_required": _T100_CLEARANCE,
+            "current_enrollment_required": (
+                "Candidates must be currently enrolled in a degree program."
+            ),
+            "graduation_cohort_required": "Graduating in 2026, 2027, 2028.",
+            "contract_engagement_declared": _T100_CONTRACT,
+            "internship_role_declared": _T100_INTERNSHIP,
+        }
+        dets = [
+            d
+            for d in detect(bodies[pattern_id], catalog, enabled_families=families)
+            if d.pattern.id == pattern_id
+        ]
+        assert len(dets) == 1, f"expected exactly one {pattern_id}, got {len(dets)}"
+        return resolve(dets[0], facts, catalog.family(dets[0].family), frozenset({"USA"}))
+
+    # (pattern, families, absent facts, absent rationale, declined/unidentifying facts, rationale)
+    cases: list[tuple[str, frozenset[str], Facts, str, Facts | None, str | None]] = [
+        (
+            "us_citizen_required",
+            frozenset({"work_auth"}),
+            Facts(),
+            "missing_profile_field:work_authorization",
+            Facts(work_authorization=WorkAuthFact(status="citizen", jurisdiction="other")),
+            "jurisdiction does not identify a country",
+        ),
+        (
+            "us_citizen_required",
+            frozenset({"work_auth"}),
+            Facts(work_authorization=WorkAuthFact(status="citizen")),
+            "missing_profile_field:work_authorization.jurisdiction",
+            Facts(work_authorization=WorkAuthFact(
+                status="prefer_not_to_say", jurisdiction="us"
+            )),
+            "status not stated",
+        ),
+        (
+            "us_citizen_required",
+            frozenset({"work_auth"}),
+            Facts(work_authorization=WorkAuthFact(jurisdiction="us")),
+            "missing_profile_field:work_authorization.status",
+            Facts(work_authorization=WorkAuthFact(
+                status="prefer_not_to_say", jurisdiction="us"
+            )),
+            "status not stated",
+        ),
+        (
+            "total_years_minimum",
+            frozenset({"experience_years"}),
+            Facts(),
+            "missing_profile_field:total_years_experience",
+            None,
+            None,
+        ),
+        (
+            "generic_clearance_required",
+            frozenset({"clearance"}),
+            Facts(),
+            "missing_profile_field:security_clearance",
+            Facts(security_clearance=ClearanceFact(
+                scheme="us_dod", level="secrett", state="active"
+            )),
+            "missing_profile_field:security_clearance.level",
+        ),
+        (
+            "current_enrollment_required",
+            frozenset({"student_status"}),
+            Facts(),
+            "missing_profile_field:education_timing.currently_enrolled",
+            Facts(education_timing=EducationTimingFact()),
+            "missing_profile_field:education_timing.currently_enrolled",
+        ),
+        (
+            "graduation_cohort_required",
+            frozenset({"student_status"}),
+            Facts(),
+            "missing_profile_field:education_timing.graduation_yyyymm",
+            Facts(education_timing=EducationTimingFact()),
+            "missing_profile_field:education_timing.graduation_yyyymm",
+        ),
+        (
+            "contract_engagement_declared",
+            frozenset({"contract_not_fte"}),
+            Facts(),
+            "missing_profile_field:employment_type_preference",
+            Facts(employment_type_preference="prefer_not_to_say"),
+            "employment-type preference not stated",
+        ),
+        (
+            "internship_role_declared",
+            frozenset({"internship"}),
+            Facts(),
+            "missing_profile_field:internship_preference",
+            Facts(internship_preference="prefer_not_to_say"),
+            "internship preference not stated",
+        ),
+        (
+            "bachelor_required",
+            frozenset({"degree"}),
+            Facts(),
+            "missing_profile_field:highest_degree",
+            Facts(highest_degree="prefer_not_to_say"),
+            "highest degree not stated",
+        ),
+    ]
+    for pattern_id, families, absent, want, twin_facts, twin_want in cases:
+        absent_r = one(pattern_id, absent, families)
+        assert absent_r.disposition == "unknown", pattern_id
+        assert absent_r.rationale == want, pattern_id
+        if twin_facts is not None and twin_want is not None:
+            twin_r = one(pattern_id, twin_facts, families)
+            assert twin_r.disposition == "unknown", pattern_id
+            assert twin_r.rationale == twin_want, pattern_id
+
+
 def test_a_choice_removed_by_an_override_stops_clearing(tmp_path: Path) -> None:
     """THE DISCRIMINATING ONE. The check must read the family's LIVE `FieldSpec.choices`,
     not a constant copied out of the bundled catalog -- otherwise it enforces yesterday's

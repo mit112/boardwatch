@@ -271,12 +271,21 @@ def _named_jurisdiction(detection: Detection) -> str | None:
 def _resolve_work_auth(detection: Detection, facts: Facts, family: FamilySpec) -> Resolution:
     wa = facts.work_authorization
     if wa is None:
-        return Resolution(UNKNOWN, "no work authorization declared")
+        return Resolution(UNKNOWN, "missing_profile_field:work_authorization")
     status, juris = wa.status, wa.jurisdiction
     # "other" is a catch-all, not an identity, so other == other must NOT count as equality:
     # that would return `met` for a Brazilian citizen on an Australian posting.
-    if status in (None, "prefer_not_to_say") or juris is None or juris in ("unspecified", "other"):
-        return Resolution(UNKNOWN, "status or jurisdiction not declared or not identifying")
+    if juris is None:
+        return Resolution(UNKNOWN, "missing_profile_field:work_authorization.jurisdiction")
+    if status in (None, "prefer_not_to_say"):
+        missing = (
+            "status not stated"
+            if status == "prefer_not_to_say"
+            else "missing_profile_field:work_authorization.status"
+        )
+        return Resolution(UNKNOWN, missing)
+    if juris in ("unspecified", "other"):
+        return Resolution(UNKNOWN, "jurisdiction does not identify a country")
     off_catalog = _out_of_catalog(family, "status", "work_authorization.status", status)
     if off_catalog is not None:
         return off_catalog
@@ -480,7 +489,7 @@ def _resolve_experience_years(
     pattern = detection.pattern
     total = facts.total_years_experience
     if total is None:
-        return Resolution(UNKNOWN, "total years of experience not declared")
+        return Resolution(UNKNOWN, "missing_profile_field:total_years_experience")
     need = _need_in_years(detection)
     support = _fact_support("total_years_experience", total)
     if pattern.implies in _CEILING_YEARS:
@@ -594,7 +603,7 @@ def _resolve_clearance(detection: Detection, facts: Facts, family: FamilySpec) -
             return Resolution(UNMET, "holds no clearance", support)
         return Resolution(UNKNOWN, f"clearance state is {sc.state!r}")
     if sc is None:
-        return Resolution(UNKNOWN, "no clearance declared")
+        return Resolution(UNKNOWN, "missing_profile_field:security_clearance")
     if sc.level is not None:
         off_catalog = _out_of_catalog(family, "level", "security_clearance.level", sc.level)
         if off_catalog is not None:
@@ -647,8 +656,10 @@ def _resolve_contract_not_fte(
     one-way filter and `contract_only` would be an unreachable choice.
     """
     stated = facts.employment_type_preference
-    if stated in (None, "prefer_not_to_say"):
-        return Resolution(UNKNOWN, "no employment-type preference declared")
+    if stated is None:
+        return Resolution(UNKNOWN, "missing_profile_field:employment_type_preference")
+    if stated == "prefer_not_to_say":
+        return Resolution(UNKNOWN, "employment-type preference not stated")
     off_catalog = _out_of_catalog(
         family, "employment_type_preference", "employment_type_preference", stated
     )
@@ -765,11 +776,18 @@ def _resolve_student_status(
     """
     timing = facts.education_timing
     if timing is None:
-        return Resolution(UNKNOWN, "no education timing declared")
+        missing = (
+            "education_timing.currently_enrolled"
+            if detection.pattern.implies == "current_enrollment_required"
+            else "education_timing.graduation_yyyymm"
+        )
+        return Resolution(UNKNOWN, f"missing_profile_field:{missing}")
     implies = detection.pattern.implies
     if implies == "current_enrollment_required":
         if timing.currently_enrolled is None:
-            return Resolution(UNKNOWN, "enrolment status not declared")
+            return Resolution(
+                UNKNOWN, "missing_profile_field:education_timing.currently_enrolled"
+            )
         support = _fact_support("education_timing.currently_enrolled", timing.currently_enrolled)
         if timing.currently_enrolled:
             return Resolution(MET, "currently enrolled", support)
@@ -777,7 +795,9 @@ def _resolve_student_status(
             UNMET, "posting requires current enrolment; not currently enrolled", support
         )
     if timing.graduation_yyyymm is None:
-        return Resolution(UNKNOWN, "graduation date not declared")
+        return Resolution(
+            UNKNOWN, "missing_profile_field:education_timing.graduation_yyyymm"
+        )
     if detection.values.get("from_month") is None:
         return _resolve_cohort(detection, timing.graduation_yyyymm)
     # graduation_window_required, by month
@@ -813,8 +833,10 @@ def _resolve_internship(detection: Detection, facts: Facts, family: FamilySpec) 
     internship is simply `met` on the ones detected and silent elsewhere.
     """
     stated = facts.internship_preference
-    if stated in (None, "prefer_not_to_say"):
-        return Resolution(UNKNOWN, "no internship preference declared")
+    if stated is None:
+        return Resolution(UNKNOWN, "missing_profile_field:internship_preference")
+    if stated == "prefer_not_to_say":
+        return Resolution(UNKNOWN, "internship preference not stated")
     off_catalog = _out_of_catalog(
         family, "internship_preference", "internship_preference", stated
     )
@@ -893,8 +915,10 @@ def _resolve_field_of_study(
 def _resolve_degree(detection: Detection, facts: Facts, family: FamilySpec) -> Resolution:
     pattern = detection.pattern
     attained = facts.highest_degree
-    if attained in (None, "prefer_not_to_say"):
-        return Resolution(UNKNOWN, "highest degree not declared")
+    if attained is None:
+        return Resolution(UNKNOWN, "missing_profile_field:highest_degree")
+    if attained == "prefer_not_to_say":
+        return Resolution(UNKNOWN, "highest degree not stated")
     rank = family.ranks.get(str(attained))
     if rank is None:
         return Resolution(UNKNOWN, "attained degree has no rank")
