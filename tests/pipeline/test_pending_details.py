@@ -124,12 +124,12 @@ def _pin_clock(monkeypatch: pytest.MonkeyPatch, clock: _Clock) -> None:
 
 
 def _settings(
-    tmp_path: Path, *, budget: int = 500, armed: tuple[str, ...] = ()
+    tmp_path: Path, *, budget: int = 500, armed: tuple[str, ...] = (), retries: int = 1
 ) -> Settings:
     return Settings(
         data_dir=tmp_path,
         config_dir=tmp_path,
-        retry_attempts=1,
+        retry_attempts=retries,
         scan_workers=1,
         detail_fetch_budget=budget,
         head_scan_providers=armed,
@@ -2199,6 +2199,9 @@ def test_a_deadline_cut_boards_stripped_heal_counts_as_deferred_not_healed(
     summary = ScanSummary()
     from boardwatch.scan.coordinator import _tally_pending
 
+    # Fix round 1 split: GETs fold before the apply (they were sent), the
+    # dispositions only after it commits (they reconciled). Mirror that here.
+    summary.pending_retry_gets += cap_verdict.pending_retry_gets
     _tally_pending(summary, cap_verdict)
     assert summary.pending_healed == 0
     assert summary.pending_deferred == 1
@@ -2264,3 +2267,143 @@ def test_a_non_workday_board_contributes_no_pending_counts(
     # The Workday record is untouched by a Greenhouse board — still open.
     assert summary.pending_open == 1
     assert len(_pending(engine)) == 1
+
+
+# --- T354e fix round 1 (Codex): the counts must be requests sent and writes
+# --- committed, not attempts decided and outcomes produced. ----------------
+
+
+def test_a_transport_retry_counts_both_requests_it_sent(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 1: JR99's retry answers 503 then 200, so the Fetcher SENT two GETs
+    for one record. `pending_retry_gets` must count requests sent (2), not
+    tries decided (1): requests_per_recovered is real requests per recovered
+    JD (2 / 1 = 2.0). The fixture's own request log proves two sends."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1"), _row("JR99")]
+    base_handler = host.handler
+    seen = {"n": 0}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and str(request.url).endswith("Role_JR99"):
+            seen["n"] += 1
+            if seen["n"] == 1:
+                host.requests.append((request.method, str(request.url)))
+                return httpx.Response(503)
+        return base_handler(request)
+
+    host.requests.clear()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.route(host=HOST).mock(side_effect=flaky)
+        # Default transport retries (3 attempts): the 503 is retried to a 200.
+        summary = run_scan(engine, _settings(tmp_path, retries=3), finish=False)
+
+    assert seen["n"] == 2  # the fixture Really sent two GETs for JR99
+    assert len(host.detail_gets("JR99")) == 2
+    assert summary.pending_healed == 1
+    assert summary.pending_retry_gets == 2
+    from boardwatch.reports.run_funnel import PendingDetailReport
+
+    report = PendingDetailReport(
+        healed=summary.pending_healed, failed=summary.pending_failed,
+        deferred=summary.pending_deferred, gone=summary.pending_gone,
+        expired=summary.pending_expired, dropped=summary.pending_dropped,
+        retry_gets=summary.pending_retry_gets, open=summary.pending_open or 0,
+    )
+    assert report.requests_per_recovered == 2.0
+
+
+def test_a_rolled_back_apply_counts_no_dispositions_but_still_counts_the_gets(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 2: a board whose apply raises (rolled back) keeps its pending
+    records — the healed posting was never stored and the dropped record was
+    never deleted. The funnel must count only RECONCILED dispositions: no
+    healed, no dropped from that board. The retry GETs were sent, so they
+    count. The table is the ground truth both ways."""
+    from boardwatch.scan import coordinator as coordinator_module
+
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    # JR80 heals (listed, 200); JR85 drops (unlisted on the clean sweep).
+    _seed_pending(
+        engine, company_id, "JR80", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR85", first_seen=t0 - timedelta(days=2) + timedelta(minutes=1),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1"), _row("JR80")]  # clean, short listing: JR85 unlisted
+
+    real_apply = coordinator_module.apply_board
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("simulated apply rollback (write-lock timeout)")
+
+    monkeypatch.setattr(coordinator_module, "apply_board", boom)
+    try:
+        summary = _scan(engine, _settings(tmp_path), host)
+    finally:
+        monkeypatch.setattr(coordinator_module, "apply_board", real_apply)
+
+    # The rollback is real: the board failed, an error was recorded, and the
+    # table still holds BOTH records (nothing reconciled).
+    assert summary.failed == 1
+    assert any("apply failed" in e for e in summary.errors)
+    assert sorted(r.provider_posting_id for r in _pending(engine)) == ["JR80", "JR85"]
+    assert _posting(engine, company_id, "JR80") is None
+    # Dispositions from a rolled-back apply: not counted.
+    assert summary.pending_healed == 0
+    assert summary.pending_dropped == 0
+    assert summary.pending_failed == 0
+    assert summary.pending_gone == 0
+    assert summary.pending_expired == 0
+    assert summary.pending_deferred == 0
+    # ... but the retry GET was sent, so it counts.
+    assert summary.pending_retry_gets == 1
+    assert len(host.detail_gets("JR80")) == 1
+    assert summary.pending_open == 2
+
+
+def test_a_clean_full_sweep_counts_the_dropped_record(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 3 (test gap): JR99 is unlisted on a clean full sweep, so its record
+    drops with no fetch. `pending_dropped` must be 1 — an always-zero counter
+    would pass the all-zeros assertions elsewhere and fail here. The table
+    agrees: the record is gone, and nothing was fetched for it."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR5", t0)
+    host = _Host()
+    host.rows = [_row("JR5")]  # a complete, short listing that does not list JR99
+    summary = _scan(engine, _settings(tmp_path), host)
+
+    assert summary.pending_dropped == 1
+    assert summary.pending_retry_gets == 0
+    assert host.detail_gets("JR99") == []
+    assert _pending(engine) == []
+    assert summary.pending_open == 0
+    kept = _posting(engine, company_id, "JR5")
+    assert kept is not None and kept.status == "open"

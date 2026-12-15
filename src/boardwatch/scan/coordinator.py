@@ -216,14 +216,16 @@ class ScanSummary:
     throttle_exhausted: list[str] = field(default_factory=list)
     #: T354e. The pending-detail dispositions this run RECONCILED (`scan.apply` wrote them
     #: inside each board's transaction), tallied at the coordinator from `pending_outcomes`
-    #: BEFORE the apply — the same discipline as `throttle_retries`: the count exists
-    #: whether or not the apply then succeeded. One counter per disposition, so
-    #: `failed`/`deferred` (records kept or opened tonight) are never folded into their
-    #: neighbours; a stripped heal is a `deferred` on the cap's verdict and counts there,
-    #: never as a heal. `pending_retry_gets` is the GETs actually issued trying them
-    #: (the provider counts at the request), and `pending_open` is the store's own count
-    #: one read after the scan — a different path from the tally, so the two figures can
-    #: disagree visibly instead of agreeing by construction.
+    #: only after that board's apply COMMITTED (fix round 1): a rolled-back board's
+    #: records survive, so its heals and drops never reconciled and are not counted.
+    #: One counter per disposition, so `failed`/`deferred` (records kept or opened
+    #: tonight) are never folded into their neighbours; a stripped heal is a
+    #: `deferred` on the cap's verdict and counts there, never as a heal.
+    #: `pending_retry_gets` is different: the requests actually SENT trying them
+    #: (transport retries included), counted before the apply, because a rollback
+    #: does not unsend them. `pending_open` is the store's own count one read after
+    #: the scan — a different path from the tally, so the two figures can disagree
+    #: visibly instead of agreeing by construction.
     pending_healed: int = 0
     pending_failed: int = 0
     pending_deferred: int = 0
@@ -670,9 +672,12 @@ def _reads_known_ids(provider: Provider | None) -> bool:
 def _tally_pending(summary: ScanSummary, snapshot: BoardSnapshot) -> None:
     """T354e: fold one board's pending outcomes into the run's funnel counts.
 
-    Called BEFORE the apply, beside the throttle accounting and for the same reason:
-    the outcomes were produced by the scan whether or not the write then succeeded.
-    Boards a lane's apply writes are not in this count — the scan's own boards only.
+    Called AFTER the apply COMMITTED (fix round 1): a rolled-back board's records
+    survive in the table, so its healed/dropped/gone/expired were never
+    reconciled and must not be counted. The retry GETs were SENT either way, so
+    `pending_retry_gets` is folded before the apply, beside the throttle
+    accounting — see the call site. Boards a lane's apply writes are not in this
+    count — the scan's own boards only.
     """
     for outcome in snapshot.pending_outcomes:
         if outcome.disposition == "healed":
@@ -687,7 +692,6 @@ def _tally_pending(summary: ScanSummary, snapshot: BoardSnapshot) -> None:
             summary.pending_expired += 1
         else:
             summary.pending_dropped += 1
-    summary.pending_retry_gets += snapshot.pending_retry_gets
 
 
 def _gates_listings(provider: Provider) -> bool:
@@ -1156,7 +1160,11 @@ def _scan_body(
                 # Accounted here, beside the fetch cost and for the same reason: the throttle
                 # cost the run its retries whether or not the apply then succeeded.
                 summary.throttle_retries += snapshot.throttle_retries or 0
-                _tally_pending(summary, snapshot)
+                # T354e fix 2: retry GETs were SENT whether or not the apply then
+                # succeeds, so they are counted here, before it. The DISPOSITIONS
+                # are tallied only after the apply commits (below): a rolled-back
+                # board's records survive, so its heals and drops never reconciled.
+                summary.pending_retry_gets += snapshot.pending_retry_gets
                 _record_gated(settings, summary, row.slug, request.provider, snapshot)
                 if snapshot.throttle_exhausted:
                     summary.throttle_exhausted.append(row.slug)
@@ -1185,6 +1193,10 @@ def _scan_body(
                     summary.errors.append(f"{row.slug}: apply failed: {exc!r}")
                     progress.advance(item=row.slug)
                     continue
+                # T354e fix 2: the apply committed, so this board's pending
+                # dispositions reconciled — tally them now (the GETs were
+                # already counted above, before the apply).
+                _tally_pending(summary, snapshot)
                 if result.empty_complete_guarded:
                     summary.empty_complete_guarded.append(row.slug)
                 summary.postings_seen += result.listed
