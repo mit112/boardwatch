@@ -1,10 +1,14 @@
+import os
 from datetime import datetime
+from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 import pytest
 from filelock import FileLock
 from sqlalchemy import func, insert, select, text, update
 from typer.testing import CliRunner
 
+import boardwatch.cli.doctor_cmd as doctor_cmd
 from boardwatch.cli.app import app
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import Settings
@@ -13,7 +17,7 @@ from boardwatch.registry.validate import CompanyEntry
 from boardwatch.scan.coordinator import scan_lease
 from boardwatch.scan.health import probe_health
 from boardwatch.store import tables
-from boardwatch.store.db import ensure_schema, get_engine
+from boardwatch.store.db import DB_FILENAME, ensure_schema, get_engine
 
 runner = CliRunner()
 
@@ -606,3 +610,319 @@ def test_doctor_releases_the_lease_before_the_rest_of_its_diagnostics_run(tmp_pa
 
     assert probed, "the probe point was never reached"
     assert result.exit_code == 0, result.output
+
+
+# ---- T289: store volume and background permission (pure helpers + CLI wiring) ----
+# Expected values are the ticket's wording: free < size warns, equal does not, an
+# unreadable size prints `unknown` (never 0), and neither note moves the exit code.
+
+
+def _usage(free: int):
+    return SimpleNamespace(free=free)
+
+
+def _store_dir(tmp_path, *, db_bytes: int = 100, wal_bytes: int | None = None, name="data"):
+    data = tmp_path / name
+    data.mkdir(parents=True, exist_ok=True)
+    (data / DB_FILENAME).write_bytes(b"x" * db_bytes)
+    if wal_bytes is not None:
+        (data / f"{DB_FILENAME}-wal").write_bytes(b"y" * wal_bytes)
+    return data
+
+
+def _run_doctor(tmp_path, monkeypatch, *options: str):
+    """`doctor` over a healthy one-board store, so only these checks can change its output."""
+    data = tmp_path / "data"
+    _watch(_engine(data), "greenhouse", "acme")
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(
+        "boardwatch.scan.health.default_providers",
+        lambda: {"greenhouse": FakeProvider({"acme": BoardHealth.OK})},
+    )
+    monkeypatch.setattr("boardwatch.scan.health.Fetcher", lambda settings: object())
+    return runner.invoke(app, ["--data-dir", str(data), "doctor", *options])
+
+
+@pytest.fixture()
+def _no_mac_volume_notes(monkeypatch):
+    """Keep CLI output quiet about drives/permissions; the pure tests cover those notes."""
+    monkeypatch.setattr(doctor_cmd, "background_permission_folders", lambda *a, **k: [])
+
+
+def test_store_line_prints_resolved_dir_size_and_free(tmp_path, monkeypatch) -> None:
+    data = _store_dir(tmp_path)
+    monkeypatch.setattr(doctor_cmd.shutil, "disk_usage", lambda p: _usage(5000))
+    check = doctor_cmd.check_store_volume(data, platform="linux")
+    assert check.resolved_dir == data.resolve()
+    assert check.store_bytes == 100
+    assert check.free_bytes == 5000
+    assert check.low_space is False
+    assert check.volume_name is None
+
+
+def test_internal_disk_on_darwin_has_no_volume_name(tmp_path, monkeypatch) -> None:
+    data = _store_dir(tmp_path)
+    monkeypatch.setattr(doctor_cmd.shutil, "disk_usage", lambda p: _usage(5000))
+    check = doctor_cmd.check_store_volume(data, platform="darwin")
+    assert check.volume_name is None
+    assert check.low_space is False
+
+
+@pytest.mark.parametrize(
+    ("free", "wal_bytes", "low_space"),
+    [
+        (249, 150, True),   # one byte below db+wal (100 + 150) warns
+        (250, 150, False),  # exactly equal is enough: no warning
+        (251, 150, False),  # above: no warning
+        (99, None, True),   # no WAL file: free below the db alone warns
+        (100, None, False), # no WAL file, exactly the db size: no warning
+        (101, None, False),
+    ],
+)
+def test_free_space_boundary_against_store_size(
+    tmp_path, monkeypatch, free, wal_bytes, low_space
+) -> None:
+    data = _store_dir(tmp_path, db_bytes=100, wal_bytes=wal_bytes)
+    monkeypatch.setattr(doctor_cmd.shutil, "disk_usage", lambda p: _usage(free))
+    check = doctor_cmd.check_store_volume(data, platform="linux")
+    expected_size = 100 + (0 if wal_bytes is None else wal_bytes)
+    assert check.store_bytes == expected_size
+    assert check.free_bytes == free
+    assert check.low_space is low_space
+
+
+def test_unreadable_disk_usage_prints_unknown_and_never_warns(tmp_path, monkeypatch) -> None:
+    data = _store_dir(tmp_path)
+    consulted = []
+
+    def boom(path):
+        consulted.append(path)
+        raise OSError("no such drive")
+
+    monkeypatch.setattr(doctor_cmd.shutil, "disk_usage", boom)
+    check = doctor_cmd.check_store_volume(data, platform="linux")
+    assert check.free_bytes is None
+    assert check.low_space is False
+    assert doctor_cmd._format_bytes(check.free_bytes) == "unknown"
+    assert consulted == [data.resolve()]
+
+
+def test_missing_database_reads_unknown_not_zero(tmp_path, monkeypatch) -> None:
+    data = tmp_path / "empty"
+    data.mkdir()
+    monkeypatch.setattr(doctor_cmd.shutil, "disk_usage", lambda p: _usage(5000))
+    check = doctor_cmd.check_store_volume(data, platform="linux")
+    assert check.store_bytes is None
+    assert check.low_space is False
+
+
+def test_unreadable_store_file_reads_unknown(tmp_path, monkeypatch) -> None:
+    data = _store_dir(tmp_path)
+    monkeypatch.setattr("os.stat", lambda p, *a, **k: (_ for _ in ()).throw(OSError("denied")))
+    # doctor's own stat raises for every path; check_store_volume must swallow it.
+    check = doctor_cmd.check_store_volume(data, platform="linux")
+    assert check.store_bytes is None
+    assert check.low_space is False
+
+
+@pytest.mark.parametrize(
+    ("mount", "platform", "expected"),
+    [
+        (PurePosixPath("/Volumes/External/data"), "darwin", "External"),
+        (PurePosixPath("/Volumes/External"), "darwin", "External"),
+        (PurePosixPath("/Volumes"), "darwin", None),
+        (PurePosixPath("/System/Volumes/Data"), "darwin", None),
+        (PurePosixPath("/Volumes/External/data"), "linux", None),
+        (PurePosixPath("/Volumes/External/data"), "win32", None),
+    ],
+)
+def test_volume_name_only_for_a_top_level_volumes_mount(mount, platform, expected) -> None:
+    assert doctor_cmd._volume_name(mount, platform=platform) == expected
+
+
+def test_a_linked_database_file_is_followed_to_its_own_drive(tmp_path, monkeypatch) -> None:
+    """The data dir or the file in it can be a link; the drive is the one the file is really on."""
+    target = Path("/Volumes/ExternalDrive/boardwatch") / DB_FILENAME
+    link = tmp_path / "data" / DB_FILENAME
+    monkeypatch.setattr(doctor_cmd.shutil, "disk_usage", lambda p: _usage(5000))
+    monkeypatch.setattr(
+        doctor_cmd.os.path, "realpath", lambda p: str(target if Path(p) == link else p)
+    )
+    monkeypatch.setattr(doctor_cmd.os.path, "ismount", lambda p: Path(p) == target.parent.parent)
+    check = doctor_cmd.check_store_volume(link.parent, platform="darwin")
+    assert check.resolved_dir == target.parent
+    assert check.volume_name == "ExternalDrive"
+
+
+def test_the_permission_note_covers_every_folder_a_run_uses(tmp_path, monkeypatch) -> None:
+    asked: list[Path] = []
+
+    def record(paths, *, home, platform):
+        asked.extend(paths)
+        return []
+
+    monkeypatch.setattr(doctor_cmd, "background_permission_folders", record)
+    result = _run_doctor(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    expected = {
+        tmp_path / "data", tmp_path / "cfg",
+        Path.home() / "boardwatch-applications", Path.home() / "boardwatch-queue",
+    }
+    assert set(asked) == {Path(os.path.realpath(path)) for path in expected}
+
+
+def test_mount_point_walks_up_to_the_mount(tmp_path, monkeypatch) -> None:
+    deep = tmp_path / "a" / "b" / "c"
+    deep.mkdir(parents=True)
+    monkeypatch.setattr(
+        doctor_cmd.os.path, "ismount", lambda p: Path(p) == tmp_path / "a"
+    )
+    assert doctor_cmd._mount_point(deep) == tmp_path / "a"
+
+
+def test_cli_prints_store_line_and_volume_note(
+    tmp_path, monkeypatch, _no_mac_volume_notes
+) -> None:
+    monkeypatch.setattr(
+        doctor_cmd, "check_store_volume",
+        lambda d, *, platform: doctor_cmd.StoreVolumeCheck(
+            resolved_dir=Path("/Volumes/ExternalDrive/boardwatch"),
+            store_bytes=100, free_bytes=1000, low_space=False,
+            volume_name="ExternalDrive",
+        ),
+    )
+    result = _run_doctor(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    out = " ".join(result.output.split())
+    assert "store:" in out
+    assert str(Path("/Volumes/ExternalDrive/boardwatch")) in out
+    assert "100 B" in out and "1000 B" in out
+    assert "The store is on the drive `ExternalDrive`" in out
+    assert "less free space than the store itself" not in out
+
+
+def test_cli_low_space_warns_yellow_but_exit_code_unchanged(
+    tmp_path, monkeypatch, _no_mac_volume_notes
+) -> None:
+    monkeypatch.setattr(
+        doctor_cmd, "check_store_volume",
+        lambda d, *, platform: doctor_cmd.StoreVolumeCheck(
+            resolved_dir=Path("/somewhere/data"), store_bytes=250, free_bytes=249,
+            low_space=True, volume_name=None,
+        ),
+    )
+    result = _run_doctor(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output  # healthy doctor: warning must not fail it
+    out = " ".join(result.output.split())
+    assert "The drive holding the store has less free space than the store itself." in out
+    assert "free some space before upgrading" in out
+
+
+def test_cli_offline_still_prints_the_store_line(
+    tmp_path, monkeypatch, _no_mac_volume_notes
+) -> None:
+    monkeypatch.setattr(
+        doctor_cmd.shutil, "disk_usage", lambda p: _usage(1000)
+    )
+    result = _run_doctor(tmp_path, monkeypatch, "--offline")
+    assert result.exit_code == 0, result.output
+    assert "store:" in result.output
+    assert "not checked" in result.output
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        (PurePosixPath("/Volumes/Drive/data"), PurePosixPath("/Volumes/Drive")),
+        (PurePosixPath("/Volumes/Drive"), PurePosixPath("/Volumes/Drive")),
+        (PurePosixPath("/homes/someone/Desktop/work"), PurePosixPath("/homes/someone/Desktop")),
+        (PurePosixPath("/homes/someone/Documents/work"), PurePosixPath("/homes/someone/Documents")),
+        (PurePosixPath("/homes/someone/Downloads/work"), PurePosixPath("/homes/someone/Downloads")),
+        (
+            PurePosixPath("/homes/someone/Library/Mobile Documents/work"),
+            PurePosixPath("/homes/someone/Library/Mobile Documents"),
+        ),
+        (PurePosixPath("/homes/someone/Somewhere/else"), None),
+        (PurePosixPath("/homes/someone/Documents-old/work"), None),  # prefix look-alike
+        (PurePosixPath("/homes/someone/Desktop-old/work"), None),
+        (PurePosixPath("/homes/someone/Downloads2/work"), None),
+        (PurePosixPath("/Volumes"), None),
+    ],
+)
+def test_protected_folder_matches_whole_parts(path, expected) -> None:
+    assert doctor_cmd._protected_folder(path, PurePosixPath("/homes/someone")) == expected
+
+
+def test_background_permission_folders_dedupes_and_keeps_order() -> None:
+    home = PurePosixPath("/homes/someone")
+    paths = [
+        PurePosixPath("/homes/someone/Documents/a"),
+        PurePosixPath("/Volumes/Drive/data"),
+        PurePosixPath("/homes/someone/Documents/b"),
+        PurePosixPath("/homes/someone/Desktop/c"),
+        PurePosixPath("/homes/someone/Safe/d"),
+    ]
+    folders = doctor_cmd.background_permission_folders(paths, home=home, platform="darwin")
+    assert folders == [
+        PurePosixPath("/homes/someone/Documents"),
+        PurePosixPath("/Volumes/Drive"),
+        PurePosixPath("/homes/someone/Desktop"),
+    ]
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_background_permission_folders_empty_off_darwin(platform) -> None:
+    home = PurePosixPath("/homes/someone")
+    folders = doctor_cmd.background_permission_folders(
+        [PurePosixPath("/homes/someone/Documents/a"), PurePosixPath("/Volumes/Drive/data")],
+        home=home, platform=platform,
+    )
+    assert folders == []
+
+
+def test_linux_cli_prints_no_macos_notes(tmp_path, monkeypatch) -> None:
+    """On Linux doctor prints the store line but neither macOS note."""
+    monkeypatch.setattr(
+        doctor_cmd.shutil, "disk_usage", lambda p: _usage(1000)
+    )
+    monkeypatch.setattr(doctor_cmd.sys, "platform", "linux")
+    result = _run_doctor(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    assert "store:" in result.output
+    assert "macOS asks before" not in result.output
+    assert "The store is on the drive" not in result.output
+
+
+def test_red_bracket_volume_name_prints_literally(tmp_path, monkeypatch) -> None:
+    """A folder named `[red]` must print as text, not as rich markup."""
+    monkeypatch.setattr(
+        doctor_cmd, "check_store_volume",
+        lambda d, *, platform: doctor_cmd.StoreVolumeCheck(
+            resolved_dir=Path("/Volumes/[red]/boardwatch"), store_bytes=100,
+            free_bytes=1000, low_space=False, volume_name="[red]",
+        ),
+    )
+    monkeypatch.setattr(doctor_cmd, "background_permission_folders", lambda *a, **k: [])
+    result = _run_doctor(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    out = " ".join(result.output.split())
+    assert "`[red]`" in out
+    assert str(Path("/Volumes/[red]/boardwatch")) in out
+
+
+def test_background_permission_note_prints_once_per_folder(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        doctor_cmd.shutil, "disk_usage", lambda p: _usage(1000)
+    )
+    monkeypatch.setattr(doctor_cmd.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        doctor_cmd, "background_permission_folders",
+        lambda paths, *, home, platform: [PurePosixPath("/homes/someone/Documents")],
+    )
+    result = _run_doctor(tmp_path, monkeypatch)
+    assert result.exit_code == 0, result.output
+    out = " ".join(result.output.split())
+    assert "macOS asks before a background job may use `/homes/someone/Documents`" in out
+    assert out.count("doctor cannot read that setting") == 1

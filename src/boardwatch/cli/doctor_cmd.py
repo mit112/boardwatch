@@ -5,29 +5,173 @@ UNREACHABLE paths can take minutes (tenacity retries + timeouts)."""
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
+import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 from importlib.metadata import version as package_version
+from pathlib import Path, PurePath, PurePosixPath
 
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 from sqlalchemy import Connection, select, text
 
 from boardwatch.cli.context import build_context
+from boardwatch.cli.run_cmd import DEFAULT_OUT_ROOT
 from boardwatch.core.clock import utcnow
+from boardwatch.delivery.queue import DEFAULT_QUEUE_ROOT
 from boardwatch.scan.coordinator import ScanLockHeldError, default_providers, scan_lease
 from boardwatch.scan.health import probe_health
 from boardwatch.store import tables
-from boardwatch.store.db import db_revision, schema_revision
+from boardwatch.store.db import DB_FILENAME, db_revision, schema_revision
 from boardwatch.store.queries import RUN_RUNNING, last_complete_scan_ages, reap_stale_runs
 
 console = Console()
 
 _TECTONIC_MIN_VERSION = (0, 15, 0)
+
+
+def _format_bytes(value: int | None) -> str:
+    """One plain size for the store line: bytes below a KiB, else one decimal above."""
+    if value is None:
+        return "unknown"
+    if value < 1024:
+        return f"{value} B"
+    units = ("KiB", "MiB", "GiB", "TiB")
+    size = float(value)
+    for unit in units:
+        size /= 1024
+        if size < 1024 or unit == units[-1]:
+            return f"{size:.1f} {unit}"
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+@dataclass(frozen=True)
+class StoreVolumeCheck:
+    """Where the store lives, how big it is, and what room its drive has (T289).
+
+    ``resolved_dir`` is the folder that really holds the database, after symlinks. ``store_bytes``
+    is the database file plus its ``-wal`` when present, or ``None`` when unreadable
+    (printed as ``unknown``, never 0). ``free_bytes`` is ``shutil.disk_usage``'s
+    free space, or ``None`` when that call fails. ``low_space`` is true only when
+    both are known and free is strictly below the store size — equal is enough.
+    ``volume_name`` is the ``/Volumes/<name>`` mount name on macOS, else ``None``.
+    """
+
+    resolved_dir: Path
+    store_bytes: int | None
+    free_bytes: int | None
+    low_space: bool
+    volume_name: str | None
+
+
+def _mount_point(path: Path) -> Path:
+    """Walk up from ``path`` to the mount point (the first ancestor ``os.path.ismount``)."""
+    current = path
+    while not os.path.ismount(current):
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    return current
+
+
+def _volume_name(mount: PurePath, *, platform: str) -> str | None:
+    """The ``/Volumes/<name>`` drive name, on macOS only.
+
+    ``mount`` is a real path; on a non-darwin host (Linux/Windows CI) a real
+    ``/Volumes/...`` path does not resolve, so the name is read from the POSIX
+    form and gated on ``platform`` rather than on the host filesystem.
+    """
+    if platform != "darwin":
+        return None
+    parts = PurePosixPath(mount.as_posix()).parts
+    return parts[2] if len(parts) >= 3 and parts[:2] == ("/", "Volumes") else None
+
+
+def _store_bytes(db_path: Path) -> int | None:
+    """Database + ``-wal`` size, or ``None`` when any present file cannot be sized.
+
+    A missing ``-wal`` contributes nothing (it is normally absent after a clean
+    close); a missing database or an unreadable file is ``None``, which the
+    caller prints as ``unknown`` rather than a misleading 0.
+    """
+    total = 0
+    for candidate in (db_path, db_path.with_name(db_path.name + "-wal")):
+        try:
+            total += os.stat(candidate).st_size
+        except FileNotFoundError:
+            if candidate == db_path:
+                return None
+        except OSError:
+            return None
+    return total
+
+
+def check_store_volume(data_dir: Path, *, platform: str) -> StoreVolumeCheck:
+    """Where the store really is, and whether its drive has room for a copy of it.
+
+    The database file is followed, not only its folder: either can be a link to another drive.
+    ``realpath`` never raises, and an unreadable size or free space reads as ``None``.
+    """
+    db_path = Path(os.path.realpath(data_dir / DB_FILENAME))
+    resolved = db_path.parent
+    store_bytes = _store_bytes(db_path)
+    try:
+        free_bytes: int | None = shutil.disk_usage(resolved).free
+    except OSError:
+        free_bytes = None
+    low_space = (
+        store_bytes is not None and free_bytes is not None and free_bytes < store_bytes
+    )
+    return StoreVolumeCheck(
+        resolved_dir=resolved,
+        store_bytes=store_bytes,
+        free_bytes=free_bytes,
+        low_space=low_space,
+        volume_name=_volume_name(_mount_point(resolved), platform=platform),
+    )
+
+
+def _protected_folder(path: PurePosixPath, home: PurePosixPath) -> PurePosixPath | None:
+    """The TCC-protected folder ``path`` sits in, or ``None``.
+
+    Matching is on whole path parts, so a sibling that only shares a name
+    prefix (``~/Documents-old``) never matches ``~/Documents``.
+    """
+    if len(path.parts) >= 3 and path.parts[:2] == ("/", "Volumes"):
+        return PurePosixPath(*path.parts[:3])
+    for name in ("Desktop", "Documents", "Downloads", "Library/Mobile Documents"):
+        prefix = home / name
+        if path.is_relative_to(prefix):
+            return prefix
+    return None
+
+
+def background_permission_folders(
+    paths: Iterable[PurePath], *, home: PurePath, platform: str
+) -> list[PurePosixPath]:
+    """Deduplicated TCC-protected folders among ``paths``, in first-seen order (macOS only).
+
+    The path logic stays on ``PurePosixPath`` so the verdict is identical on Linux
+    and Windows CI, where ``/Volumes`` and ``~/Desktop`` do not resolve as given.
+    """
+    if platform != "darwin":
+        return []
+    found: list[PurePosixPath] = []
+    for path in paths:
+        folder = _protected_folder(
+            PurePosixPath(path.as_posix()), PurePosixPath(home.as_posix())
+        )
+        if folder is not None and folder not in found:
+            found.append(folder)
+    return found
 
 
 @dataclass(frozen=True)
@@ -266,6 +410,50 @@ def doctor(ctx: typer.Context, offline: bool = typer.Option(False, "--offline"))
                 "fail open on every batch until it is installed and logged in under "
                 "gate.claude_config_dir[/red]"
             )
+
+    # T289: where the store lives and whether a background job may reach it. Plain words,
+    # after every check above, and never part of `failed`: neither fact means something is broken.
+    store_check = check_store_volume(app_ctx.settings.data_dir, platform=sys.platform)
+    # Text(...) carries the string literally: rich parses markup only in str renders and
+    # Text.from_markup, so a `[red]` folder name can never be read as a style.
+    console.print(
+        Text(
+            f"store: {store_check.resolved_dir} · {_format_bytes(store_check.store_bytes)} · "
+            f"{_format_bytes(store_check.free_bytes)} free"
+        )
+    )
+    if store_check.low_space:
+        console.print(
+            "[yellow]The drive holding the store has less free space than the store itself. "
+            "An upgrade that rewrites the store needs about that much: free some space "
+            "before upgrading.[/yellow]"
+        )
+    if store_check.volume_name is not None:
+        console.print(
+            Text(
+                "The store is on the drive "
+                f"`{store_check.volume_name}`. A scheduled run cannot work while that "
+                "drive is not connected."
+            )
+        )
+    for folder in background_permission_folders(
+        (
+            store_check.resolved_dir,
+            *(
+                Path(os.path.realpath(folder))
+                for folder in (app_ctx.settings.config_dir, DEFAULT_OUT_ROOT, DEFAULT_QUEUE_ROOT)
+            ),
+        ),
+        home=Path(os.path.realpath(Path.home())),
+        platform=sys.platform,
+    ):
+        note = Text(
+            "macOS asks before a background job may use "
+            f"`{folder}`. If a scheduled run stops there, open System Settings > "
+            "Privacy & Security > Files & Folders (removable drives: the same page) and "
+            "allow the program that starts boardwatch. doctor cannot read that setting."
+        )
+        console.print(note, style="dim")
 
     failed = (
         report.actionable

@@ -70,7 +70,10 @@ reads and writes; `boardwatch skill` prints a short skill file for that agent to
   [Eligibility audit](#eligibility-audit).
 - **`companies`**: `add` / `remove` / `search` / `list` / `import` / `export` your watched
   boards. `boardwatch companies add https://boards.greenhouse.io/acme` just works.
-- **`doctor`**: per-board connectivity and freshness, plus a local DB integrity check.
+- **`doctor`**: per-board connectivity and freshness, plus a local DB integrity check. It also
+  prints where the store lives, its size and the free space on that drive, and warns when the free space is less
+  than the store's size. On macOS it says when the store is on a removable drive, and when a folder a run uses
+  needs your permission before a background job can open it. These notes do not change its exit code.
 - **`config show` / `config set`**: tune politeness and ranking weights (see below).
 - **`run`** and **`web`**: the whole pipeline as one scheduled command, and the local review page
   for what it delivered. See [The daily pipeline](#the-daily-pipeline).

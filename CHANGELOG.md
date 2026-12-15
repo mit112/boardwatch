@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
 - **`boardwatch track revert <posting id>` undoes a withdrawal from the command line,** as the web app's Undo does:
   the application goes back to the status the withdrawal left and keeps its submission date. It refuses, and changes
   nothing, when the latest application is not withdrawn.
+- **`boardwatch doctor` says where the store lives and what could stop a scheduled run from reaching it.** It prints the
+  store's folder, its size and the free space on that drive, and warns when the free space is less than the store's size.
+  On macOS it also names a removable drive, and each folder a background job needs your permission to open.
 - **A failed job-page read is retried from the saved listing instead of being rediscovered.** When a
   Workday posting's details fail to load on one night, the listing row is kept and the details are
   asked for again on a later night, after that night's new postings, at most 20 a night and only
