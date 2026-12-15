@@ -242,6 +242,115 @@ def test_a_failed_board_is_probed_again_only_when_asked(tmp_path: Path) -> None:
     assert asked == ["a"]
 
 
+def test_a_torn_final_line_is_dropped_and_its_board_reprobed(tmp_path: Path) -> None:
+    """A crash mid-write leaves a partial last record naming `theta`. Resume keeps `eta`,
+    drops only the torn tail, and re-probes `theta`. Mutation watched failing: rejecting the
+    checkpoint (today's behaviour) and dropping the tail without truncating the file (the
+    re-probe appends onto the torn bytes and the next read rejects)."""
+    asked: list[str] = []
+
+    class _Counting(_Provider):
+        def fetch_board(self, fetcher: object, request: BoardRequest) -> BoardSnapshot:
+            asked.append(request.slug)
+            return super().fetch_board(fetcher, request)
+
+    providers = {"lever": _Counting("lever", {"eta": _snapshot(1), "theta": _snapshot(2)})}
+    checkpoint = tmp_path / "probes.jsonl"
+    checkpoint.write_bytes(
+        (json.dumps({"provider": "lever", "slug": "eta", "outcome": "live", "postings": 1,
+                     "name": "Eta", "checked": "2026-12-03"}) + "\n").encode()
+        + b'{"provider": "lever", "slug": "the'
+    )
+    assert [p.slug for p in rc.read_checkpoint(checkpoint)] == ["eta"]
+
+    rc.probe({"lever": ["eta", "theta"]}, providers, object(), checkpoint,  # type: ignore[arg-type]
+             today=TODAY, clock=_daytime)
+    assert asked == ["theta"]
+    assert [p.slug for p in rc.read_checkpoint(checkpoint)] == ["eta", "theta"]
+
+
+def test_an_interior_malformed_line_still_rejects_the_checkpoint(tmp_path: Path) -> None:
+    """Only the final line may be torn. Corruption in the middle is not a crash's partial
+    write, and the checkpoint is rejected exactly as before. Mutation watched failing:
+    dropping every malformed line, or only the first bad one, instead of the last only."""
+    checkpoint = tmp_path / "probes.jsonl"
+    good = json.dumps({"provider": "lever", "slug": "eta", "outcome": "live", "postings": 1,
+                       "name": "Eta", "checked": "2026-12-03"})
+    for body in (good + "\n" + '{"provider": "lever", "slug": "the' + "\n" + good + "\n",
+                 '{"provider": "lever", "slug": "the' + "\n" + good + "\n"):
+        checkpoint.write_text(body)
+        with pytest.raises(json.JSONDecodeError):
+            rc.read_checkpoint(checkpoint)
+
+
+@pytest.mark.parametrize("line", [
+    '{"provider": "workable", "slug": "named", "outcome": "live", "postings": 2, '
+    '"name": "Named Co", "checked": "2026-12-04"}',
+    '{"provider": "workable", "slug": "blank", "outcome": "live", "postings": 2, '
+    '"name": "", "checked": "2026-12-04"}',
+    '{"provider": "workable", "slug": "noname", "outcome": "live", "postings": 2, '
+    '"name": null, "checked": "2026-12-04"}',
+    '{"provider": "workable", "slug": "nokey", "outcome": "live", "postings": 2, '
+    '"checked": "2026-12-04"}',
+    '{"provider": "workable", "slug": "dead", "outcome": "dead", "postings": 0, '
+    '"name": null, "checked": "2026-12-04"}',
+    '{"provider": "workable", "slug": "empty", "outcome": "empty", "postings": 0, '
+    '"name": null, "checked": "2026-12-04"}',
+])
+def test_retry_failed_reprobes_only_live_unnamed_boards(tmp_path: Path, line: str) -> None:
+    """Old code recorded throttled boards `live` with no name; `--retry-failed` asks those
+    again, and never a named live, dead or empty board. Mutations watched failing: the old
+    `outcome == "failed"` only (`blank`/`noname`/`nokey` skipped) and retrying every
+    outcome (`dead`/`empty` reprobed)."""
+    slug = json.loads(line)["slug"]
+    asked: list[str] = []
+
+    class _Counting(_Provider):
+        def fetch_board(self, fetcher: object, request: BoardRequest) -> BoardSnapshot:
+            asked.append(request.slug)
+            return super().fetch_board(fetcher, request)
+
+    providers = {"workable": _Counting("workable", {slug: _snapshot(2)})}
+    checkpoint = tmp_path / "probes.jsonl"
+    checkpoint.write_text(line + "\n")
+
+    rc.probe({"workable": [slug]}, providers, object(), checkpoint,  # type: ignore[arg-type]
+             today=TODAY, retry_failed=True, clock=_daytime)
+
+    assert asked == ([slug] if slug in {"blank", "noname", "nokey"} else [])
+
+
+def test_retry_uses_the_latest_record_of_a_board(tmp_path: Path) -> None:
+    """Latest-record-wins: a board first failed then live-named is done, and one first
+    live-named then live-unnamed is retried. Mutations watched failing: first-record-wins,
+    and retrying on any historical record rather than the latest."""
+    asked: list[str] = []
+
+    class _Counting(_Provider):
+        def fetch_board(self, fetcher: object, request: BoardRequest) -> BoardSnapshot:
+            asked.append(request.slug)
+            return super().fetch_board(fetcher, request)
+
+    providers = {"workable": _Counting("workable", {"flip": _snapshot(1), "flop": _snapshot(1)})}
+    checkpoint = tmp_path / "probes.jsonl"
+    rows = [
+        {"provider": "workable", "slug": "flip", "outcome": "failed", "postings": 0,
+         "name": None, "checked": "2026-12-03"},
+        {"provider": "workable", "slug": "flip", "outcome": "live", "postings": 1,
+         "name": "Flip Co", "checked": "2026-12-04"},
+        {"provider": "workable", "slug": "flop", "outcome": "live", "postings": 1,
+         "name": "Flop Co", "checked": "2026-12-03"},
+        {"provider": "workable", "slug": "flop", "outcome": "live", "postings": 1,
+         "name": None, "checked": "2026-12-04"},
+    ]
+    checkpoint.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    rc.probe({"workable": ["flip", "flop"]}, providers, object(), checkpoint,  # type: ignore[arg-type]
+             today=TODAY, retry_failed=True, clock=_daytime)
+
+    assert asked == ["flop"]
+
+
 class _Slow(_Provider):
     """Each board takes a moment, so a stop has boards left to skip."""
 
