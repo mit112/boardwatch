@@ -610,7 +610,9 @@ def _looks_like_header(line: str) -> bool:
     # Path 2: a lowercase-continuation header whose words AFTER the first are all
     # closed-class glue. A genuine qualification line's later words are real content,
     # never glue-only, so this path never swallows one.
-    return all(w.lower() in _HEADER_GLUE_WORDS for w in words[1:])
+    if all(w.lower() in _HEADER_GLUE_WORDS for w in words[1:]):
+        return True
+    return False
 
 
 def qualifications_span(body_text: str) -> list[str]:
@@ -658,7 +660,12 @@ def _on_heading_line(
     else:
         end = text.find("\n", offset)
         line = text[start : len(text) if end < 0 else end]
-        heading = _looks_like_header(line) and not _or_only(line)
+        # T413 A: a bare sub-label is not a heading for reach purposes -- it names what the
+        # list under the governing heading is about, and must not end that reach. The
+        # first-line-only bound is enforced in `governing_headings`.
+        heading = (
+            _looks_like_header(line) and not _or_only(line) and not _is_bare_sublabel(text, start)
+        )
         if line_headings is not None:
             line_headings[start] = heading
     if heading:
@@ -738,12 +745,26 @@ def _item_start(unit: str) -> int:
 def _heading_text(head: str) -> str:
     """The heading as its hedge reads: `Preferred Qualifications:` -> `Preferred:`.
 
-    A PREFIX of the heading, never a rewrite, so an offset into it is an offset into the body's
-    own heading and a span `_views` builds across it stays a slice of the stored body. Every
-    family's own hedge vocabulary then decides, exactly as it does for `Preferred: 5 years`.
+    ALWAYS a prefix of the heading (`head[:k] + ":"`), bullet included, never a rewrite:
+    `_views` keeps the heading unit's original offset and maps positions in the returned
+    form back onto the stored body, so dropping the bullet the splitter left on the unit
+    (`* Preferred Qualifications:` -> `Preferred:`) shifted every span that crossed it.
+    Every family's own hedge vocabulary then decides, exactly as it does for
+    `Preferred: 5 years`.
     """
     match = _HEDGE_HEADING.match(head)
-    return head if match is None else f"{head[: match.end()]}:"
+    if match is not None:
+        return f"{head[: match.end()]}:"
+    # A heading unit on its own list line keeps its bullet (`* Preferred
+    # Qualifications:`): the reduction slices from the heading's own start, bullet
+    # included (`* Preferred:`), so it stays a prefix -- and fires only when what
+    # follows the bullet is itself a hedge heading.
+    lead = _BULLET_LEAD.match(head)
+    if lead is not None and lead.end() < len(head):
+        rest = _HEDGE_HEADING.match(head[lead.end() :])
+        if rest is not None:
+            return f"{head[: lead.end() + rest.end()]}:"
+    return head
 
 
 # The coordinators that join a heading's parts (T215).
@@ -773,6 +794,31 @@ def _muted_heading(heading: str, hedges: tuple[re.Pattern[str], ...]) -> tuple[i
     return coordinators[0].start(), end
 
 
+# A bare sub-label (T413 A): a line that is ONLY a section noun (or two: `Formal Education`),
+# with NO hedge word and NO binding word (`_LABEL_BINDS`). Such a line directly after a
+# heading -- `Preferred Qualifications\nEducation\n- Master's degree in ...` (CVS) -- names
+# what the list under the heading is about; it does not end the heading's reach. The
+# passthrough is narrow by construction: only the FIRST non-blank line after the heading
+# (or a chain of such labels) passes through, and any other header-like line -- above all a
+# BINDING one, `Requirements:` (h18/h20) -- ends the reach exactly as today.
+_BARE_SUBLABEL = re.compile(
+    r"^\s*(?:formal\s+)?"
+    r"(?:education|experience|skills?|certifications?|licenses?|licences?|training|background|knowledge)"
+    r"\s*:?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_bare_sublabel(text: str, line_start: int) -> bool:
+    """Whether the line at `line_start` is a bare section-noun label (T413 A): one or two
+    section-noun words, no hedge word, no binding word (`_LABEL_BINDS`)."""
+    end = text.find("\n", line_start)
+    line = text[line_start: len(text) if end < 0 else end]
+    if _BARE_SUBLABEL.match(line) is None:
+        return False
+    return _LABEL_BINDS.search(line) is None
+
+
 def governing_headings(text: str, units: list[tuple[int, str]]) -> list[int | None]:
     """For each unit, the index of the heading unit that governs it, or None.
 
@@ -794,16 +840,48 @@ def governing_headings(text: str, units: list[tuple[int, str]]) -> list[int | No
     current_key = prev_line = -1
     governed = listed = False
     prev_end = 0
+    # T413 A: whether the next line may pass through a bare sub-label chain. Reset at every
+    # heading; cleared by the first governed content line that is not such a label.
+    sublabel_open = False
     for index, (offset, unit) in enumerate(units):
         heading, line, key = _on_heading_line(text, offset, unit, line_headings)
+        # A whitespace-only line is an empty line (T413 follow-up): Apple writes
+        # "Preferred Qualifications  \n\n  \n\n  \n* Master's ..." and the ws units
+        # alone ended the reach. Such a unit governs nothing and counts as nothing
+        # governed; the blank-line bound still reads the raw text between units, so a
+        # ws line after governed content ends the reach exactly as an empty line does.
+        if not heading and not unit.strip():
+            governing.append(current)
+            # `prev_end` stays at the last real unit, so the blank-line bound below still
+            # sees a blank line this ws line follows (breaker swarm: "...\n\n  \nWe require"
+            # revived an ended hedge and turned a binding bar preferred).
+            prev_line = line
+            continue
         if heading:
             if key != current_key:
                 current, current_key = index, key
                 governed = listed = False
+                sublabel_open = True
         elif current is not None and line != prev_line:
             marked = _LIST_MARK.match(text, line) is not None
             end = text.find("\n", line)
-            if not marked and _OR_LEAD.match(unit) is None and (
+            # A bare sub-label as the FIRST line(s) after the heading does not end the
+            # reach (T413 A) -- the passthrough may only ADD reach, in that position,
+            # never remove it anywhere: past its bound a bare sub-label behaves exactly
+            # as main's header test decides for that line (`Experience` is a heading
+            # there and ends the reach; a lowercase `experience` is governed content and
+            # must not) (breaker B2). `sublabel_open` is cleared by the first governed
+            # content line, and h13's plain-list bound is kept.
+            bare_passthrough = sublabel_open and _is_bare_sublabel(text, line)
+            if bare_passthrough:
+                pass
+            elif _is_bare_sublabel(text, line) and _looks_like_header(
+                text[line : len(text) if end < 0 else end]
+            ):
+                # Past its bound a header-like bare sub-label ends the reach without
+                # becoming a heading that governs what follows.
+                current = None
+            elif not marked and _OR_LEAD.match(unit) is None and (
                 listed
                 or (governed and _BLANK_LINE.search(text, prev_end, offset))
                 or _SECTION_BREAK.fullmatch(text[line : len(text) if end < 0 else end].strip())
@@ -812,6 +890,8 @@ def governing_headings(text: str, units: list[tuple[int, str]]) -> list[int | No
             listed = listed or marked
         governing.append(None if heading else current)
         governed = governed or (current is not None and not heading)
+        if current is not None and not heading and not _is_bare_sublabel(text, line):
+            sublabel_open = False
         prev_end, prev_line = offset + len(unit), line
     return governing
 
@@ -1188,11 +1268,14 @@ def _hedged_by_heading(
     clo, chi = _clause_bounds(intro, lo, hi)
     if _item_mandates(intro, lo, hi, len(heading) + 1, hedges):
         return None
-    return _suppressed(
+    sup = _suppressed(
         intro, lo, hi, hedges,
         bounds=(clo, clo if introducer_only else chi), introducer=True, aside_owned=True,
         muted=_muted_heading(heading, hedges),
     )
+    if sup is not None:
+        return sup
+    return None
 
 
 # A count the catalog's years patterns read spelled out (T193): "five (5) years", "Five years". The
