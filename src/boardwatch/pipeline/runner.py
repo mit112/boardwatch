@@ -166,6 +166,7 @@ from boardwatch.reports.run_funnel import (
     HostFetchCost,
     LaneReport,
     LivenessCheck,
+    PendingDetailReport,
     ProviderFetchCost,
     RunIdentity,
     ScanContext,
@@ -4908,6 +4909,24 @@ def _emit_funnel(
             ),
             watched_never_complete=watched_never_complete,
             watched_stale_complete=watched_stale_complete,
+            # T354e. Read straight off `scan_summary`, like `throttle_retries`:
+            # nothing outside this artifact consumes them. `open` is the
+            # coordinator's own store read after the scan, never the tally's
+            # arithmetic. `None` when no scan ran, on the `fetch_cost` rule.
+            pending_details=(
+                None
+                if scan_summary is None
+                else PendingDetailReport(
+                    healed=scan_summary.pending_healed,
+                    failed=scan_summary.pending_failed,
+                    deferred=scan_summary.pending_deferred,
+                    gone=scan_summary.pending_gone,
+                    expired=scan_summary.pending_expired,
+                    dropped=scan_summary.pending_dropped,
+                    retry_gets=scan_summary.pending_retry_gets,
+                    open=scan_summary.pending_open or 0,
+                )
+            ),
         ),
         shortlist=summary.shortlist,
         liveness=LivenessCheck(

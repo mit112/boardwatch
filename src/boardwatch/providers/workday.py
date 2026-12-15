@@ -1453,6 +1453,7 @@ class WorkdayProvider:
         healed: list[RawPosting] = []
         remaining = max(0, request.detail_budget - len(unseen))
         retries_spent = 0
+        retry_gets = 0
         # A zero-row listing makes NO retry fetches (T354 review round 3): a healed
         # posting in `snapshot.postings` would defeat apply's empty-board guard
         # (`_empty_complete_is_evidence_of_nothing` reads postings as well as
@@ -1558,6 +1559,11 @@ class WorkdayProvider:
                 break
             remaining -= 1
             retries_spent += 1
+            # T354e: this try issues its GET just below, so it is counted here,
+            # where the request is decided — never on the deferred/cooldown/
+            # expired/dropped arms above, which made none. An unbuildable URL
+            # raises before any request sends, so it is subtracted again there.
+            retry_gets += 1
             # A failed try on a LISTED record persists tonight's listing row and
             # sighting (fix round 1 B1), exactly as the deferred arms do, so a
             # later unlisted night retries the current path — never the stale
@@ -1569,7 +1575,9 @@ class WorkdayProvider:
             except httpx.InvalidURL:
                 # A stored path the URL builder cannot even build (a newline in a
                 # budget-deferred row): one record's failed try, never the sweep's
-                # abort (T354 review). No status: nothing was asked.
+                # abort (T354 review). No status: nothing was asked, so the try
+                # counted above is taken back (T354e).
+                retry_gets -= 1
                 outcomes[rec.provider_posting_id] = _pending_outcome(
                     rec, "failed", listing=fail_listing, kind="failed",
                     last_seen_at=fail_seen,
@@ -1665,6 +1673,7 @@ class WorkdayProvider:
             head_missed=None if split else shadow.head_missed,
             listing_runs=None if split else shadow.listing_runs,
             pending_outcomes=tuple(outcomes.values()),
+            pending_retry_gets=retry_gets,
         )
 
     def fetch_posting(

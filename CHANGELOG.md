@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows
   full listing no longer shows, drop the record. Nothing is shown in results until the details
   arrive, and the recovered posting carries the night it was first listed, not the night its
   details succeeded.
+- **The run report counts the Workday detail retries (T354).** Each run's funnel now shows how many waiting Workday
+  details were recovered, failed again, deferred, dropped as gone or expired, how many retry requests that took, the
+  requests per recovered posting (blank when none recovered), and how many are still waiting.
 - **A morning alert when nearly every posting asked on one host comes back gone.** A site-wide page change on a
   careers host would strike all its postings in one run and close them all in the next. When a host has 20 or more
   postings asked and 90% or more answer gone, the run's soft alerts name the host, the counts and what struck them, so
