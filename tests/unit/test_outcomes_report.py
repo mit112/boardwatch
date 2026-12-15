@@ -688,6 +688,44 @@ def test_an_import_without_a_date_has_an_unknown_start(_scratch: None, tmp_path:
     assert (report["days_to_answer"]["n"], report["days_to_answer"]["timing_unknown"]) == (1, 1)
 
 
+def test_the_lead_time_segment_reads_the_entry_date_of_an_entry_correction(
+    _scratch: None, tmp_path: Path
+) -> None:
+    """Entered `rejected` on day 1, corrected to `applied` on day 9, first seen on day 0: the
+    "first seen to applied" segment reads "0-2 days" (from the entry date, day 1). Mutation
+    watched failing: stamping the correction date (band "8-30 days")."""
+    from sqlalchemy import insert
+
+    from boardwatch.store.applications import create_application, set_application_status
+    from boardwatch.store.db import ensure_schema, get_engine
+    from boardwatch.store.tables import jobs
+
+    # First seen on day 0. Entered as `rejected` on day 1 (band "0-2 days" from day 1);
+    # corrected to `applied` on day 9, which at the correction date would read "8-30 days".
+    day0 = datetime(2026, 10, 1, 12, 0)
+    day1 = day0 + timedelta(days=1)
+    day9 = day0 + timedelta(days=9)
+    engine = get_engine(tmp_path / "data")
+    ensure_schema(engine)
+    with engine.begin() as conn:
+        job = int(conn.execute(insert(jobs).values(created_at=day0)).inserted_primary_key[0])
+        app = create_application(
+            conn, job_id=job, posting_version_id=None, status="rejected", source="user",
+            occurred_at=day1, detail={"sent": {"first_seen": day0.isoformat()}},
+        )
+        set_application_status(conn, application_id=app, to_status="applied", source="user",
+                               occurred_at=day9)
+    with engine.connect() as conn:
+        (record,) = oc.load_records(conn)
+    engine.dispose()
+    assert record.submitted_at == day1
+    assert oc._lead_time(record.sent, record) == "0-2 days"
+    report = outcomes_report([record], NOW)
+    rows = {r["segment"]: r for r in report["segments"]["first seen to applied"]}
+    assert rows["0-2 days"]["applications"] == 1
+    assert "8-30 days" not in rows
+
+
 def test_stats_outcomes_reads_without_writing_and_stats_alone_still_runs(
     _scratch: None, tmp_path: Path
 ) -> None:
