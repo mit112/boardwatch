@@ -36,6 +36,7 @@ from typing import Literal
 from rapidfuzz import fuzz
 from rapidfuzz.utils import default_process
 
+from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.settings import RankWeights
 from boardwatch.rank.foreign_ad_gate import ad_marker_countries
 from boardwatch.rank.location_data import BUNDLED_PACKS, CountryPack
@@ -153,7 +154,10 @@ def skill_coverage(
 def recency(posted_at: datetime | None, now: datetime, half_life_days: float) -> float | None:
     if posted_at is None:
         return None
-    age_days = max((now - posted_at).total_seconds() / 86400.0, 0.0)
+    # A stored `posted_at` is naive UTC by convention, but a legacy/manual row can carry an
+    # offset; subtracting it from the naive `now` would raise TypeError. Normalize once here,
+    # the single funnel every ranker (top/show/notify/delivery) scores through.
+    age_days = max((now - to_naive_utc(posted_at)).total_seconds() / 86400.0, 0.0)
     return math.exp(-math.log(2.0) * age_days / half_life_days)
 
 

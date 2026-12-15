@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
+from boardwatch.core.clock import to_naive_utc
 from boardwatch.rank.heuristic import Score
 
 TITLE_WHY_THRESHOLD = 0.8
@@ -49,5 +50,7 @@ def why_summary(score: Score, posted_at: datetime | None, now: datetime) -> str:
     if title.value is not None and title.value >= TITLE_WHY_THRESHOLD:
         parts.append("title")
     if posted_at is not None:
-        parts.append(f"{max((now - posted_at).days, 0)}d")
+        # Same normalization as `recency`: an offset-carrying value must age identically to
+        # its naive-UTC twin, not raise on the naive-subtract.
+        parts.append(f"{max((now - to_naive_utc(posted_at)).days, 0)}d")
     return " · ".join(parts) if parts else "no ranking signals"

@@ -23,6 +23,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **An employer date that carries a time-zone offset no longer breaks ranking, the "why" line or `stats`.**
+  The recency score, the age shown beside a lead and the `stats` window now read such a date as UTC, as the queue's age
+  already did. No provider writes one today; a hand-imported or legacy row would have raised.
 - **A Preferred heading now governs the list under it through a bare sub-label (T413).** A posting that writes
   "Preferred Qualifications", then a line that only says "Education" or "Experience", then the bars no longer reads those
   bars as required; whitespace-only lines between the heading and its list no longer cut it off either. A binding label
