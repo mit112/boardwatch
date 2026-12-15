@@ -270,7 +270,15 @@ def test_runs_that_all_predate_the_field_leave_growth_unrecorded(engine: Engine)
     assert [r["growth_bytes"] for r in store["series"]] == [None, None]
 
 
-def test_sparse_and_deleting_tables_are_counted_exactly(engine: Engine) -> None:
+def _count_without_deadline(conn: Connection, sql: str, budget: float) -> int:
+    # Exercise the real count SQL without racing the runner's scheduling delays.
+    # The interrupt and connection recovery tests below use the real deadline.
+    return int(conn.exec_driver_sql(sql).scalar_one())
+
+
+def test_sparse_and_deleting_tables_are_counted_exactly(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """25 jobs inserted and the first 20 deleted: 5 survive, highest rowid 25. One delivery adds
     1 row to each of jobs, posting_versions, postings, companies, artifacts, board_scans (it
     reuses an existing run).
@@ -279,6 +287,7 @@ def test_sparse_and_deleting_tables_are_counted_exactly(engine: Engine) -> None:
     posting_versions 1+3 = 4, quarantined_bodies 3, runs 3, then the one-row tables.
     The 3-way tie breaks by name (quarantined_bodies before runs). Ranked by highest rowid the quarantine
     would come first."""
+    monkeypatch.setattr(hygiene, "_scalar_within", _count_without_deadline)
     with engine.begin() as conn:
         for _ in range(25):
             conn.execute(insert(jobs).values(created_at=NOW))
@@ -322,10 +331,9 @@ def test_a_table_that_cannot_be_counted_in_time_falls_back_to_its_highest_rowid(
 ) -> None:
     """Only the count of `jobs` is made to time out: it reads its highest rowid (25) and is marked
     not exact, the other tables stay exact counts. The postings figure follows the same rule."""
-    real = hygiene._scalar_within
 
     def timeout_on_jobs(conn: Connection, sql: str, budget: float) -> int | None:
-        return None if 'FROM "jobs"' in sql else real(conn, sql, budget)
+        return None if 'FROM "jobs"' in sql else _count_without_deadline(conn, sql, budget)
 
     monkeypatch.setattr(hygiene, "_scalar_within", timeout_on_jobs)
     with engine.begin() as conn:
