@@ -69,6 +69,10 @@ All notable changes to this project are documented here. The format follows
   on open and closed pages, and Apple's "this role does not exist" answer now counts. When a lead has the employer's
   page recorded, that page is asked instead: a LinkedIn copy often closes while the employer still takes applications.
   As before, a posting closes only after two such answers in different runs.
+- **The withdrawals panel no longer lists a withdrawal that was undone.** An Undo after a withdrawal kept the row
+  on the panel and counted its days; the panel now reads an application's history the way the outcomes report does: an
+  undone withdrawal is gone, one withdrawn again after its Undo counts from the original submission, and a withdrawal
+  followed by a real new application no longer stands.
 - **A line-separator character inside a record no longer splits it.** An imported application history, a labeled set or
   worksheet, a job-apps folder header and a Codex judge reply were cut at a raw U+2028, U+2029 or U+0085. One history
   row was then reported as two unreadable ones, and every later line number was off.
