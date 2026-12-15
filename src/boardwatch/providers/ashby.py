@@ -16,8 +16,10 @@ components, or unrecognized intervals leave ALL scalars NULL, raw_json intact.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.html_text import html_to_text, unescape_html_field
@@ -32,6 +34,29 @@ _INTERVALS = {
     "1 DAY": "day",
     "1 HOUR": "hour",
 }
+
+
+_JOB_PATH = re.compile(
+    r"/([^/]+)/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:/application)?/?", re.IGNORECASE
+)
+
+
+def embedded_job_url(url: str) -> tuple[str, str] | None:
+    """`(the job as Ashby's embed serves it, job id)` for a hosted job page, or None.
+
+    An employer that shows its jobs on its own careers site turns the hosted pages off, and then
+    every one of them answers 404, open jobs included. The embed that careers site loads keeps
+    answering: 200 with the job when it is posted, 404 when it is not (measured 2026-12-15).
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    match = _JOB_PATH.fullmatch(parts.path)
+    if parts.scheme not in ("http", "https") or parts.hostname != "jobs.ashbyhq.com" or not match:
+        return None
+    org, job_id = match[1], match[2].lower()
+    return f"https://jobs.ashbyhq.com/{org}/{job_id}?embed=js", job_id
 
 
 class AshbyProvider:

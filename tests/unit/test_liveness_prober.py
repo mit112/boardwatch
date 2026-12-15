@@ -1608,3 +1608,85 @@ def test_without_a_lookup_the_board_page_keeps_todays_probe(tmp_path: Path) -> N
 
     assert page.called
     assert (result.verdict, result.signal) == ("alive", "refetch_ok")
+# --- Ashby: the embedded job page (measured 2026-12-15) --------------------------------------
+
+ASHBY_ID = "5c8201ff-6da7-47a1-a6d4-d698372ded00"
+ASHBY_PAGE = f"https://jobs.ashbyhq.com/acme/{ASHBY_ID}"
+ASHBY_EMBED = f"{ASHBY_PAGE}?embed=js"
+
+
+def _ashby_page(*, job_id: str | None, careers: str | None) -> str:
+    """The parts of `window.__appData` the verdict reads, spelled as the live page spells them."""
+    posting = "null" if job_id is None else f'{{"id":"{job_id}","title":"Engineer"}}'
+    own = "null" if careers is None else f'"{careers}"'
+    return (
+        "<script>window.__appData = "
+        f'{{"organization":{{"name":"Acme","customJobsPageUrl":{own}}},"posting":{posting}}};'
+        "</script>"
+    )
+
+
+@pytest.mark.parametrize("url", [ASHBY_PAGE, f"{ASHBY_PAGE}/application?src=x", ASHBY_EMBED])
+@respx.mock
+def test_an_ashby_job_shown_only_on_the_employers_site_is_alive(tmp_path: Path, url: str) -> None:
+    """The hosted page answers 404 for every job of such an employer, open ones included, so the
+    page is never asked, and the lead gets the page that does open the job."""
+    hosted = respx.get(ASHBY_PAGE, params={"embed": "js"}).mock(
+        return_value=httpx.Response(
+            200, text=_ashby_page(job_id=ASHBY_ID, careers="https://acme.example/careers")
+        )
+    )
+
+    result = build_prober(_settings(tmp_path))(42, url)
+
+    assert (result.verdict, result.signal, result.apply_url) == ("alive", "refetch_ok", ASHBY_EMBED)
+    assert hosted.call_count == 1
+
+
+@respx.mock
+def test_an_ashby_job_with_a_hosted_page_keeps_its_own_link(tmp_path: Path) -> None:
+    respx.get(ASHBY_EMBED).mock(
+        return_value=httpx.Response(200, text=_ashby_page(job_id=ASHBY_ID, careers=None))
+    )
+
+    result = build_prober(_settings(tmp_path))(42, ASHBY_PAGE)
+
+    assert (result.verdict, result.apply_url) == ("alive", None)
+
+
+@respx.mock
+def test_an_ashby_job_that_is_not_posted_is_gone(tmp_path: Path) -> None:
+    respx.get(ASHBY_EMBED).mock(return_value=httpx.Response(404))
+
+    result = build_prober(_settings(tmp_path))(42, ASHBY_PAGE)
+
+    assert (result.verdict, result.signal) == ("dead", "refetch_gone")
+
+
+@pytest.mark.parametrize("other", [None, "00000000-0000-4000-8000-000000000000"])
+@respx.mock
+def test_an_ashby_200_without_the_job_is_unknown(tmp_path: Path, other: str | None) -> None:
+    """Ashby served a dead job an empty shell with a 200 in 2026-09 (T89). That is no evidence
+    either way, and `alive` would clear a strike the job had earned."""
+    respx.get(ASHBY_EMBED).mock(
+        return_value=httpx.Response(200, text=_ashby_page(job_id=other, careers=None))
+    )
+
+    assert build_prober(_settings(tmp_path))(42, ASHBY_PAGE).verdict == "unknown"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://jobs.ashbyhq.com/acme",
+        "https://jobs.ashbyhq.com/acme/not-a-job-id",
+        f"https://jobs.ashbyhq.com.example.test/acme/{ASHBY_ID}",
+        f"https://acme.example/careers?ashby_jid={ASHBY_ID}",
+    ],
+)
+@respx.mock
+def test_any_other_ashby_shape_keeps_the_page_probe(tmp_path: Path, url: str) -> None:
+    page = respx.get(url).mock(return_value=httpx.Response(404))
+
+    assert build_prober(_settings(tmp_path))(42, url).verdict == "dead"
+    assert page.called

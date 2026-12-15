@@ -355,6 +355,40 @@ def test_a_lead_whose_employer_page_is_live_is_not_withheld_for_its_closed_copy(
     assert [results[pid].withholds for pid in ids] == [False, True]
 
 
+def test_a_live_lead_is_delivered_with_the_page_that_opens_it(env: Path, tmp_path: Path) -> None:
+    """The probe learns that a job's hosted page does not open. The working page is recorded, also
+    over the same job's hosted page that an earlier step recorded, and never over another link."""
+    ids = _ready(env, 3)
+    hosted = {
+        pid: f"https://jobs.ashbyhq.com/acme/00000000-0000-4000-8000-{pid:012d}" for pid in ids
+    }
+    verified = "https://employer.example.test/verified"
+    engine = get_engine(env)
+    with engine.begin() as conn:
+        for pid, url in ((ids[1], hosted[ids[1]]), (ids[2], verified)):
+            record_application_destination(
+                conn, posting_id=pid, url=url, source_url=url,
+                evidence_ref="test", verified_at=utcnow(),
+            )
+
+    def probe(posting_id: int, url: str) -> Liveness:
+        return Liveness(
+            posting_id, "alive", "refetch_ok", "HTTP 200",
+            apply_url=f"{hosted[posting_id]}?embed=js",
+        )
+
+    summary = _pipeline(env, tmp_path / "apps", top_n=3, prober=probe)
+
+    with engine.connect() as conn:
+        stored = {row.posting_id: row.url for row in conn.execute(
+            select(tables.application_destinations)
+        )}
+    working = {pid: f"{hosted[pid]}?embed=js" for pid in ids[:2]}
+    assert stored == {**working, ids[2]: verified}
+    assert summary.relinked_urls == working
+    assert summary.dead_lead_ids == []
+
+
 def test_the_funnel_artifact_still_RECONCILES_when_a_lead_is_withheld(  # noqa: N802
     env: Path, tmp_path: Path
 ) -> None:

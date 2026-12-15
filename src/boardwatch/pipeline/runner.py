@@ -43,6 +43,7 @@ from boardwatch.core.clock import utcnow
 from boardwatch.core.dedup import Suppression
 from boardwatch.core.identity_kinds import IDENTITY_ALGORITHM_VERSION, SUPPRESSING_KINDS
 from boardwatch.core.lineage import ResumeSourceLineage
+from boardwatch.core.liveness import Liveness
 from boardwatch.core.models import CONVERGED_SECONDHAND, RawPosting
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.regroup import plan_regrouping
@@ -140,6 +141,7 @@ from boardwatch.projection.run import (
     resolve_projection_run,
 )
 from boardwatch.projection.scoring import DEFAULT_SCORER_ID
+from boardwatch.providers.ashby import embedded_job_url
 from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.direct_share import DirectShareTally, attribute
 from boardwatch.rank.role_gate import taxonomy_role_verdict
@@ -187,7 +189,12 @@ from boardwatch.scan.coordinator import (
 )
 from boardwatch.scan.sweep import sweep_nights_by_provider
 from boardwatch.store import tables
-from boardwatch.store.application_destinations import effective_apply_url, verified_application_url
+from boardwatch.store.application_destinations import (
+    effective_apply_url,
+    read_application_destinations,
+    record_application_destination,
+    verified_application_url,
+)
 from boardwatch.store.applications import applied_job_ids
 from boardwatch.store.artifacts import record_artifact
 from boardwatch.store.buried_queries import BuriedLeads
@@ -1862,6 +1869,38 @@ def _link_local_twins(
     return [], report.links
 
 
+def _record_probed_links(
+    engine: Engine, results: Mapping[int, Liveness], console: Console
+) -> tuple[list[str], Mapping[int, str]]:
+    """Record the working page of each live lead whose stored page does not open the job.
+
+    It replaces a recorded link only when that link is the same job's page that does not open (a
+    local twin or a ledger can have written it), never another page somebody verified. Never fatal,
+    as the other link steps are not."""
+    found = {pid: r.apply_url for pid, r in results.items() if r.apply_url is not None}
+    if not found:
+        return [], {}
+    links: dict[int, str] = {}
+    try:
+        with engine.begin() as conn:
+            recorded = read_application_destinations(conn, sorted(found))
+            for posting_id, url in found.items():
+                held = recorded.get(posting_id)
+                if held is not None and (
+                    held.url == url or (embedded_job_url(held.url) or ("",))[0] != url
+                ):
+                    continue
+                record_application_destination(
+                    conn, posting_id=posting_id, url=url, source_url=url,
+                    evidence_ref="liveness", verified_at=utcnow(),
+                )
+                links[posting_id] = url
+    except Exception as exc:  # noqa: BLE001 - a link is never a condition of the run
+        return [f"liveness: no working link recorded this run ({type(exc).__name__}: {exc})"], {}
+    console.print(f"liveness: {len(links)} working link(s) recorded for jobs with no hosted page")
+    return [], links
+
+
 def _closed_twin_priority(engine: Engine, console: Console) -> frozenset[int]:
     """The standing wrappers whose only employer twin is closed (D-691).
 
@@ -3156,6 +3195,10 @@ def _run_pipeline_leased(
             results = check_leads(
                 engine, [p.posting_id for p in leads], prober=liveness_prober, console=console
             )
+            link_errors, probed_links = _record_probed_links(engine, results, console)
+            summary.relinked_urls.update(probed_links)
+            stage_errors.extend(link_errors)
+            summary.errors.extend(link_errors)
             summary.liveness_checked = len(results)
             summary.liveness_dead = sum(1 for r in results.values() if r.withholds)
             summary.liveness_unknown = sum(

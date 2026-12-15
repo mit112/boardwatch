@@ -33,6 +33,7 @@ from boardwatch.core.liveness import (
     apple_route_not_found,
     verdict_for_adp_requisition,
     verdict_for_apple_detail,
+    verdict_for_ashby_job,
     verdict_for_board_status,
     verdict_for_eightfold_legacy_job,
     verdict_for_eightfold_position,
@@ -54,6 +55,7 @@ from boardwatch.lanes.linkedin import guest_posting_url
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.providers.adp import requisition_url_for_page
 from boardwatch.providers.apple import detail_position_id, hydration_data
+from boardwatch.providers.ashby import embedded_job_url
 from boardwatch.providers.eightfold import (
     board_api,
     position_page_target,
@@ -359,6 +361,15 @@ def build_prober(
         guest_url = guest_posting_url(url) if ask_linkedin_guest else None
         if guest_url is not None:
             return probe_linkedin(posting_id, guest_url)
+        embedded = embedded_job_url(page)
+        if embedded is not None:
+            embed_url, ashby_id = embedded
+            verdict, result = fetch_page(posting_id, embed_url)
+            if result is None:
+                return verdict
+            return verdict_for_ashby_job(
+                posting_id, result.content, job_id=ashby_id, embed_url=embed_url
+            )
         job = job_api_target(page)
         if job is not None:
             job_url, job_id = job

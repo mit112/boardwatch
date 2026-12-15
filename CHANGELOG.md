@@ -49,6 +49,10 @@ All notable changes to this project are documented here. The format follows
 - **`init` names a pasted catalog board by its employer, as `companies add` does.** Pasting a board address that
   is in the bundled catalog (choice 3) stored the slug as its name; it now stores the catalog's name. A board outside the
   catalog keeps its slug, and a damaged catalog falls back to the slug.
+- **Open jobs at employers that use their own careers site with Ashby are no longer dropped as closed (T417).** Ashby answers
+  404 on its own page for every job of such an employer, so the liveness check withheld all of them, every night. It now
+  asks the page Ashby embeds on the careers site, and links the lead to that page. Emptied Ashby boards can close their old
+  postings again.
 - **More requirement wordings read as meant (T412).** A years or clearance bar that "is a big plus", that is offered
   beside an alternative such as a portfolio, or that describes a team rather than the applicant no longer rejects.
   A degree bar scoped to supervisors or offered beside a certification now reads as undecided, and a degree's field
