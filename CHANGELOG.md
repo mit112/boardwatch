@@ -123,6 +123,11 @@ All notable changes to this project are documented here. The format follows
 - **An application's history names the interview stage.** A move to interviewing can name its stage (recruiter
   screen, technical, onsite and so on), and the stage was stored, but the history panel on the Applied page showed only
   "applied → interviewing". It now reads, for example, "applied → interviewing (Technical)".
+- **Every abstain caused by a missing profile answer now names the field (group D, 8).** Degree, years of experience,
+  graduation and enrolment, work authorization, clearance, employment type and internship abstains wrote their own
+  wording ("highest degree not declared"), so the fast-rejections review could not say which answer to fill in. They
+  now write `missing_profile_field:<field>`, as the other rules do; an answer given as "prefer not to say" keeps its
+  own wording. No verdict changes; the first run after upgrading re-evaluates open postings.
 - **An application imported without a date can take an answer from before the import.** Its recorded submission is
   the moment of the import, and a rejection months earlier was refused as "before this application's last recorded
   change". An undated import now has no such floor; a dated one and one recorded here keep theirs.

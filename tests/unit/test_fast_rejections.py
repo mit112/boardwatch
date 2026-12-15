@@ -239,6 +239,25 @@ def test_an_abstain_without_a_missing_field_names_no_fact() -> None:
     assert fr.abstains(audit)[0]["missing_fact"] is None
 
 
+def test_a_missing_degree_years_or_graduation_abstain_yields_its_missing_fact() -> None:
+    """Acceptance C (T400): the degree/years/graduation resolvers now write the uniform
+    `missing_profile_field:` rationale, so `abstains()` extracts the fact instead of
+    reporting `missing_fact: None` for a requirement nobody could decide."""
+    audit = _audit(
+        _req("degree:bachelor_required", "unknown", "missing_profile_field:highest_degree"),
+        _req("experience_years:total_years_minimum", "unknown",
+             "missing_profile_field:total_years_experience"),
+        _req("student_status:graduation_cohort_required", "unknown",
+             "missing_profile_field:education_timing.graduation_yyyymm"),
+    )
+    got = fr.abstains(audit)
+    assert [a["missing_fact"] for a in got] == [
+        "highest_degree",
+        "total_years_experience",
+        "education_timing.graduation_yyyymm",
+    ]
+
+
 # --------------------------------------------------------------------------------- aggregate
 
 

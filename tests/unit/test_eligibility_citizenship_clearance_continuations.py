@@ -112,9 +112,9 @@ def test_frozen_jd_decides_both_independent_requirements(
 @pytest.mark.parametrize(
     ("facts", "auth_reason"),
     [
-        (Facts(), "no work authorization declared"),
+        (Facts(), "missing_profile_field:work_authorization"),
         (Facts(work_authorization=WorkAuthFact(status="prefer_not_to_say", jurisdiction="us")),
-         "status or jurisdiction not declared or not identifying"),
+         "status not stated"),
         (Facts(work_authorization=WorkAuthFact(status="invalid", jurisdiction="us")),
          "missing_profile_field:work_authorization.status"),
     ],
@@ -130,7 +130,7 @@ def test_unresolvable_facts_abstain_for_both_requirements(
     }
     assert all(r.disposition == "unknown" for r in hard)
     assert {r.rule_id: r.rationale for r in hard} == {
-        "experience_years:scoped_years_minimum": "total years of experience not declared",
+        "experience_years:scoped_years_minimum": "missing_profile_field:total_years_experience",
         "work_auth:us_citizen_standalone_required": auth_reason,
         "clearance:clearable_leveled_required":
             "missing_profile_field:security_clearance.obtainable",
