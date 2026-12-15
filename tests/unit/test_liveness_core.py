@@ -19,6 +19,7 @@ from boardwatch.core.liveness import (
     UnknownLivenessVerdict,
     verdict_for_adp_requisition,
     verdict_for_apple_detail,
+    verdict_for_board_status,
     verdict_for_eightfold_position,
     verdict_for_failure,
     verdict_for_greenhouse_job,
@@ -120,17 +121,19 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "page_marked_closed",
         "apple_unposted",
         "greenhouse_unposted",
+        "board_closed",
         "refetch_gone_after_redirect",
         "refetch_ok",
         "refetch_error",
         "no_url",
     }
-    # Every signal declares its verdict, and `dead` is reachable through exactly ten of them:
+    # Every signal declares its verdict, and `dead` is reachable through exactly eleven of them:
     # a 404/410 from the URL asked about, Workday's CXS 403 naming S22, an Oracle HCM detail
     # resource answering an empty `items`, LinkedIn's guest top card marked closed, and (D-684)
     # SmartRecruiters' `active: false`, Eightfold's `Position not found` and ADP's empty requisition,
     # (D-751) a measured careers host's own page marked closed, (D-753) an Apple detail page
-    # whose data holds no `jobDetails`, and Greenhouse's job resource answering `Job not found`.
+    # whose data holds no `jobDetails`, Greenhouse's job resource answering `Job not found`, and a
+    # watched board's stored row closed for the posting the URL names (`board_closed`).
     assert set(SIGNAL_VERDICTS) == set(SIGNALS)
     assert [s for s, v in SIGNAL_VERDICTS.items() if v == "dead"] == [
         "refetch_gone",
@@ -143,6 +146,7 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "page_marked_closed",
         "apple_unposted",
         "greenhouse_unposted",
+        "board_closed",
     ]
 
 
@@ -178,8 +182,22 @@ def test_every_signal_in_the_catalog_is_actually_emitted() -> None:
         verdict_for_greenhouse_job(
             1, 404, b'{"status":404,"error":"Job not found"}', job_id="9"
         ).signal,
+        verdict_for_board_status(1, "closed", "jobs.example.test", "9").signal,
     }
     assert emitted == set(SIGNALS)
+
+
+def test_a_board_row_closed_is_DEAD_and_open_or_anything_else_is_unknown() -> None:  # noqa: N802
+    """T382: the watched board closed this posting — `dead`. Open is NOT `alive` (the listing is
+    not a fresh sighting, so it must not clear strikes), and a value outside the stored catalog
+    says nothing either."""
+    closed = verdict_for_board_status(7, "closed", "jobs.example.test", "123")
+    assert (closed.verdict, closed.signal) == ("dead", "board_closed")
+    assert closed.withholds is True
+    for status in ("open", "pending", ""):
+        result = verdict_for_board_status(7, status, "jobs.example.test", "123")
+        assert result.verdict == "unknown"
+        assert result.withholds is False
 
 
 def test_an_out_of_catalog_verdict_raises_and_names_the_VERDICT() -> None:  # noqa: N802

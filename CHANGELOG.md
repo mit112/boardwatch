@@ -84,6 +84,10 @@ All notable changes to this project are documented here. The format follows
   combines …" was read as a 60-year experience requirement and rejected every Jabil posting (4,098 open postings,
   software roles included). A sentence that opens "With N years of experience" and whose subject is the company's name
   is now read as company history, as "our team" and "we" already were. A real bar in the same posting still counts.
+- **A job-board copy of a Northrop Grumman posting can now close when the posting closes on Northrop's own board
+  (T382).** Northrop's job pages answer the same way for open and closed jobs, so copies found through Indeed never
+  closed. When the page belongs to an Eightfold board boardwatch already watches, the copy now reads the board's own
+  record instead of the page: closed there (after a clean, complete scan) strikes it, as a gone page does.
 - **Four more ways of refusing visa sponsorship now block a profile that needs it.** "Will not sponsor applicants for
   U.S. work authorization", "does not intend to hire … job seekers who will need … sponsorship", "This is not a
   position for which sponsorship will be provided" and "not available for / ineligible for visa sponsorship" wrote no

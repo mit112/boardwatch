@@ -23,8 +23,10 @@ So for `watched = 0` postings, and ONLY those, a `refetch_gone` — never
 of its own (`postings.death_strikes`, never `consecutive_missing`), and two strikes in different
 runs close the posting. That mirrors `CLOSE_AFTER_MISSES = 2` exactly, and an `alive` probe or
 any positive listing clears the counter. `pipeline/death_probe.py` owns that mechanism and
-carries the full reasoning; this module still decides only what a status code MEANS and still
-writes nothing itself. The measured sensitivity is 6.7% (4 of 60 postings the scanner had proved
+carries the full reasoning; this module still decides only what a status code MEANS — plus, since
+T382, one stored-board judgement (`board_closed`: a watched board's own row closed for the
+posting its URL names, read from the store rather than any HTTP answer) — and still writes
+nothing itself. The measured sensitivity is 6.7% (4 of 60 postings the scanner had proved
 closed), so the narrowing resolves a small fraction of D-314 and closes none of the rest.
 
 **`pipeline/liveness.py::check_leads` is untouched by that narrowing** — the shortlist probe
@@ -106,6 +108,17 @@ reads the employer SITE's rendering of a job page, on a host in `PAGE_CLOSED_MAR
 against that host's own open and closed pages, and never touches `body_text`. Each host names exact
 markup a closed page carries, markup only an open page carries (its presence vetoes), and the
 not-found page an unknown id is redirected to.
+
+**One stored-board exception (T382): a watched board's own row.** `jobs.northropgrumman.com`
+answers the same 200 shell for a closed job, an unknown id and a live one, so its page can
+never answer; it is a watched Eightfold board that closes its own postings through its listing.
+For the exact shape `https://<host>/careers/job/<digits>` where `<host>` is a watched
+`eightfold` company's slug and `<digits>` its `provider_posting_id`, the STORE answers instead
+(`board_closed`, `pipeline/liveness.py::engine_board_status`): closed is `dead`, open is
+`unknown` (the listing is not a fresh sighting), and — guarded by that board's latest
+`complete` scan with `detail_deferred = 0` — a closed row whose job has since reappeared but
+was deferred by the detail budget reads `unknown`, never `dead`. No network is asked, and
+nothing here writes: the lookup is read-only, and any fault in it reads `unknown`.
 """
 
 from __future__ import annotations
@@ -136,6 +149,7 @@ SIGNALS: tuple[str, ...] = (
     "page_marked_closed",  # a `PAGE_CLOSED_MARKERS` host's page marked closed — yields `dead`
     "apple_unposted",  # a jobs.apple.com detail page with no `jobDetails` data — yields `dead`
     "greenhouse_unposted",  # Greenhouse's job resource 404 `Job not found` — yields `dead`
+    "board_closed",  # a watched board's stored row for this posting is closed — yields `dead`
     "refetch_gone_after_redirect",  # gone, but a different URL said so — served
     "refetch_ok",
     "refetch_error",
@@ -158,6 +172,7 @@ SIGNAL_VERDICTS: dict[str, str] = {
     "page_marked_closed": "dead",
     "apple_unposted": "dead",
     "greenhouse_unposted": "dead",
+    "board_closed": "dead",
     "refetch_gone_after_redirect": "unknown",
     "refetch_ok": "alive",
     "refetch_error": "unknown",
@@ -808,6 +823,26 @@ def verdict_for_marked_page(
                 != (asked.path, unquote(asked.query)),
             )
     return verdict_for_status(posting_id, status_code)
+
+
+def verdict_for_board_status(posting_id: int, status: str, host: str, posting_ref: str) -> Liveness:
+    """Classify a watched board's stored row for a posting named by its own URL (T382).
+
+    `closed` is `dead` (`board_closed`): the board that owns the job closed it, and the page
+    itself answers the same 200 shell for a closed job, an unknown id and a live one
+    (`jobs.northropgrumman.com`), so the page can never say this. `open` is `unknown`, not
+    `alive`: the board lists without refreshing (its listing is not a fresh sighting), so an
+    open row is no evidence the job is still live and must not clear earned strikes — the
+    same reading `verdict_for_smartrecruiters_posting` gives `active: true`. Any other stored
+    value is `unknown` too: the catalog is closed, and a value outside it says nothing."""
+    if status == "closed":
+        return Liveness(
+            posting_id=posting_id,
+            verdict="dead",
+            signal="board_closed",
+            detail=f"{host} board posting {posting_ref} closed",
+        )
+    return _unknown(posting_id, f"{host} board posting {posting_ref} {status}")
 
 
 def verdict_without_url(posting_id: int) -> Liveness:

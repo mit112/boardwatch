@@ -23,7 +23,7 @@ from dataclasses import replace
 from urllib.parse import unquote, urlsplit
 
 from rich.console import Console
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select
 
 from boardwatch.core.liveness import (
     GONE_STATUSES,
@@ -33,6 +33,7 @@ from boardwatch.core.liveness import (
     apple_route_not_found,
     verdict_for_adp_requisition,
     verdict_for_apple_detail,
+    verdict_for_board_status,
     verdict_for_eightfold_legacy_job,
     verdict_for_eightfold_position,
     verdict_for_failure,
@@ -62,7 +63,7 @@ from boardwatch.providers.oraclehcm import FRONT_END_HOSTS, details_url_for_page
 from boardwatch.providers.smartrecruiters import posting_api_target
 from boardwatch.providers.workday import cxs_job_url
 from boardwatch.store.application_destinations import verified_application_url
-from boardwatch.store.tables import postings
+from boardwatch.store.tables import board_scans, companies, postings
 
 # T282: a Recruitics tracking redirect sends the browser to the employer page in its `rx_url`
 # (same host and path, measured 2026-12-01). A page probe follows it, so its 404 is
@@ -76,6 +77,13 @@ from boardwatch.store.tables import postings
 # closed marking (D-751), and a jobs.apple.com detail page for its `jobDetails` data (D-753).
 # Only 410 strikes on `_DIRECT_PAGE_HOSTS`: a dead job was measured answering 410, never 404, so a
 # 404 is not evidence either way and reads `unknown`.
+# T382 part (2): `jobs.northropgrumman.com` answers the same 200 shell for a closed job, an unknown
+# id and a live one (`position_page_target`'s shape below), so its page can never answer. It is a
+# WATCHED Eightfold board that closes its own postings through its listing, and 222 open Indeed-lane
+# rows wrap its `careers/job/<digits>` URLs whose digits are its `provider_posting_id` (116 of them
+# at a board posting already CLOSED, measured 2026-12-14), so for that exact shape the STORE answers
+# instead (`board_closed`): closed is `dead`, open is `unknown` (the listing is not a fresh
+# sighting), and no such posting or board falls through to the page probe unchanged.
 _DIRECT_PAGE_HOSTS = frozenset({"careers.rtx.com", "careers.chewy.com"})
 _DIRECT_PAGE_GONE = frozenset({410})
 
@@ -83,6 +91,72 @@ _DIRECT_PAGE_GONE = frozenset({410})
 # A probe of one posting. Injectable so tests never touch the network and so the pipeline does
 # not have to know how a URL is fetched.
 LivenessProber = Callable[[int, str], Liveness]
+
+# What a watched board's stored rows say about one of its postings, keyed by the board's HOST
+# (an Eightfold slug is its host) and the board's own posting id: `open`, `closed`, or None when
+# no such board or posting is stored. Read-only by contract — the seam exists so the prober
+# answers from the store without opening a second engine per call.
+BoardStatusLookup = Callable[[str, str], str | None]
+
+
+def engine_board_status(engine: Engine) -> BoardStatusLookup:
+    """The production board seal: indexed SELECTs per lookup, through the caller's engine.
+
+    Exact `provider_posting_id` match under the `eightfold` company whose slug is the host
+    (case-folded both sides, as hosts are) and which is WATCHED — the ticket's scope: only a
+    board the scanner enumerates can have closed its own postings through its listing, so an
+    unwatched company's stored status is no board answer. A `pst_...` id can never match digits
+    and a posting stored under another board is never this board's answer. Never writes.
+
+    The latest-scan guard (fix round 1): `closed` is answered ONLY when the board's most
+    recent `board_scans` row with `scan_kind='board'` is `complete` with `detail_deferred = 0`
+    (NULL counts as unknown, never as 0; no such row is unknown too). A posting that closed,
+    later reappeared in the listing, and was then deferred by the detail budget
+    (`providers/eightfold.py` past `detail_budget`) is never re-applied —
+    `scan/apply.py::_reset_listed_but_unrefreshed` resets only OPEN rows — so it stays `closed`
+    in the store while live, and must not answer `board_closed`. Every other latest-scan shape
+    reads `unknown`, exactly as an open posting does. Measured on the live store: the Northrop
+    board deferred 0 details on each of its last 12 scans, so the guard costs nothing there.
+    """
+
+    def lookup(host: str, posting_ref: str) -> str | None:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                select(postings.c.status, companies.c.id.label("company_id"))
+                .select_from(postings.join(companies, companies.c.id == postings.c.company_id))
+                .where(
+                    companies.c.provider == "eightfold",
+                    companies.c.watched.is_(True),
+                    func.lower(companies.c.slug) == host.lower(),
+                    postings.c.provider_posting_id == posting_ref,
+                )
+            ).all()
+            # More than one matching board posting — two watched eightfold companies whose slugs
+            # differ only by case (`UNIQUE(provider, slug)` is case-sensitive; such pairs are
+            # documented in `store/queries.py`) — is `unknown`, fail open, never a pick: one of
+            # them may say closed while the other says open, and guessing either way withholds
+            # or serves on a coin flip. `.all()` + length, never `one_or_none()`, which would
+            # raise `MultipleResultsFound` out of the prober and abort the run (fix round 2).
+            if len(rows) != 1:
+                return None if not rows else "unknown"
+            row = rows[0]
+            status, company_id = str(row.status), int(row.company_id)
+            if status != "closed":
+                return status
+            latest = conn.execute(
+                select(board_scans.c.status, board_scans.c.detail_deferred)
+                .where(
+                    board_scans.c.company_id == company_id,
+                    board_scans.c.scan_kind == "board",
+                )
+                .order_by(board_scans.c.id.desc())
+                .limit(1)
+            ).one_or_none()
+        if latest is None or latest.status != "complete" or latest.detail_deferred != 0:
+            return "unknown"
+        return status
+
+    return lookup
 
 
 def asked_url(url: str | None, destination: str | None) -> str:
@@ -105,7 +179,9 @@ def asks_linkedin_guest(settings: Settings) -> bool:
     return LINKEDIN_LANE in settings.lanes_enabled
 
 
-def build_prober(settings: Settings) -> LivenessProber:
+def build_prober(
+    settings: Settings, *, board_status: BoardStatusLookup | None = None
+) -> LivenessProber:
     """The production prober: one GET per posting through the politeness Fetcher.
 
     `retry_attempts=1`. Retrying is right for a scan, which must not lose a whole board to one
@@ -309,6 +385,30 @@ def build_prober(settings: Settings) -> LivenessProber:
             if flagged.withholds:
                 return flagged
             # `active: true` is not `alive` (core/liveness.py): the page decides, as it always did.
+        # T382 part (2): a watched Eightfold board's exact posting page is answered from the
+        # store when a lookup was supplied — the page is one 200 shell for every id. Checked on
+        # the UNWRAPPED page, and before the page probe below, whose answer could only say
+        # `alive` for a job its own board has closed. No stored posting (or no board) falls
+        # through unchanged.
+        if board_status is not None:
+            unwrapped = position_page_target(page)
+            if unwrapped is not None:
+                board_host, board_ref = unwrapped
+                # Fix round 2: ANY exception from the store lookup — a DB fault such as
+                # "database is locked", a driver error — reads `unknown`/`refetch_error` with
+                # the fault in the detail, like every fetch fault, and never escapes the
+                # prober: `check_leads` has no handler, so one raised lookup would abort the
+                # whole run (and the death sweep with it). Deliberately broad, for the same
+                # reason `fetch_page`'s is: nothing except an explicit gone-answer may
+                # withhold a lead.
+                try:
+                    stored = board_status(board_host, board_ref)
+                except Exception as exc:  # noqa: BLE001 - any lookup fault is `unknown`
+                    return verdict_for_failure(
+                        posting_id, None, f"board lookup {type(exc).__name__}: {exc}"
+                    )
+                if stored is not None:
+                    return verdict_for_board_status(posting_id, stored, board_host, board_ref)
         position = position_page_target(url)
         if position is not None:
             return probe_eightfold(posting_id, url, *position)

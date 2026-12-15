@@ -19,7 +19,7 @@ from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import load_settings
 from boardwatch.delivery.queue import DEFAULT_QUEUE_ROOT
 from boardwatch.pipeline.death_probe import GUARD_DRAIN_NIGHTS, build_listing_prober
-from boardwatch.pipeline.liveness import build_prober
+from boardwatch.pipeline.liveness import build_prober, engine_board_status
 from boardwatch.pipeline.runner import DEFAULT_TOP_N, PipelineSummary, run_pipeline
 from boardwatch.scan.coordinator import ScanLockHeldError
 from boardwatch.scan.resume import ScanResumeRefusedError
@@ -265,7 +265,11 @@ def run(
             # Built here rather than inside the pipeline so that which URLs get probed is the
             # CLI's decision. Not an offline switch — the scan stage fetches every configured
             # board, and `--no-scan` is what makes a run offline.
-            liveness_prober=build_prober(settings) if check_liveness else None,
+            liveness_prober=(
+                build_prober(settings, board_status=engine_board_status(app_ctx.engine))
+                if check_liveness
+                else None
+            ),
             # T89's listing half, built on the same switch and for the same reason: it is
             # network liveness, so `--no-check-liveness` disarms it too. Separate from the
             # prober above because its unit is the company, not the posting.
