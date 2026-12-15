@@ -30,6 +30,9 @@ All notable changes to this project are documented here. The format follows
 - **A job that answered "gone" once is checked again within days, not weeks.** A posting closes after two "gone" answers
   on different nights, and the second check waited behind tens of thousands of postings never checked before. A quarter
   of each night's check budget now goes to postings holding one "gone" answer, the longest-unchecked first.
+- **`init` names a pasted catalog board by its employer, as `companies add` does.** Pasting a board address that
+  is in the bundled catalog (choice 3) stored the slug as its name; it now stores the catalog's name. A board outside the
+  catalog keeps its slug, and a damaged catalog falls back to the slug.
 - **More requirement wordings read as meant (T412).** A years or clearance bar that "is a big plus", that is offered
   beside an alternative such as a portfolio, or that describes a team rather than the applicant no longer rejects.
   A degree bar scoped to supervisors or offered beside a certification now reads as undecided, and a degree's field
