@@ -448,6 +448,46 @@ def guarded_for_the_drain(conn: Connection, run_id: int) -> list[GuardedBoard]:
     return [GuardedBoard(int(r.id), str(r.provider)) for r in rows]
 
 
+def boards_that_cannot_close(conn: Connection, company_ids: Collection[int]) -> set[int]:
+    """The watched boards among `company_ids` whose scan has vouched for nothing on at least
+    `GUARD_DRAIN_NIGHTS` distinct days (T419).
+
+    Only a `complete` listing the guard accepted closes a posting, and `unchanged` says the last
+    one still holds. A board that answers 404, or is over a listing cap, or is refused by the guard
+    every night never gets either, so its closed postings stay open and are shortlisted again.
+    `pipeline_scan` rows only, for `guarded_for_the_drain`'s reason.
+    """
+    vouched = and_(
+        board_scans.c.status.in_(("complete", "unchanged")),
+        board_scans.c.empty_guarded.is_not(True),
+    )
+    scans = (
+        select(
+            board_scans.c.company_id,
+            board_scans.c.started_at,
+            func.sum(case((vouched, 1), else_=0))
+            .over(partition_by=board_scans.c.company_id, order_by=board_scans.c.id.desc())
+            .label("vouched"),
+        )
+        .join(companies, companies.c.id == board_scans.c.company_id)
+        .where(
+            board_scans.c.company_id.in_(company_ids),
+            board_scans.c.scan_kind == "board",
+            board_scans.c.pipeline_scan.is_(True),
+            companies.c.watched.is_(True),
+        )
+        .subquery()
+    )
+    return set(
+        conn.execute(
+            select(scans.c.company_id)
+            .where(scans.c.vouched == 0)
+            .group_by(scans.c.company_id)
+            .having(func.count(distinct(func.date(scans.c.started_at))) >= GUARD_DRAIN_NIGHTS)
+        ).scalars()
+    )
+
+
 def _listing_signal(listing: Listing, provider_posting_id: str) -> str:
     """Which `LISTING_SIGNALS` member this row's id earned from its company's listing.
 
@@ -1159,8 +1199,9 @@ def strike_from_shortlist(
     reads its results.
 
     The evidence and every narrowing are the sweep's own: only `CLOSING_SIGNALS`, only
-    `watched = 0`, only the URL path (a listing-path row's URL answer is wrong, T89, and would
-    clear the strikes its listing earned), two strikes `ttl_hours` apart and in different runs. A
+    `watched = 0` or a watched board whose own scan cannot close (`boards_that_cannot_close`), only
+    the URL path for an unwatched row (its listing is what strikes it, T89, and a URL answer would
+    clear the strikes that listing earned), two strikes `ttl_hours` apart and in different runs. A
     row the sweep stamped during this run is refused whatever the TTL says: a slow sweep can outlast
     a short TTL. A positive answer clears on both sides of the TTL, as a present listing does.
     `unknown` neither strikes nor stamps, so it cannot use up the sweep's turn at the row.
@@ -1173,21 +1214,24 @@ def strike_from_shortlist(
         run_started_at = write.execute(
             select(runs.c.started_at).where(runs.c.id == run_id)
         ).scalar_one()
-        rows = write.execute(
+        candidates = write.execute(
             select(
                 postings.c.id,
+                postings.c.company_id,
                 postings.c.death_strikes,
                 postings.c.last_death_probe_at,
                 _past_ttl(cutoff).label("past_ttl"),
+                companies.c.watched,
+                companies.c.provider,
             )
             .join_from(postings, companies, companies.c.id == postings.c.company_id)
-            .where(
-                postings.c.id.in_(list(results)),
-                postings.c.status == "open",
-                companies.c.watched.is_(False),
-                companies.c.provider.notin_(tuple(LISTING_ENDPOINTS)),
-            )
+            .where(postings.c.id.in_(list(results)), postings.c.status == "open")
         ).all()
+        stuck = boards_that_cannot_close(write, {r.company_id for r in candidates if r.watched})
+        rows = [
+            r for r in candidates
+            if (r.company_id in stuck if r.watched else r.provider not in LISTING_ENDPOINTS)
+        ]
         for row in rows:
             result = results[int(row.id)]
             strikes = int(row.death_strikes)
@@ -1227,6 +1271,7 @@ __all__ = [
     "ListingProber",
     "URL_PROBE_BLIND_PROVIDERS",
     "UnlistableProvider",
+    "boards_that_cannot_close",
     "build_listing_prober",
     "guarded_for_the_drain",
     "parse_listing",

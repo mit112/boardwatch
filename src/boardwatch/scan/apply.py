@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Connection, Engine, func, insert, select, update
+from sqlalchemy import Connection, Engine, func, insert, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from boardwatch.core.clock import utcnow
@@ -635,8 +635,9 @@ def _reset_listed_but_unrefreshed(
 ) -> None:
     """D23 for subset-detail providers, on BOTH complete and partial snapshots: a posting
     positively LISTED but not among the refreshed postings (SmartRecruiters known/skipped)
-    is untouched by _apply_listed, so reset its miss counter here. No-op when listed_ids is
-    empty — single-request providers already reset every listed posting via _apply_listed."""
+    is untouched by _apply_listed, so reset its miss counter and death strikes here: the board
+    showing it answers the probe that said it was gone (T419). No-op when listed_ids is empty —
+    single-request providers already reset every listed posting via _apply_listed."""
     if not listed_ids:
         return
     applied = {raw.provider_posting_id for raw in raw_postings}
@@ -651,9 +652,9 @@ def _reset_listed_but_unrefreshed(
             postings.c.company_id == company_id,
             open_as_filter(),
             postings.c.provider_posting_id.in_(to_reset),
-            postings.c.consecutive_missing != 0,
+            or_(postings.c.consecutive_missing != 0, postings.c.death_strikes != 0),
         )
-        .values(consecutive_missing=0)
+        .values(consecutive_missing=0, death_strikes=0)
     )
 
 
