@@ -105,6 +105,14 @@ All notable changes to this project are documented here. The format follows
 - **A line-separator character inside a record no longer splits it.** An imported application history, a labeled set or
   worksheet, a job-apps folder header and a Codex judge reply were cut at a raw U+2028, U+2029 or U+0085. One history
   row was then reported as two unreadable ones, and every later line number was off.
+- **A decorated or "Recommended" preference heading now governs its list; a mixed heading governs none (T413).**
+  A heading line wrapped in one bullet, a ✅/📌 mark, a Markdown `#`/`>` prefix or balanced `**`/`__` emphasis is read by a
+  closed grammar, so `**Preferred Qualifications:**` hedges its bars and `**Required Qualifications:**` or `✅ Requirements`
+  ends an earlier preference; `## Python` and `✅ Compensation` stay content. `Recommended` in heading position reads as
+  `Preferred`, so internship and contract rows stay required exactly as under Preferred. A mixed heading (`Preferred &
+  Required Qualifications`, `Required / Preferred`, `Desired Minimum Qualifications`) grants no hedge and writes no extra
+  preferred row. A first-line `Education:` sub-label now passes through like `Education`, and an inline label heading with
+  its own content (`Nice to have: X.`) no longer lends its hedge through a following sub-label. Engine version moves.
 - **One malformed address or board payload no longer stops more than itself.** A stored SmartRecruiters or ADP
   address with an impossible port raised out of the death check and would have ended the sweep; it now reads as
   unknown. A listing row with no id is refused instead of being saved under a blank or "None" key that every such
