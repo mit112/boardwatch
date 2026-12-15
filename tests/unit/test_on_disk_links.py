@@ -233,6 +233,25 @@ def test_a_live_ledger_link_is_recorded_as_the_destination(
     )
 
 
+def test_a_ledger_link_that_does_not_open_is_recorded_as_the_page_that_does(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """T417: an Ashby employer with its own careers site answers 404 on the page a ledger holds."""
+    with engine.begin() as conn:
+        posting = _posting(conn, _company(conn), "https://www.linkedin.com/jobs/view/1")
+    routes = _routes(
+        tmp_path / "config",
+        {str(posting): {"company": POSTING_URL, "company_status": "live"}},
+    )
+    working = f"{POSTING_URL}?embed=js"
+
+    def prober(posting_id: int, url: str) -> Liveness:
+        return Liveness(posting_id, "alive", "refetch_ok", apply_url=working)
+
+    _record(engine, [posting], routes, prober=prober)
+    assert _destination(engine, posting) == (working, f"ledger:links.json:{posting}")
+
+
 def test_a_dead_ledger_link_is_reported_and_not_written(
     engine: Engine, tmp_path: Path
 ) -> None:

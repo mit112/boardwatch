@@ -320,7 +320,7 @@ def _ledger_writes(
                 _Write(
                     posting_id=candidate.posting_id,
                     source_url=candidate.source_url,
-                    url=url,
+                    url=verdict.apply_url or url,
                     evidence_ref=candidate.evidence_ref,
                 )
             )

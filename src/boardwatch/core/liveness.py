@@ -344,6 +344,8 @@ class Liveness:
     signal: str
     detail: str = ""
     linkedin_guest: LinkedInGuestObservation | None = None
+    #: A page that opens the job, set only when the probe learned the stored one does not.
+    apply_url: str | None = None
 
     def __post_init__(self) -> None:
         if self.verdict not in VERDICTS:
@@ -626,6 +628,25 @@ def verdict_for_smartrecruiters_posting(
             redirected=redirected,
         )
     return _unknown(posting_id, "smartrecruiters posting API 200 without active false")
+
+
+def verdict_for_ashby_job(
+    posting_id: int, body: bytes, *, job_id: str, embed_url: str
+) -> Liveness:
+    """Classify a 200 from Ashby's embedded job page (`providers/ashby.embedded_job_url`).
+
+    Only a body that holds this job is `alive`. `customJobsPageUrl` is set when the employer uses
+    its own careers site, where the hosted page a posting links to answers 404: the embed is then
+    the page that opens the job."""
+    if f'"posting":{{"id":"{job_id}"'.encode() not in body:
+        return _unknown(posting_id, "ashby job page HTTP 200 without this job")
+    return Liveness(
+        posting_id=posting_id,
+        verdict="alive",
+        signal="refetch_ok",
+        detail="HTTP 200",
+        apply_url=embed_url if b'"customJobsPageUrl":"' in body else None,
+    )
 
 
 def verdict_for_greenhouse_job(

@@ -580,17 +580,32 @@ def test_a_built_lead_is_never_reopened_or_drained_by_the_drain(tmp_path: Path) 
 # --- rows the URL probe cannot judge -------------------------------------------------------
 
 
-def test_the_blind_providers_are_ashby_and_greenhouse_and_not_lever() -> None:
-    """T89's measurement, restated as the drain's catalog: their dead URL answers alive."""
-    assert URL_PROBE_BLIND_PROVIDERS == {"ashby", "greenhouse"}
+def test_greenhouse_is_the_only_blind_provider() -> None:
+    """T89's measurement, restated as the drain's catalog: its dead URL answers alive. Lever's
+    answers 404, and so does Ashby's embedded page, which the prober asks."""
+    assert URL_PROBE_BLIND_PROVIDERS == {"greenhouse"}
 
 
-@pytest.mark.parametrize("provider", ["ashby", "greenhouse"])
+def test_a_guarded_ashby_board_is_asked_by_url(tmp_path: Path) -> None:
+    """A board that lists nothing for `GUARD_DRAIN_NIGHTS` kept its rows open for good."""
+    engine = _store(tmp_path)
+    board = _company(engine, slug="emptied", watched=True, source="lane", provider="ashby")
+    rows = [_posting(engine, board, pid=f"a-{n}", url=f"https://example.test/a/{n}") for n in (1, 2)]
+    tonight = _history(engine, [board], "g" * NIGHTS)
+
+    url = _url_prober_that_records(_gone)
+    report = _sweep(engine, url, tonight)
+
+    assert sorted(url.asked) == rows  # type: ignore[attr-defined]
+    assert (report.guard_rows, report.guard_rows_unjudgeable) == (2, 0)
+    assert [_row(engine, row)[:2] for row in rows] == [("open", 1), ("open", 1)]
+
+
 def test_a_guarded_board_the_url_probe_cannot_judge_is_counted_and_never_asked(
-    tmp_path: Path, provider: str
+    tmp_path: Path,
 ) -> None:
     engine = _store(tmp_path)
-    blind = _company(engine, slug="blind", watched=True, source="lane", provider=provider)
+    blind = _company(engine, slug="blind", watched=True, source="lane", provider="greenhouse")
     blind_rows = [
         _posting(engine, blind, pid=f"b-{n}", url=f"https://example.test/blind/{n}")
         for n in range(4)

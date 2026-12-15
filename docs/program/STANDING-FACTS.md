@@ -530,9 +530,10 @@ caveat (D-294) is what makes 0.00% a structural reading rather than a clean one.
   `CLOSE_AFTER_MISSES = 2` rule, which works: 0 open postings are stale beyond 7 days.
   **Corrected 2026-09-17:** that 0 was held there by the `jobapps` lane bumping `last_seen_at` on every
   row it re-listed each run, and now that a listing no longer writes liveness the same query reads true ages.
-- **URL liveness is `unknown`, not `dead`, for a dead Ashby or Greenhouse posting.** A dead Ashby page answers
-  200 with an empty shell and a dead Greenhouse page redirects to `<board>?error=true` and then answers 200, so
-  `core/liveness.py` maps both to `refetch_ok` → alive. Only a board scan of a watched company, or the
+- **A dead Greenhouse posting's page is not evidence, and an Ashby 404 was not either until T417.** A dead Greenhouse page
+  redirects to `<board>?error=true` and then answers 200, so a page off Greenhouse's own host reads `refetch_ok` → alive (a
+  hosted one is asked through the job API, D-761). **Corrected 2026-12-15:** the hosted Ashby page now answers 404 for a dead job,
+  and also for every open job of an employer that uses its own careers site, so the probe asks `?embed=js` (T417). Only a board scan of a watched company, or the
   list-API membership half of the death probe for unwatched `ashby`/`greenhouse`/`lever`, can close that class
   — and a `jobapps`-lane listing is a local directory read that declares `"liveness"` secondhand, so it is
   never evidence in either direction.

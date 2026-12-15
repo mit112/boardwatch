@@ -505,14 +505,15 @@ GUARD_DRAIN_NIGHTS = 14
 # splits exactly as T284 left it (a fifth never-asked, four fifths main).
 GUARD_DRAIN_RESERVE_DIVISOR = 10
 
-# T89: providers whose own dead-posting URL answers ALIVE (Ashby 200 with an empty shell,
-# Greenhouse 302 to `<board>?error=true` then 200), so a URL probe can never strike their rows
-# and an `alive` answer would only spend a probe. A guarded board on one of them is counted and
-# reported, never asked: its listing is empty, which the listing half reads as `listing_unknown`.
-# Lever is deliberately absent. Its dead URL answers 404 (the liveness probe found a genuinely
-# dead open Lever posting by URL, METRICS P6 item 6), and a guarded Lever board is exactly the
-# case the listing half cannot answer.
-URL_PROBE_BLIND_PROVIDERS: frozenset[str] = frozenset({"ashby", "greenhouse"})
+# T89: the provider whose own dead-posting URL answers ALIVE (Greenhouse 302 to
+# `<board>?error=true` then 200), so a URL probe can never strike a row whose page is not on
+# Greenhouse's own host, and an `alive` answer would only spend a probe. Ashby left this set on
+# 2026-12-15: its embedded job page, which the prober asks, answers 404 for a job not posted. A
+# guarded Greenhouse board is counted and reported, never asked: its listing is empty, which the
+# listing half reads as `listing_unknown`. Lever was never here. Its dead URL answers 404 (the
+# liveness probe found a genuinely dead open Lever posting by URL, METRICS P6 item 6), and a
+# guarded Lever board is exactly the case the listing half cannot answer.
+URL_PROBE_BLIND_PROVIDERS: frozenset[str] = frozenset({"greenhouse"})
 
 
 def _due_predicate(cutoff: datetime) -> ColumnElement[bool]:
