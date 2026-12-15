@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, Engine, insert, select, text, update
+from sqlalchemy import Connection, Engine, func, insert, select, text, update
 
 from boardwatch.core.normalize import normalize_title
 from boardwatch.core.settings import load_settings
@@ -27,7 +27,7 @@ from boardwatch.reports.outcomes import DIMENSIONS, NONE, Record
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.events import append_event
 from boardwatch.store.freshness_queries import LISTED_WITHOUT_REFRESH
-from boardwatch.store.tables import postings, runs
+from boardwatch.store.tables import board_scans, postings, runs
 from tests.unit.test_web_server import NOW, _deliver, _undelivered
 
 
@@ -178,6 +178,49 @@ def test_never_reopened_reads_zero(engine: Engine, ctx: ApiContext) -> None:
 def _reposted(engine: Engine, ctx: ApiContext, lead: int) -> datetime | None:
     value = _fresh(engine, ctx, lead)["reposted_after_close"]
     return None if value is None else datetime.fromisoformat(value).replace(tzinfo=None)
+
+
+def _board_scan(
+    conn: Connection,
+    company_id: int,
+    *,
+    started_at: datetime,
+    status: str = "complete",
+    scan_kind: str = "board",
+) -> None:
+    """One `board_scans` row for `company_id`. `conn` must be inside a transaction; the caller
+    inserts the run row first when the fixture has not made one."""
+    run_id = conn.execute(select(func.max(runs.c.id))).scalar()
+    if run_id is None:
+        run_id = conn.execute(
+            insert(runs).values(started_at=NOW, finished_at=NOW)
+        ).inserted_primary_key[0]
+    conn.execute(
+        insert(board_scans).values(
+            run_id=int(run_id),
+            company_id=company_id,
+            started_at=started_at,
+            finished_at=started_at,
+            status=status,
+            scan_kind=scan_kind,
+            postings_listed=1,
+        )
+    )
+
+
+def _company_of(conn: Connection, posting_id: int) -> int:
+    return int(
+        conn.execute(select(postings.c.company_id).where(postings.c.id == posting_id)).scalar_one()
+    )
+
+
+def _clear_board_scans(conn: Connection, company_id: int) -> None:
+    """Remove every scan row for the board, so the only evidence is what a test seeds.
+    `_deliver` writes one complete board scan at NOW to make the board enumerated; a repost
+    test reasons about whole-board evidence and must name its own rows."""
+    conn.execute(
+        text("DELETE FROM board_scans WHERE company_id = :company"), {"company": company_id}
+    )
 
 
 def test_a_closed_posting_with_the_same_title_on_the_board_is_a_repost(
@@ -337,6 +380,118 @@ def test_an_offset_last_sighting_equal_to_the_first_sighting_is_not_a_repost(
             {"last": "2026-08-26T07:00:00-05:00", "id": earlier},
         )
     assert _reposted(engine, ctx, lead) is None
+
+
+def test_a_partial_board_scan_that_saved_the_new_posting_is_not_whole_board_evidence(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """Path 1 (T402): the scan that first saw the new posting is `partial` — it saved the new
+    posting but failed to parse the older one, so the older one's `last_seen_at` stays stale
+    while both were listed. Without a complete whole-board scan in the window, no note."""
+    with engine.begin() as conn:
+        lead = _lead(conn)
+        _earlier(conn, lead, "stale-partial", first_seen_days=30, last_seen_days=2, closed_days=1)
+        company_id = _company_of(conn, lead)
+        _clear_board_scans(conn, company_id)
+        # An old complete scan, long before the window: it made the board enumerated (so the
+        # lead is served and judged), but it predates the older posting's last sighting, so it
+        # is not evidence either.
+        _board_scan(conn, company_id, started_at=NOW - timedelta(days=40))
+        _board_scan(conn, company_id, started_at=NOW - timedelta(days=1), status="partial")
+    assert _reposted(engine, ctx, lead) is None
+
+
+def test_a_failed_scan_followed_by_a_lane_first_sighting_is_not_whole_board_evidence(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """Path 2 (T402): a `failed` board scan, then the new posting first seen by a lane
+    (`scan_kind='lane'` row, or no board row at all). The older posting's `last_seen_at` is
+    stale while both were listed, and no complete board scan saw the board without it."""
+    with engine.begin() as conn:
+        lead = _lead(conn)
+        _earlier(conn, lead, "stale-lane", first_seen_days=30, last_seen_days=2, closed_days=1)
+        company_id = _company_of(conn, lead)
+        _clear_board_scans(conn, company_id)
+        _board_scan(conn, company_id, started_at=NOW - timedelta(days=2), status="failed")
+        _board_scan(conn, company_id, started_at=NOW, scan_kind="lane")
+    assert _reposted(engine, ctx, lead) is None
+
+
+def test_a_complete_board_scan_in_the_window_makes_the_repost(
+    engine: Engine, ctx: ApiContext
+) -> None:
+    """A genuine instant swap: a `complete` `board` scan started after the older posting's
+    last sighting and at or before the new posting's first sighting — the scan that saw the
+    board without the older posting."""
+    with engine.begin() as conn:
+        lead = _lead(conn)
+        _earlier(conn, lead, "swap-evidence", first_seen_days=30, last_seen_days=2, closed_days=1)
+        company_id = _company_of(conn, lead)
+        _clear_board_scans(conn, company_id)
+        _board_scan(conn, company_id, started_at=NOW - timedelta(days=1))
+    assert _reposted(engine, ctx, lead) == NOW - timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    ("offset_days", "expected"),
+    [(2, None), (0, NOW - timedelta(days=1))],
+)
+def test_the_whole_board_evidence_window_is_strict_at_the_older_end_and_inclusive_at_the_lead_end(
+    engine: Engine, ctx: ApiContext, offset_days: int, expected: datetime | None
+) -> None:
+    """Boundary: a complete board scan starting exactly at the older posting's `last_seen_at`
+    (2 days before the lead's first sighting) is not after it — no note. One starting exactly
+    at the lead's `first_seen_at` is in window — note."""
+    with engine.begin() as conn:
+        lead = _lead(conn)
+        _earlier(conn, lead, "bounded", first_seen_days=30, last_seen_days=2, closed_days=1)
+        company_id = _company_of(conn, lead)
+        _clear_board_scans(conn, company_id)
+        _board_scan(conn, company_id, started_at=NOW - timedelta(days=offset_days))
+    assert _reposted(engine, ctx, lead) == expected
+
+
+@pytest.mark.parametrize(
+    ("status", "scan_kind"),
+    [("complete", "lane"), ("unchanged", "board"), ("head", "board")],
+)
+def test_only_a_complete_board_scan_counts_as_evidence(
+    engine: Engine, ctx: ApiContext, status: str, scan_kind: str
+) -> None:
+    """A `complete` scan of `scan_kind='lane'` does not count, and neither do the `unchanged`
+    or `head` board statuses."""
+    with engine.begin() as conn:
+        lead = _lead(conn)
+        _earlier(conn, lead, "no-evidence", first_seen_days=30, last_seen_days=2, closed_days=1)
+        company_id = _company_of(conn, lead)
+        _clear_board_scans(conn, company_id)
+        # As in the partial-scan test: an old complete scan makes the board enumerated without
+        # being evidence (it predates the older posting's last sighting).
+        _board_scan(conn, company_id, started_at=NOW - timedelta(days=40))
+        _board_scan(
+            conn, company_id, started_at=NOW - timedelta(days=1), status=status, scan_kind=scan_kind
+        )
+    assert _reposted(engine, ctx, lead) is None
+
+
+def test_an_offset_carrying_scan_start_decides_as_utc(engine: Engine, ctx: ApiContext) -> None:
+    """Offset-carrying scan starts are compared as UTC like every other stamp. 07:00-05:00 IS
+    12:00 UTC — the lead's first sighting — and with the older posting last seen the day
+    before, the inclusive end is met: a note. Read as local it would sit five hours before
+    the first sighting and fail to qualify."""
+    with engine.begin() as conn:
+        lead = _lead(conn)
+        earlier = _earlier(conn, lead, "offset-scan", first_seen_days=30, last_seen_days=2,
+                           closed_days=1)
+        assert earlier is not None
+        company_id = _company_of(conn, lead)
+        _clear_board_scans(conn, company_id)
+        _board_scan(conn, company_id, started_at=NOW - timedelta(days=1))
+        conn.execute(
+            text("UPDATE board_scans SET started_at = :started WHERE company_id = :company"),
+            {"started": "2026-08-26T07:00:00-05:00", "company": company_id},
+        )
+    assert _reposted(engine, ctx, lead) == NOW - timedelta(days=1)
 
 
 def test_the_detail_carries_the_same_cues_as_the_row(engine: Engine, ctx: ApiContext) -> None:
