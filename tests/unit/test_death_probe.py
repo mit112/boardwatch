@@ -370,7 +370,7 @@ def test_a_recorded_destination_is_asked_instead_of_the_copy_even_when_it_says_n
     "signal",
     [
         "smartrecruiters_inactive", "eightfold_unposted", "adp_unposted", "page_marked_closed",
-        "apple_unposted", "greenhouse_unposted",
+        "apple_unposted", "greenhouse_unposted", "board_closed",
     ],
 )
 def test_two_provider_resource_deaths_in_different_runs_close_the_posting(
@@ -399,7 +399,7 @@ def test_two_provider_resource_deaths_in_different_runs_close_the_posting(
     "signal",
     [
         "smartrecruiters_inactive", "eightfold_unposted", "adp_unposted", "page_marked_closed",
-        "apple_unposted", "greenhouse_unposted",
+        "apple_unposted", "greenhouse_unposted", "board_closed",
     ],
 )
 def test_a_dead_url_closes_that_posting_and_never_its_siblings(

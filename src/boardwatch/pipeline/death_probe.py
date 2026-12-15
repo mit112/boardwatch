@@ -207,6 +207,7 @@ from boardwatch.store.tables import board_scans, companies, postings, runs
 # `postings.id` alone, so a sibling posting of the same job is never touched.
 # `page_marked_closed` is a measured careers host's own page marked closed (D-751), and
 # `apple_unposted` a jobs.apple.com detail page whose data holds no `jobDetails` (D-753).
+# `board_closed` is a watched board's own stored row closed for the posting a URL names (T382).
 CLOSING_SIGNALS: frozenset[str] = frozenset(
     {
         "refetch_gone",
@@ -219,6 +220,7 @@ CLOSING_SIGNALS: frozenset[str] = frozenset(
         "page_marked_closed",
         "apple_unposted",
         "greenhouse_unposted",
+        "board_closed",
     }
 )
 
@@ -243,8 +245,9 @@ LISTING_ENDPOINTS: dict[str, tuple[str, str | None]] = {
 # site so nothing downstream classifies a listing outcome by string-matching a message.
 #
 # **Deliberately NOT added to `core/liveness.py`'s `SIGNALS`.** That catalog is paired one-to-one
-# with `SIGNAL_VERDICTS`, and every member of it is a judgement about what an HTTP status for
-# ONE url MEANS — which is why `Liveness.__post_init__` can enforce the pair. A listing signal
+# with `SIGNAL_VERDICTS`, and every member of it is a judgement about ONE posting's page or
+# resource — what an HTTP status for ONE url MEANS, or (T382) what its own watched board's
+# stored row says — which is why `Liveness.__post_init__` can enforce the pair. A listing signal
 # has no status of its own (one response answers every row on the board) and no `dead`/`alive`
 # verdict to carry: it never withholds a lead, because `check_leads` cannot produce it. Putting
 # it there would make `Liveness(1, "dead", "listing_absent")` constructible at the shortlist

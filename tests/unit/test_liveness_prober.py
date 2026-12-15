@@ -21,7 +21,7 @@ import respx
 from linkedin_shape import job_posting_html, search_cards, top_card_html
 
 from boardwatch.core.settings import Settings
-from boardwatch.pipeline.liveness import build_prober
+from boardwatch.pipeline.liveness import BoardStatusLookup, build_prober
 
 URL = "https://boards.example.test/j/42"
 
@@ -1253,3 +1253,358 @@ def test_guest_observation_records_response_or_transport_failure(tmp_path: Path,
 def test_lane_off_has_no_guest_observation(tmp_path: Path) -> None:
     respx.get(LI_VIEW).mock(return_value=httpx.Response(200))
     assert build_prober(_settings(tmp_path))(42, LI_VIEW).linkedin_guest is None
+
+
+# --- T382 part (2): a watched Eightfold board answers its own posting pages from the store ------
+#
+# `jobs.northropgrumman.com` answers the same 200 shell for a closed job, an unknown id and a
+# live one, so the page can never answer. It is a watched board that closes its own postings
+# through its listing, and the digits in its `careers/job/<digits>` URLs are its
+# `provider_posting_id` (41,196 of 41,379 stored Eightfold rows). Expected values here are the
+# ticket's rule, not the code's: closed -> dead/board_closed, open -> unknown, neither stored ->
+# the page probe unchanged. No network: respx would raise on an unmocked route, and the routes
+# below assert the fetcher was never called where the store answers.
+
+NORTHROP_HOST = "jobs.northropgrumman.com"
+NORTHROP_PAGE = f"https://{NORTHROP_HOST}/careers/job/1340075857047"
+
+
+def _store_lookup(tmp_path: Path, *, status: str, slug: str = NORTHROP_HOST,
+                  provider: str = "eightfold", pid: str = "1340075857047",
+                  watched: bool = True, scan: tuple[str, int | None] | None = ("complete", 0)
+                  ) -> BoardStatusLookup:
+    """A throwaway store holding ONE board posting (and, unless `scan` is None, its board's
+    latest `board_scans` row `(status, detail_deferred)`); returns the production lookup."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from sqlalchemy import insert  # noqa: PLC0415
+
+    from boardwatch.core.normalize import content_hash  # noqa: PLC0415
+    from boardwatch.pipeline.liveness import engine_board_status  # noqa: PLC0415
+    from boardwatch.store.db import ensure_schema, get_engine  # noqa: PLC0415
+    from boardwatch.store.posting_blobs import insert_posting  # noqa: PLC0415
+    from boardwatch.store.tables import board_scans, companies, jobs, runs  # noqa: PLC0415
+
+    engine = get_engine(tmp_path / "data")
+    ensure_schema(engine)
+    now = datetime(2026, 12, 14, tzinfo=UTC).replace(tzinfo=None)
+    with engine.begin() as conn:
+        company_id = int(
+            conn.execute(
+                insert(companies).values(
+                    name="Northrop Grumman", provider=provider, slug=slug,
+                    source="registry", watched=watched,
+                )
+            ).inserted_primary_key[0]
+        )
+        job_id = int(
+            conn.execute(insert(jobs).values(created_at=now)).inserted_primary_key[0]
+        )
+        insert_posting(
+            conn, company_id=company_id, job_id=job_id, provider_posting_id=pid,
+            title="Engineer", normalized_title="engineer",
+            url=f"https://{slug}/careers/job/{pid}",
+            first_seen_at=now, last_seen_at=now, status=status,
+            content_hash=content_hash("x"), body_text="x",
+        )
+        if scan is not None:
+            run_id = int(
+                conn.execute(
+                    insert(runs).values(started_at=now, status="ok")
+                ).inserted_primary_key[0]
+            )
+            conn.execute(
+                insert(board_scans).values(
+                    run_id=run_id, company_id=company_id, started_at=now,
+                    finished_at=now, status=scan[0], postings_listed=1,
+                    detail_deferred=scan[1], scan_kind="board",
+                )
+            )
+    return engine_board_status(engine)
+
+
+@respx.mock
+def test_a_board_closed_posting_is_DEAD_from_the_store_with_no_network(tmp_path: Path) -> None:  # noqa: N802
+    page = respx.get(NORTHROP_PAGE).mock(return_value=httpx.Response(200))
+    lookup = _store_lookup(tmp_path, status="closed")
+
+    result = build_prober(_settings(tmp_path), board_status=lookup)(42, NORTHROP_PAGE)
+
+    assert (result.verdict, result.signal) == ("dead", "board_closed")
+    assert result.withholds is True
+    assert not page.called  # the store answered; the page was never asked
+
+
+@respx.mock
+def test_a_board_open_posting_is_UNKNOWN_from_the_store_with_no_network(tmp_path: Path) -> None:  # noqa: N802
+    """Open is not a fresh sighting: the Eightfold listing answers without refreshing, so an
+    open stored row is no evidence the job is live and must not read `alive`."""
+    page = respx.get(NORTHROP_PAGE).mock(return_value=httpx.Response(200))
+    lookup = _store_lookup(tmp_path, status="open")
+
+    result = build_prober(_settings(tmp_path), board_status=lookup)(42, NORTHROP_PAGE)
+
+    assert (result.verdict, result.signal) == ("unknown", "refetch_error")
+    assert result.withholds is False
+    assert not page.called
+
+
+@respx.mock
+def test_an_id_the_board_never_stored_falls_through_to_the_page_probe(tmp_path: Path) -> None:  # noqa: N802
+    """CONTROL: no such posting -> today's behaviour. The page carries no boot blob, so the
+    Eightfold page probe reads its 200 as `alive`, exactly as before this change."""
+    page = respx.get(NORTHROP_PAGE).mock(
+        return_value=httpx.Response(200, content=b"<html>no boot blob</html>")
+    )
+    lookup = _store_lookup(tmp_path, status="closed", pid="9999999999999")
+
+    result = build_prober(_settings(tmp_path), board_status=lookup)(42, NORTHROP_PAGE)
+
+    assert page.called
+    assert (result.verdict, result.signal) == ("alive", "refetch_ok")
+
+
+@respx.mock
+def test_a_host_that_is_not_a_watched_eightfold_board_keeps_the_page_probe(tmp_path: Path) -> None:
+    """CONTROL: a VALID eightfold-shaped id (13 digits, the provider's 6-20 digit shape) on a
+    host no watched eightfold company names. The digit shape must pass so the HOST predicate is
+    what falls through: with `/careers/job/1` the shape alone refused before the host was ever
+    consulted (Codex fix round 1, item 2 — vacuity)."""
+    other = "https://careers.example.test/careers/job/1340075857047"
+    page = respx.get(other).mock(
+        return_value=httpx.Response(200, content=b"<html>no boot blob</html>")
+    )
+    lookup = _store_lookup(tmp_path, status="closed")
+
+    result = build_prober(_settings(tmp_path), board_status=lookup)(42, other)
+
+    assert page.called
+    assert (result.verdict, result.signal) == ("alive", "refetch_ok")
+
+
+@respx.mock
+def test_an_unwatched_eightfold_company_is_not_a_board_answer(tmp_path: Path) -> None:
+    """The ticket scopes the store answer to a WATCHED company: only a board the scanner
+    enumerates closes its own postings through its listing, so an unwatched `eightfold`
+    company's stored status falls through to the page probe unchanged."""
+    page = respx.get(NORTHROP_PAGE).mock(
+        return_value=httpx.Response(200, content=b"<html>no boot blob</html>")
+    )
+    lookup = _store_lookup(tmp_path, status="closed", watched=False)
+
+    result = build_prober(_settings(tmp_path), board_status=lookup)(42, NORTHROP_PAGE)
+
+    assert page.called
+    assert (result.verdict, result.signal) == ("alive", "refetch_ok")
+
+
+@respx.mock
+def test_the_board_answer_tolerates_a_query_string(tmp_path: Path) -> None:
+    page = respx.get(url__startswith=f"https://{NORTHROP_HOST}/").mock(
+        return_value=httpx.Response(200)
+    )
+    lookup = _store_lookup(tmp_path, status="closed")
+
+    for url in (NORTHROP_PAGE + "?code=JB-17946&domain=ngc.com",):
+        result = build_prober(_settings(tmp_path), board_status=lookup)(42, url)
+        assert (result.verdict, result.signal) == ("dead", "board_closed"), url
+    assert not page.called
+
+
+@respx.mock
+def test_a_recruitics_wrapped_board_page_is_answered_from_the_store(tmp_path: Path) -> None:
+    wrapper = respx.get(url__startswith="https://jsv3.recruitics.com/").mock(
+        return_value=httpx.Response(200)
+    )
+    page = respx.get(url__startswith=f"https://{NORTHROP_HOST}/").mock(
+        return_value=httpx.Response(200)
+    )
+    lookup = _store_lookup(tmp_path, status="closed")
+    inner = NORTHROP_PAGE + "?code=JB-17946&domain=ngc.com&rx_a=0"
+
+    result = build_prober(_settings(tmp_path), board_status=lookup)(42, _recruitics(inner))
+
+    assert (result.verdict, result.signal) == ("dead", "board_closed")
+    assert not wrapper.called
+    assert not page.called
+
+
+@respx.mock
+def test_a_pst_id_never_matches_digits(tmp_path: Path) -> None:
+    """15 stored Eightfold rows carry a `pst_...` id instead of digits; the URL's digits must
+    never be matched against one, so this falls through to the page probe."""
+    page = respx.get(NORTHROP_PAGE).mock(
+        return_value=httpx.Response(200, content=b"<html>no boot blob</html>")
+    )
+    lookup = _store_lookup(tmp_path, status="closed", pid="pst_8010000000000000")
+
+    result = build_prober(_settings(tmp_path), board_status=lookup)(42, NORTHROP_PAGE)
+
+    assert page.called
+    assert (result.verdict, result.signal) == ("alive", "refetch_ok")
+
+
+@respx.mock
+def test_an_uppercase_host_still_answers_from_the_store(tmp_path: Path) -> None:
+    page = respx.get(url__startswith="https://").mock(return_value=httpx.Response(200))
+    lookup = _store_lookup(tmp_path, status="closed")
+    url = "https://Jobs.NorthropGrumman.COM/careers/job/1340075857047"
+
+    result = build_prober(_settings(tmp_path), board_status=lookup)(42, url)
+
+    assert (result.verdict, result.signal) == ("dead", "board_closed")
+    assert not page.called
+
+
+@pytest.mark.parametrize(
+    ("scan", "label"),
+    [
+        (("complete", 3), "complete-with-deferred"),
+        (("partial", 0), "partial"),
+        (("complete", None), "deferred-null"),
+        (None, "no-scan-at-all"),
+    ],
+    ids=["complete-with-deferred-3", "partial", "detail-deferred-null", "no-scan"],
+)
+@respx.mock
+def test_a_closed_row_is_unknown_when_the_latest_scan_is_not_clean(
+    tmp_path: Path, scan: tuple[str, int | None] | None, label: str
+) -> None:
+    """Fix round 1, item 1 (BLOCKER): a board posting that closed and later REAPPEARS in the
+    listing but is deferred by the detail budget (`eightfold.py` past `detail_budget`) is never
+    re-applied — `scan/apply.py::_reset_listed_but_unrefreshed` resets only OPEN rows — so it
+    stays `closed` in the store while the job is LIVE. The store therefore answers
+    `board_closed` ONLY when the board's latest `board` scan is `complete` with
+    `detail_deferred = 0` (NULL counts as unknown, not 0); every other latest-scan shape reads
+    `unknown`, same as an open posting, and asks no network. Measured: Northrop deferred 0 on
+    each of its last 12 scans, so the guard costs nothing there."""
+    page = respx.get(NORTHROP_PAGE).mock(return_value=httpx.Response(200))
+    lookup = _store_lookup(tmp_path, status="closed", scan=scan)
+
+    result = build_prober(_settings(tmp_path), board_status=lookup)(42, NORTHROP_PAGE)
+
+    assert (result.verdict, result.signal) == ("unknown", "refetch_error"), label
+    assert result.withholds is False
+    assert not page.called
+
+
+def _store_lookup_duplicate_slugs(tmp_path: Path) -> BoardStatusLookup:
+    """Two watched eightfold companies whose slugs differ only by case, each holding the SAME
+    provider_posting_id — one closed, one open. Reachable: `UNIQUE(provider, slug)` is
+    case-sensitive, and the store documents such case-variant pairs (`store/queries.py`)."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from sqlalchemy import insert  # noqa: PLC0415
+
+    from boardwatch.core.normalize import content_hash  # noqa: PLC0415
+    from boardwatch.pipeline.liveness import engine_board_status  # noqa: PLC0415
+    from boardwatch.store.db import ensure_schema, get_engine  # noqa: PLC0415
+    from boardwatch.store.posting_blobs import insert_posting  # noqa: PLC0415
+    from boardwatch.store.tables import (  # noqa: PLC0415
+        board_scans,
+        companies,
+        jobs,
+        runs,
+    )
+
+    engine = get_engine(tmp_path / "data")
+    ensure_schema(engine)
+    now = datetime(2026, 12, 14, tzinfo=UTC).replace(tzinfo=None)
+    pid = "1340075857047"
+    posting_row: int | None = None
+    with engine.begin() as conn:
+        for slug, status in (
+            (NORTHROP_HOST, "closed"),
+            (NORTHROP_HOST.upper(), "open"),
+        ):
+            company_id = int(
+                conn.execute(
+                    insert(companies).values(
+                        name="Northrop Grumman", provider="eightfold", slug=slug,
+                        source="registry", watched=True,
+                    )
+                ).inserted_primary_key[0]
+            )
+            job_id = int(
+                conn.execute(insert(jobs).values(created_at=now)).inserted_primary_key[0]
+            )
+            posting_row = insert_posting(
+                conn, company_id=company_id, job_id=job_id, provider_posting_id=pid,
+                title="Engineer", normalized_title="engineer",
+                url=f"https://{slug}/careers/job/{pid}",
+                first_seen_at=now, last_seen_at=now, status=status,
+                content_hash=content_hash("x"), body_text="x",
+            )
+            run_id = int(
+                conn.execute(insert(runs).values(started_at=now, status="ok"))
+                .inserted_primary_key[0]
+            )
+            conn.execute(
+                insert(board_scans).values(
+                    run_id=run_id, company_id=company_id, started_at=now, finished_at=now,
+                    status="complete", postings_listed=1, detail_deferred=0,
+                    scan_kind="board",
+                )
+            )
+    assert posting_row is not None
+    _store_lookup_duplicate_slugs.engine = engine  # type: ignore[attr-defined]
+    _store_lookup_duplicate_slugs.posting_id = posting_row  # type: ignore[attr-defined]
+    return engine_board_status(engine)
+
+
+@respx.mock
+def test_case_variant_duplicate_board_postings_answer_unknown_not_a_pick(tmp_path: Path) -> None:
+    """Fix round 2, item 1(a) (BLOCKER): two watched eightfold companies differing only by slug
+    case, holding the same id closed+open. More than one matching board posting -> `unknown`
+    (fail open; never pick one). Before the fix the lookup raised `MultipleResultsFound` out of
+    the prober and `check_leads` aborted the run."""
+    from boardwatch.pipeline.liveness import check_leads  # noqa: PLC0415
+
+    page = respx.get(NORTHROP_PAGE).mock(return_value=httpx.Response(200))
+    lookup = _store_lookup_duplicate_slugs(tmp_path)
+    prober = build_prober(_settings(tmp_path), board_status=lookup)
+
+    # Directly: no crash, unknown, no network.
+    result = prober(42, NORTHROP_PAGE)
+    assert (result.verdict, result.signal) == ("unknown", "refetch_error")
+    assert result.withholds is False
+    assert not page.called
+
+    # Through check_leads (the runner's unguarded path): the run survives and serves the lead.
+    engine = _store_lookup_duplicate_slugs.engine  # type: ignore[attr-defined]
+    posting_id = _store_lookup_duplicate_slugs.posting_id  # type: ignore[attr-defined]
+    results = check_leads(engine, [posting_id], prober=prober)
+    assert results[posting_id].verdict == "unknown"
+    assert results[posting_id].withholds is False
+
+
+@respx.mock
+def test_a_lookup_that_raises_is_unknown_not_a_crash(tmp_path: Path) -> None:
+    """Fix round 2, item 1(b) (BLOCKER): ANY exception from the board lookup (a DB fault such
+    as "database is locked", a driver error) reads `unknown`/`refetch_error` with the fault in
+    the detail, like every fetch fault — never out of the prober."""
+    page = respx.get(NORTHROP_PAGE).mock(return_value=httpx.Response(200))
+
+    def boom(host: str, ref: str) -> str | None:
+        raise RuntimeError("database is locked")
+
+    result = build_prober(_settings(tmp_path), board_status=boom)(42, NORTHROP_PAGE)
+
+    assert (result.verdict, result.signal) == ("unknown", "refetch_error")
+    assert result.withholds is False
+    assert "RuntimeError" in result.detail
+    assert "database is locked" in result.detail
+    assert not page.called
+
+
+@respx.mock
+def test_without_a_lookup_the_board_page_keeps_todays_probe(tmp_path: Path) -> None:
+    """CONTROL: no seam supplied (every existing caller shape) -> the page probe, unchanged."""
+    page = respx.get(NORTHROP_PAGE).mock(
+        return_value=httpx.Response(200, content=b"<html>no boot blob</html>")
+    )
+
+    result = build_prober(_settings(tmp_path))(42, NORTHROP_PAGE)
+
+    assert page.called
+    assert (result.verdict, result.signal) == ("alive", "refetch_ok")

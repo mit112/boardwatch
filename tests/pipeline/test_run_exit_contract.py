@@ -151,6 +151,79 @@ def _run(data_dir: Path, out_root: Path, *extra: str) -> Result:
     )
 
 
+def test_run_cmd_passes_a_board_status_lookup_to_the_prober(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix round 2, item 2 (MINOR): the `run_cmd` wiring (`board_status=engine_board_status(...)`)
+    had no discriminating test — dropping it kept every test green, because nothing exercised the
+    prober the CLI actually built. Captures the `liveness_prober` kwarg `run_cmd` hands
+    `run_pipeline` (the same pass-through-spy seam `_spy_run_pipeline` uses), then asks THAT
+    prober about a closed board posting: only a prober built with the store lookup answers
+    `board_closed` with no network; without the seam it probes the page and answers `alive`."""
+    from sqlalchemy import insert  # noqa: PLC0415
+
+    from boardwatch.core.clock import utcnow  # noqa: PLC0415
+    from boardwatch.core.normalize import content_hash  # noqa: PLC0415
+    from boardwatch.store.db import ensure_schema  # noqa: PLC0415
+    from boardwatch.store.posting_blobs import insert_posting  # noqa: PLC0415
+
+    # Seed the CLI's own store (env) with the closed board posting + its clean latest scan.
+    engine = get_engine(env)
+    ensure_schema(engine)
+    now = utcnow()
+    with engine.begin() as conn:
+        company_id = int(
+            conn.execute(
+                insert(tables.companies).values(
+                    name="Northrop Grumman", provider="eightfold",
+                    slug="jobs.northropgrumman.com", source="registry", watched=True,
+                )
+            ).inserted_primary_key[0]
+        )
+        job_id = int(
+            conn.execute(insert(tables.jobs).values(created_at=now)).inserted_primary_key[0]
+        )
+        insert_posting(
+            conn, company_id=company_id, job_id=job_id,
+            provider_posting_id="1340075857047", title="Engineer",
+            normalized_title="engineer",
+            url="https://jobs.northropgrumman.com/careers/job/1340075857047",
+            first_seen_at=now, last_seen_at=now, status="closed",
+            content_hash=content_hash("x"), body_text="x",
+        )
+        run_id = int(
+            conn.execute(insert(tables.runs).values(started_at=now, status="ok"))
+            .inserted_primary_key[0]
+        )
+        conn.execute(
+            insert(tables.board_scans).values(
+                run_id=run_id, company_id=company_id, started_at=now, finished_at=now,
+                status="complete", postings_listed=1, detail_deferred=0, scan_kind="board",
+            )
+        )
+    seen: dict[str, object] = {}
+    real = run_cmd.run_pipeline
+
+    def spy(*args: Any, **kwargs: Any) -> PipelineSummary:
+        seen["liveness_prober"] = kwargs.get("liveness_prober")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(run_cmd, "run_pipeline", spy)
+    cli.invoke(
+        app,
+        [
+            "--data-dir", str(env), "run", "--no-scan", "--top", "0",
+            "--out", str(tmp_path / "apps"),
+        ],
+    )
+    # The run itself fails downstream for an unrelated reason (no profile was configured in
+    # this fixture); what is under test is the prober `run_cmd` BUILT, captured before that.
+    prober = seen["liveness_prober"]
+    assert prober is not None, "run_cmd built no prober with --check-liveness on"
+    answer = prober(42, "https://jobs.northropgrumman.com/careers/job/1340075857047")  # type: ignore[operator]
+    assert (answer.verdict, answer.signal) == ("dead", "board_closed")
+
+
 @dataclass
 class Invocation:
     """What one row's arrangement hands the shared test body."""
