@@ -8,6 +8,8 @@ against.
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 
 import pytest
@@ -18,6 +20,18 @@ from boardwatch.reports.outcomes import Event, Record
 
 NOW = datetime(2026, 12, 4, 18, 0)
 SENT = NOW - timedelta(days=10)
+
+
+@pytest.fixture(autouse=True)
+def _chicago(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Pin the machine zone so every expectation below is read off America/Chicago by hand.
+    Restored by monkeypatch; skipping has no tzset anywhere POSIX in the suite's matrix."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset is POSIX-only")
+    monkeypatch.setenv("TZ", "America/Chicago")
+    time.tzset()
+    yield
+    time.tzset()
 
 
 def _record(
@@ -51,33 +65,90 @@ def test_a_rejection_at_47_hours_is_listed_and_one_at_49_is_not() -> None:
     assert [(r.application_id, round(h, 1)) for r, h in listed] == [(1, 47.0)]
 
 
-def test_a_two_day_answer_across_a_dst_change_is_48_hours() -> None:
-    """Group D follow-up 15. Submitted and rejected on day-dated entries, each that day's local
-    noon in Chicago: Oct 31 2026 (CDT, 17:00 UTC) and Nov 2 (CST, 18:00 UTC). That is 49 h in UTC
-    and 48 h on the wall clock, inside the window. Mutation watched failing: UTC elapsed time
-    (not listed)."""
-    import os
-    import time
+def _pair(
+    rid: int,
+    *,
+    submitted: datetime,
+    submitted_recorded: datetime,
+    answered: datetime,
+    answered_recorded: datetime,
+) -> Record:
+    """One applied-then-rejected record. A click records at the stamp; a given day records later
+    (see `_is_day_dated`'s contract)."""
+    events = (
+        Event("applied", submitted, submitted_recorded, event_type="created", source="user"),
+        Event("rejected", answered, answered_recorded, from_status="applied", source="user"),
+    )
+    return Record(rid, "rejected", submitted, events, None)
 
-    if not hasattr(time, "tzset"):
-        import pytest
 
-        pytest.skip("time.tzset is POSIX-only")
-    before = os.environ.get("TZ")
-    os.environ["TZ"] = "America/Chicago"
-    time.tzset()
-    try:
-        sent, answered = datetime(2026, 10, 31, 17, 0), datetime(2026, 11, 2, 18, 0)
-        events = (Event("applied", sent, sent, event_type="created", source="user"),
-                  Event("rejected", answered, answered, from_status="applied", source="user"))
-        listed = fr.select_fast_rejections([Record(1, "rejected", sent, events, None)])
-    finally:
-        if before is None:
-            os.environ.pop("TZ", None)
-        else:
-            os.environ["TZ"] = before
-        time.tzset()
-    assert [(r.application_id, hours) for r, hours in listed] == [(1, 48.0)]
+def _listed(record: Record) -> list[tuple[int, float]]:
+    return [(r.application_id, h) for r, h in fr.select_fast_rejections([record])]
+
+
+def test_a_clicked_answer_in_the_repeated_hour_is_listed_as_real_minutes() -> None:
+    """Owner ruling 2026-12-14: clicked submission 01:50 CDT -> clicked rejection 01:10 CST on
+    2026-11-01 is 20 real minutes (06:50 and 07:10 UTC), about 0.33 h. Mutation watched failing:
+    the wall-clock reading (-40 min, dropped)."""
+    sent, answered = datetime(2026, 11, 1, 6, 50), datetime(2026, 11, 1, 7, 10)
+    assert _listed(_pair(1, submitted=sent, submitted_recorded=sent,
+                         answered=answered, answered_recorded=answered)) == [(1, 1200 / 3600)]
+
+
+def test_a_two_day_answer_across_fall_back_is_exactly_48_hours() -> None:
+    """Control on the window (listed on base too) and discriminating against UTC elapsed (49 h,
+    dropped). Day-dated entries: each that day's local noon in Chicago - Oct 31 (CDT, 17:00 UTC)
+    and Nov 2 (CST, 18:00 UTC), recorded Nov 3. Two calendar days x 24 h = exactly 48.0 h."""
+    sent, answered = datetime(2026, 10, 31, 17, 0), datetime(2026, 11, 2, 18, 0)
+    recorded = datetime(2026, 11, 3, 18, 0)
+    assert _listed(_pair(1, submitted=sent, submitted_recorded=recorded,
+                         answered=answered, answered_recorded=recorded)) == [(1, 48.0)]
+
+
+def test_a_two_day_answer_across_spring_forward_is_exactly_48_hours() -> None:
+    """The spring twin: Mar 7 2026 noon Chicago (CST, 18:00 UTC) and Mar 9 (CDT, 17:00 UTC) are
+    47 real hours apart and two calendar days - exactly 48.0 h, included. Mutation watched
+    failing: a UTC reading would report 47.0 h."""
+    sent, answered = datetime(2026, 3, 7, 18, 0), datetime(2026, 3, 9, 17, 0)
+    recorded = datetime(2026, 3, 10, 17, 0)
+    assert _listed(_pair(1, submitted=sent, submitted_recorded=recorded,
+                         answered=answered, answered_recorded=recorded)) == [(1, 48.0)]
+
+
+def test_a_three_calendar_day_answer_is_excluded() -> None:
+    """Oct 30 noon to Nov 2 noon across fall-back is three calendar days (72 h), outside the
+    window - excluded, where real elapsed would read 73 h. Mutation watched failing: a
+    72-hour window (listed)."""
+    sent, answered = datetime(2026, 10, 30, 17, 0), datetime(2026, 11, 2, 18, 0)
+    recorded = datetime(2026, 11, 3, 18, 0)
+    assert _listed(_pair(1, submitted=sent, submitted_recorded=recorded,
+                         answered=answered, answered_recorded=recorded)) == []
+
+
+@pytest.mark.parametrize(
+    ("delta", "expected"),
+    [(timedelta(hours=48), [(1, 48.0)]), (timedelta(hours=48, seconds=1), [])],
+)
+def test_a_clicked_48_hour_boundary_is_real_elapsed(
+    delta: timedelta, expected: list[tuple[int, float]]
+) -> None:
+    """Controls: exactly 48 h real elapsed is inside the window; 48 h + 1 s is outside. Real
+    elapsed, so the boundary is the stamp arithmetic and nothing else."""
+    sent = datetime(2026, 12, 1, 12, 0)
+    answered = sent + delta
+    assert _listed(_pair(1, submitted=sent, submitted_recorded=sent,
+                         answered=answered, answered_recorded=answered)) == expected
+
+
+def test_a_mixed_day_dated_submission_and_clicked_answer_use_real_elapsed() -> None:
+    """Day-dated submission (Oct 31 noon Chicago, 17:00 UTC, recorded Nov 3) and a clicked
+    rejection Nov 2 01:10 CST (07:10 UTC): not both day-dated, so real elapsed - 38 h 10 min,
+    inside and reported as such. Mutation watched failing: calendar math (48.0 h) or the wall
+    clock (37 h 10 min)."""
+    sent = datetime(2026, 10, 31, 17, 0)
+    answered = datetime(2026, 11, 2, 7, 10)
+    assert _listed(_pair(1, submitted=sent, submitted_recorded=datetime(2026, 11, 3, 18, 0),
+                         answered=answered, answered_recorded=answered)) == [(1, 137400 / 3600)]
 
 
 def test_a_rejection_undone_by_a_move_back_to_applied_is_not_listed() -> None:

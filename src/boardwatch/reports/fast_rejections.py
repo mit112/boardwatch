@@ -37,12 +37,15 @@ from boardwatch.core.settings import Settings
 from boardwatch.eligibility.audit import AuditView, load_audit
 from boardwatch.eligibility.catalog import RulesCatalog, load_rules
 from boardwatch.eligibility.preflight import current_identity
-from boardwatch.reports.outcomes import RESPONSE_STATUSES, Record, load_records
+from boardwatch.reports.outcomes import RESPONSE_STATUSES, Event, Record, load_records
 from boardwatch.store.lead_aging_queries import IMPORT_SOURCE
 from boardwatch.store.tables import applications, companies, posting_versions, postings
 
 #: An automated screen answers inside two days.
 FAST_REJECTION_HOURS = 48
+#: A date given rather than clicked is recorded at least ~12 h after its stamp (`_is_day_dated`);
+#: a click's two stamps are one write apart. An hour sits between the two by orders of magnitude.
+_DAY_DATED_MIN_GAP = timedelta(hours=1)
 WORDING = "possible unstated requirement"
 _MISSING = "missing_profile_field:"
 
@@ -72,18 +75,54 @@ def select_fast_rejections(records: Iterable[Record]) -> list[tuple[Record, floa
         )
         if not answers or answers[0].to_status != "rejected" or answers[0].source == IMPORT_SOURCE:
             continue
-        # On this machine's wall clock (group D follow-up 15): a day-dated submission and answer
-        # are each that day's local noon, so two days apart is 48 h in any season, where UTC
-        # would read 47 h or 49 h across a DST change. A clicked one moves by that hour at most.
-        elapsed = _local(answers[0].occurred_at) - _local(events[0].occurred_at)
+        # Calendar math for two day-dated entries, real elapsed time otherwise (owner ruling
+        # 2026-12-14, group D follow-up 15): two local noons two days apart read 48 h in any
+        # season, where UTC would read 47 h or 49 h across a DST change; and a clicked submission
+        # and answer in the fall-back repeated hour are 20 real minutes apart, where the wall
+        # clock reads negative and would drop a real rejection. Applying either measure to the
+        # other pair is the defect this rule replaces.
+        elapsed = _elapsed(events[0], answers[0])
         if timedelta(0) <= elapsed <= timedelta(hours=FAST_REJECTION_HOURS):
             out.append((record, elapsed.total_seconds() / 3600))
     return out
 
 
+def _elapsed(submitted: Event, answered: Event) -> timedelta:
+    """Submission to first answer: local calendar days x 24 h when both were day-dated, else the
+    real elapsed time between the two naive-UTC instants (no wall-clock conversion)."""
+    if _is_day_dated(submitted) and _is_day_dated(answered):
+        days = (_local_day(answered.occurred_at) - _local_day(submitted.occurred_at)).days
+        return timedelta(days=days)
+    return answered.occurred_at - submitted.occurred_at
+
+
+def _is_day_dated(event: Event) -> bool:
+    """Whether this event's `occurred_at` is a day the person gave, not a moment they clicked.
+
+    The store keeps no flag for it (`application_events` has no such column, and the
+    `detail_json` a dated move carries names only a stage or a revert), so it is read the way
+    `status_change_fields` wrote it: a past day is stamped at that day's local noon, recorded
+    when the person logged it. The check needs both halves. Noon alone would read a genuine
+    click made near noon as a date; a late entry alone would read a date clamped up to an evening
+    submission, which sits at no noon. A click's occurred and recorded stamps are one write
+    apart, while a given day is recorded at least ~12 h after its noon stamp - an hour separates
+    the two by orders of magnitude, and an import's undated import is already excluded above.
+    """
+    if event.recorded_at - event.occurred_at < _DAY_DATED_MIN_GAP:
+        return False
+    local = _local(event.occurred_at)
+    return (local.hour, local.minute, local.second, local.microsecond) == (12, 0, 0, 0)
+
+
 def _local(moment: datetime) -> datetime:
     """A naive-UTC instant as this machine's naive local wall-clock time."""
     return moment.replace(tzinfo=UTC).astimezone().replace(tzinfo=None)
+
+
+def _local_day(moment: datetime) -> datetime:
+    """A naive-UTC instant's local calendar day, as a naive midnight for subtraction."""
+    local_day = moment.replace(tzinfo=UTC).astimezone().date()
+    return datetime(local_day.year, local_day.month, local_day.day)
 
 
 def abstains(audit: AuditView) -> list[dict[str, Any]]:
