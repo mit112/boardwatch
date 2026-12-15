@@ -391,7 +391,10 @@ def _pending_outcome(
     last_status: int | None = None,
 ) -> PendingDetailOutcome:
     """One record's outcome carrying ITS sightings and counters forward unless the
-    caller moves them — the retry sweep's outcomes never re-stamp a sighting."""
+    caller moves them. A record LISTED tonight re-stamps its sighting (the
+    deferred/cooldown/cap arms and the all-failed/deadline-cut tails pass
+    `last_seen_at=now` with tonight's listing row); an unlisted record's
+    sighting never moves on a retry outcome."""
     return PendingDetailOutcome(
         provider_posting_id=rec.provider_posting_id,
         listing=listing if listing is not None else rec.listing,
@@ -1407,6 +1410,25 @@ class WorkdayProvider:
                 _record(pid, row, "deferred", "deferred", None, failed=False)
 
         if unseen and detail_failures == len(unseen):
+            # T354 follow-up (a): a pending row LISTED tonight still earns its
+            # sighting even though this board is failed and its retry sweep never
+            # runs — the listing saw it, whatever the ordinary details did. Only
+            # the sighting moves: failed_nights, cooldown and drops are unchanged,
+            # and no record is invented without a parsed detail. An aged record
+            # expires under the same bound the sweep applies, never a refresh —
+            # listed or not (expiry is a fact about the record, fix round 1 B3).
+            for rec in request.pending_details:
+                if rec.provider_posting_id in outcomes:
+                    continue
+                if now - rec.first_seen_at >= timedelta(days=_PENDING_AGE_DAYS):
+                    outcomes[rec.provider_posting_id] = _pending_outcome(rec, "expired")
+                    continue
+                tonight_row = by_id.get(rec.provider_posting_id)
+                if tonight_row is None:
+                    continue
+                outcomes[rec.provider_posting_id] = _pending_outcome(
+                    rec, "deferred", listing=tonight_row, last_seen_at=now,
+                )
             return _failed(
                 request.url, f"all {len(unseen)} detail fetches failed; {first_failure}",
                 board_reported_total=board_total, board_enumerated=len(listed_ids),
@@ -1416,10 +1438,13 @@ class WorkdayProvider:
             )
 
         # T354 retry sweep: this board's pending records, oldest first, by direct detail
-        # read of the stored `externalPath` — after the board's own new rows, under the
-        # same host lock and pacing, bounded by the per-board cap and by what is left of
-        # `detail_fetch_budget`. A healed posting joins this snapshot with its sightings,
-        # never the retry's time; a detail read alone never closes or reopens anything.
+        # read — of TONIGHT's `externalPath` when the record is listed tonight (its
+        # path may have moved; the stored one is stale), else of the stored
+        # `externalPath` — after the board's own new rows, under the same host lock
+        # and pacing, bounded by the per-board cap and by what is left of
+        # `detail_fetch_budget`. A healed posting joins this snapshot with its
+        # sightings (tonight's, when listed), never the retry's clock alone; a
+        # detail read alone never closes or reopens anything.
         # The sweep owns EVERY pending record, listed this scan or not (listed rows were
         # excluded from the ordinary loop above precisely so this sweep governs them:
         # cooldown, age bound, gone and the cap all apply, and a heal deletes the record).
@@ -1441,6 +1466,7 @@ class WorkdayProvider:
         # appended after the loop, when the error list is final (a late retry error
         # or the deadline break must un-drop them).
         drop_candidates: list[PendingDetailOutcome] = []
+        drop_candidates_ids: set[str] = set()
         sweep_cut = False
         for rec in request.pending_details:
             if rec.provider_posting_id in outcomes:
@@ -1452,6 +1478,12 @@ class WorkdayProvider:
                 if now - rec.first_seen_at >= timedelta(days=_PENDING_AGE_DAYS):
                     outcomes[rec.provider_posting_id] = _pending_outcome(rec, "expired")
                 continue
+            # Expiry runs FIRST (fix round 2, defect 1): an aged record expires
+            # whatever happens to the drop below — a later retry error suppresses
+            # the drop, and the aged record must not ride past its bound on it.
+            if now - rec.first_seen_at >= timedelta(days=_PENDING_AGE_DAYS):
+                outcomes[rec.provider_posting_id] = _pending_outcome(rec, "expired")
+                continue
             if (
                 swept_in_full
                 and not errors
@@ -1461,10 +1493,9 @@ class WorkdayProvider:
                 # This scan read the whole board and did not list the id: a drop
                 # CANDIDATE, appended after the loop only if the board is still
                 # clean then — without asking for its detail either way.
-                drop_candidates.append(_pending_outcome(rec, "dropped"))
-                continue
-            if now - rec.first_seen_at >= timedelta(days=_PENDING_AGE_DAYS):
-                outcomes[rec.provider_posting_id] = _pending_outcome(rec, "expired")
+                candidate = _pending_outcome(rec, "dropped")
+                drop_candidates.append(candidate)
+                drop_candidates_ids.add(candidate.provider_posting_id)
                 continue
             if (
                 rec.failed_nights >= _PENDING_MAX_FAILED_NIGHTS
@@ -1486,14 +1517,53 @@ class WorkdayProvider:
                         rec, "deferred", listing=tonight_row, last_seen_at=now,
                     )
                 continue
-            path = str(rec.listing.get("externalPath") or "")
+            # T354 follow-up (b): a record listed tonight under a different path is
+            # fetched at TONIGHT's path — the stored one may have moved, and a 404
+            # there must never read as gone for an id the board still lists. An
+            # unlisted record keeps its stored path (there is no other). The same
+            # rule inverts for tonight's path (fix round 1, blocker): the board
+            # lists the id, so a 404/410 THERE is a failed try, never `gone` —
+            # `gone` drops are for unlisted records only.
+            effective_listing = tonight_row if tonight_row is not None else rec.listing
+            path = str(effective_listing.get("externalPath") or "")
             if not path:
                 continue
             if detail_phase_stops(fetcher, kept=True, left=1, errors=errors):
                 sweep_cut = True
+                # T354 follow-up (a)+(d): the deadline cut the sweep here, so this
+                # record and every one after it were never asked. A LISTED record
+                # still earns tonight's sighting (deferred: counters unchanged);
+                # an unlisted one rides untouched — no drop, no failed night. An
+                # aged record expires listed or not (fix round 1 B3) — including
+                # one collected above as a drop candidate, whose age check the
+                # candidate branch skipped: expiry is a fact about the record,
+                # and a cut board drops nothing by sweep.
+                for pending_rec in request.pending_details:
+                    if pending_rec.provider_posting_id in outcomes:
+                        continue
+                    if now - pending_rec.first_seen_at >= timedelta(days=_PENDING_AGE_DAYS):
+                        outcomes[pending_rec.provider_posting_id] = _pending_outcome(
+                            pending_rec, "expired"
+                        )
+                        continue
+                    if pending_rec.provider_posting_id in drop_candidates_ids:
+                        continue
+                    pending_tonight = by_id.get(pending_rec.provider_posting_id)
+                    if pending_tonight is None:
+                        continue
+                    outcomes[pending_rec.provider_posting_id] = _pending_outcome(
+                        pending_rec, "deferred",
+                        listing=pending_tonight, last_seen_at=now,
+                    )
                 break
             remaining -= 1
             retries_spent += 1
+            # A failed try on a LISTED record persists tonight's listing row and
+            # sighting (fix round 1 B1), exactly as the deferred arms do, so a
+            # later unlisted night retries the current path — never the stale
+            # stored one (breaker 1 B2). Unlisted: the stored row rides as-is.
+            fail_listing = tonight_row if tonight_row is not None else rec.listing
+            fail_seen = now if tonight_row is not None else rec.last_seen_at
             try:
                 detail_res = fetcher.get(self._detail_url(host, tenant, site, path))
             except httpx.InvalidURL:
@@ -1501,18 +1571,27 @@ class WorkdayProvider:
                 # budget-deferred row): one record's failed try, never the sweep's
                 # abort (T354 review). No status: nothing was asked.
                 outcomes[rec.provider_posting_id] = _pending_outcome(
-                    rec, "failed", kind="failed",
+                    rec, "failed", listing=fail_listing, kind="failed",
+                    last_seen_at=fail_seen,
                     failed_nights=rec.failed_nights + 1,
                     last_tried_at=now, last_status=None,
                 )
                 errors.append(f"posting {rec.provider_posting_id} detail: invalid URL")
                 continue
             except FetchFailure as exc:
+                # `gone` is an UNLISTED-only disposition (fix round 1, blocker):
+                # the board lists this id tonight, so a 404/410 on tonight's
+                # path is a failed try like any other — the record survives.
                 disposition: PendingDisposition = (
-                    "gone" if exc.status_code in (404, 410) else "failed"
+                    "gone"
+                    if exc.status_code in (404, 410) and tonight_row is None
+                    else "failed"
                 )
                 outcomes[rec.provider_posting_id] = _pending_outcome(
-                    rec, disposition, kind="failed",
+                    rec, disposition,
+                    listing=fail_listing if disposition == "failed" else rec.listing,
+                    kind="failed",
+                    last_seen_at=fail_seen if disposition == "failed" else rec.last_seen_at,
                     failed_nights=rec.failed_nights + (1 if disposition == "failed" else 0),
                     last_tried_at=now, last_status=exc.status_code,
                 )
@@ -1522,17 +1601,19 @@ class WorkdayProvider:
             detail = _detail_evidence(_payload(detail_res.content))
             if detail is None:
                 outcomes[rec.provider_posting_id] = _pending_outcome(
-                    rec, "failed", kind="failed",
+                    rec, "failed", listing=fail_listing, kind="failed",
+                    last_seen_at=fail_seen,
                     failed_nights=rec.failed_nights + 1,
                     last_tried_at=now, last_status=200,
                 )
                 errors.append(f"posting {rec.provider_posting_id} detail: malformed payload")
                 continue
             try:
-                raw = parse_posting(host, site, rec.listing, detail)
+                raw = parse_posting(host, site, effective_listing, detail)
             except Exception as exc:  # per-posting isolation: one throw stops nothing
                 outcomes[rec.provider_posting_id] = _pending_outcome(
-                    rec, "failed", kind="failed",
+                    rec, "failed", listing=fail_listing, kind="failed",
+                    last_seen_at=fail_seen,
                     failed_nights=rec.failed_nights + 1,
                     last_tried_at=now, last_status=200,
                 )
@@ -1542,11 +1623,20 @@ class WorkdayProvider:
                 raw.model_copy(update={
                     "secondhand": raw.secondhand | {"liveness"},
                     "_pending_first_seen_at": rec.first_seen_at,
-                    "_pending_last_seen_at": rec.last_seen_at,
+                    # A record listed tonight was sighted tonight; the heal inserts
+                    # with the listing sightings, so a moved listing reaches the
+                    # posting, never the retry's clock (T354 follow-up (b)).
+                    "_pending_last_seen_at": now if tonight_row is not None else rec.last_seen_at,
                 })
             )
+            # The heal carries tonight's listing row/sighting when listed, so a
+            # deadline snapshot that strips the heal can carry a `deferred`
+            # with tonight's path instead of the stale stored one (fix round 2).
             outcomes[rec.provider_posting_id] = _pending_outcome(
-                rec, "healed", last_tried_at=now, last_status=200,
+                rec, "healed",
+                listing=effective_listing,
+                last_seen_at=now if tonight_row is not None else rec.last_seen_at,
+                last_tried_at=now, last_status=200,
             )
 
         # The drops land only now, if the board is still clean: no error anywhere

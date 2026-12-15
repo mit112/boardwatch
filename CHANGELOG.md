@@ -107,6 +107,10 @@ All notable changes to this project are documented here. The format follows
   unknown. A listing row with no id is refused instead of being saved under a blank or "None" key that every such
   row on the board shared. A board that states an infinite total, or sends JSON nested past the parser's limit, reads
   as stating no total or as a failed scan instead of raising. None of these has been seen on a live board.
+- **A Workday posting waiting for its details is no longer lost when its page moves or a night goes badly (T354).**
+  A posting listed that night keeps its record and its latest sighting even when every detail read fails or the
+  night's time runs out, is asked at the address the listing gives tonight, and is never dropped as gone while the
+  board still lists it. A record past 14 days expires on every kind of night.
 - **A page opened during the first load no longer fails at random.** The web app's server queued only five waiting
   connections and a browser opens up to six, so on a busy machine one was dropped and the page said, for example,
   "Your applied history could not be loaded". The server now queues 128.
