@@ -83,6 +83,12 @@ this path.
    the stop leaves it `partial`.
    It lists what it reads, closes nothing, and states no board totals, no shadow and no run count.
    Full listings are unchanged, the property-6 split included.
+
+8. `TotalJobsCount` CAN COUNT ROWS NO PAGE SERVES (T418). Nine of 77 boards never once matched it
+   over runs 2890 to 3031: the total was 1, 2 or 3 above the distinct ids on all but one night.
+   Five boards with such a gap served the same set of ids in the opposite order, so nothing was
+   cut off, and the listing is complete (`_unserved_rows`). A listing that is cut off looks
+   different: Honeywell was 43 and 51 rows short on its two bad nights.
 """
 
 from __future__ import annotations
@@ -125,6 +131,10 @@ _MAX_PAGES = 60
 _RESULT_WINDOW = 10_000
 _POSTING_DATE_PARTS = ("30", "31")
 _SPLIT_MAX_PAGES = 2 * (_RESULT_WINDOW // _PAGE_LIMIT + 1) + 1
+# Property 8: the most rows a total may count beyond those served, and the share of the board they
+# may be. Above either, a shortfall is a listing that was cut off.
+_UNSERVED_MAX = 3
+_UNSERVED_SHARE = 0.02
 # The three external sections, in the order they are concatenated. Fixed, because
 # content_hash is order-sensitive and a reordering would read as a revision on every posting.
 _BODY_SECTIONS = (
@@ -226,7 +236,9 @@ def _requisition_rows(item: dict[str, Any]) -> list[dict[str, Any]] | None:
     rows = item.get("requisitionList")
     if not isinstance(rows, list):
         return None
-    return [row for row in rows if isinstance(row, dict)]
+    # A row that is not an object still takes a place on the page: dropped, it made a full page read
+    # as the short one that ends the board. Empty, it is counted and skipped as a row with no `Id`.
+    return [row if isinstance(row, dict) else {} for row in rows]
 
 
 def _failed(
@@ -377,6 +389,14 @@ def _total(item: dict[str, Any]) -> int | None:
         return None
 
 
+def _unserved_rows(total: int, served: int) -> bool:
+    """Whether a listing read to its last page is short only by rows Oracle counts and never serves
+    (property 8). At most `_UNSERVED_MAX` open postings could then be missed by one scan, and a
+    posting closes only when two scans in a row miss it."""
+    short = total - served
+    return short <= _UNSERVED_MAX and short <= total * _UNSERVED_SHARE
+
+
 class OracleHCMProvider:
     name = "oraclehcm"
     # Skips the detail read for an id the store holds open (T350): the scan loads the set only
@@ -524,7 +544,18 @@ class OracleHCMProvider:
                     f"page cap of {_MAX_PAGES} pages reached; listing may be incomplete, "
                     "treating as partial so unseen postings are not closed"
                 )
-            elif ending != "head" and total is not None and len(listing.seen_ids) < total:
+            elif (
+                ending != "head"
+                and total is not None
+                and len(listing.seen_ids) < total
+                and not (
+                    stop is None
+                    and ending == "short"
+                    and not repeated
+                    and not listing.idless
+                    and _unserved_rows(total, len(listing.seen_ids))
+                )
+            ):
                 # A head that stopped by its rule is short of the board by design; one that met
                 # the listing's end short of its stated size did not read its head (T340).
                 errors.append(

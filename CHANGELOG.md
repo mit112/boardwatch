@@ -63,6 +63,10 @@ All notable changes to this project are documented here. The format follows
 - **Work authorization follows the posting’s country.** When a job refuses sponsorship without naming a
   country, applicants who need no sponsor at home now get an uncertain result abroad or where the location
   is unreadable. A move across countries triggers a fresh evaluation even when the job text stays the same.
+- **Closed jobs at nine large Oracle-hosted employers now leave the list (T418).** Oracle states a total one to three jobs
+  above what it serves, and boardwatch read that as a listing that was cut off, so it never closed a job at JP Morgan Chase,
+  Oracle, BNY and six others. A listing read to its end and short by no more than that now counts as whole. The second
+  nightly run after upgrading closes many old postings on these boards.
 - **The catalog builder resumes after a crash mid-write and retries boards it saved without a name.**
   `tools/registry_catalog.py` rejected a checkpoint whose last line was cut off; it now drops only that line and probes
   its board again (a damaged line before the last still rejects the file). `--retry-failed` also asks again a board
