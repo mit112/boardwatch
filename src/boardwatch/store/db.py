@@ -23,7 +23,6 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from filelock import FileLock
 from sqlalchemy import Connection, Engine, create_engine, event, text
-from sqlalchemy.exc import OperationalError
 
 from boardwatch.store.fs_safety import unsafe_wal_filesystem
 
@@ -281,11 +280,17 @@ def db_revision(conn: Connection) -> str | None:
     Beside `schema_revision()` because the only useful thing to do with either is compare it
     with the other. It was previously private to `cli/doctor_cmd.py`, which forced every other
     caller into a `cli` -> `cli` import of a `_`-prefixed name for what is a plain store probe.
+
+    Absence is asked, never caught: a lock held past the busy timeout raises the same
+    `OperationalError` as a missing table, so catching it told the owner of a current store that a
+    run was writing to upgrade it. A store that cannot be read raises.
     """
-    try:
-        result = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
-    except OperationalError:  # alembic_version table absent -> schema never applied
+    present = conn.execute(
+        text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'alembic_version'")
+    ).first()
+    if present is None:
         return None
+    result = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one_or_none()
     return str(result) if result is not None else None
 
 

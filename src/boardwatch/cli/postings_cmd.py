@@ -42,6 +42,7 @@ from typing import Any
 import typer
 from sqlalchemy import Engine, literal, select
 
+from boardwatch.cli._unreadable_store import refuse_unreadable_store
 from boardwatch.cli.context import AppContext, build_context
 from boardwatch.core.clock import utcnow
 from boardwatch.core.normalize import content_hash
@@ -145,7 +146,8 @@ def reparse_bodies(
         engine = build_context(ctx.obj).engine
     else:
         settings = load_settings(data_dir=ctx.obj)
-        require_current_schema(settings.data_dir, schema_chain(), settings.busy_timeout_ms)
+        with refuse_unreadable_store(typer.echo):
+            require_current_schema(settings.data_dir, schema_chain(), settings.busy_timeout_ms)
         engine = get_readonly_engine(settings.data_dir, settings.busy_timeout_ms)
     now = utcnow()
     changed: list[int] = []

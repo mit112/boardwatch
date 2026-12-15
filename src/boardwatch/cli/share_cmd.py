@@ -17,6 +17,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 
+from boardwatch.cli._unreadable_store import refuse_unreadable_store
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
@@ -59,9 +60,10 @@ def share_result(ctx: typer.Context) -> None:
     "User results" discussion for you to post. boardwatch itself posts nothing."""
     settings = load_settings(data_dir=ctx.obj)
     try:
-        require_current_schema(
-            settings.data_dir, schema_chain(), busy_timeout_ms=settings.busy_timeout_ms
-        )
+        with refuse_unreadable_store(console.print):
+            require_current_schema(
+                settings.data_dir, schema_chain(), busy_timeout_ms=settings.busy_timeout_ms
+            )
         engine = get_readonly_engine(settings.data_dir, busy_timeout_ms=settings.busy_timeout_ms)
     except FileNotFoundError:
         console.print("schema: ABSENT — run `boardwatch init` first")

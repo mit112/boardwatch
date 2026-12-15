@@ -16,6 +16,7 @@ import typer
 from rich.console import Console
 
 from boardwatch.cli._json_out import narrative
+from boardwatch.cli._unreadable_store import refuse_unreadable_store
 from boardwatch.cli.run_cmd import DEFAULT_OUT_ROOT
 from boardwatch.cli.verify_cmd import resolve_run_artifact
 from boardwatch.core.clock import utcnow
@@ -72,7 +73,7 @@ def arming(
     except FileNotFoundError:
         out.print("schema: ABSENT — run `boardwatch init` first")
         raise typer.Exit(code=1) from None
-    with engine.connect() as conn:
+    with refuse_unreadable_store(out.print), engine.connect() as conn:
         revision = db_revision(conn)
     if revision != schema_revision():
         state = "ABSENT" if revision is None else f"STALE (db={revision}, code={schema_revision()})"

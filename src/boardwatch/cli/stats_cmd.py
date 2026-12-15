@@ -17,6 +17,7 @@ from rich.table import Table
 
 from boardwatch.cli._json_out import emit_json, narrative
 from boardwatch.cli._profile_row import refuse_unusable_profile_row
+from boardwatch.cli._unreadable_store import refuse_unreadable_store
 from boardwatch.cli.context import build_context
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
@@ -103,9 +104,10 @@ def outcomes(
     settings = load_settings(data_dir=ctx.obj)
     out = narrative(as_json, console)
     try:
-        require_current_schema(
-            settings.data_dir, schema_chain(), busy_timeout_ms=settings.busy_timeout_ms
-        )
+        with refuse_unreadable_store(out.print):
+            require_current_schema(
+                settings.data_dir, schema_chain(), busy_timeout_ms=settings.busy_timeout_ms
+            )
         engine = get_readonly_engine(settings.data_dir, busy_timeout_ms=settings.busy_timeout_ms)
     except FileNotFoundError:
         out.print("schema: ABSENT — run `boardwatch init` first")

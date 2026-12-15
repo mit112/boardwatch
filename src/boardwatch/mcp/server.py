@@ -144,7 +144,8 @@ def handle_message(ctx: ApiContext, message: object) -> dict[str, Any] | None:
 def handle_line(ctx: ApiContext, line: bytes) -> str | None:
     """One line in, at most one line out (without its newline)."""
     try:
-        message = json.loads(line.decode("utf-8"), parse_constant=_reject_constant)
+        # `-sig`: some clients start the stream with a byte-order mark.
+        message = json.loads(line.decode("utf-8-sig"), parse_constant=_reject_constant)
     except (ValueError, RecursionError) as exc:
         # `ValueError` covers a malformed line, bad UTF-8, `NaN`, and an integer past Python's
         # digit limit (which is not a `JSONDecodeError`); `RecursionError`, nesting too deep.
