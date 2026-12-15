@@ -644,8 +644,9 @@ def test_a_rediscovered_pending_row_is_retried_like_any_pending_record(
 ) -> None:
     """Blocker 2: a pending id the listing names again is owned by the retry sweep,
     not the ordinary detail loop — so the 20-per-night cap, cooldown, age bound and
-    gone handling apply to it, a heal deletes its record, and its sightings stay the
-    record's originals (never the retry night)."""
+    gone handling apply to it, and a heal deletes its record. Its first sighting
+    stays the record's original; its last sighting is tonight's listing sighting
+    (T354 follow-up (a)), never the retry night's clock alone."""
     company_id = _company(engine)
     t0 = datetime(2026, 12, 10, 10)
     clock = _Clock(t0)
@@ -672,7 +673,9 @@ def test_a_rediscovered_pending_row_is_retried_like_any_pending_record(
     healed = _posting(engine, company_id, "JR100")
     assert healed is not None
     assert healed.first_seen_at == first_seen + timedelta(minutes=100)
-    assert healed.last_seen_at == last_seen + timedelta(minutes=100)
+    # JR100 was LISTED tonight, so tonight's sighting is its last sighting
+    # (T354 follow-up (a)/(b)); an unlisted heal keeps the record's own.
+    assert healed.last_seen_at == t0
     # The 21st pending row was never asked (cap spent); its record keeps the ORIGINAL
     # sightings, refreshes only the listing row, and failed_nights does not move.
     pend = {r.provider_posting_id: r for r in _pending(engine)}
@@ -732,9 +735,11 @@ def test_a_cooling_down_rediscovered_pending_row_gets_no_fetch(
 def test_a_gone_rediscovered_pending_row_drops_its_record(
     engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Blocker 2, gone half: a listed pending row whose detail answers 404/410 drops
-    its record — the ordinary loop used to record it `failed` and keep it, then the
-    retry sweep skipped it as listed, so it lived forever."""
+    """Blocker 2, gone half — SUPERSEDED by fix round 1 (breaker 2 B1): a listed
+    pending row whose detail answers 404 is a FAILED try, never a `gone` drop
+    (the board lists the id tonight). The record survives, sighted tonight,
+    with the typed status kept; `gone` drops are for unlisted records only —
+    see `test_a_gone_answer_drops_the_record` for that arm."""
     company_id = _company(engine)
     t0 = datetime(2026, 12, 10, 10)
     clock = _Clock(t0)
@@ -749,7 +754,11 @@ def test_a_gone_rediscovered_pending_row_drops_its_record(
     host.detail_status = {"JR99": 404}
     _scan(engine, _settings(tmp_path), host)
     assert len(host.detail_gets("JR99")) == 1
-    assert _pending(engine) == []
+    pend = _pending(engine)
+    assert [(r.provider_posting_id, r.failed_nights, r.last_status) for r in pend] == [
+        ("JR99", 2, 404)
+    ]
+    assert pend[0].last_seen_at == t0
     assert _posting(engine, company_id, "JR99") is None
 
 
@@ -1250,3 +1259,675 @@ def test_a_second_board_does_not_share_the_first_boards_pending_cap(
     assert _posting(engine, company_id, "JR99") is not None
     assert _posting(engine, other_id, "JR99") is not None
     assert _pending(engine) == []
+
+
+# --- T354 follow-ups (a)/(b)/(d) -------------------------------------------------
+#
+# (a) a listed pending row's sighting must advance even when every ordinary detail
+#     fails (the failed snapshot returns before the retry sweep) and when the retry
+#     sweep's own deadline breaks it early. (b) a listed row whose path moved is
+#     fetched at tonight's path. (d) the two named arms: age expiry while the board's
+#     listing fails, and the deadline-break arm leaving unattempted records intact.
+#     The cap/budget arm below is a CONTROL: it passed on the base and must still.
+
+
+def test_a_listed_pending_row_advances_its_sighting_when_every_detail_fails(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up (a), all-details-failed arm: the one new row's detail 500s, so the
+    board is `failed` and the retry sweep never runs — yet JR99, listed tonight,
+    still takes tonight's sighting (deferred: counters unchanged, no posting
+    created), and the new row's own failed record is still written."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    host = _Host()
+    host.rows = [_row("JN1"), _row("JR99")]
+    host.detail_status = {"JN1": 500}
+    _scan(engine, _settings(tmp_path), host)
+    assert host.detail_gets("JR99") == []  # the sweep never ran; nothing was asked
+    assert _posting(engine, company_id, "JR99") is None  # never a posting w/o a detail
+    pend = {r.provider_posting_id: r for r in _pending(engine)}
+    assert set(pend) == {"JN1", "JR99"}
+    assert pend["JN1"].failed_nights == 1 and pend["JN1"].last_seen_at == t0
+    assert pend["JR99"].failed_nights == 1  # unchanged: sighting only, never a try
+    assert pend["JR99"].last_tried_at == t0 - timedelta(days=1)
+    assert pend["JR99"].last_seen_at == t0
+
+
+def _changed_path_row(pid: str) -> dict[str, Any]:
+    """The same requisition id tonight, under a moved location segment."""
+    return {
+        "title": "Engineer",
+        "externalPath": f"/job/Dallas/Role_{pid}",
+        "locationsText": "Dallas, TX",
+        "postedOn": TODAY,
+    }
+
+
+def test_a_pending_row_listed_under_a_moved_path_is_fetched_at_tonights_path(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up (b): JR99's stored path is Austin, tonight's listing names the
+    same id under Dallas. The retry must fetch Dallas (the stored Austin path
+    answers 404), heal from it, and never read the stale-path 404 as gone."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1"), _changed_path_row("JR99")]
+    host.fail_offsets = {20}  # partial: the drain cannot be what keeps or drops it
+    # The detail answer is keyed by the LAST url token, so the Austin/Dallas
+    # distinction is scripted by path instead: the stale path answers gone.
+    orig_handler = host.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and "/job/Austin/" in str(request.url):
+            return httpx.Response(404)
+        return orig_handler(request)
+
+    host.requests.clear()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.route(host=HOST).mock(side_effect=handler)
+        run_scan(engine, _settings(tmp_path), finish=False)
+    gets = host.detail_gets("JR99")
+    assert len(gets) == 1 and "/job/Dallas/" in gets[0]
+    assert _pending(engine) == []
+    healed = _posting(engine, company_id, "JR99")
+    assert healed is not None
+    # The stored URL is the detail's own externalUrl, which the fake host serves
+    # from the OLD Austin path; tonight's path is what the fetch proved, so the
+    # heal's payload (posting_blobs.raw's listed row) carries Dallas instead:
+    with engine.connect() as conn:
+        raw_payload = conn.execute(
+            select(tables.posting_blobs.c.raw)
+            .join(tables.postings, tables.postings.c.id == tables.posting_blobs.c.posting_id)
+            .where(tables.postings.c.provider_posting_id == "JR99")
+        ).scalar_one()
+    assert "/job/Dallas/Role_JR99" in str(raw_payload)
+    assert healed.last_seen_at == t0  # tonight's listing sighting, not the stored one
+
+
+def test_an_unlisted_pending_row_still_retries_at_its_stored_path(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up (b), control half: a record NOT listed tonight has no tonight
+    path, so it is fetched at its stored path exactly as before."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1")] + [_row(f"JR5{n}") for n in range(19)]
+    host.fail_offsets = {20}  # partial, and JR99 is not on the page that was read
+    _scan(engine, _settings(tmp_path), host)
+    gets = host.detail_gets("JR99")
+    assert len(gets) == 1 and "/job/Austin/Role_JR99" in gets[0]
+    assert _posting(engine, company_id, "JR99") is not None
+    assert _pending(engine) == []
+
+
+def test_age_expiry_still_drops_a_record_while_the_listings_fail_for_nights(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up (d)(1): the board's listing FAILS (offset 0 answers 500) for
+    nights in a row; age expiry is a fact about the record, not the listing, so
+    at 14 days the record still drops — with no detail ask and no posting."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0 + timedelta(days=14))
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0, failed_nights=4,
+        last_tried=t0 + timedelta(days=7),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1")]
+    host.fail_offsets = {0}  # the listing itself fails: no inventory, no sweep
+    _scan(engine, _settings(tmp_path), host)
+    assert host.detail_gets("JR99") == []
+    assert _pending(engine) == []
+    assert _posting(engine, company_id, "JR99") is None
+
+
+def test_the_retry_deadline_break_leaves_every_unattempted_record_intact(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up (d)(2) + (a) deadline arm: the retry sweep's board deadline
+    breaks BEFORE its second record. The attempted record heals; the listed
+    unattempted record keeps its counters and takes tonight's sighting only;
+    the unlisted unattempted record rides completely untouched — no drop, no
+    failed night."""
+    import time as _time
+
+    from boardwatch.core.politeness import Fetcher
+    from boardwatch.providers.workday import WorkdayProvider
+
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    # Oldest first (the sweep's order: first_seen_at, then id): JR89 heals
+    # first, then the deadline breaks the sweep before listed JR90 and
+    # unlisted JR92 — neither asked.
+    _seed_pending(
+        engine, company_id, "JR89", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR90", first_seen=t0 - timedelta(days=2) + timedelta(minutes=1),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR92", first_seen=t0 - timedelta(days=2) + timedelta(minutes=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    # JR1 and the JR5n fillers are known (never detail fetches); JN1 is the
+    # board's own new row whose detail lands first, so `kept` is true when the
+    # sweep's deadline breaks it. The full first page + failing offset 20 makes
+    # the listing partial, so no record is a sweep-drop candidate.
+    fillers = [f"JR5{n}" for n in range(17)]
+    host.rows = [_row("JR1"), _row("JN1"), _row("JR90")] + [_row(pid) for pid in fillers]
+    host.fail_offsets = {20}  # JR90 listed; JR89/JR92 are not
+
+    fetcher = Fetcher(_settings(tmp_path))
+    request = __import__("boardwatch.core.models", fromlist=["BoardRequest"]).BoardRequest(
+        provider="workday", slug=SLUG, url=LIST_URL,
+        known_posting_ids=frozenset({"JR1", *fillers}), detail_budget=500,
+        pending_details=(
+            __import__(
+                "boardwatch.store.pending_details", fromlist=["load_pending_details"]
+            ).load_pending_details(engine, company_id)
+        ),
+    )
+    orig_handler = host.handler
+
+    orig_fits = fetcher.request_fits_board_deadline
+    checks = {"n": 0}
+
+    def fits_but_cut_after_first_retry() -> bool:
+        # In this scenario `request_fits_board_deadline` is only consulted by
+        # the retry sweep (the ordinary detail passes with nothing kept yet,
+        # and the unsplit pager does not watch the deadline): check 1 is
+        # JR89's and passes; run the clock out at check 2, so the sweep
+        # breaks before JR90/JR92 are asked.
+        checks["n"] += 1
+        if checks["n"] >= 2:
+            deadline_clock.at = _time.monotonic() - 1000.0
+        return orig_fits()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return orig_handler(request)
+
+    with fetcher.under_deadline(_time.monotonic() + 1000.0, 1000.0) as deadline_clock:
+        monkeypatch.setattr(fetcher, "request_fits_board_deadline", fits_but_cut_after_first_retry)
+        with respx.mock(assert_all_called=False) as mock:
+            mock.route(host=HOST).mock(side_effect=handler)
+            snapshot = WorkdayProvider().fetch_board(fetcher, request)
+    assert host.detail_gets("JR89") != []
+    assert host.detail_gets("JR90") == [] and host.detail_gets("JR92") == []
+    assert "deferred to the next scan" in (snapshot.error or "")
+    outcomes = {o.provider_posting_id: o for o in snapshot.pending_outcomes}
+    assert outcomes["JR89"].disposition == "healed"
+    assert outcomes["JR90"].disposition == "deferred"
+    assert outcomes["JR90"].last_seen_at == t0 and outcomes["JR90"].failed_nights == 1
+    assert "JR92" not in outcomes  # unattempted and unlisted: no outcome at all
+    assert _posting(engine, company_id, "JR89") is None  # snapshot not applied here
+
+
+def _moved_path_handler(host: _Host, *, dallas_status: int) -> Any:
+    """`host.handler` wrapped so the Dallas detail answers `dallas_status`
+    while the stored Austin path stays live (200). The fake host keys details
+    by the last URL token, so the Austin/Dallas distinction is scripted here,
+    by path."""
+    orig_handler = host.handler
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and "/job/Dallas/" in str(request.url):
+            host.requests.append((request.method, str(request.url)))
+            return httpx.Response(dallas_status)
+        return orig_handler(request)
+
+    return handler
+
+
+def _scan_with_handler(
+    engine: Engine, settings: Settings, host: _Host, handler: Any
+) -> None:
+    host.requests.clear()
+    host.offsets.clear()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.route(host=HOST).mock(side_effect=handler)
+        run_scan(engine, settings, finish=False)
+
+
+@pytest.mark.parametrize("gone_status", [404, 410])
+def test_a_listed_record_is_never_dropped_gone_by_a_tonight_path_answer(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gone_status: int
+) -> None:
+    """Fix round 1, BLOCKER (breaker 2 B1): JR99 is listed tonight under a moved
+    Dallas path whose detail answers 404/410, while its stored Austin path is
+    live. The board lists the id tonight, so the gone-shaped answer is a FAILED
+    try (failed_nights+1, typed status kept), never a `gone` drop: the record
+    survives, sighted tonight, carrying tonight's (Dallas) listing row."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1"), _changed_path_row("JR99")]
+    host.fail_offsets = {20}  # partial: the drain cannot be what keeps or drops it
+    _scan_with_handler(
+        engine, _settings(tmp_path), host, _moved_path_handler(host, dallas_status=gone_status)
+    )
+    gets = host.detail_gets("JR99")
+    assert len(gets) == 1 and "/job/Dallas/" in gets[0]
+    assert _posting(engine, company_id, "JR99") is None
+    pend = _pending(engine)
+    assert [(r.provider_posting_id, r.failed_nights, r.last_status) for r in pend] == [
+        ("JR99", 2, gone_status)
+    ]
+    assert pend[0].last_seen_at == t0
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text(
+                "SELECT listing_json FROM pending_details"
+                " WHERE provider_posting_id = 'JR99'"
+            )
+        ).scalar_one()
+    assert "/job/Dallas/Role_JR99" in str(stored)
+
+
+def test_a_duplicate_listed_id_whose_tonight_row_404s_does_not_drop_the_record(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix round 1, BLOCKER (breaker 2 B2): tonight lists JR99 twice — Austin
+    (live) then Dallas (404). `by_id` is last-row-wins, so tonight's row is
+    Dallas; its 404 must not drop the record either (the id is listed tonight).
+    Survival is the requirement; healing from the Austin duplicate is not."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1"), _row("JR99"), _changed_path_row("JR99")]
+    host.fail_offsets = {20}  # partial: the drain cannot be what keeps or drops it
+    _scan_with_handler(
+        engine, _settings(tmp_path), host, _moved_path_handler(host, dallas_status=404)
+    )
+    assert _posting(engine, company_id, "JR99") is None
+    pend = _pending(engine)
+    assert [(r.provider_posting_id, r.failed_nights, r.last_status) for r in pend] == [
+        ("JR99", 2, 404)
+    ]
+    assert pend[0].last_seen_at == t0
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(500, id="status-500"),
+        pytest.param("malformed", id="malformed-200"),
+    ],
+)
+def test_a_failed_retry_of_a_listed_record_persists_tonights_listing_row(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Any
+) -> None:
+    """Fix round 1, MINOR (breaker 1 B1): JR99's moved Dallas retry FAILS (500,
+    or a 200 with no evidence). Tonight's Dallas listing row is persisted in the
+    record — as the deferred/cooldown arms already do — so a later unlisted
+    night retries the current path, not the stale Austin one (breaker 1 B2)."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1"), _changed_path_row("JR99")]
+    host.fail_offsets = {20}  # partial: the drain cannot be what keeps or drops it
+    if failure == "malformed":
+        host.detail_payloads = {"JR99": {"errorCode": "maintenance"}}
+    else:
+        host.detail_status = {"JR99": 500}
+    _scan(engine, _settings(tmp_path), host)
+    gets = host.detail_gets("JR99")
+    assert len(gets) == 1 and "/job/Dallas/" in gets[0]
+    assert _posting(engine, company_id, "JR99") is None
+    pend = _pending(engine)
+    assert [(r.provider_posting_id, r.failed_nights) for r in pend] == [("JR99", 2)]
+    assert pend[0].last_seen_at == t0
+    with engine.connect() as conn:
+        stored = conn.execute(
+            text(
+                "SELECT listing_json FROM pending_details"
+                " WHERE provider_posting_id = 'JR99'"
+            )
+        ).scalar_one()
+    assert "/job/Dallas/Role_JR99" in str(stored)
+
+
+def test_an_aged_unlisted_record_expires_on_the_all_failed_board(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix round 1, MINOR (breaker 1 B3): an UNLISTED record at the 14-day bound
+    expires on the all-details-failed board too — expiry is a fact about the
+    record's age, not the listing, as the listing-failure and in-loop arms
+    already do. No detail ask, no posting, sibling records untouched."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR88", first_seen=t0 - timedelta(days=14),
+        failed_nights=4, last_tried=t0 - timedelta(days=7),
+    )
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    host = _Host()
+    host.rows = [_row("JN1"), _row("JR99")]  # JR88 unlisted; JN1's detail fails
+    host.detail_status = {"JN1": 500}
+    _scan(engine, _settings(tmp_path), host)
+    assert host.detail_gets("JR88") == []
+    assert _posting(engine, company_id, "JR88") is None
+    pend = {r.provider_posting_id: r for r in _pending(engine)}
+    assert "JR88" not in pend  # expired at the bound, listed or not
+    assert pend["JR99"].failed_nights == 1 and pend["JR99"].last_seen_at == t0
+
+
+def test_an_aged_unlisted_record_expires_on_the_deadline_cut_board(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix round 1, MINOR (breaker 1 B3), deadline arm: the sweep's deadline
+    breaks at its FIRST askable record, before the aged unlisted record sorts
+    into view, yet the aged record still expires — expiry is a fact about the
+    record, not about how far the sweep got.
+
+    Reachability: the sweep is oldest-first, so an aged (>=14d) record sorts
+    before any younger healable one and expires in-loop. The cut tail is
+    therefore reached only when every record before the aged one is
+    unaskable without a deadline check — here a clean full sweep makes the
+    aged record a drop CANDIDATE in-loop (collected, never fetched, age
+    check skipped), and the first askable record behind it breaks on the
+    deadline. The candidate set must not swallow the expiry: the tail
+    expires the aged candidate instead of dropping it."""
+    import time as _time
+
+    from boardwatch.core.politeness import Fetcher
+    from boardwatch.providers.workday import WorkdayProvider
+
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    # JR86: aged, unlisted — on a clean sweep it collects as a drop candidate
+    # BEFORE its age check runs. JR90: listed, askable — the deadline breaks
+    # on it. JR91: listed, after the cut — sighting via the cut tail.
+    _seed_pending(
+        engine, company_id, "JR86", first_seen=t0 - timedelta(days=14),
+        failed_nights=4, last_tried=t0 - timedelta(days=7),
+    )
+    _seed_pending(
+        engine, company_id, "JR90", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR91", first_seen=t0 - timedelta(days=2) + timedelta(minutes=5),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    # Clean complete listing (short page, no errors): JR86 is unlisted, so
+    # swept_in_full makes it a drop candidate; JN1 is the board's own new row
+    # (detail lands, so `kept` holds when the sweep deadline breaks).
+    host.rows = [_row("JR1"), _row("JN1"), _row("JR90"), _row("JR91")]
+
+    fetcher = Fetcher(_settings(tmp_path))
+    request = __import__("boardwatch.core.models", fromlist=["BoardRequest"]).BoardRequest(
+        provider="workday", slug=SLUG, url=LIST_URL,
+        known_posting_ids=frozenset({"JR1"}), detail_budget=500,
+        pending_details=(
+            __import__(
+                "boardwatch.store.pending_details", fromlist=["load_pending_details"]
+            ).load_pending_details(engine, company_id)
+        ),
+    )
+    orig_handler = host.handler
+    orig_fits = fetcher.request_fits_board_deadline
+    checks = {"n": 0}
+
+    def fits_but_cut_at_first_askable() -> bool:
+        # Only the sweep consults this here, and its first consultation is on
+        # JR90 (JR86 collected as a candidate without asking): run the clock
+        # out at once, so the sweep breaks before JR90/JR91 are asked.
+        checks["n"] += 1
+        deadline_clock.at = _time.monotonic() - 1000.0
+        return orig_fits()
+
+    with fetcher.under_deadline(_time.monotonic() + 1000.0, 1000.0) as deadline_clock:
+        monkeypatch.setattr(
+            fetcher, "request_fits_board_deadline", fits_but_cut_at_first_askable
+        )
+        with respx.mock(assert_all_called=False) as mock:
+            mock.route(host=HOST).mock(side_effect=lambda r: orig_handler(r))
+            snapshot = WorkdayProvider().fetch_board(fetcher, request)
+    assert host.detail_gets("JR86") == []
+    assert host.detail_gets("JR90") == [] and host.detail_gets("JR91") == []
+    assert "deferred to the next scan" in (snapshot.error or "")
+    outcomes = {o.provider_posting_id: o for o in snapshot.pending_outcomes}
+    # The aged candidate expires (never a drop on a cut board); the listed
+    # records after the cut take tonight's sighting only.
+    assert outcomes["JR86"].disposition == "expired"
+    assert outcomes["JR90"].disposition == "deferred"
+    assert outcomes["JR90"].last_seen_at == t0 and outcomes["JR90"].failed_nights == 1
+    assert outcomes["JR91"].disposition == "deferred"
+    assert outcomes["JR91"].last_seen_at == t0 and outcomes["JR91"].failed_nights == 1
+
+
+def test_an_aged_unlisted_record_expires_even_when_a_later_retry_errors(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix round 2, defect 1 (Codex): JR86 is 14 days old and unlisted on an
+    otherwise clean full sweep, so it collects as a drop candidate BEFORE its
+    age check; JR90 (listed, visited later) then answers 500, which suppresses
+    the drop — and the aged record must still expire, not ride past its bound.
+    Expiry runs first, whatever happens to the drop."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR86", first_seen=t0 - timedelta(days=14),
+        failed_nights=4, last_tried=t0 - timedelta(days=7),
+    )
+    _seed_pending(
+        engine, company_id, "JR90", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    host = _Host()
+    host.rows = [_row("JR90")]  # clean complete listing; JR86 unlisted
+    host.detail_status = {"JR90": 500}  # the late error that suppresses the drop
+    _scan(engine, _settings(tmp_path), host)
+    assert _posting(engine, company_id, "JR86") is None
+    pend = {r.provider_posting_id: r for r in _pending(engine)}
+    assert "JR86" not in pend  # expired at the bound, not saved by the error
+    assert pend["JR90"].failed_nights == 2 and pend["JR90"].last_status == 500
+
+
+def test_a_stripped_listed_heal_carries_a_deferred_outcome(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix round 2, defect 2 (Codex), snapshot level: a board the hard deadline
+    cuts discards its postings, so a `healed` outcome must not delete the
+    record. But a stripped heal of a record LISTED tonight still owes tonight's
+    sighting and listing row — the verdict carries a `deferred` outcome
+    (counters unchanged) instead of nothing. An unlisted stripped heal carries
+    nothing, exactly as today; `dropped` stays stripped."""
+    from boardwatch.core.models import BoardSnapshot, PendingDetailOutcome
+    from boardwatch.scan.workers import board_deadline_snapshot
+
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+
+    def outcome(pid: str, disposition: str, listing: dict[str, Any]) -> PendingDetailOutcome:
+        return PendingDetailOutcome(
+            provider_posting_id=pid, listing=listing, kind="failed",
+            first_seen_at=t0 - timedelta(days=2), last_seen_at=t0,
+            failed_nights=1, last_tried_at=t0, last_status=200,
+            disposition=disposition,  # type: ignore[arg-type]
+        )
+
+    snapshot = BoardSnapshot(
+        status="partial", postings=[], url=LIST_URL, error="late error",
+        listed_ids=frozenset({"JR99"}),
+        pending_outcomes=(
+            outcome("JR99", "healed", _changed_path_row("JR99")),  # listed tonight
+            outcome("JR98", "healed", _row("JR98")),  # unlisted tonight
+            outcome("JR97", "dropped", _row("JR97")),
+        ),
+    )
+    verdict = board_deadline_snapshot(LIST_URL, 30.0, counts_from=snapshot)
+    assert verdict.status == "failed" and verdict.postings == []
+    carried = {o.provider_posting_id: o for o in verdict.pending_outcomes}
+    assert set(carried) == {"JR99"}  # unlisted heal + dropped stay stripped
+    deferred = carried["JR99"]
+    assert deferred.disposition == "deferred"
+    assert deferred.listing["externalPath"] == "/job/Dallas/Role_JR99"
+    assert deferred.last_seen_at == t0 and deferred.failed_nights == 1
+    assert deferred.first_seen_at == t0 - timedelta(days=2)
+
+
+def test_a_stripped_listed_heal_survives_to_retry_at_tonights_path(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix round 2, defect 2 (Codex), end-to-end over two nights: night 1 the
+    Dallas detail heals JR99 but the board deadline cuts the board, so the
+    posting is discarded and the verdict must carry JR99 `deferred` with
+    tonight's Dallas row. Night 2 JR99 is unlisted on a partial listing, its
+    stored Austin path answers 404 and Dallas is live: fetched at Dallas, the
+    record survives and heals — never `gone` at the stale path."""
+    from boardwatch.core.models import BoardRequest
+    from boardwatch.core.politeness import Fetcher
+    from boardwatch.providers.workday import WorkdayProvider
+    from boardwatch.scan.workers import board_deadline_snapshot
+    from boardwatch.store.pending_details import load_pending_details
+
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1"), _changed_path_row("JR99")]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and "/job/Austin/Role_JR99" in str(request.url):
+            return httpx.Response(404)  # the stale stored path is dead
+        return host.handler(request)
+
+    fetcher = Fetcher(_settings(tmp_path))
+    request = BoardRequest(
+        provider="workday", slug=SLUG, url=LIST_URL,
+        known_posting_ids=frozenset({"JR1"}), detail_budget=500,
+        pending_details=load_pending_details(engine, company_id),
+    )
+    # Night 1: the provider heals JR99 at Dallas, then the hard deadline cuts
+    # the board — the cap verdict discards the posting and must carry JR99
+    # deferred with tonight's row instead of a stripped heal.
+    with respx.mock(assert_all_called=False) as mock:
+        mock.route(host=HOST).mock(side_effect=handler)
+        provider_snapshot = WorkdayProvider().fetch_board(fetcher, request)
+    assert [p.provider_posting_id for p in provider_snapshot.postings] == ["JR99"]
+    verdict = board_deadline_snapshot(LIST_URL, 30.0, counts_from=provider_snapshot)
+    assert verdict.status == "failed" and verdict.postings == []
+    carried = {o.provider_posting_id: o for o in verdict.pending_outcomes}
+    assert carried["JR99"].disposition == "deferred"
+    assert carried["JR99"].listing["externalPath"] == "/job/Dallas/Role_JR99"
+    with engine.begin() as conn:
+        from boardwatch.store.pending_details import reconcile_pending
+
+        reconcile_pending(conn, company_id, verdict.pending_outcomes)
+    assert _posting(engine, company_id, "JR99") is None  # discarded with the board
+
+    # Night 2 (+1d): JR99 unlisted on a partial listing (page 2 fails), so the
+    # sweep-drain cannot drop it; its persisted Dallas path is live.
+    clock.now = t0 + timedelta(days=1)
+    host.rows = [_row("JR1")] + [_row(f"JR5{n}") for n in range(19)]
+    host.fail_offsets = {20}
+    with engine.begin() as conn:
+        from boardwatch.store.pending_details import reconcile_pending as _rec  # noqa: F401
+        stored = conn.execute(
+            text("SELECT listing_json FROM pending_details WHERE provider_posting_id='JR99'")
+        ).scalar_one()
+    assert "/job/Dallas/Role_JR99" in str(stored)
+    _scan_with_handler(engine, _settings(tmp_path), host, handler)
+    gets = host.detail_gets("JR99")
+    assert len(gets) == 1 and "/job/Dallas/" in gets[0]
+    assert _posting(engine, company_id, "JR99") is not None
+    assert _pending(engine) == []
+
+
+def test_the_per_night_cap_still_leaves_unattempted_listed_records_deferred(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CONTROL (follow-up battery): the 20-per-night cap arm — 21 listed pending
+    rows, 20 asked, the 21st deferred with tonight's sighting and its counters
+    unchanged. Passed on the base; this pins it against the follow-up edits."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    for n in range(100, 121):
+        _seed_pending(
+            engine, company_id, f"JR{n}",
+            first_seen=t0 - timedelta(days=2) + timedelta(minutes=n),
+            last_tried=t0 - timedelta(days=1),
+        )
+    host = _Host()
+    host.rows = [_row(f"JR{n}") for n in range(100, 121)]
+    # No page failure: the listing is complete (21 rows, short second page), so
+    # only the 20-per-night cap — not a partial board — leaves the 21st unasked.
+    _scan(engine, _settings(tmp_path, budget=50), host)
+    assert len(host.detail_gets()) == 20
+    pend = {r.provider_posting_id: r for r in _pending(engine)}
+    assert set(pend) == {"JR120"}
+    assert pend["JR120"].failed_nights == 1 and pend["JR120"].last_seen_at == t0

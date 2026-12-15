@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from time import perf_counter
 
-from boardwatch.core.models import BoardRequest, BoardSnapshot
+from boardwatch.core.models import BoardRequest, BoardSnapshot, PendingDetailOutcome
 from boardwatch.core.politeness import Fetcher
 from boardwatch.providers.base import Provider
 
@@ -94,12 +94,38 @@ def board_deadline_snapshot(
     # not fully read. Only outcomes that never needed the snapshot's postings
     # (`failed`/`deferred` upserts and the `gone`/`expired` deletes, each a fact
     # about the record itself) ride on the cap's verdict.
+    #
+    # Fix round 2, defect 2: a stripped `healed` outcome for a record LISTED
+    # tonight is not dropped silently — it carries a `deferred` outcome instead
+    # (tonight's listing row and sighting, counters unchanged), exactly like the
+    # provider's other listed arms. Without it the record keeps its stale stored
+    # path, and next night's unlisted retry at that path reads `gone` and deletes
+    # a live record. An unlisted stripped heal carries nothing, as before;
+    # `dropped` stays stripped.
     if "pending_outcomes" in counts:
-        counts["pending_outcomes"] = tuple(
-            outcome
-            for outcome in counts["pending_outcomes"]
-            if outcome.disposition not in ("healed", "dropped")
-        )
+        listed_ids = counts_from.listed_ids if counts_from is not None else frozenset()
+        carried: list[PendingDetailOutcome] = []
+        for outcome in counts["pending_outcomes"]:
+            if outcome.disposition == "dropped":
+                continue
+            if outcome.disposition == "healed":
+                if outcome.provider_posting_id in listed_ids:
+                    carried.append(
+                        PendingDetailOutcome(
+                            provider_posting_id=outcome.provider_posting_id,
+                            listing=outcome.listing,
+                            kind=outcome.kind,
+                            first_seen_at=outcome.first_seen_at,
+                            last_seen_at=outcome.last_seen_at,
+                            failed_nights=outcome.failed_nights,
+                            last_tried_at=outcome.last_tried_at,
+                            last_status=outcome.last_status,
+                            disposition="deferred",
+                        )
+                    )
+                continue
+            carried.append(outcome)
+        counts["pending_outcomes"] = tuple(carried)
     return BoardSnapshot(
         status="failed", postings=[], url=url, observed_validators=None,
         error=f"board deadline {cap:g}s exceeded", fetch_seconds=fetch_seconds,
