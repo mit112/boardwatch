@@ -402,10 +402,12 @@ def test_an_eightfold_position_details_wall_is_unknown(tmp_path: Path, status: i
     assert build_prober(_settings(tmp_path))(7, page_url).verdict == "unknown"
 
 
-# --- Eightfold legacy SmartApply tenants (D-706): `/api/apply/v2/jobs/{id}` ---------------
+# --- Eightfold legacy SmartApply tenants (D-706, T346): `/api/apply/v2/jobs/{id}` ---------
 # Measured 2026-11-25 on three legacy tenants: listed positions answer 200 with their own `id`;
-# an id never listed answers this 404. No legacy position had closed, so there is no closed
-# control and the 404 is `unknown`, never `dead` (D-684).
+# an id never listed answers this 404. Measured again 2026-12-14 (T346): 17 of 17 scanner-closed
+# legacy postings answered 200 with their own full record, exactly like 15 of 15 open ones, and
+# closed ids never answer the 404 — so the 200 is not `alive` (T346, D-684's SmartRecruiters
+# rule) and the 404 stays `unknown`, never `dead`.
 
 LEGACY_HOST, LEGACY_DOMAIN, LEGACY_ID = "careers.acmecorp.example", "acmecorp.example", "790298013499"
 LEGACY_NOT_FOUND = json.dumps({"message": f"Job with ID {LEGACY_ID} not found"}).encode() + b"\n"
@@ -416,16 +418,18 @@ def _legacy_page() -> bytes:
     return f'<html><code id="smartApplyData" style="display:none">{blob}</code></html>'.encode()
 
 
-def test_a_legacy_job_answering_its_own_id_is_alive() -> None:
+def test_a_legacy_job_answering_its_own_id_is_not_alive() -> None:
+    """T346: closed jobs answer this 200 too (17 of 17, 2026-12-14), so it is `unknown`."""
     body = json.dumps({"id": int(LEGACY_ID), "name": "Engineer"}).encode()
     result = verdict_for_eightfold_legacy_job(1, 200, body, position_id=LEGACY_ID)
-    assert (result.verdict, result.signal) == ("alive", "refetch_ok")
+    assert (result.verdict, result.signal) == ("unknown", "refetch_error")
+    assert "is not evidence of an open job" in (result.detail or "")
 
 
 @pytest.mark.parametrize(
     ("status", "body"),
     [
-        (404, LEGACY_NOT_FOUND),  # measured for an unlisted id; no closed control yet
+        (404, LEGACY_NOT_FOUND),  # an id never listed; closed ids never answer it (T346)
         (404, b'{"message": "Job with ID 1 not found"}'),  # another id
         (404, WALL),
         (404, b""),
@@ -448,8 +452,9 @@ def test_the_legacy_not_found_is_counted_under_its_own_detail() -> None:
 @pytest.mark.parametrize(
     ("status", "body", "expected"),
     [
-        (200, json.dumps({"id": int(LEGACY_ID)}).encode(), "alive"),
-        # The page alone reads `alive` for a closed position; the API's 404 must not.
+        # T346: a closed job answers this 200 too, so the prober reports `unknown`, not `alive`.
+        (200, json.dumps({"id": int(LEGACY_ID)}).encode(), "unknown"),
+        # The page alone reads `alive` for a closed position; the API's 404 must not either.
         (404, LEGACY_NOT_FOUND, "unknown"),
     ],
 )

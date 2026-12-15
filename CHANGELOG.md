@@ -120,6 +120,9 @@ All notable changes to this project are documented here. The format follows
   work-authorization row, so those postings cleared. Over a 68,078-posting sample they add 279 refusals (State Farm,
   Michelin, the Emerson-family template, Wells Fargo and others) and remove none. PwC's version names an exception
   ("except as set forth within the following policy"), so its 57 postings go to review instead of being rejected.
+- **A legacy Eightfold job page that still answers no longer counts as proof the job is open.** On the older
+  Eightfold job sites (Netflix, Liberty Mutual, New York Life) a closed job keeps answering with its full record, so
+  that answer no longer clears a strike against a lead; it reads as unknown, as SmartRecruiters' "active" flag does.
 - **An application's history names the interview stage.** A move to interviewing can name its stage (recruiter
   screen, technical, onsite and so on), and the stage was stored, but the history panel on the Applied page showed only
   "applied → interviewing". It now reads, for example, "applied → interviewing (Technical)".

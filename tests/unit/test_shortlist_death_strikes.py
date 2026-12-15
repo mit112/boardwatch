@@ -6,6 +6,7 @@ probe of the highest-ranked postings could quietly start closing live jobs.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from itertools import count
 from pathlib import Path
@@ -14,7 +15,7 @@ import pytest
 from sqlalchemy import Engine, insert, select, update
 
 from boardwatch.core.clock import utcnow
-from boardwatch.core.liveness import Liveness
+from boardwatch.core.liveness import Liveness, verdict_for_eightfold_legacy_job
 from boardwatch.pipeline.death_probe import (
     CLOSING_SIGNALS,
     LISTING_ENDPOINTS,
@@ -201,6 +202,19 @@ def test_an_alive_answer_inside_the_ttl_does_not_slide_the_stamp(engine: Engine)
     before = _row(engine, pid)[2]
     _strike(engine, _alive(pid))
     assert _row(engine, pid)[2] == before
+
+
+def test_a_legacy_eightfold_200_with_its_own_id_does_not_clear_a_strike(engine: Engine) -> None:
+    """T346: a legacy Eightfold tenant answers 200 with a closed job's own record (17 of 17
+    scanner-closed, 2026-12-14), so that answer is `unknown` and the strike it meets survives —
+    on the shortlist path, as on the sweep's."""
+    pid = _posting(engine, provider="eightfold", strikes=1, probed_hours_ago=TTL + 1)
+    before = _row(engine, pid)
+    body = json.dumps({"id": 790318081427, "name": "Engineer"}).encode()
+    result = verdict_for_eightfold_legacy_job(pid, 200, body, position_id="790318081427")
+    assert (result.verdict, result.signal) == ("unknown", "refetch_error")
+    assert _strike(engine, result) == (0, 0, 0)
+    assert _row(engine, pid) == before
 
 
 def test_an_alive_answer_past_the_ttl_spends_the_sweeps_turn(engine: Engine) -> None:

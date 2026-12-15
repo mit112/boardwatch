@@ -33,7 +33,7 @@ import pytest
 from sqlalchemy import Engine, insert, select, update
 
 from boardwatch.core.clock import utcnow
-from boardwatch.core.liveness import SIGNALS, Liveness
+from boardwatch.core.liveness import SIGNALS, Liveness, verdict_for_eightfold_legacy_job
 from boardwatch.core.models import BoardSnapshot, RawPosting
 from boardwatch.core.normalize import content_hash
 from boardwatch.pipeline.death_probe import (
@@ -558,6 +558,29 @@ def test_an_alive_probe_clears_the_strike_counter(tmp_path: Path) -> None:
 
     assert report.strikes_cleared == 1
     assert _row(engine, posting_id) == ("open", 1, None)  # the third probe is strike ONE again
+
+
+def test_a_legacy_eightfold_200_with_its_own_id_does_not_clear_a_strike(tmp_path: Path) -> None:
+    """T346: a legacy Eightfold tenant answers 200 with a closed job's own record (17 of 17
+    scanner-closed, 2026-12-14), so that answer is `unknown` here too and the strike survives."""
+    engine = _store(tmp_path)
+    posting_id = _posting(
+        engine,
+        _company(engine, slug="netflix", watched=False, provider="eightfold"),
+        pid="790318081427",
+        url="https://explore.jobs.netflix.net/careers/job/790318081427?microsite=netflix.com",
+    )
+
+    def legacy_200(pid: int, url: str) -> Liveness:
+        body = json.dumps({"id": 790318081427, "name": "Engineer"}).encode()
+        return verdict_for_eightfold_legacy_job(pid, 200, body, position_id="790318081427")
+
+    _sweep(engine, _gone)
+    _age_the_probe(engine)
+    report = _sweep(engine, legacy_200)
+
+    assert report.strikes_cleared == 0
+    assert _row(engine, posting_id)[:2] == ("open", 1)
 
 
 def test_a_positive_board_sighting_clears_the_strike_counter(tmp_path: Path) -> None:
