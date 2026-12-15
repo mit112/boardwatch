@@ -210,6 +210,115 @@ def test_companies_add_reads_no_catalog_for_a_board_it_cannot_hold(
         loader._catalog_boards.cache_clear()
 
 
+def _watch_rows(data: Path) -> list[tuple[str, str, str, str]]:
+    with get_engine(data).connect() as conn:
+        rows = conn.execute(
+            select(
+                tables.companies.c.provider,
+                tables.companies.c.slug,
+                tables.companies.c.name,
+                tables.companies.c.source,
+            )
+        ).all()
+    return [tuple(r) for r in rows]
+
+
+def _init_profile() -> str:
+    return "Backend engineer: Python, Go.\nBackend Engineer\n\n\nn\nn\nsoftware\n"
+
+
+def test_init_paste_names_a_catalog_board_from_the_catalog(
+    catalog: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A board pasted into `init` choice 3 that the catalog holds is named by the catalog and,
+    like `companies add`, stays a `user` board: lower-case URL, mixed-case URL, the qualified
+    form and a bare greenhouse slug. The mixed-case paste resolves onto the lower-case row
+    (`upsert_watch` case-folds the slug against the store), so three pastes of one board are
+    one row.
+
+    Mutation watched failing: no catalog lookup on the paste path (name falls to the slug; the
+    exact mixed-case spellings miss a case-sensitive lookup).
+    """
+    del catalog
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    paste = (
+        "https://jobs.ashbyhq.com/zorblaxlabs, "
+        "https://jobs.ashbyhq.com/ZorblaxLabs, "
+        "ashby:zorblaxlabs, zorblax"
+    )
+    data = tmp_path / "data"
+    result = runner.invoke(
+        app, ["--data-dir", str(data), "init"], input="3\n" + paste + "\n" + _init_profile()
+    )
+    assert result.exit_code == 0, result.output
+    rows = _watch_rows(data)
+    assert rows == [
+        ("ashby", "zorblaxlabs", "Zorblax Labs", "user"),
+        ("greenhouse", "zorblax", "Zorblax Robotics", "user"),
+    ]
+
+
+def test_init_paste_keeps_the_slug_name_for_a_board_outside_the_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Controls: a board in neither registry nor catalog keeps the slug name (today's paste
+    behaviour), and a curated entry keeps precedence over its catalog impostor (the curated
+    file's name, `registry` source). A control: green on base. Also the starter path (choice 1)
+    is unchanged by the paste-path lookup — same names, same sources.
+    """
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    provider, slug, name = _a_curated()
+    data = tmp_path / "data"
+    paste = f"ashby:neverheardof, {provider}:{slug}"
+    result = runner.invoke(
+        app, ["--data-dir", str(data), "init"], input="3\n" + paste + "\n" + _init_profile()
+    )
+    assert result.exit_code == 0, result.output
+    rows = sorted(_watch_rows(data))
+    assert rows == sorted(
+        [
+            ("ashby", "neverheardof", "neverheardof", "user"),
+            (provider, slug, name, "registry"),
+        ]
+    )
+
+    starter_data = tmp_path / "starter-data"
+    result = runner.invoke(
+        app, ["--data-dir", str(starter_data), "init"], input="1\n" + _init_profile()
+    )
+    assert result.exit_code == 0, result.output
+    starter = sorted(_watch_rows(starter_data))
+    assert starter == sorted(
+        (str(e.provider), e.slug, e.name, "registry") for e in load_catalog() if "starter" in e.tags
+    )
+
+
+def test_init_paste_survives_a_damaged_catalog_and_names_by_slug(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A corrupt bundled catalog is None to `catalog_board`, so the paste path falls back to the
+    slug name instead of aborting init — the same fallback `companies add` gets. Mutation
+    watched failing: the catalog read unguarded, or refreshing a cached board table.
+    """
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    corrupt = tmp_path / "corrupt.json.gz"
+    corrupt.write_bytes(b"not gzip")
+    monkeypatch.setattr(loader, "_BOARD_CATALOG", corrupt)
+    loader._catalog_boards.cache_clear()
+    try:
+        data = tmp_path / "data"
+        result = runner.invoke(
+            app, ["--data-dir", str(data), "init"], input="3\nashby:zorblaxlabs\n" + _init_profile()
+        )
+        assert result.exit_code == 0, result.output
+    finally:
+        loader._catalog_boards.cache_clear()
+    assert _watch_rows(data) == [("ashby", "zorblaxlabs", "zorblaxlabs", "user")]
+
+
 def test_init_probes_a_picked_catalog_board_and_names_it_from_the_catalog(
     catalog: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

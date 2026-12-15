@@ -32,6 +32,7 @@ from boardwatch.rank.role_taxonomy import (
 )
 from boardwatch.registry.loader import (
     RegistryHit,
+    catalog_board,
     load_catalog,
     search_registry,
     starter_entries,
@@ -197,9 +198,19 @@ def init(ctx: typer.Context) -> None:
         for provider, slug in targets:
             entry = catalog_index.get((provider, slug))
             hit = found.get((provider, slug))
+            # A pasted catalog board is named as `companies add` names it — the catalog's
+            # name, a damaged catalog falling back to the slug — and stays a `user` board,
+            # because `registry` means the curated file (the paste twin of #825's follow-up).
+            listed = None if entry or hit or choice != "3" else catalog_board(provider, slug)
             upsert_watch(
-                conn, provider=provider, slug=slug,
-                name=entry.name if entry else (hit.name if hit else slug),
+                conn,
+                provider=provider,
+                slug=slug,
+                name=(
+                    entry.name
+                    if entry
+                    else (listed["name"] if listed else (hit.name if hit else slug))
+                ),
                 source="registry" if entry else "user",
             )
 
