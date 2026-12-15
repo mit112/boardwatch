@@ -52,6 +52,7 @@ def _event(
     to: str,
     at: datetime,
     note: str | None = None,
+    detail: dict[str, object] | None = None,
 ) -> None:
     conn.execute(
         insert(application_events).values(
@@ -63,6 +64,7 @@ def _event(
             recorded_at=at,
             source="user",
             note=note,
+            detail_json=detail,
         )
     )
 
@@ -219,3 +221,74 @@ def test_a_withdrawal_is_named_by_the_posting_its_application_names(engine: Engi
         (got,) = withdrawals(conn)["withdrawals"]
     assert (got["posting_id"], got["title"]) == (first, "Platform Engineer")
     assert second > first
+
+
+def test_a_withdrawal_undone_by_its_revert_does_not_stand(engine: Engine) -> None:
+    """Applied day 0, withdrawn day 1, put back by Undo (a revert) day 1: no row, no days.
+    Rows are read back from a second connection, as the panel reads them. Mutation watched
+    failing: picking the newest withdrawal without reading the revert."""
+    with engine.begin() as conn:
+        _, job = _deliver(conn, "w8", judge=False)
+        app = _app(conn, job, "applied", D0)
+        _event(conn, app, "created", None, "applied", D0)
+        _event(conn, app, "status_change", "applied", "withdrawn", D0 + timedelta(days=1), "slip")
+        _event(
+            conn, app, "status_change", "withdrawn", "applied", D0 + timedelta(days=1),
+            detail={"revert": True},
+        )
+    with engine.connect() as conn:
+        got = withdrawals(conn)["withdrawals"]
+    assert got == []
+
+
+def test_a_withdrawal_reverted_then_withdrawn_again_stands_from_its_new_cycle(
+    engine: Engine,
+) -> None:
+    """Applied day 0, withdrawn day 1, undone, genuinely reapplied day 9, withdrawn day 10:
+    one row, dated by the second withdrawal, 1.0 day from the reapply (not 10.0 from day 0).
+    Mutation watched failing: a revert starting a cycle (10.0 days), or the reverted
+    withdrawal standing as the row."""
+    with engine.begin() as conn:
+        _, job = _deliver(conn, "w10", judge=False)
+        app = _app(conn, job, "withdrawn", D0 + timedelta(days=9))
+        _event(conn, app, "created", None, "applied", D0)
+        _event(conn, app, "status_change", "applied", "withdrawn", D0 + timedelta(days=1), "slip")
+        _event(
+            conn, app, "status_change", "withdrawn", "applied", D0 + timedelta(days=1),
+            detail={"revert": True},
+        )
+        _event(conn, app, "status_change", "applied", "withdrawn", D0 + timedelta(days=2), "oops")
+        _event(conn, app, "status_change", "withdrawn", "applied", D0 + timedelta(days=9))
+        _event(
+            conn, app, "status_change", "applied", "withdrawn", D0 + timedelta(days=10),
+            "role filled",
+        )
+        got = withdrawals(conn)["withdrawals"]
+    assert [(w["kind"], w["days_after_applying"], w["note"]) for w in got] == [
+        ("after_applying", 1.0, "role filled")
+    ]
+
+
+def test_a_withdrawal_undone_then_withdrawn_again_counts_from_the_original_submission(
+    engine: Engine,
+) -> None:
+    """Applied day 0, withdrawn day 1, put back by Undo day 1, withdrawn day 3: one row,
+    3.0 days from the original submission, because the Undo kept the same submission.
+    Mutation watched failing: the Undo starting a cycle (2.0 days)."""
+    with engine.begin() as conn:
+        _, job = _deliver(conn, "w11", judge=False)
+        app = _app(conn, job, "withdrawn", D0)
+        _event(conn, app, "created", None, "applied", D0)
+        _event(conn, app, "status_change", "applied", "withdrawn", D0 + timedelta(days=1), "slip")
+        _event(
+            conn, app, "status_change", "withdrawn", "applied", D0 + timedelta(days=1),
+            detail={"revert": True},
+        )
+        _event(
+            conn, app, "status_change", "applied", "withdrawn", D0 + timedelta(days=3),
+            "role filled",
+        )
+        got = withdrawals(conn)["withdrawals"]
+    assert [(w["kind"], w["days_after_applying"], w["note"]) for w in got] == [
+        ("after_applying", 3.0, "role filled")
+    ]
