@@ -15,7 +15,7 @@ from typing import cast
 from rich.console import Console
 from sqlalchemy import Engine, select
 
-from boardwatch.core.clock import utcnow
+from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.settings import Settings
 from boardwatch.eligibility.preflight import run_eligibility
 from boardwatch.eligibility.read import current_verdicts
@@ -73,9 +73,12 @@ def summarize(
     stats: list[PostingStat], *, now: datetime, window_days: int, seen: int, tracked: int
 ) -> StatsReport:
     cutoff = now - timedelta(days=window_days)
+    # An offset-carrying `posted_at` compares against the naive cutoff only once normalized;
+    # `to_naive_utc` leaves naive values untouched, so the boundary stays exactly inclusive.
     in_window = [
         s for s in stats
-        if s.passes_filters and s.posted_at is not None and s.posted_at >= cutoff
+        if s.passes_filters and s.posted_at is not None
+        and to_naive_utc(s.posted_at) >= cutoff
     ]
     qualified = sum(1 for s in in_window if s.verdict == "eligible")
     uncertain = sum(1 for s in in_window if s.verdict == "uncertain")
