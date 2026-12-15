@@ -330,6 +330,10 @@ class BoardSnapshot(BaseModel):
     # into `pending_details` by `scan.apply` in this board's transaction. Typed, so the
     # outcome never has to be recovered by parsing `error`.
     pending_outcomes: tuple[PendingDetailOutcome, ...] = ()
+    # T354e: retry GETs this scan actually issued against pending records, counted by
+    # the provider where the retry request is decided. 0 when the provider has no retry
+    # or made none — measured, never a guess at "some".
+    pending_retry_gets: int = 0
 
     @model_validator(mode="after")
     def _postings_empty_for_unchanged_and_failed(self) -> BoardSnapshot:

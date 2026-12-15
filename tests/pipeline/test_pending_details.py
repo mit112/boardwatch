@@ -19,9 +19,11 @@ import pytest
 import respx
 from sqlalchemy import Engine, insert, select, text
 
+from boardwatch.core.models import BoardSnapshot
 from boardwatch.core.settings import Settings
 from boardwatch.rank.listing_gate import LISTING_GATE_OFF_KEY
-from boardwatch.scan.coordinator import run_scan
+from boardwatch.reports.run_funnel import ScanContext, funnel_to_dict, funnel_to_markdown
+from boardwatch.scan.coordinator import ScanSummary, run_scan
 from boardwatch.scan.sweep import sweep_slots
 from boardwatch.store import tables
 from boardwatch.store.db import ensure_schema, get_engine
@@ -122,12 +124,12 @@ def _pin_clock(monkeypatch: pytest.MonkeyPatch, clock: _Clock) -> None:
 
 
 def _settings(
-    tmp_path: Path, *, budget: int = 500, armed: tuple[str, ...] = ()
+    tmp_path: Path, *, budget: int = 500, armed: tuple[str, ...] = (), retries: int = 1
 ) -> Settings:
     return Settings(
         data_dir=tmp_path,
         config_dir=tmp_path,
-        retry_attempts=1,
+        retry_attempts=retries,
         scan_workers=1,
         detail_fetch_budget=budget,
         head_scan_providers=armed,
@@ -1931,3 +1933,477 @@ def test_the_per_night_cap_still_leaves_unattempted_listed_records_deferred(
     pend = {r.provider_posting_id: r for r in _pending(engine)}
     assert set(pend) == {"JR120"}
     assert pend["JR120"].failed_nights == 1 and pend["JR120"].last_seen_at == t0
+
+
+# --- T354e: the run funnel reports the pending-detail retry -------------------
+#
+# Expected values below come from the FIXTURE (which seeded records, which
+# answers the fake host is scripted to give), written before the code ran:
+#   JR80  listed, heals   (detail 200)                  -> healed, 1 retry GET
+#   JR81  listed, fails   (detail 500)                  -> failed, 1 retry GET
+#   JR82  listed, 404     (tonight's path)              -> failed, 1 retry GET
+#         (a listed 404 is never `gone` — workday's sweep)
+#   JR86  UNLISTED, 404   (partial board: no drop)      -> gone, 1 retry GET
+#   JR83  in cooldown  (3 failed nights, tried yesterday) -> no GET, no outcome
+#   JR84  aged 20 days -> expired, no GET
+#   JR85  unlisted, partial board, detail 500 in cooldown -> no GET, no outcome
+#         (an unlisted record the sweep reaches WOULD be fetched on a partial
+#         board, so JR85 is put in cooldown to stay untouched, like JR83)
+# JR83 is seeded in cooldown and unlisted, so tonight's scan writes it NO
+# outcome at all: it survives untouched (the open count below includes it).
+# retry_gets = 3 (JR80, JR81, JR82), healed = 1, so requests_per_recovered = 3.0.
+# Open afterwards: JR81 (failed) + JR83 (untouched) = 2, read from the table.
+#
+# JR80/JR81/JR82 are LISTED tonight: on a clean full sweep an unlisted record
+# is a drop candidate and is never asked (workday.py's sweep arms), so to be
+# retried a record must be on tonight's listing. JR82 then answers 404 on
+# tonight's path, which is a failed try, never `gone` — so the `gone` arm is
+# exercised by JR82's sibling instead: JR86, also fetched and answering 404
+# while unlisted, is the fixture's `gone`. Wait — JR86 cannot ride the same
+# clean sweep: on one, unlisted records drop before any fetch. The `gone`
+# outcome needs a NON-clean board (a listing page that failed), which is
+# `test_a_gone_answer_drops_the_record`'s shape. Rather than mix boards, this
+# fixture uses the partial shape (the gone test's page failure): the board
+# turns partial, nothing drops by sweep, and JR85 (unlisted) is NOT dropped —
+# so `dropped` here is 0 and JR85 survives, giving open = JR81 + JR83 + JR85
+# + JR86 = 4. The dropped arm is pinned by
+# `test_a_full_sweep_that_no_longer_lists_the_id_drops_the_record` for the
+# mechanism; here it is asserted 0 with its reason stated, not silently.
+_FUNNEL_EXPECTED = {
+    "healed": 1, "failed": 2, "deferred": 0, "gone": 1, "expired": 1,
+    "dropped": 0, "retry_gets": 4, "open": 4,
+}
+
+
+def _seed_funnel_night(engine: Engine, company_id: int, t0: datetime) -> None:
+    """Six pending records, one per disposition arm, oldest first (sweep order)."""
+    _seed_pending(
+        engine, company_id, "JR80", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR81", first_seen=t0 - timedelta(days=2) + timedelta(minutes=1),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR82", first_seen=t0 - timedelta(days=2) + timedelta(minutes=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR83", first_seen=t0 - timedelta(days=3),
+        failed_nights=3, last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR84", first_seen=t0 - timedelta(days=20),
+        failed_nights=4, last_tried=t0 - timedelta(days=13),
+    )
+    _seed_pending(
+        engine, company_id, "JR85", first_seen=t0 - timedelta(days=3) + timedelta(minutes=3),
+        failed_nights=3, last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR86", first_seen=t0 - timedelta(days=2) + timedelta(minutes=4),
+        last_tried=t0 - timedelta(days=1),
+    )
+
+
+def _funnel_host() -> _Host:
+    """The fixture night: JR1 known open; JR80/JR81/JR82 listed (heals, fails,
+    404s on tonight's path); JR86 unlisted and answering 404; the second page
+    fails, so the board is partial and drops nothing by sweep."""
+    host = _Host()
+    host.rows = [_row("JR1"), _row("JR80"), _row("JR81"), _row("JR82")] + [
+        _row(f"JR5{n}") for n in range(16)
+    ]
+    host.fail_offsets = {20}  # partial: the drain cannot drop the unlisted records
+    host.detail_status = {"JR81": 500, "JR82": 404, "JR86": 404}
+    return host
+
+
+def test_the_scan_counts_each_pending_disposition_and_the_retry_gets(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T354e: one run's funnel counts, from the fixture's known outcomes (see the
+    block above). `open` is verified against the TABLE, not the tally."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_funnel_night(engine, company_id, t0)
+    _seed_open(engine, company_id, "JR1", t0)
+    for n in range(16):
+        _seed_open(engine, company_id, f"JR5{n}", t0)
+    host = _funnel_host()
+    summary = _scan(engine, _settings(tmp_path), host)
+
+    assert summary.pending_healed == _FUNNEL_EXPECTED["healed"]
+    assert summary.pending_failed == _FUNNEL_EXPECTED["failed"]
+    assert summary.pending_deferred == _FUNNEL_EXPECTED["deferred"]
+    assert summary.pending_gone == _FUNNEL_EXPECTED["gone"]
+    assert summary.pending_expired == _FUNNEL_EXPECTED["expired"]
+    assert summary.pending_dropped == _FUNNEL_EXPECTED["dropped"]
+    assert summary.pending_retry_gets == _FUNNEL_EXPECTED["retry_gets"]
+    # The open count from a DIFFERENT path than the tally: the table itself.
+    assert summary.pending_open == _FUNNEL_EXPECTED["open"]
+    assert len(_pending(engine)) == _FUNNEL_EXPECTED["open"]
+    # And the GETs the fake tenant actually saw for pending rows: the same four.
+    assert sorted(u.rsplit("_", 1)[-1] for u in host.detail_gets()) == [
+        "JR80", "JR81", "JR82", "JR86",
+    ]
+
+
+def test_the_funnel_renders_the_pending_counts_and_the_ratio(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T354e: `scan.pending_details` in the JSON half and a plain-text line in
+    the markdown half, the same way the other scan counts render. The ratio is
+    requests_per_recovered = retry_gets / healed = 4 / 1 = 4.0."""
+    from boardwatch.reports.run_funnel import PendingDetailReport
+
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_funnel_night(engine, company_id, t0)
+    _seed_open(engine, company_id, "JR1", t0)
+    for n in range(16):
+        _seed_open(engine, company_id, f"JR5{n}", t0)
+    summary = _scan(engine, _settings(tmp_path), _funnel_host())
+
+    pending = PendingDetailReport(
+        healed=summary.pending_healed,
+        failed=summary.pending_failed,
+        deferred=summary.pending_deferred,
+        gone=summary.pending_gone,
+        expired=summary.pending_expired,
+        dropped=summary.pending_dropped,
+        retry_gets=summary.pending_retry_gets,
+        open=summary.pending_open or 0,
+    )
+    assert pending.requests_per_recovered == 4.0
+    data = funnel_to_dict(_funnel_of(pending))
+    assert data["scan"]["pending_details"] == {
+        **_FUNNEL_EXPECTED, "requests_per_recovered": 4.0,
+    }
+    markdown = funnel_to_markdown(_funnel_of(pending))
+    assert "1 pending detail(s) healed on 4 retry request(s)" in markdown, markdown
+    assert "(4.0 request(s) per recovered JD)" in markdown, markdown
+
+
+def _funnel_of(pending: Any) -> Any:
+    """The smallest funnel that renders (test_run_funnel_stage_durations' shape)."""
+    from boardwatch.eligibility.catalog import load_rules
+    from boardwatch.reports.abstain import build_abstain_report
+    from boardwatch.reports.run_funnel import RunManifest, build_run_funnel
+    from boardwatch.store.run_funnel_queries import CorpusCounts, TailoredArtifactCounts
+
+    return build_run_funnel(
+        run_id=1,
+        started_at=None,
+        finished_at=None,
+        manifest=RunManifest(
+            code_fingerprint="f", config_hash="c", profile_facts_hash=None,
+            profile_row_hash=None, rules_hash=None, status="ok",
+            location_filter_mode="soft",
+        ),
+        scan=ScanContext(ran=True, pending_details=pending),
+        corpus=CorpusCounts(
+            open_postings=0, evaluated=0, no_current_evaluation=0, by_verdict={},
+            judged_this_run=0, cache_hit_prior_run=0, cache_hit_unattributed=0,
+        ),
+        shortlist=None,
+        sources=(),
+        leads=(),
+        tailor_failed=0,
+        tailored_artifacts=TailoredArtifactCounts(rows=0, with_pdf=0),
+        marked_applied=0,
+        stub_postings=0,
+        rewrite_rows=(),
+        unattributed_evaluations=0,
+        abstain=build_abstain_report(
+            load_rules(Path("does-not-exist")), {}, not_applicable_families=frozenset()
+        ),
+    )
+
+
+def test_a_run_with_no_heals_reports_no_ratio_never_zero(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T354e: healed == 0 means requests_per_recovered is undefined — `None` in
+    the JSON and unwritten in the markdown, never 0. The fixture night still
+    made its retry GETs; a 0 would read as "recovered for free"."""
+    from boardwatch.reports.run_funnel import PendingDetailReport
+
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR81", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    for n in range(19):
+        _seed_open(engine, company_id, f"JR5{n}", t0)
+    host = _Host()
+    # JR81 is listed tonight (an unlisted record on a clean sweep drops without
+    # a fetch, so it must be listed to be asked); the second page fails, so
+    # the board is partial and nothing drops by sweep.
+    host.rows = [_row("JR1"), _row("JR81")] + [_row(f"JR5{n}") for n in range(18)]
+    host.fail_offsets = {20}
+    host.detail_status = {"JR81": 500}  # the one retry fails; nothing heals
+    summary = _scan(engine, _settings(tmp_path), host)
+
+    assert summary.pending_healed == 0
+    assert summary.pending_retry_gets == 1
+    pending = PendingDetailReport(
+        healed=summary.pending_healed, failed=summary.pending_failed,
+        deferred=summary.pending_deferred, gone=summary.pending_gone,
+        expired=summary.pending_expired, dropped=summary.pending_dropped,
+        retry_gets=summary.pending_retry_gets, open=summary.pending_open or 0,
+    )
+    assert pending.requests_per_recovered is None
+    data = funnel_to_dict(_funnel_of(pending))
+    block = data["scan"]["pending_details"]  # type: ignore[index]
+    assert block["requests_per_recovered"] is None
+    assert "per recovered JD" not in funnel_to_markdown(_funnel_of(pending))
+
+
+def test_a_deadline_cut_boards_stripped_heal_counts_as_deferred_not_healed(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T354e: a board its cap cuts keeps no postings, so its `healed` outcome is
+    stripped (and a listed one carries `deferred` instead — workers.py). The
+    funnel must count what was RECONCILED: the stripped heal is a deferred, and
+    the GET it made is still a retry GET."""
+    from boardwatch.scan.workers import board_deadline_snapshot
+    from boardwatch.store.queries import insert_run
+
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    original = BoardSnapshot(
+        status="partial", postings=[], url=LIST_URL, error="x",
+        listed_ids=frozenset({"JR99"}), pending_retry_gets=1,
+        pending_outcomes=(
+            _outcome("JR99", "healed", t0),
+        ),
+    )
+    cap_verdict = board_deadline_snapshot(LIST_URL, 30.0, counts_from=original)
+    assert [o.disposition for o in cap_verdict.pending_outcomes] == ["deferred"]
+    summary = ScanSummary()
+    from boardwatch.scan.coordinator import _tally_pending
+
+    # Fix round 1 split: GETs fold before the apply (they were sent), the
+    # dispositions only after it commits (they reconciled). Mirror that here.
+    summary.pending_retry_gets += cap_verdict.pending_retry_gets
+    _tally_pending(summary, cap_verdict)
+    assert summary.pending_healed == 0
+    assert summary.pending_deferred == 1
+    assert summary.pending_retry_gets == 1
+    # The record survives in the table (a deferred upsert), and no posting exists.
+    run_id = insert_run(engine)
+    from boardwatch.scan.apply import apply_board
+
+    apply_board(engine, cap_verdict, company_id, run_id)
+    assert [r.provider_posting_id for r in _pending(engine)] == ["JR99"]
+    assert _posting(engine, company_id, "JR99") is None
+
+
+def _outcome(pid: str, disposition: str, t0: datetime) -> Any:
+    from boardwatch.core.models import PendingDetailOutcome
+
+    return PendingDetailOutcome(
+        provider_posting_id=pid, listing=_row(pid), kind="failed",
+        first_seen_at=t0 - timedelta(days=2), last_seen_at=t0,
+        failed_nights=1, last_tried_at=t0, last_status=200,
+        disposition=disposition,  # type: ignore[arg-type]
+    )
+
+
+def test_a_non_workday_board_contributes_no_pending_counts(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T354e: a board whose provider never retries pending details contributes
+    nothing — no outcomes, no retry GETs — while the run still reports a
+    measured (all-zero) pending block with its open count from the table."""
+    from boardwatch.providers.greenhouse import GreenhouseProvider
+
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    gh_url = GreenhouseProvider().board_url("acme")
+    # Swap the company to Greenhouse so the scan runs a non-retrying provider.
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE companies SET provider='greenhouse', slug='acme' WHERE id=:cid"),
+            {"cid": company_id},
+        )
+    host = _Host()
+    host.rows = [_row("JR1")]
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(gh_url).mock(
+            return_value=httpx.Response(200, json={"jobs": []})
+        )
+        summary = run_scan(engine, _settings(tmp_path), finish=False)
+    assert summary.pending_healed == 0
+    assert summary.pending_failed == 0
+    assert summary.pending_deferred == 0
+    assert summary.pending_gone == 0
+    assert summary.pending_expired == 0
+    assert summary.pending_dropped == 0
+    assert summary.pending_retry_gets == 0
+    # The Workday record is untouched by a Greenhouse board — still open.
+    assert summary.pending_open == 1
+    assert len(_pending(engine)) == 1
+
+
+# --- T354e fix round 1 (Codex): the counts must be requests sent and writes
+# --- committed, not attempts decided and outcomes produced. ----------------
+
+
+def test_a_transport_retry_counts_both_requests_it_sent(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 1: JR99's retry answers 503 then 200, so the Fetcher SENT two GETs
+    for one record. `pending_retry_gets` must count requests sent (2), not
+    tries decided (1): requests_per_recovered is real requests per recovered
+    JD (2 / 1 = 2.0). The fixture's own request log proves two sends."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1"), _row("JR99")]
+    base_handler = host.handler
+    seen = {"n": 0}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and str(request.url).endswith("Role_JR99"):
+            seen["n"] += 1
+            if seen["n"] == 1:
+                host.requests.append((request.method, str(request.url)))
+                return httpx.Response(503)
+        return base_handler(request)
+
+    host.requests.clear()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.route(host=HOST).mock(side_effect=flaky)
+        # Default transport retries (3 attempts): the 503 is retried to a 200.
+        summary = run_scan(engine, _settings(tmp_path, retries=3), finish=False)
+
+    assert seen["n"] == 2  # the fixture Really sent two GETs for JR99
+    assert len(host.detail_gets("JR99")) == 2
+    assert summary.pending_healed == 1
+    assert summary.pending_retry_gets == 2
+    from boardwatch.reports.run_funnel import PendingDetailReport
+
+    report = PendingDetailReport(
+        healed=summary.pending_healed, failed=summary.pending_failed,
+        deferred=summary.pending_deferred, gone=summary.pending_gone,
+        expired=summary.pending_expired, dropped=summary.pending_dropped,
+        retry_gets=summary.pending_retry_gets, open=summary.pending_open or 0,
+    )
+    assert report.requests_per_recovered == 2.0
+
+
+def test_a_rolled_back_apply_counts_no_dispositions_but_still_counts_the_gets(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 2: a board whose apply raises (rolled back) keeps its pending
+    records — the healed posting was never stored and the dropped record was
+    never deleted. The funnel must count only RECONCILED dispositions: no
+    healed, no dropped from that board. The retry GETs were sent, so they
+    count. The table is the ground truth both ways."""
+    from boardwatch.scan import coordinator as coordinator_module
+
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    # JR80 heals (listed, 200); JR85 drops (unlisted on the clean sweep).
+    _seed_pending(
+        engine, company_id, "JR80", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_pending(
+        engine, company_id, "JR85", first_seen=t0 - timedelta(days=2) + timedelta(minutes=1),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR1", t0)
+    host = _Host()
+    host.rows = [_row("JR1"), _row("JR80")]  # clean, short listing: JR85 unlisted
+
+    real_apply = coordinator_module.apply_board
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("simulated apply rollback (write-lock timeout)")
+
+    monkeypatch.setattr(coordinator_module, "apply_board", boom)
+    try:
+        summary = _scan(engine, _settings(tmp_path), host)
+    finally:
+        monkeypatch.setattr(coordinator_module, "apply_board", real_apply)
+
+    # The rollback is real: the board failed, an error was recorded, and the
+    # table still holds BOTH records (nothing reconciled).
+    assert summary.failed == 1
+    assert any("apply failed" in e for e in summary.errors)
+    assert sorted(r.provider_posting_id for r in _pending(engine)) == ["JR80", "JR85"]
+    assert _posting(engine, company_id, "JR80") is None
+    # Dispositions from a rolled-back apply: not counted.
+    assert summary.pending_healed == 0
+    assert summary.pending_dropped == 0
+    assert summary.pending_failed == 0
+    assert summary.pending_gone == 0
+    assert summary.pending_expired == 0
+    assert summary.pending_deferred == 0
+    # ... but the retry GET was sent, so it counts.
+    assert summary.pending_retry_gets == 1
+    assert len(host.detail_gets("JR80")) == 1
+    assert summary.pending_open == 2
+
+
+def test_a_clean_full_sweep_counts_the_dropped_record(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 3 (test gap): JR99 is unlisted on a clean full sweep, so its record
+    drops with no fetch. `pending_dropped` must be 1 — an always-zero counter
+    would pass the all-zeros assertions elsewhere and fail here. The table
+    agrees: the record is gone, and nothing was fetched for it."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    clock = _Clock(t0)
+    _pin_clock(monkeypatch, clock)
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1),
+    )
+    _seed_open(engine, company_id, "JR5", t0)
+    host = _Host()
+    host.rows = [_row("JR5")]  # a complete, short listing that does not list JR99
+    summary = _scan(engine, _settings(tmp_path), host)
+
+    assert summary.pending_dropped == 1
+    assert summary.pending_retry_gets == 0
+    assert host.detail_gets("JR99") == []
+    assert _pending(engine) == []
+    assert summary.pending_open == 0
+    kept = _posting(engine, company_id, "JR5")
+    assert kept is not None and kept.status == "open"

@@ -114,7 +114,7 @@ from boardwatch.core.models import (
     RawPosting,
     RemotePolicy,
 )
-from boardwatch.core.politeness import Fetcher, FetchFailure
+from boardwatch.core.politeness import Fetcher, FetchFailure, host_key
 from boardwatch.providers.base import (
     HEAD_QUIET_PAGES,
     BoardHealth,
@@ -1453,6 +1453,17 @@ class WorkdayProvider:
         healed: list[RawPosting] = []
         remaining = max(0, request.detail_budget - len(unseen))
         retries_spent = 0
+        # T354e fix 1: requests SENT, not tries decided. The Fetcher's transport
+        # retries are physical sends (a 503 then a 200 is two GETs), so the count
+        # is the delta of its per-host attempts across this sweep — taken at the
+        # snapshot below, which covers every arm including a deadline break.
+        # `host_key` is the host this board's requests are tallied under.
+        # Known limitation (fix round 1, not fixed): a retry GET still IN FLIGHT
+        # when the board hits its cap is not in this delta — the snapshot is
+        # taken on the provider thread's return, and a GET cut mid-send there is
+        # what the coordinator's cap verdict drops, exactly as fetch cost does
+        # for boards the cap fails (T248).
+        retry_sends_before = fetcher.board_requests_sent(host_key(request.url))
         # A zero-row listing makes NO retry fetches (T354 review round 3): a healed
         # posting in `snapshot.postings` would defeat apply's empty-board guard
         # (`_empty_complete_is_evidence_of_nothing` reads postings as well as
@@ -1569,7 +1580,8 @@ class WorkdayProvider:
             except httpx.InvalidURL:
                 # A stored path the URL builder cannot even build (a newline in a
                 # budget-deferred row): one record's failed try, never the sweep's
-                # abort (T354 review). No status: nothing was asked.
+                # abort (T354 review). No status: nothing was sent, so the sent
+                # delta below counts nothing for it (T354e).
                 outcomes[rec.provider_posting_id] = _pending_outcome(
                     rec, "failed", listing=fail_listing, kind="failed",
                     last_seen_at=fail_seen,
@@ -1665,6 +1677,12 @@ class WorkdayProvider:
             head_missed=None if split else shadow.head_missed,
             listing_runs=None if split else shadow.listing_runs,
             pending_outcomes=tuple(outcomes.values()),
+            # T354e fix 1: physical sends across the sweep (transport retries
+            # included), never negative — the delta is taken on this thread's
+            # own board clock, under the host lock.
+            pending_retry_gets=max(
+                0, fetcher.board_requests_sent(host_key(request.url)) - retry_sends_before
+            ),
         )
 
     def fetch_posting(

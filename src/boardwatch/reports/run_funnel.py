@@ -313,6 +313,14 @@ _TOP_MISSING = 10
 # precedent: a new top-level key that supplies no denominator and changes no existing key's
 # MEANING. It is the store file's size on disk when the funnel was assembled, read by `os.stat`.
 # A funnel written before it lacks the key, which reads as `null`: NOT RECORDED, never 0 bytes.
+#
+# **T354e's `scan.pending_details` does NOT bump it either**, on the `fetch_cost` /
+# `empty_complete_guarded` precedent: an additive key inside the `scan` block, which has
+# been here since v1, changing no existing key's MEANING — every board bucket and
+# `postings_seen` count exactly what they counted before. It is a standing population
+# beside the board counts, never a subset of them: a pending record is not a posting,
+# so nothing here enters the `boards_reconciled` identity. A funnel written before it
+# lacks the key, which reads as `null`: NOT MEASURED, never "no pending work".
 ARTIFACT_VERSION = 9
 
 #: A lead's location class: the gate's `TargetClass`, or `abstain` where the gate cannot decide.
@@ -1913,6 +1921,49 @@ class ProviderFetchCost:
 
 
 @dataclass(frozen=True)
+class PendingDetailReport:
+    """The pending-detail retry's account for one run (T354e).
+
+    Deliberately NOT a funnel edge: a pending record is not a posting, so
+    nothing here enters, leaves or drops from the corpus counts above. Every
+    figure is a measured event of THIS run — the dispositions the scan actually
+    reconciled (`scan.apply` wrote them in each board's transaction), tallied
+    by the scan coordinator from `pending_outcomes` before the apply, beside
+    the throttle accounting and for the same reason; the retry GETs issued,
+    counted by the provider where the retry request is decided; and the open
+    records left in the table after the scan, read from the store itself.
+
+    The six dispositions are a closed partition of the outcomes reconciled, kept
+    unfolded: `failed`/`deferred` keep or open a record, `healed` drops it because
+    the posting exists, `gone`/`expired`/`dropped` drop it with no live posting.
+    A heal a cap-failed board stripped is a `deferred` on that verdict, never a
+    heal — the posting was never stored, so counting it one would overstate
+    recovery. `requests_per_recovered` is `retry_gets / healed`, and `None`
+    when nothing healed — an undefined ratio is not 0, and a 0 would read as
+    "recovered for free" on a night that recovered nothing.
+
+    A run with no pending work still carries this report — all zeros, plus the
+    open count — on the `scan.ran` rule: the retry ran and found nothing,
+    which is a measured statement, not an absent one. There is no such block
+    on a `--no-scan` run: `ScanContext.pending_details` is `None` there.
+    """
+
+    healed: int = 0
+    failed: int = 0
+    deferred: int = 0
+    gone: int = 0
+    expired: int = 0
+    dropped: int = 0
+    retry_gets: int = 0
+    open: int = 0
+
+    @property
+    def requests_per_recovered(self) -> float | None:
+        """Retry GETs per healed detail. `None` when nothing healed."""
+        return self.retry_gets / self.healed if self.healed > 0 else None
+
+
+@dataclass(frozen=True)
 class HostFetchCost:
     """One host's chain through the scan's `Fetcher` (T343; `core/politeness.HostCost`).
 
@@ -2018,6 +2069,14 @@ class ScanContext:
     # `None` means NOT MEASURED, on the `watched_never_complete` / `fetch_cost` rule: `()` here
     # is the measured all-clear (every watched board completed on its last opportunity).
     watched_stale_complete: tuple[StaleCompleteBoard, ...] | None = None
+    # T354e. This run's pending-detail dispositions, retry GETs and open records
+    # (`PendingDetailReport`). `None` means NOT MEASURED — a `--no-scan` run,
+    # or a funnel built outside the pipeline — on the `fetch_cost` rule:
+    # a scan that ran and found no pending work reports all zeros, which is a
+    # different statement from a scan that never ran. Not a partition member
+    # of `boards_attempted` and not a funnel edge: a pending record is not a
+    # posting, so nothing in here enters the identity above.
+    pending_details: PendingDetailReport | None = None
 
     @property
     def boards_reconciled(self) -> bool | None:
@@ -3463,6 +3522,26 @@ def funnel_to_dict(funnel: RunFunnel) -> dict[str, object]:
             # identically. A non-empty list here always sits inside `boards_partial`.
             "throttle_retries": funnel.scan.throttle_retries,
             "throttle_exhausted": sorted(funnel.scan.throttle_exhausted),
+            # T354e. `null` when not measured, on the `fetch_cost` rule — never a
+            # zeroed block, which would claim a retry that never ran.
+            # `requests_per_recovered` is `null` when nothing healed — an
+            # undefined ratio is not 0. `open` is the store's own count after
+            # the scan, counted apart from the tallied dispositions.
+            "pending_details": None if funnel.scan.pending_details is None else {
+                "healed": funnel.scan.pending_details.healed,
+                "failed": funnel.scan.pending_details.failed,
+                "deferred": funnel.scan.pending_details.deferred,
+                "gone": funnel.scan.pending_details.gone,
+                "expired": funnel.scan.pending_details.expired,
+                "dropped": funnel.scan.pending_details.dropped,
+                "retry_gets": funnel.scan.pending_details.retry_gets,
+                "requests_per_recovered": (
+                    None
+                    if funnel.scan.pending_details.requests_per_recovered is None
+                    else round(funnel.scan.pending_details.requests_per_recovered, 3)
+                ),
+                "open": funnel.scan.pending_details.open,
+            },
             # T117. `null` when not measured, on the `fetch_cost` rule below — never `[]`,
             # which would claim the population was looked for and found empty. Already ordered
             # biggest-hole-first by the query; `provider` and `board_slug` are split for the
@@ -3960,6 +4039,29 @@ def funnel_to_markdown(funnel: RunFunnel) -> str:
                     if funnel.scan.throttle_exhausted
                     else "*Every one of them cleared; no board lost rows.*"
                 )
+            )
+            lines.append("")
+        if funnel.scan.pending_details is not None:
+            # T354e. Reported whenever a scan ran, on the same rule as the JSON
+            # block: a night with no pending work says so, which is a different
+            # statement from a night whose retry never ran. The ratio is left
+            # unwritten when nothing healed — 0 would read as "recovered for
+            # free" on a night that recovered nothing.
+            pending = funnel.scan.pending_details
+            ratio = (
+                "" if pending.requests_per_recovered is None
+                else f" ({pending.requests_per_recovered:.1f} request(s) per recovered JD)"
+            )
+            lines.append(
+                f"**{pending.healed} pending detail(s) healed"
+                + (
+                    f" on {pending.retry_gets} retry request(s){ratio}"
+                    if pending.retry_gets
+                    else ""
+                )
+                + f"; {pending.failed} failed, {pending.deferred} deferred, {pending.gone} gone, "
+                f"{pending.expired} expired, {pending.dropped} dropped; "
+                f"{pending.open} pending record(s) open.**"
             )
             lines.append("")
         lines.extend(_watched_never_complete_markdown(funnel.scan.watched_never_complete))

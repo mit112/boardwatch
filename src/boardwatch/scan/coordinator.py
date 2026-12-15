@@ -63,7 +63,7 @@ from boardwatch.scan.sweep import (
 from boardwatch.scan.workers import board_deadline_snapshot, fetch_board_job
 from boardwatch.store.app_state import HostBusy, get_host_busy, set_host_busy
 from boardwatch.store.db import ensure_schema
-from boardwatch.store.pending_details import load_pending_details
+from boardwatch.store.pending_details import count_pending_records, load_pending_details
 from boardwatch.store.queries import (
     RUN_FAILED,
     RUN_OK,
@@ -214,6 +214,26 @@ class ScanSummary:
     #: operator's first question, and a bare number cannot answer it. A silent retry that hid a
     #: provider going PERMANENTLY 405 would be a monitoring failure; this is what makes it loud.
     throttle_exhausted: list[str] = field(default_factory=list)
+    #: T354e. The pending-detail dispositions this run RECONCILED (`scan.apply` wrote them
+    #: inside each board's transaction), tallied at the coordinator from `pending_outcomes`
+    #: only after that board's apply COMMITTED (fix round 1): a rolled-back board's
+    #: records survive, so its heals and drops never reconciled and are not counted.
+    #: One counter per disposition, so `failed`/`deferred` (records kept or opened
+    #: tonight) are never folded into their neighbours; a stripped heal is a
+    #: `deferred` on the cap's verdict and counts there, never as a heal.
+    #: `pending_retry_gets` is different: the requests actually SENT trying them
+    #: (transport retries included), counted before the apply, because a rollback
+    #: does not unsend them. `pending_open` is the store's own count one read after
+    #: the scan — a different path from the tally, so the two figures can disagree
+    #: visibly instead of agreeing by construction.
+    pending_healed: int = 0
+    pending_failed: int = 0
+    pending_deferred: int = 0
+    pending_gone: int = 0
+    pending_expired: int = 0
+    pending_dropped: int = 0
+    pending_retry_gets: int = 0
+    pending_open: int | None = None
     # FETCH wall clock per provider (D-330). Keyed by `BoardRequest.provider`, so a provider
     # that contributed no work is absent rather than present at zero.
     fetch_cost: dict[str, ProviderFetchCost] = field(default_factory=dict)
@@ -647,6 +667,31 @@ def _run_scan_locked(
 def _reads_known_ids(provider: Provider | None) -> bool:
     """Whether the provider skips the detail read for an id the store holds open (T350)."""
     return bool(getattr(provider, "reads_known_ids", False))
+
+
+def _tally_pending(summary: ScanSummary, snapshot: BoardSnapshot) -> None:
+    """T354e: fold one board's pending outcomes into the run's funnel counts.
+
+    Called AFTER the apply COMMITTED (fix round 1): a rolled-back board's records
+    survive in the table, so its healed/dropped/gone/expired were never
+    reconciled and must not be counted. The retry GETs were SENT either way, so
+    `pending_retry_gets` is folded before the apply, beside the throttle
+    accounting — see the call site. Boards a lane's apply writes are not in this
+    count — the scan's own boards only.
+    """
+    for outcome in snapshot.pending_outcomes:
+        if outcome.disposition == "healed":
+            summary.pending_healed += 1
+        elif outcome.disposition == "failed":
+            summary.pending_failed += 1
+        elif outcome.disposition == "deferred":
+            summary.pending_deferred += 1
+        elif outcome.disposition == "gone":
+            summary.pending_gone += 1
+        elif outcome.disposition == "expired":
+            summary.pending_expired += 1
+        else:
+            summary.pending_dropped += 1
 
 
 def _gates_listings(provider: Provider) -> bool:
@@ -1115,6 +1160,11 @@ def _scan_body(
                 # Accounted here, beside the fetch cost and for the same reason: the throttle
                 # cost the run its retries whether or not the apply then succeeded.
                 summary.throttle_retries += snapshot.throttle_retries or 0
+                # T354e fix 2: retry GETs were SENT whether or not the apply then
+                # succeeds, so they are counted here, before it. The DISPOSITIONS
+                # are tallied only after the apply commits (below): a rolled-back
+                # board's records survive, so its heals and drops never reconciled.
+                summary.pending_retry_gets += snapshot.pending_retry_gets
                 _record_gated(settings, summary, row.slug, request.provider, snapshot)
                 if snapshot.throttle_exhausted:
                     summary.throttle_exhausted.append(row.slug)
@@ -1143,6 +1193,10 @@ def _scan_body(
                     summary.errors.append(f"{row.slug}: apply failed: {exc!r}")
                     progress.advance(item=row.slug)
                     continue
+                # T354e fix 2: the apply committed, so this board's pending
+                # dispositions reconciled — tally them now (the GETs were
+                # already counted above, before the apply).
+                _tally_pending(summary, snapshot)
                 if result.empty_complete_guarded:
                     summary.empty_complete_guarded.append(row.slug)
                 summary.postings_seen += result.listed
@@ -1182,6 +1236,10 @@ def _scan_body(
                 select(func.count()).select_from(postings).where(postings.c.status == "open")
             ).scalar_one()
         )
+    # T354e: the open pending records left after this scan, read from the table on a
+    # fresh connection — every board's reconcile has committed by now, so the count
+    # describes the store, not the tally above.
+    summary.pending_open = count_pending_records(engine)
     collapsed = {board.company_id for board in summary.dead_boards}
     summary.errors.extend(note for cid, note in dead_errors.items() if cid not in collapsed)
     if summary.dead_boards:

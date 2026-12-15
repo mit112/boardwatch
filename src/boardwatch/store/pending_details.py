@@ -15,7 +15,7 @@ is transient acquisition state, and its absence is the drain's answer.
 
 from __future__ import annotations
 
-from sqlalchemy import Connection, Engine, delete, select
+from sqlalchemy import Connection, Engine, delete, func, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from boardwatch.core.models import PendingDetail, PendingDetailOutcome
@@ -43,6 +43,19 @@ def load_pending_details(engine: Engine, company_id: int) -> tuple[PendingDetail
         )
         for row in rows
     )
+
+
+def count_pending_records(engine: Engine) -> int:
+    """The open pending-detail records in the store, T354e's funnel figure.
+
+    Counted from the TABLE, not from the run's own outcomes — the different
+    path the count-discipline asks for: `open` is what the row set actually
+    holds after the scan reconciled into it, not the arithmetic of what the
+    scan says it did."""
+    with engine.connect() as conn:
+        return int(
+            conn.execute(select(func.count()).select_from(pending_details)).scalar_one()
+        )
 
 
 def reconcile_pending(

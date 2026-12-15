@@ -583,6 +583,21 @@ class Fetcher:
         if board is not None:
             board.details += 1
 
+    def board_requests_sent(self, host: str) -> int:
+        """Physical sends this thread's board has made to `host` so far (T354e).
+
+        `BoardClock.requests` counts LOGICAL requests (`_dispatch` +1 per call that sent
+        at least once); `HostCost.attempts` counts every physical send, transport
+        retries and redirect hops included. The pending-retry sweep reports requests
+        actually SENT, so it takes the delta of this across the sweep. None-ish outside
+        a board (a direct provider call in a test): 0, since no board clock is running.
+        """
+        if getattr(self._board, "deadline", None) is None:
+            return 0
+        with self._costs_guard:
+            cost = self._costs.get(host)
+            return 0 if cost is None else cost.attempts
+
     @property
     def effective_delay(self) -> float:
         return self._delay
