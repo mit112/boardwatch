@@ -33,12 +33,14 @@ from boardwatch.store.application_history import (
 from boardwatch.store.applications import (
     INTERVIEW_STAGES,
     ApplicationStatus,
+    MarkOutcome,
     StatusChangeError,
     create_application,
     get_application,
     get_application_events,
     get_applications,
     latest_event_at,
+    mark_job_applied,
     sent_detail,
     set_application_status,
     status_change_fields,
@@ -154,6 +156,42 @@ def status_(
             detail=detail,
         )
     console.print(f"application {application_id} is now {status}")
+
+
+@track_app.command("revert")
+def revert(
+    ctx: typer.Context,
+    posting_id: int = typer.Argument(..., help="Posting id whose latest withdrawal to undo."),
+) -> None:
+    """Undo the latest withdrawal of a posting's application.
+
+    The CLI reaches the store's own Undo — the same operation the review page's Undo posts --
+    so the status the withdrawal left and its `submitted_at` are restored and the new event
+    is marked `{"revert": true}`. Refused, writing nothing, when the job behind the posting
+    has no withdrawn attempt to put back.
+    """
+    app_ctx = build_context(ctx.obj)
+    with write_connection(app_ctx.engine) as conn, conn.begin():  # T134: read-then-write
+        result = mark_job_applied(conn, posting_id=posting_id, source="user", revert=True)
+        if result.outcome is MarkOutcome.NO_POSTING:
+            console.print(f"no posting {posting_id}. Run `boardwatch top` to see ids.")
+            raise typer.Exit(code=1)
+        if result.outcome is MarkOutcome.NO_JOB:
+            console.print(f"posting {posting_id} is not anchored to a job.")
+            raise typer.Exit(code=1)
+        if result.outcome is MarkOutcome.UNCHANGED:
+            console.print(
+                f"nothing to revert for posting {posting_id}: its latest application is "
+                "not withdrawn."
+            )
+            raise typer.Exit(code=1)
+        application_id = result.application_id
+        if application_id is None:
+            console.print(f"nothing to revert for posting {posting_id}.")
+            raise typer.Exit(code=1)
+        restored = get_application(conn, application_id)
+        status = restored.status if restored is not None else "applied"
+    console.print(f"posting {posting_id} reverted to {status}")
 
 
 @track_app.command("list")
