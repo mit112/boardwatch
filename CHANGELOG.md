@@ -37,6 +37,10 @@ All notable changes to this project are documented here. The format follows
 - **Work authorization follows the posting’s country.** When a job refuses sponsorship without naming a
   country, applicants who need no sponsor at home now get an uncertain result abroad or where the location
   is unreadable. A move across countries triggers a fresh evaluation even when the job text stays the same.
+- **The catalog builder resumes after a crash mid-write and retries boards it saved without a name.**
+  `tools/registry_catalog.py` rejected a checkpoint whose last line was cut off; it now drops only that line and probes
+  its board again (a damaged line before the last still rejects the file). `--retry-failed` also asks again a board
+  recorded live with no employer's name.
 - **Eligibility checks distinguish preferences and alternatives from requirements.** This covers clearance
   labels, protected individuals, degree alternatives, graduation windows, experience and employment terms.
   The first run after upgrading re-evaluates open postings and may take longer.

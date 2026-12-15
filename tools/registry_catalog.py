@@ -14,7 +14,8 @@ Jibe entries are already hosts. Eightfold entries become hosts under `.eightfold
    is the scan's. One worker per provider: `Fetcher` serializes a host, so more would only queue.
    Every result is appended to a checkpoint file at once, and a rerun skips what it holds. A
    board whose name lookup could not be made (throttled) is `failed`, so `--retry-failed` asks
-   it again. Ctrl-C and the nightly's window stop every worker after its board in flight.
+   it again, as it does a `live` board recorded with no name. Ctrl-C and the nightly's window
+   stop every worker after its board in flight.
 3. `entry_for` keeps a board that answered with at least one posting AND whose own ATS states its
    employer's name (`lanes.common_crawl.stated_employer_name`, D-711), a page title checked again
    against today's `title_names_slug` when the catalog is built. A board with no stated name is
@@ -208,14 +209,52 @@ def probe_one(
     return Probe(provider.name, slug, "live", count, name, checked)
 
 
+def _parse_checkpoint_line(line: str) -> Probe:
+    return Probe(**json.loads(line))
+
+
 def read_checkpoint(path: Path) -> list[Probe]:
     if not path.exists():
         return []
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     probes = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            probes.append(Probe(**json.loads(line)))
+    for index, line in enumerate(lines):
+        try:
+            probes.append(_parse_checkpoint_line(line))
+        except (ValueError, TypeError):
+            if index != len(lines) - 1:
+                raise
+            # Only the final line may be a crash's torn write; dropping it loses just that
+            # board's probe. An interior malformed line is corruption and still rejects.
+            break
     return probes
+
+
+def _truncate_torn_tail(path: Path) -> None:
+    """Drop a malformed final line a crash left mid-write, and newline-terminate a complete
+    final line, so `probe` can append the next record on its own line."""
+    if not path.exists():
+        return
+    raw = path.read_bytes()
+    if not raw.strip():
+        return
+    lines = raw.split(b"\n")
+    keep = len(lines)
+    for index in range(len(lines) - 1, -1, -1):
+        if not lines[index].strip():
+            continue
+        try:
+            _parse_checkpoint_line(lines[index].decode("utf-8"))
+        except (ValueError, TypeError):
+            keep = index
+        break
+    else:
+        return
+    body = b"\n".join(lines[:keep])
+    if body and not body.endswith(b"\n"):
+        body += b"\n"
+    if body != raw:
+        path.write_bytes(body)
 
 
 def _title_recheck_queues(
@@ -234,6 +273,13 @@ def _title_recheck_queues(
     return targets
 
 
+def _retry_candidate(result: Probe) -> bool:
+    """A board `--retry-failed` asks again: a failed probe, or a `live` board recorded with
+    no employer's name (some were throttled before the name read). `dead` and `empty` are
+    answers, not failures to retry."""
+    return result.outcome == "failed" or (result.outcome == "live" and not result.name)
+
+
 def probe(
     queues: Mapping[str, Sequence[str]],
     providers: Mapping[str, Provider],
@@ -248,8 +294,8 @@ def probe(
 ) -> list[Probe]:
     """Probe every queued board not already in `checkpoint`, one worker per provider, appending
     each result as it lands. `limit` caps the boards probed per provider in this call.
-    `retry_failed` probes again a board whose latest result is `failed` (a throttled host);
-    the newer line wins when the catalog is built.
+    `retry_failed` probes again a board whose latest result is `failed` (a throttled host) or
+    `live` with no employer's name; the newer line wins when the catalog is built.
     `recheck_names` probes previously admitted Ashby and Lever title candidates and keeps
     their prior results when a fresh request fails.
 
@@ -257,8 +303,12 @@ def probe(
     the caller is interrupted; the board in flight finishes and is checkpointed."""
     day = today or datetime.now(UTC).date()
     saved = read_checkpoint(checkpoint)
-    latest = {(p.provider, p.slug): p.outcome for p in saved}
-    done = {key for key, outcome in latest.items() if not (retry_failed and outcome == "failed")}
+    _truncate_torn_tail(checkpoint)
+    latest: dict[tuple[str, str], Probe] = {(p.provider, p.slug): p for p in saved}
+    done = {
+        key for key, result in latest.items()
+        if not retry_failed or not _retry_candidate(result)
+    }
     if recheck_names:
         queues = _title_recheck_queues(queues, saved)
         done.clear()
@@ -412,7 +462,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     run.add_argument("--source", type=Path, default=None, help="A local copy of slugs.json.")
     mode = run.add_mutually_exclusive_group()
-    mode.add_argument("--retry-failed", action="store_true", help="Probe failed boards again.")
+    mode.add_argument("--retry-failed", action="store_true",
+                      help="Probe failed and unnamed live boards again.")
     mode.add_argument("--recheck-names", action="store_true",
                       help="Recheck older Ashby and Lever titles that differ from their slugs.")
     run.add_argument("--provider", action="append", choices=PROVIDERS, default=None,
