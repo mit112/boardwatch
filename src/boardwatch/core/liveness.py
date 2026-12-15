@@ -707,20 +707,27 @@ def verdict_for_eightfold_legacy_job(
     position_id: str,
     redirected: bool = False,
 ) -> Liveness:
-    """Classify an answer from a legacy SmartApply tenant's `/api/apply/v2/jobs/{id}` (D-706).
+    """Classify an answer from a legacy SmartApply tenant's `/api/apply/v2/jobs/{id}` (D-706, T346).
 
-    Measured 2026-11-25 on three tenants: 9 of 9 listed positions answered 200 with their own
-    `id`, and an id never listed answered 404 `{"message": "Job with ID {id} not found"}`. No
-    position on a legacy tenant had closed yet, so that 404 is NOT a death: D-684 admits one only
-    after known-closed controls from two tenants. It reads `unknown` under its own detail, so a
-    closed position stops reading `alive` off its page (which serves 200) and the answer can be
-    counted until the controls exist.
+    This resource says nothing, either way. Measured 2026-11-25 on three tenants, 9 of 9 listed
+    positions answered 200 with their own `id`, and an id never listed answered 404
+    `{"message": "Job with ID {id} not found"}`. Measured again 2026-12-14 (T346), through
+    boardwatch's own Fetcher on three legacy tenants (Netflix, Liberty Mutual, New York Life):
+    17 of 17 postings the scanner had closed (listing absence, `consecutive_missing >= 2`, some
+    closed 2026-11-28) still answered 200 with their own full record, exactly like 15 of 15 open
+    ones. Closed ids never answer the 404 either, so there is no promotion to earn: the owed
+    known-closed-controls promotion of that 404 (D-684, two tenants) is dropped, and every answer
+    here is `unknown` under its own detail — the same reading SmartRecruiters' `active: true`
+    gets (D-684), because a 200 here is NOT `alive` and must not clear earned strikes.
     """
     record = _json_object(body)
     if status_code == 200 and record is not None and str(record.get("id")) == position_id:
-        return verdict_for_status(posting_id, status_code)
+        return _unknown(
+            posting_id,
+            "eightfold legacy job 200 is not evidence of an open job (closed jobs answer it too)",
+        )
     if status_code == 404 and record == {"message": f"Job with ID {position_id} not found"}:
-        # Not `dead` until known-closed controls from two tenants exist (D-684).
+        # Not `dead`: closed ids never answer this (T346), so it is no death signal.
         return _unknown(
             posting_id, "eightfold legacy job 404 not found; no known-closed control yet"
         )
