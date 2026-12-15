@@ -22,6 +22,7 @@ from rich.table import Table
 from rich.text import Text
 from sqlalchemy import Connection, select, text
 
+from boardwatch.cli._unreadable_store import refuse_unreadable_store
 from boardwatch.cli.context import build_context
 from boardwatch.cli.run_cmd import DEFAULT_OUT_ROOT
 from boardwatch.core.clock import utcnow
@@ -245,7 +246,7 @@ def doctor(ctx: typer.Context, offline: bool = typer.Option(False, "--offline"))
     # otherwise a corrupted/absent revision would be silently upgraded before we could report it
     app_ctx = build_context(ctx.obj, ensure=False)
 
-    with app_ctx.engine.connect() as conn:
+    with refuse_unreadable_store(console.print), app_ctx.engine.connect() as conn:
         revision = db_revision(conn)
     schema_ok = revision == schema_revision()
     if revision is None:  # absent/unversioned schema — report and stop before probing

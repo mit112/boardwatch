@@ -15,6 +15,7 @@ from rich.console import Console
 from rich.table import Table
 
 from boardwatch.cli._json_out import narrative
+from boardwatch.cli._unreadable_store import refuse_unreadable_store
 from boardwatch.cli.context import build_context
 from boardwatch.reports.seed_claims import (
     SEED_RESOLVERS,
@@ -55,7 +56,7 @@ def seeds(
 
     app_ctx = build_context(ctx.obj, ensure=False)
 
-    with app_ctx.engine.connect() as conn:
+    with refuse_unreadable_store(out.print), app_ctx.engine.connect() as conn:
         revision = db_revision(conn)
     if revision is None:
         out.print("schema: ABSENT — run `boardwatch init` first")

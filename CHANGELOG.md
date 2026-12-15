@@ -39,6 +39,10 @@ All notable changes to this project are documented here. The format follows
   "Preferred Qualifications", then a line that only says "Education" or "Experience", then the bars no longer reads those
   bars as required; whitespace-only lines between the heading and its list no longer cut it off either. A binding label
   such as "Required:" still ends the heading's reach. The first run after upgrading re-evaluates open postings.
+- **A store busy with a run no longer reads as one that needs an upgrade.** When a run held the store, `gaps`, `stats
+  outcomes`, `share-result`, the web app and the MCP tools said to upgrade it, and `doctor`, `coverage`, `seeds` and
+  `arming` said it was absent. Each now says the store cannot be read right now. The MCP `list_leads` result also numbers
+  the leads no list shows, and the tool descriptions say what a null verdict means.
 - **A job that answered "gone" once is checked again within days, not weeks.** A posting closes after two "gone" answers
   on different nights, and the second check waited behind tens of thousands of postings never checked before. A quarter
   of each night's check budget now goes to postings holding one "gone" answer, the longest-unchecked first.

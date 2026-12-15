@@ -191,6 +191,19 @@ def test_a_line_that_is_not_json_is_a_parse_error_and_the_server_reads_on(
     assert replies[-1] == {"jsonrpc": "2.0", "id": 9, "result": {}}
 
 
+def test_a_byte_order_mark_at_the_start_of_a_line_is_answered(ctx: ApiContext) -> None:
+    """A UTF-8 BOM prefixes a well-formed line, so it is decoded away, not -32700.
+
+    Mutation watched failing: decoding with plain `utf-8` (the BOM reaches the JSON parser
+    and the line is unparseable)."""
+    bom_line = b"\xef\xbb\xbf" + json.dumps(_request("ping", rid=5)).encode()
+    assert json.loads(handle_line(ctx, bom_line)) == {
+        "jsonrpc": "2.0", "id": 5, "result": {},
+    }
+    # And the server reads on past it.
+    assert _ask(ctx, _request("ping", rid=6)) == {"jsonrpc": "2.0", "id": 6, "result": {}}
+
+
 def test_an_unknown_method_is_method_not_found(ctx: ApiContext) -> None:
     """Including the 2026-07-28 `server/discover`, which a dual-era client probes first and
     falls back from on any error (D-739)."""

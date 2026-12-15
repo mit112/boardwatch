@@ -4721,6 +4721,38 @@ def test_only_a_store_older_than_the_code_is_called_behind(
     assert got.json()["db_revision"] is None
 
 
+def test_a_locked_current_store_answers_busy_not_needs_migration(
+    ctx: ApiContext, engine: Engine, tmp_path: Path
+) -> None:
+    """A REAL exclusive lock on a CURRENT store: the schema probe takes the busy path.
+
+    The read probe runs under `READ_BUSY_TIMEOUT_MS` (500 ms), so the lock fails it fast;
+    the handler maps the locked `OperationalError` to 503 "the store is busy; try again",
+    and `/api/version` reports no migration need. Mutation watched failing: the old probe
+    read the lock as a missing revision and answered `store_needs_migration: true`.
+    """
+    db_path = tmp_path / "data" / DB_FILENAME
+    engine.dispose()  # a pooled connection would refuse the locker's BEGIN EXCLUSIVE
+    locker = sqlite3.connect(db_path)
+    locker.execute("PRAGMA locking_mode=EXCLUSIVE")
+    locker.execute("BEGIN EXCLUSIVE")
+    locker.execute("UPDATE alembic_version SET version_num = version_num")
+    try:
+        with serving(ctx) as live:
+            got = call(live, "/api/queue", bearer=live.token)
+            version = call(live, "/api/version", bearer=live.token)
+    finally:
+        locker.rollback()
+        locker.close()
+    assert got.status == 503, got.body[:300]
+    assert got.json() == {"error": "the store is busy; try again"}
+    assert version.status == 200
+    assert version.json()["store_needs_migration"] is False
+    # The control: released, the same store serves.
+    with serving(ctx) as live:
+        assert call(live, "/api/queue", bearer=live.token).status == 200
+
+
 def test_the_viewer_judges_the_store_against_the_code_it_started_with(
     ctx: ApiContext, behind_store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

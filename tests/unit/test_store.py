@@ -15,6 +15,8 @@ from boardwatch.store.db import (
     ensure_schema,
     get_engine,
     get_readonly_engine,
+    require_current_schema,
+    schema_chain,
     schema_revision,
     write_connection,
 )
@@ -340,6 +342,92 @@ def test_write_connection_takes_the_write_lock_at_begin(tmp_path: Path) -> None:
         with write_connection(engine) as second:
             with pytest.raises(OperationalError, match="database is locked"):
                 second.execute(count)
+
+
+def _exclusive_lock(data_dir: Path) -> sqlite3.Connection:
+    """A REAL lock: a second connection in EXCLUSIVE locking mode holding a write transaction.
+
+    WAL readers normally sail past a writer, so an ordinary BEGIN EXCLUSIVE write does not make
+    a read-only probe fail (verified by experiment); EXCLUSIVE locking mode does, in both WAL
+    and DELETE journal modes. This is the lock a nightly run or a checkpoint presents.
+    """
+    locker = sqlite3.connect(data_dir / DB_FILENAME)
+    locker.execute("PRAGMA locking_mode=EXCLUSIVE")
+    locker.execute("BEGIN EXCLUSIVE")
+    locker.execute("UPDATE alembic_version SET version_num = version_num")
+    return locker
+
+
+def test_db_revision_propagates_a_lock_instead_of_reading_it_as_absent(
+    tmp_path: Path,
+) -> None:
+    """The probe asks `sqlite_master` first, so a lock fails the QUESTION and propagates.
+
+    Mutation watched failing: catching `OperationalError` around the revision read returned
+    None (ABSENT) under this lock, on a current store.
+    """
+    engine = get_engine(tmp_path, busy_timeout_ms=100)
+    ensure_schema(engine)
+    engine.dispose()  # a pooled connection would refuse the locker's BEGIN EXCLUSIVE
+    locker = _exclusive_lock(tmp_path)
+    try:
+        victim = get_readonly_engine(tmp_path, busy_timeout_ms=100)
+        try:
+            with victim.connect() as conn, pytest.raises(OperationalError) as caught:
+                db_revision(conn)
+        finally:
+            victim.dispose()
+        assert caught.value.orig.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+    finally:
+        locker.rollback()
+        locker.close()
+    # The control: released, the same probe answers the current revision.
+    victim = get_readonly_engine(tmp_path, busy_timeout_ms=100)
+    try:
+        with victim.connect() as conn:
+            assert db_revision(conn) == schema_revision()
+    finally:
+        victim.dispose()
+
+
+def test_require_current_schema_propagates_a_lock(tmp_path: Path) -> None:
+    """A CURRENT store behind a lock must not raise `StoreNeedsMigrationError`.
+
+    Mutation watched failing: the old probe returned None under the lock, and
+    `require_current_schema` raised `StoreNeedsMigrationError(None, head)` — "run
+    `boardwatch stats`" — for a store that was fine.
+    """
+    engine = get_engine(tmp_path, busy_timeout_ms=100)
+    ensure_schema(engine)
+    engine.dispose()
+    locker = _exclusive_lock(tmp_path)
+    try:
+        with pytest.raises(OperationalError) as caught:
+            require_current_schema(tmp_path, schema_chain(), busy_timeout_ms=100)
+    finally:
+        locker.rollback()
+        locker.close()
+    assert caught.value.orig.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+    # Control: released, a current store passes.
+    require_current_schema(tmp_path, schema_chain(), busy_timeout_ms=100)
+
+
+def test_db_revision_answers_none_only_when_the_table_is_absent(tmp_path: Path) -> None:
+    """The positive side of asking: no `alembic_version` table means None, and a dropped
+    table on a migrated store reads the same way (the `test_web_server.py` absent-revision
+    control depends on it)."""
+    engine = get_engine(tmp_path)
+    with engine.connect() as conn:
+        assert db_revision(conn) is None
+    engine.dispose()
+
+    migrated = get_engine(tmp_path / "migrated")
+    ensure_schema(migrated)
+    with migrated.begin() as conn:
+        conn.execute(text("DROP TABLE alembic_version"))
+    with migrated.connect() as conn:
+        assert db_revision(conn) is None
+    migrated.dispose()
 
 
 def test_a_deferred_reader_does_not_lock_out_a_writer(tmp_path: Path) -> None:

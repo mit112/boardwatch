@@ -22,6 +22,7 @@ from rich.table import Table
 from sqlalchemy import select
 
 from boardwatch.cli._json_out import narrative
+from boardwatch.cli._unreadable_store import refuse_unreadable_store
 from boardwatch.cli.context import build_context
 from boardwatch.reports.board_coverage import (
     BoardCoverage,
@@ -73,7 +74,7 @@ def coverage(
     # store back to `p_seniority_band` and dropping the columns. `doctor` already compares
     # against `schema_revision()` rather than checking for absence; this does the same, and
     # fails the way doctor does — report and stop, do not traceback.
-    with app_ctx.engine.connect() as conn:
+    with refuse_unreadable_store(out.print), app_ctx.engine.connect() as conn:
         revision = db_revision(conn)
     if revision is None:
         out.print("schema: ABSENT — run `boardwatch init` first")
