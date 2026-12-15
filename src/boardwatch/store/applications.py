@@ -7,7 +7,7 @@ Functions take the caller's open Connection.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -360,6 +360,97 @@ def latest_event_at(conn: Connection, application_id: int) -> datetime | None:
     return to_naive_utc(row.submitted_at)
 
 
+def _entry_correction_submitted_at(
+    conn: Connection,
+    application_id: int,
+    *,
+    to_status: ApplicationStatus,
+    from_status: str,
+    revert: bool,
+    occurred_at: datetime,
+) -> datetime | None:
+    """The date to stamp when this move corrects the entry answer, else None.
+
+    The condition is `reports.outcomes.cycle`'s own (reused, not reinterpreted): feeding the
+    ledger plus the pending move through `cycle` and finding its entry rewritten as `applied`
+    at the entry event's date. A note between the entry and its correction does not block it
+    (`cycle` skips notes), and a revert correcting the entry counts the same way.
+
+    An UNDATED import — its own creation event `source = 'import'` stamped at the
+    application's `created_at` — falls through to the caller, which stamps the correction
+    date as today does: the entry event carries only the import time, not when anything was
+    sent, so stamping it would keep a date the report itself treats as unknown.
+    """
+    # Local: `reports.outcomes` imports `APPLIED_STATUSES` from this module, so a module-level
+    # import would be a cycle (the same reason `latest_event_at` imports `lead_aging_queries`
+    # locally).
+    from boardwatch.reports.outcomes import (  # noqa: PLC0415
+        Event as OutcomeEvent,
+    )
+    from boardwatch.reports.outcomes import cycle  # noqa: PLC0415
+    from boardwatch.store.lead_aging_queries import IMPORT_SOURCE  # noqa: PLC0415
+
+    rows = list(
+        conn.execute(
+            select(
+                application_events.c.event_type,
+                application_events.c.from_status,
+                application_events.c.to_status,
+                application_events.c.occurred_at,
+                application_events.c.recorded_at,
+                application_events.c.source,
+                application_events.c.detail_json,
+            )
+            .where(application_events.c.application_id == application_id)
+            .order_by(application_events.c.id)
+        ).all()
+    )
+    if not rows:
+        return None
+    # The pending move, as `set_application_status` will write it.
+    pending = OutcomeEvent(
+        to_status, to_naive_utc(occurred_at), to_naive_utc(occurred_at),
+        event_type="status_change", from_status=from_status, revert=revert,
+    )
+    events = tuple(
+        OutcomeEvent(
+            r.to_status,
+            to_naive_utc(r.occurred_at),
+            to_naive_utc(r.recorded_at),
+            event_type=str(r.event_type),
+            from_status=r.from_status,
+            source=r.source,
+            revert=isinstance(r.detail_json, dict) and r.detail_json.get("revert") is True,
+        )
+        for r in rows
+    ) + (pending,)
+    # Before the move, the cycle's entry (the latest cycle's first kept event). An entry
+    # correction is exactly `cycle` rewriting THAT entry, so compare the two cycles' heads:
+    # the pending move rewrites the entry iff the head after is the entry with `to_status`
+    # `applied` and `from_status` cleared, everything else (dates, source, kind) unchanged —
+    # which also rules out the pending move merely heading a fresh cycle, or deleting a
+    # mid-cycle answer (there the head after is the entry itself, unchanged).
+    before_cycle = cycle(events[:-1])
+    if not before_cycle:
+        return None
+    entry = before_cycle[0]
+    after_cycle = cycle(events)
+    if not after_cycle:
+        return None
+    corrected = after_cycle[0]
+    if corrected == entry or corrected != replace(entry, to_status="applied",
+                                                  from_status=None):
+        return None
+    # An undated import entry: fall through (see docstring).
+    if entry.event_type == "created" and entry.source == IMPORT_SOURCE:
+        created_at = conn.execute(
+            select(applications.c.created_at).where(applications.c.id == application_id)
+        ).scalar_one()
+        if entry.occurred_at == to_naive_utc(created_at):
+            return None
+    return corrected.occurred_at
+
+
 def set_application_status(
     conn: Connection,
     *,
@@ -384,9 +475,27 @@ def set_application_status(
     ).one()
     occurred = occurred_at or utcnow()
     submitted_at = current.submitted_at
+    # Local, as in `_entry_correction_submitted_at`: `reports.outcomes` imports this module.
+    from boardwatch.reports.outcomes import RESPONSE_STATUSES  # noqa: PLC0415
+
+    entry_correction_at = (
+        _entry_correction_submitted_at(
+            conn, application_id, to_status=to_status, from_status=current.status,
+            revert=revert, occurred_at=occurred,
+        )
+        # Only a move out of an answer can correct an entry answer; every other move into applied
+        # (the common case) skips the ledger read.
+        if to_status == "applied" and current.status in RESPONSE_STATUSES
+        else None
+    )
     # Stamped on a move into applied from outside the applied set: the first submission, or a
     # new one after an undo (`withdrawn`), whose date the earlier mark's would misstate (T335).
-    if to_status == "applied" and (
+    # An entry correction (entered as an answer, then corrected to applied) keeps the entry date
+    # instead: `reports.outcomes.cycle` rewrites such an entry as applied at its own date, so the
+    # store stamps that date too.
+    if entry_correction_at is not None:
+        submitted_at = entry_correction_at
+    elif to_status == "applied" and (
         submitted_at is None or (current.status not in APPLIED_STATUSES and not revert)
     ):
         submitted_at = occurred
