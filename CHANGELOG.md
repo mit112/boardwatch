@@ -80,6 +80,10 @@ All notable changes to this project are documented here. The format follows
 - **A résumé template that is not saved as UTF-8 is refused in words.** A template saved by a Windows editor in its
   local encoding made `boardwatch run` exit 1 with no message. It now stops before the run with "save it as UTF-8".
 
+- **A fast rejection clicked in the autumn repeated hour is no longer dropped.** The 48-hour window read both
+  dates on the local wall clock, so a submission at 01:50 and a rejection at 01:10 after clocks fell back read as
+  negative. Two dates you gave (no time) still count whole days, 48 hours for two days in any season; anything clicked
+  is measured in real elapsed time.
 - **Fewer copies of one job reach the list, and fewer different jobs are held back as copies.** A LinkedIn or other
   aggregator posting that gives no place is now held when a posting with the same employer and title has almost the same
   text. Apple and Garmin job pages, and pages behind a Recruitics link, are matched by their requisition number. A copy
