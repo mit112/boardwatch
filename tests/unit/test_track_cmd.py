@@ -1,6 +1,6 @@
 """track is the funnel surface. It records what the user did; it never applies for them."""
 
-from datetime import UTC, date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -8,6 +8,14 @@ from sqlalchemy import select
 from typer.testing import CliRunner
 
 from boardwatch.cli.app import app
+from boardwatch.store.applications import (
+    MarkOutcome,
+    create_application,
+    get_application,
+    get_application_events,
+    mark_job_applied,
+    set_application_status,
+)
 from boardwatch.store.db import get_engine
 from boardwatch.store.funnel_queries import job_id_for_posting, list_funnel
 from boardwatch.store.queries import current_posting_versions
@@ -184,3 +192,176 @@ def test_a_closed_posting_can_still_be_tracked(env: Path, seeded_events) -> None
     result = _run(env, ["track", "add", str(seed.posting_ids["epsilon"])])
     assert result.exit_code == 0
     assert _funnel(env)[0].title == "epsilon"
+
+
+# ------------------------------------------------------------------------------------------
+# track revert: the CLI Undo of a withdrawal (group D follow-up 12, "the CLI has no revert")
+# ------------------------------------------------------------------------------------------
+
+# A fixed applied instant: a revert that re-stamped submitted_at would move it by days, so the
+# equality below cannot pass on clock skew.
+REVERT_APPLIED_AT = datetime(2026, 11, 2, 12, 0, 0)
+REVERT_WITHDRAWN_AT = REVERT_APPLIED_AT + timedelta(days=1)
+
+
+def _withdrawn_application(env: Path, posting_id: int, *, answered: str | None = None) -> int:
+    """Applied (dated), withdrawn a day later, on `posting_id`'s job. Returns the application id."""
+    engine = get_engine(env)
+    with engine.begin() as conn:
+        job_id = job_id_for_posting(conn, posting_id)
+        assert job_id is not None
+        application_id = create_application(
+            conn, job_id=job_id, status="interested", source="user"
+        )
+        set_application_status(
+            conn, application_id=application_id, to_status="applied", source="user",
+            occurred_at=REVERT_APPLIED_AT,
+        )
+        if answered is not None:
+            set_application_status(
+                conn, application_id=application_id, to_status=answered,  # type: ignore[arg-type]
+                source="user",
+            )
+        set_application_status(
+            conn, application_id=application_id, to_status="withdrawn", source="user",
+            occurred_at=REVERT_WITHDRAWN_AT,
+        )
+    return application_id
+
+
+def _snapshot(env: Path, application_id: int):
+    with get_engine(env).connect() as conn:
+        app = get_application(conn, application_id)
+        assert app is not None
+        events = [
+            (e.event_type, e.from_status, e.to_status, e.source, e.detail_json)
+            for e in get_application_events(conn, application_id)
+        ]
+    return app.status, app.submitted_at, events
+
+
+def test_revert_restores_the_withdrawal_and_keeps_the_submission_date(
+    env: Path, seeded_events
+) -> None:
+    posting_id = _first_posting_id(env, seeded_events)
+    application_id = _withdrawn_application(env, posting_id)
+
+    result = _run(env, ["track", "revert", str(posting_id)])
+
+    assert result.exit_code == 0, result.output
+    status, submitted_at, events = _snapshot(env, application_id)
+    assert status == "applied"
+    assert submitted_at == REVERT_APPLIED_AT
+    # The last event is the web Undo's own shape: from withdrawn, marked a revert, no `sent`.
+    assert events[-1] == (
+        "status_change", "withdrawn", "applied", "user", {"revert": True},
+    )
+
+
+def test_revert_equals_the_web_undo_on_identical_fixtures(env: Path, seeded_events) -> None:
+    """Group D follow-up 12, acceptance: the CLI revert and the web Undo (`/api/queue/<id>/
+    reapplied`, i.e. `mark_job_applied(revert=True)`) produce the same status, `submitted_at`
+    and event log from the same starting state. `source` is the one named difference (the
+    caller's own surface, on every track/web pair), so it is the one field not compared."""
+    posting_id = _first_posting_id(env, seeded_events)
+    application_id = _withdrawn_application(env, posting_id)
+
+    assert _run(env, ["track", "revert", str(posting_id)]).exit_code == 0
+    cli_path = _snapshot(env, application_id)
+
+    # Rewind the one status_change the CLI wrote and take the web path instead.
+    engine = get_engine(env)
+    with engine.begin() as conn:
+        current = get_application(conn, application_id)
+        assert current is not None
+        set_application_status(
+            conn, application_id=application_id, to_status="withdrawn", source="web",
+        )
+        web_result = mark_job_applied(
+            conn, posting_id=posting_id, source="web", revert=True
+        )
+    assert web_result.outcome is MarkOutcome.TRANSITIONED
+    web_path = _snapshot(env, application_id)
+
+    def scrub(events):
+        return [
+            (kind, frm, to, detail) for kind, frm, to, _source, detail in events
+        ]
+
+    assert cli_path[0] == web_path[0] == "applied"
+    assert cli_path[1] == web_path[1] == REVERT_APPLIED_AT
+    # The web path's log carries the CLI's revert event and the rewind withdrawal on top of
+    # the shared prefix; the revert event itself -- the last row, source aside -- is
+    # identical on both paths.
+    assert scrub(cli_path[2])[-1] == scrub(web_path[2])[-1] == (
+        "status_change", "withdrawn", "applied", {"revert": True},
+    )
+    assert scrub(cli_path[2])[:-1] == scrub(web_path[2])[: len(cli_path[2]) - 1]
+
+
+@pytest.mark.parametrize("answered", ["interviewing", "offer", "rejected"])
+def test_revert_restores_the_answer_the_withdrawal_left(
+    env: Path, seeded_events, answered: str
+) -> None:
+    """Undo puts back the status the withdrawal took it from, not always `applied`."""
+    posting_id = _first_posting_id(env, seeded_events)
+    application_id = _withdrawn_application(env, posting_id, answered=answered)
+
+    result = _run(env, ["track", "revert", str(posting_id)])
+
+    assert result.exit_code == 0, result.output
+    status, submitted_at, events = _snapshot(env, application_id)
+    assert status == answered
+    assert submitted_at == REVERT_APPLIED_AT
+    assert events[-1][1:3] == ("withdrawn", answered)
+    assert events[-1][4] == {"revert": True}
+
+
+def test_revert_is_refused_and_writes_nothing_when_nothing_is_withdrawn(
+    env: Path, seeded_events
+) -> None:
+    """A live `applied` attempt has no withdrawal to undo: refused, non-zero, no new event."""
+    posting_id = _first_posting_id(env, seeded_events)
+    assert _run(env, ["track", "add", str(posting_id), "--status", "applied"]).exit_code == 0
+    application_id = _funnel(env)[0].application_id
+    before = _snapshot(env, application_id)
+
+    result = _run(env, ["track", "revert", str(posting_id)])
+
+    assert result.exit_code != 0
+    assert "nothing to revert" in result.stdout
+    assert _snapshot(env, application_id) == before
+
+
+def test_revert_is_refused_for_an_interested_attempt(env: Path, seeded_events) -> None:
+    posting_id = _first_posting_id(env, seeded_events)
+    assert _run(env, ["track", "add", str(posting_id)]).exit_code == 0
+    application_id = _funnel(env)[0].application_id
+    before = _snapshot(env, application_id)
+
+    result = _run(env, ["track", "revert", str(posting_id)])
+
+    assert result.exit_code != 0
+    assert "nothing to revert" in result.stdout
+    assert _snapshot(env, application_id) == before
+
+
+def test_revert_is_refused_when_never_tracked(env: Path, seeded_events) -> None:
+    posting_id = _first_posting_id(env, seeded_events)
+    result = _run(env, ["track", "revert", str(posting_id)])
+    assert result.exit_code != 0
+    assert "nothing to revert" in result.stdout
+    assert _funnel(env) == []
+
+
+def test_revert_is_refused_for_an_unknown_posting(env: Path) -> None:
+    result = _run(env, ["track", "revert", "9999"])
+    assert result.exit_code != 0
+    assert "no posting 9999" in result.stdout
+
+
+def test_revert_help_text_is_present() -> None:
+    result = runner.invoke(app, ["track", "revert", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "Undo the latest withdrawal" in result.stdout
+    assert "POSTING_ID" in result.stdout

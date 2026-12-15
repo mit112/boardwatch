@@ -259,6 +259,13 @@ today, or before the application's last status change or submission, is refused)
 Unlike the page, it writes a move to the status already held, so `interviewing --stage onsite`
 records the next round.""",
     ),
+    "track revert": Entry(
+        ("writes store",),
+        """Undoes the latest withdrawal of a posting's application: the same store operation
+the review page's Undo posts, so the status the withdrawal left (`applied`, or the answer it
+had) and its `submitted_at` are restored and the new event is marked `{"revert": true}`.
+Refused, writing nothing, when the job behind the posting has no withdrawn attempt.""",
+    ),
     "track list": Entry(
         ("reads store",),
         "The funnel, most recently touched first; `--status` narrows to one stage. Takes `--json`.",
