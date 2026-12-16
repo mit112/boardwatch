@@ -1386,7 +1386,11 @@ families:
         implies: activity_years_minimum
         scope: sentence
         # `Increased PTO at 3 year ... anniversary` heads the Vultr span: the PTO subject stands it down (the 10-year twin dies on the anniversary head).
-        subject_suppressors: [*company_side_years, "increased\\s+pto\\s+at|pto\\s+at\\s+(?=\\d)", "frequent\\s+job\\s+hopping|time\\s+off\\s*:"]
+        # T433: a benefit scale is not a bar ("sabbatical after 4 years of service", "80 hours for 0-5 years of service").
+        # Three things must hold: the count is introduced as a point on a scale (for/with/from only after a benefit word),
+        # it counts years of service, employment or tenure, and the noun ends there. So "with 5+ years of service desk
+        # support", "with 5 years of service at the agency" and "5 years of service in a related position" keep their bar.
+        subject_suppressors: [*company_side_years, "increased\\s+pto\\s+at|pto\\s+at\\s+(?=\\d)", "frequent\\s+job\\s+hopping|time\\s+off\\s*:", &tenure_benefit_intro '\b(?:after|every|each|following|upon|at|(?:increas\w+|accru\w+|vest\w+|retire\w+|hours?|days?|weeks?|leave|pto|vacation|holidays?|sabbatical|bonus|contribution)\b[^.,;\n]{0,40}?\b(?:for|with|from|up\s+to|during\s+the\s+first))\s+(?:the\s+)?(?:first\s+)?(?=\d{1,2}(?:\s*[-–]\s*\d{1,2})?\+?\s*(?:years?|yrs?)\s+of\s+(?:(?:continuous|continued|credited|state|company|consecutive|full[- ]time|uninterrupted|qualifying|active)\s+){0,2}(?:service|employment|tenure)(?:\s*(?:[.,;:!?)\]|*•\n]|$)|\s+(?:that|which|to|pto|you|we|then|is|are|increas\w+|and\s+(?:is|are|then|up)|(?:at|with)\s+(?:the|our)\s+(?:company|firm|organi[sz]ation))\b))']
         suppressed_by_sentence: [*company_tenure_after_bar]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
@@ -1415,7 +1419,7 @@ families:
         requiredness: required
         implies: activity_years_minimum
         scope: sentence
-        subject_suppressors: [*company_side_years]
+        subject_suppressors: [*company_side_years, *tenure_benefit_intro]
         suppressed_by_sentence: [*company_tenure_after_bar]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
