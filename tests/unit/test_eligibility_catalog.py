@@ -203,7 +203,8 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # 2026-09-05: +1, `labeled_years_minimum` inherits the same exposure to "Our team has
         # 25 years of experience" as every other pattern in the family.
         # T200: +2, the domain range twins.
-        "subject_suppressors": 39,
+        # T422: +1, a duty about other people's enrolment.
+        "subject_suppressors": 40,
         # 7 on the degree family (degree_equivalence) + 2 on the experience family
         # (degree_alternative_to_years, D-073): a degree-gated disjunctive alternative makes
         # the years bar abstain, not resolve unmet.

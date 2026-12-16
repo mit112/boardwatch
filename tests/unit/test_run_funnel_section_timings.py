@@ -103,7 +103,8 @@ _ROWS = (
 # sha256 of the canonical JSON of `_scanning_funnel()` through `funnel_to_dict`, with the
 # `section_timings` key removed, computed on the code BEFORE this ticket. It fails if any
 # existing key moved or changed meaning, which comparing the output against itself cannot.
-_PRE_T361_SCANNING_JSON_SHA256 = "bbd87cff850ea5633f6cc61c7f1e76de8f11f4ab7a87415a4c07522b4b83f4ab"
+# T422: moved by the two rules it adds; with the earlier catalog the value is unchanged.
+_PRE_T361_SCANNING_JSON_SHA256 = "8777f5c1a8aa8dec5030754eedd01c10b0a69c06d87e1635f2c3531457e52f7c"
 
 
 def _canonical(payload: dict[str, object]) -> str:
