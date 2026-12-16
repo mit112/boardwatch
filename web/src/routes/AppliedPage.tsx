@@ -463,7 +463,7 @@ function CountsBand({
             <div key={label} className="flex min-w-24 flex-col gap-1 px-3 py-2">
               <dt className="label-micro text-fg-3">{label}</dt>
               <dd
-                className="font-display text-lg text-fg-2 tabular-nums"
+                className="font-display text-base text-fg-2 tabular-nums"
                 {...(note ? { title: note } : {})}
               >
                 {value}
@@ -904,7 +904,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
     // Announced, not merely printed: this replaces the whole page with no other signal.
     return (
       <div role="alert" className="max-w-2xl rounded-md bg-surface-2 p-5">
-        <h2 className="text-base text-fg">Your applied history could not be loaded.</h2>
+        <h2 className="text-sm text-fg">Your applied history could not be loaded.</h2>
         <p className="mt-1 text-sm text-fg-2">
           Nothing was changed. Trying again usually works; your jobs are unaffected.
         </p>
@@ -1181,7 +1181,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
         </table>
       </div>
       <section aria-labelledby="application-analysis" className="mt-4 flex flex-col gap-4">
-        <h2 id="application-analysis" className="text-xl text-fg">Application analysis</h2>
+        <h2 id="application-analysis" className="text-lg text-fg">Application analysis</h2>
         <ApplicationPace rows={rows} />
         <ApplyReadiness rows={rows} />
         <OutcomesPanel refresh={rows} />

@@ -126,7 +126,7 @@ export function RecordedPanel({
         <Icon name={pending ? "dash" : "check"} size={22} />
       </span>
       <div>
-        <h2 className="text-xl text-fg">
+        <h2 className="text-lg text-fg">
           {pending
             ? `Recording your application for ${company}…`
             : `Application recorded for ${company}.`}
@@ -193,7 +193,7 @@ export function SessionDone({
   }, []);
   return (
     <section role="status" aria-label="Session" className="rounded-md bg-surface p-6 shadow-card">
-      <h2 className="text-xl text-fg">
+      <h2 className="text-lg text-fg">
         {kind === "batch"
           ? `${count.toLocaleString()} recorded.`
           : "That was the last job in this list."}

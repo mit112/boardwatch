@@ -46,7 +46,7 @@ export function FormQuestionBankPanel() {
   const { forms } = bank;
   return (
     <section aria-label="Form questions" className="mt-8 rounded-md bg-surface p-4">
-      <h3 className="text-base font-medium text-fg">Form questions</h3>
+      <h3 className="text-sm font-medium text-fg">Form questions</h3>
       <p className="mt-1 text-sm text-fg-2">
         {String(bank.distinct)} {bank.distinct === 1 ? "question" : "questions"} across{" "}
         {String(forms.eligible)} open eligible {forms.eligible === 1 ? "form" : "forms"}

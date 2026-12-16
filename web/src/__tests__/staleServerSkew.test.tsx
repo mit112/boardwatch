@@ -48,7 +48,7 @@ describe("a field an older server never sent", () => {
   it("reads an absent verdict as not assessed — never as a pass", () => {
     // The reading nobody took, in words, and in the tone that claims nothing.
     expect(requirementsMark(ABSENT_VERDICT)).toEqual({
-      label: "Requirements not assessed yet",
+      label: "Requirements not checked yet",
       tone: "quiet",
     });
     expect(reviewMark(ABSENT_VERDICT)).toEqual({ label: "No independent review yet", tone: "quiet" });
@@ -57,7 +57,7 @@ describe("a field an older server never sent", () => {
   it("reads an absent status and an absent résumé flag as unknown and not-ready", () => {
     expect(availabilityMark(absent<"open" | null>()).tone).toBe("quiet");
     // Not "ready": a flag the server never sent must not promise a résumé that may not exist.
-    expect(materialsMark(absent<boolean | null>()).tone).toBe("warn");
+    expect(materialsMark(absent<boolean | null>()).tone).toBe("unknown");
   });
 
   it("renders an em dash from every display helper", () => {

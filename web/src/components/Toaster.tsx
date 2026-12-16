@@ -63,7 +63,7 @@ function ToastItem({
         keyboard.current = false;
         if (!pointer.current) onRelease(toast.id);
       }}
-      className={`flex items-center gap-4 rounded-md border ${border} bg-surface-2 px-4 py-3 shadow-lg transition-[opacity,translate] duration-[180ms] ease-out ${
+      className={`flex items-center gap-4 rounded-md border ${border} bg-surface-2 px-4 py-3 shadow-card transition-[opacity,translate] duration-[180ms] ease-out ${
         shown ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0"
       }`}
     >

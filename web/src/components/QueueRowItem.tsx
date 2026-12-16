@@ -196,7 +196,7 @@ export function QueueRowItem({
                 workspace. */}
             {reviewsDiffer(row) && note?.coversDisagreement !== true ? (
               <StatusMark
-                mark={{ label: "Rules and independent review differ", tone: "warn" }}
+                mark={{ label: "Rules and independent review differ", tone: "unknown" }}
                 className="mt-1"
               />
             ) : null}
@@ -204,9 +204,9 @@ export function QueueRowItem({
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-3">
               {note?.label === materials.label ? null : (
                 <span
-                  className={`inline-flex items-center gap-1 ${materials.tone === "ok" ? "text-ok" : "text-warn"}`}
+                  className={`inline-flex items-center gap-1 ${materials.tone === "ok" ? "text-fg-2" : "text-unknown"}`}
                 >
-                  <Icon name={materials.tone === "ok" ? "file" : "question"} size={13} />
+                  <Icon name={materials.tone === "ok" ? "file" : "dash"} size={13} />
                   {materials.tone === "ok" ? "Résumé ready" : "No résumé"}
                 </span>
               )}

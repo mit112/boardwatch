@@ -66,7 +66,7 @@ export function CompanyHiring() {
 
   return (
     <section aria-label="Company hiring" className="rounded-md bg-surface p-4">
-      <h2 className="text-base text-fg">Company hiring</h2>
+      <h2 className="text-sm text-fg">Company hiring</h2>
       <p className="mt-1 text-sm text-fg-2">
         Postings first seen in the last {formatCount(data.window_days)} days ({formatCount(weeks)}{" "}
         weeks): {formatCount(data.new)} new across {formatCount(data.companies)} companies

@@ -14,7 +14,7 @@ import { type HealthCell, pipelineHealth, type Tone, worstTone } from "../lib/pi
 const CHECK_MS = 60_000;
 
 const DOT: Record<Tone, string> = {
-  green: "bg-ok",
+  green: "bg-fg-3",
   amber: "bg-warn",
   red: "bg-bad",
 };

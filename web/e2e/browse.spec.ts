@@ -130,7 +130,7 @@ test("a review-lane job shows why it is held, quoting the posting", async ({ pag
     page.getByRole("heading", { name: "Experience Gate Engineer", exact: true }),
   ).toBeVisible();
   // Held as role unconfirmed, and the experience requirement the rules could not confirm, quoted.
-  await expect(workspace(page).getByText("Check that the role is software")).toBeVisible();
+  await expect(workspace(page).getByText("Not sure it is your kind of job")).toBeVisible();
   await expect(workspace(page).getByText("Check: At least 3 years of total experience")).toBeVisible();
   await expect(workspace(page).getByText("“3+ years of professional experience”").first()).toBeVisible();
   await expect(
@@ -299,7 +299,7 @@ test("the review-reason facet shows only the held jobs of that reason and takes 
   await page.goto(viewer.url);
   await expect(page.getByRole("grid", { name: APPLY_GRID })).toBeVisible();
 
-  const chip = page.getByRole("button", { name: /^role unconfirmed 2 —/ });
+  const chip = page.getByRole("button", { name: /^Not sure it is your kind of job 2 —/ });
   await expect(chip).toBeVisible();
   await chip.click();
 
@@ -486,7 +486,7 @@ test("a job with no résumé says so in its row and in its workspace", async ({ 
   await expect(apply).toBeVisible();
 
   const row = apply.getByRole("row").filter({ hasText: "ML Engineer" });
-  await expect(row.getByText("No résumé built for this job")).toBeVisible();
+  await expect(row.getByText("No résumé built")).toBeVisible();
 
   await apply.getByRole("button", { name: /ML Engineer/ }).click();
   await expect(page.getByRole("heading", { name: "ML Engineer", exact: true })).toBeVisible();

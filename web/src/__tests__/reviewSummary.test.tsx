@@ -75,12 +75,12 @@ describe("the generated review sentence", () => {
   ];
 
   it("names every reason present, in count order, with its count", () => {
-    expect(reviewBreakdown(rows)).toBe("3 not evaluated, 2 role unconfirmed, 1 outside the US");
+    expect(reviewBreakdown(rows)).toBe("Not evaluated yet (3), Not sure it is your kind of job (2), Location is outside the US (1)");
   });
 
   it("states the lane total alongside the breakdown", () => {
     expect(reviewLaneSentence(rows)).toBe(
-      "6 held for a look: 3 not evaluated, 2 role unconfirmed, 1 outside the US.",
+      "6 held for a look: Not evaluated yet (3), Not sure it is your kind of job (2), Location is outside the US (1).",
     );
   });
 
@@ -95,7 +95,7 @@ describe("the generated review sentence", () => {
     await screen.findByRole("grid", { name: "No check held these back" });
 
     expect(
-      screen.getByText(/6 held for a look: 3 not evaluated, 2 role unconfirmed, 1 outside the US/),
+      screen.getByText(/6 held for a look: Not evaluated yet \(3\), Not sure it is your kind of job \(2\), Location is outside the US \(1\)/),
     ).toBeTruthy();
     // The old copy named two reasons and described none of these leads.
     expect(screen.queryByText(/will not positively call software — so it is not/)).toBeNull();
@@ -110,7 +110,7 @@ describe("the generated review sentence", () => {
 
     const note = screen.getByTitle(/held for a look/i);
     expect(note.getAttribute("title") ?? "").toContain(
-      "3 not evaluated, 2 role unconfirmed, 1 outside the US",
+      "Not evaluated yet (3), Not sure it is your kind of job (2), Location is outside the US (1)",
     );
   });
 });

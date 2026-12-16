@@ -83,7 +83,7 @@ export function JudgeAgreementPanel() {
       aria-label="Engine and judge agreement"
       className="flex flex-col gap-3"
     >
-      <h2 className="text-base text-fg">Deterministic engine vs LLM judge</h2>
+      <h2 className="text-sm text-fg">Deterministic engine vs LLM judge</h2>
       {Object.entries(data.lanes).map(([lane, runs]) => {
         const newest = runs[0];
         if (newest === undefined) return null;

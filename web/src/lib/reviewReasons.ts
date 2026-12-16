@@ -1,37 +1,17 @@
 import type { QueueRow, ReviewReason } from "../api/types";
+import { REASON_PLAIN } from "./jobStatus";
 
 /*
  * The WORDS for each review reason, and the counting the page's copy is generated from.
  *
- * The lane's heading paragraph and the band's `review` tooltip both hand-wrote two of the nine
- * reasons — "outside the US, or … not positively call software". On the measured day that
- * described none of the 149 leads under it: the lane held 108 `unevaluated` and 41
- * `role_unconfirmed`. Copy that enumerates a closed catalog by hand goes stale the first time the
- * catalog grows, and it did.
- *
- * `Record<ReviewReason, string>` and not a partial map: a member added server-side and mirrored in
- * `api/types.ts` is a compile error here rather than a lead that quietly vanishes from the
- * breakdown. These are the short LABELS — the filter chips and the lane summary; the plain-language
- * sentences a row and the workspace print live in `lib/jobStatus.REASON_PLAIN`, and
- * `reviewSummary.test.tsx` holds both catalogs to the same fifteen members.
+ * ONE catalog: the label a chip, a group heading and the lane summary print is `REASON_PLAIN[r].next`,
+ * the same line a list row prints, so one reason cannot read three ways. Copy that enumerates a
+ * closed catalog by hand goes stale the first time the catalog grows. `REASON_PLAIN` is a
+ * `Record<ReviewReason, ...>`, so a member added server-side is a compile error there.
  */
-export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
-  eligibility_unconfirmed: "eligibility unconfirmed",
-  experience_requirement: "experience requirement",
-  form_question_hard_stop: "form hard stop",
-  ineligible_verdict: "ineligible verdict",
-  judged_ineligible_verdict: "judged ineligible",
-  no_requirements_found: "nothing extracted",
-  non_us_location: "outside the US",
-  provider_employment_type: "not full-time",
-  revised_since_build: "revised since build",
-  role_gate_unmeasured: "role gate unmeasured",
-  role_unconfirmed: "role unconfirmed",
-  role_vetoed: "role vetoed",
-  seniority_above_band: "above the target band",
-  seniority_judged_above_band: "body reads senior",
-  unevaluated: "not evaluated",
-};
+export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = Object.fromEntries(
+  (Object.keys(REASON_PLAIN) as ReviewReason[]).map((reason) => [reason, REASON_PLAIN[reason].next]),
+) as Record<ReviewReason, string>;
 
 export interface ReasonCount {
   reason: ReviewReason;
@@ -60,10 +40,10 @@ export function countReviewReasons(rows: QueueRow[]): ReasonCount[] {
     .sort((a, b) => b.count - a.count);
 }
 
-/** `"108 not evaluated, 41 role unconfirmed"`, or `""` when nothing carries a known reason. */
+/** `"Not evaluated yet (108), Not sure it is your kind of job (41)"`, or `""` when nothing carries a known reason. */
 export function reviewBreakdown(rows: QueueRow[]): string {
   return countReviewReasons(rows)
-    .map(({ reason, count }) => `${count.toLocaleString()} ${REVIEW_REASON_LABELS[reason]}`)
+    .map(({ reason, count }) => `${REVIEW_REASON_LABELS[reason]} (${count.toLocaleString()})`)
     .join(", ");
 }
 

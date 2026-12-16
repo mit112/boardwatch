@@ -49,7 +49,7 @@ export function BuildEconomics() {
 
   return (
     <section aria-label="Résumé build economics" className="rounded-md bg-surface p-4">
-      <h2 className="text-base text-fg">Résumé build economics</h2>
+      <h2 className="text-sm text-fg">Résumé build economics</h2>
       <p className="mt-1 text-sm text-fg-2">
         {formatCount(totals.built)} résumés built, one per job at its first delivery.{" "}
         {formatCount(totals.applied)} were applied to ({formatFraction(totals.apply_rate)}).{" "}

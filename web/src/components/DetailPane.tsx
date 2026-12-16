@@ -123,7 +123,7 @@ function Section({
   return (
     <section {...(id === undefined ? {} : { id })} className="flex flex-col gap-3">
       <div>
-        <h3 className="text-base text-fg">{title}</h3>
+        <h3 className="text-sm text-fg">{title}</h3>
         {hint === undefined ? null : <p className="mt-0.5 text-sm text-fg-2">{hint}</p>}
       </div>
       {children}
@@ -316,7 +316,7 @@ function WhyThisStatus({
   const keywordTotal = classified.keywordsPresent.length + classified.keywordsAbsent.length;
   return (
     <details className="group rounded-md bg-surface-2">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-md px-4 text-base font-semibold text-fg [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-md px-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">
         Why this status?
         <Icon name="chevronDown" className="transition-transform group-open:rotate-180" />
       </summary>
@@ -804,10 +804,10 @@ export function DetailPane({
               {banner}
 
               <header>
-                <h2 id={TITLE_ID} className="text-2xl leading-tight font-bold text-fg">
+                <h2 id={TITLE_ID} className="text-lg leading-tight font-bold text-fg">
                   {row.title}
                 </h2>
-                <p className="mt-0.5 text-base text-fg-2">{row.company}</p>
+                <p className="mt-0.5 text-sm text-fg-2">{row.company}</p>
                 {where === null ? (
                   <p className="mt-1 text-sm text-fg-3">Location not listed</p>
                 ) : (
@@ -922,7 +922,7 @@ export function DetailPane({
                 * date when one is pinned, so a follow-up is never hidden by being folded.
                 */}
               <details className="group rounded-md bg-surface-2" open={row.follow_up != null}>
-                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-md px-4 text-base font-semibold text-fg [&::-webkit-details-marker]:hidden">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-md px-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">
                   <span>
                     Follow up later
                     {row.follow_up == null ? null : (
@@ -1030,7 +1030,7 @@ export function DetailPane({
                               <mark
                                 ref={mark}
                                 tabIndex={-1}
-                                className="rounded-sm bg-surface-3 text-fg shadow-[inset_0_-2px_0_0_var(--color-accent)]"
+                                className="rounded-sm bg-mark text-on-mark shadow-[inset_0_-2px_0_0_var(--color-fg-2)]"
                               >
                                 {body.slice(start, end)}
                               </mark>

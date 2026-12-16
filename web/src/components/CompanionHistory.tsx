@@ -15,7 +15,7 @@ function Table({ companion }: { companion: Companion }) {
   const columns = [...new Set(history.flatMap((h) => Object.keys(h.counts)))];
   return (
     <section aria-label={`${companion.name} history`} className="mt-6">
-      <h3 className="text-base text-fg">{companion.name}</h3>
+      <h3 className="text-sm text-fg">{companion.name}</h3>
       <p className="text-sm text-fg-2">
         {companion.state}: {companion.summary}
       </p>
@@ -71,7 +71,7 @@ export function CompanionHistory() {
   if (withHistory.length === 0) return null;
   return (
     <div>
-      <h2 className="text-lg font-semibold text-fg">Companion nights</h2>
+      <h2 className="text-base font-semibold text-fg">Companion nights</h2>
       {withHistory.map((c) => (
         <Table key={c.name} companion={c} />
       ))}
