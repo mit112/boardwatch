@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from boardwatch.core.clock import utcnow
 from boardwatch.core.yamlio import load_bundled
+from boardwatch.eligibility.literals import ODD_CASE, LiteralSet, may_match, required_literals
 from boardwatch.store.tables import extractions
 
 EXTRACTOR_REVISION = 1
@@ -56,8 +58,24 @@ class Taxonomy:
     # The career field the terms describe; `None` for an override that declares none.
     field: str | None
 
+    @cached_property
+    def _screened(self) -> tuple[tuple[TaxonomyPattern, tuple[LiteralSet, ...]], ...]:
+        return tuple((p, required_literals(p.regex)) for p in self.patterns)
+
     def extract(self, text: str) -> set[str]:
-        return {p.name for p in self.patterns if p.regex.search(text)}
+        """The names of the patterns found in `text`.
+
+        A pattern is searched for only when `text` holds one of the words any match of it must
+        contain (T421's prefilter, derived from the regex itself), so the answer is the same as
+        searching for all of them. Most JDs name a few of the 115 terms and the scans that find
+        nothing were nearly all of the cost.
+        """
+        if ODD_CASE.search(text):
+            return {p.name for p in self.patterns if p.regex.search(text)}
+        low = text.lower()
+        return {
+            p.name for p, sets in self._screened if may_match(low, sets) and p.regex.search(text)
+        }
 
     def categories(self) -> dict[str, str]:
         return {p.name: p.category for p in self.patterns}

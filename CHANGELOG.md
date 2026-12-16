@@ -35,6 +35,9 @@ All notable changes to this project are documented here. The format follows
 - **Reading a posting's requirements is about six times faster (T421).** The engine now skips a rule on every line that
   cannot contain it, which it works out from the rule itself. Results are identical. Re-reading every open posting after a
   rule change took about 50 minutes on a store of 700,000; expect well under a quarter of that.
+- **Reading the skill terms in a job description is about five times faster (T427).** A term is searched for only when the
+  text holds a word that term cannot match without. Results are identical. The web app's first queue load after a
+  restart did this for every listed job: about 10 of its 20 or more seconds on a list of 3,600.
 
 ### Fixed
 

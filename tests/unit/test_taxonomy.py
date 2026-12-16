@@ -1,3 +1,5 @@
+import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -5,7 +7,9 @@ from sqlalchemy import Engine, insert, select
 
 from boardwatch.extract.taxonomy import (
     EXTRACTOR_REVISION,
+    Taxonomy,
     TaxonomyError,
+    TaxonomyPattern,
     bundled_taxonomy_text,
     load_taxonomy,
     write_extraction,
@@ -13,6 +17,8 @@ from boardwatch.extract.taxonomy import (
 from boardwatch.store import tables
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting
+from tests.pipeline.test_eligibility_corpus import CASES
+from tests.unit.test_taxonomy_caveats import NEGATIVE, POSITIVE
 
 
 def test_bundled_taxonomy_has_115_patterns(tmp_path: Path) -> None:
@@ -185,3 +191,53 @@ def test_an_override_field_that_is_not_a_token_is_refused(tmp_path: Path, field:
     )
     with pytest.raises(TaxonomyError, match="field"):
         load_taxonomy(tmp_path)
+
+
+def _searched_one_by_one(taxonomy: Taxonomy, text: str) -> set[str]:
+    return {p.name for p in taxonomy.patterns if re.search(p.pattern, text, p.regex.flags)}
+
+
+def test_extract_finds_exactly_what_searching_every_pattern_finds(tmp_path: Path) -> None:
+    """The literal prefilter only skips searches that could not match: over every caveat
+    sentence, every corpus body, every term's own name, and each of those upper-cased."""
+    taxonomy = load_taxonomy(tmp_path)
+    bodies = [text for _name, text in (*POSITIVE, *NEGATIVE)]
+    bodies += [body for _id, body, *_rest in CASES]
+    bodies += [f"Experience with {p.name} is required." for p in taxonomy.patterns]
+    found: set[str] = set()
+    for body in bodies:
+        for text in (body, body.upper()):
+            expected = _searched_one_by_one(taxonomy, text)
+            assert taxonomy.extract(text) == expected, text[:120]
+            found |= expected
+    assert len(found) > 50  # the bodies really exercise the patterns
+
+
+def test_extract_keeps_a_match_lower_casing_would_hide(tmp_path: Path) -> None:
+    """U+017F LONG S matches `s` under IGNORECASE and lower-cases to itself, so the word the
+    prefilter looks for is not in the lowered text. Text holding such a character is searched in
+    full."""
+    taxonomy = load_taxonomy(tmp_path)
+    assert "TypeScript" in taxonomy.extract("We write Type\u017fcript in production.")
+
+
+def test_extract_searches_only_for_patterns_whose_words_are_present(tmp_path: Path) -> None:
+    taxonomy = load_taxonomy(tmp_path)
+    searched: list[str] = []
+
+    class Counting:
+        def __init__(self, pattern: TaxonomyPattern) -> None:
+            self.pattern, self.flags = pattern.regex.pattern, pattern.regex.flags
+            self._of = pattern
+
+        def search(self, text: str) -> object:
+            searched.append(self._of.name)
+            return self._of.regex.search(text)
+
+    counted = replace(
+        taxonomy,
+        patterns=tuple(replace(p, regex=Counting(p)) for p in taxonomy.patterns),  # type: ignore[arg-type]
+    )
+    assert counted.extract("We use Kafka.") == {"Kafka"}
+    assert "Kafka" in searched
+    assert len(searched) < len(taxonomy.patterns) / 4
