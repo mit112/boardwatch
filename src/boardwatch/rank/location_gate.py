@@ -45,6 +45,8 @@ from boardwatch.rank.location_data import (
     BUNDLED_PACKS,
     CITIES_BY_ISO3,
     COUNTRY_NAMES_BY_ISO3,
+    COUNTRY_PREFIXES,
+    FOREIGN_CITY_CODES,
     ISO3166_ALPHA2,
     NON_US_CITIES,
     NON_US_COUNTRIES,
@@ -58,7 +60,9 @@ from boardwatch.rank.location_data import (
 
 LocationClass = Literal["us", "non_us", "unknown"]
 
-_SEGMENT_SPLIT = re.compile(r"[;|/•]| or ", re.IGNORECASE)
+# " or " between places, never Oregon's code ("Lebanon, OR RDC 1436"). " & " joins two places
+# ("London & San Francisco"), and one US place is enough.
+_SEGMENT_SPLIT = re.compile(r"[;|/•]|(?<!,) (?:or|Or|OR) | & ")
 
 
 def _fold(text: str) -> str:
@@ -121,13 +125,26 @@ _SUBDIVISION_CODE_RE = re.compile(r",\s*([A-Z]{2})(?![A-Za-z])")
 # ("VNM06-01-Ho Chi Minh"), a dash prefix ("BGR-Varna"), or a parenthesised suffix
 # ("Remote (IND)"). UPPERCASE in the ORIGINAL text is required for the same reason
 # `_STATE_ABBREV_RE` requires it: a lowercase "can-do" must never read as Canada.
-_ISO3_PREFIX_RE = re.compile(r"^([A-Z]{3})(?:[-.]|\d)")
+_ISO3_PREFIX_RE = re.compile(r"^([A-Z]{3})(?:\s?[-.]|\d)")
 _ISO3_PAREN_RE = re.compile(r"\(([A-Z]{3})\)\s*$")
 # The LAST comma component, exactly three uppercase letters as written ("Dublin, IRL",
 # "San Francisco,CRI"). Uppercase-only is what keeps the English words "Can", "Per" and "Ind"
 # from ever reading as Canada, Peru and India. Checked against `NON_US_ISO3_SUFFIX`, a curated
 # inclusion list, because a US location can also end in an uppercase code ("Remote, EST").
-_ISO3_SUFFIX_RE = re.compile(r",\s*([A-Z]{3})\s*$")
+# A postal code may follow it ("Vantaa, FIN, 01740").
+_ISO3_SUFFIX_RE = re.compile(r",\s*([A-Z]{3})\s*(?:,\s*[\d\s-]+)?$")
+# A pack's subdivision code where a provider writes it without the comma: before the city
+# ("OH - Lima", "WI-Sun Prairie") or after it ("Olathe KS", "ARP Manchester MI").
+_CODE_FIRST_RE = re.compile(r"^([A-Z]{2})\s?-\s?(?=[A-Z][a-z])")
+# "NE" inside an address is a street ("32 Ave NE, Calgary").
+_CODE_LAST_RE = re.compile(r"(?<=[a-z])\s([A-Z]{2})(?:$|(?<!NE)(?=,|\s\d{5}))")
+# State codes a foreign office is as likely to mean as its own country's code ("DE - Koeln", "CA -
+# Guelph"): without a comma they count only beside a place the pack knows.
+_SHARED_CODES = frozenset({"AR", "CA", "CO", "DE", "IL", "IN"})
+_COUNTRY_PREFIX_RE = re.compile(r"^([A-Z]{2})\s?[-,]\s?(?=\S)")
+_CANADA_PREFIX_RE = re.compile(r"^CA[-,\s]+(?:AB|BC|MB|NB|NL|NS|ON|PE|QC|SK)[-,\s]")
+# A foreign region whose name holds a US state's.
+_FALSE_SUBDIVISION = "baja california"
 
 
 def _country_code(segment: str) -> str | None:
@@ -166,13 +183,31 @@ def _compiled(pack: CountryPack) -> _CompiledPack:
     )
 
 
+def _uncommaed_code(pack: _CompiledPack, segment: str, low: str) -> bool:
+    """A subdivision code beside its city with no comma, unless the city is the code's own country's
+    ("IN - Bangalore") or the code is a shared one and nothing the pack knows stands beside it."""
+    match = _CODE_FIRST_RE.match(segment) or _CODE_LAST_RE.search(segment)
+    if match is None or match.group(1).casefold() not in pack.subdivision_codes:
+        return False
+    code = match.group(1)
+    cities = _named(_CITY_RE, _CITY_TO_ISO3, low)
+    countries = _named(_COUNTRY_NAME_RE, _COUNTRY_NAME_TO_ISO3, low)
+    if any(ISO3166_ALPHA2.get(iso3) == code for iso3 in cities | countries):
+        return False
+    if code in _SHARED_CODES:
+        known = pack.cities is not None and pack.cities.search(low) is not None
+        return known or bool(cities | countries)
+    return low.split()[0] not in POLICY_ONLY
+
+
 def _strong_signal(pack: _CompiledPack, segment: str, low: str) -> bool:
+    low = low.replace(_FALSE_SUBDIVISION, " ")
     if pack.strong is not None and pack.strong.search(low):
         return True
     return any(
         match.group(1).casefold() in pack.subdivision_codes
         for match in _SUBDIVISION_CODE_RE.finditer(segment)
-    )
+    ) or _uncommaed_code(pack, segment, low)
 
 
 def _weak_signal(pack: _CompiledPack, segment: str, low: str) -> bool:
@@ -186,12 +221,37 @@ def _named(pattern: re.Pattern[str], to_iso3: dict[str, frozenset[str]], low: st
     return {code for match in pattern.finditer(low) for code in to_iso3[match.group(0)]}
 
 
+def _explicit_country(segment: str) -> frozenset[str]:
+    """The country a segment states outright, where a code beside it would say otherwise.
+
+    "Madrid, MD, Spain": the last of three parts is a country and the two letters before it are its
+    own region's. "Tbilisi, Georgia": the city says which Georgia. "MX-BCN-MEXICALI" and
+    "CA,ON,Markham": a country prefix. A US state NAME is never outranked ("New York, Toronto,
+    Canada").
+    """
+    parts = [part.strip() for part in segment.split(",")]
+    if len(parts) == 3 and re.fullmatch(r"[A-Z]{2}", parts[1]):
+        named = _COUNTRY_NAME_TO_ISO3.get(_fold(parts[2]))
+        if named is not None:
+            return named
+    if _fold(parts[-1]) == "georgia" and "GEO" in _CITY_TO_ISO3.get(_fold(parts[0]), _NOWHERE):
+        return frozenset({"GEO"})
+    if _CANADA_PREFIX_RE.match(segment):
+        return frozenset({"CAN"})
+    prefix = _COUNTRY_PREFIX_RE.match(segment)
+    iso3 = COUNTRY_PREFIXES.get(prefix.group(1)) if prefix is not None else None
+    return _NOWHERE if iso3 is None else frozenset({iso3})
+
+
 def _resolve_segment(segment: str, packs: tuple[_CompiledPack, ...]) -> frozenset[str]:
     low = _fold(segment)
     if not low or low in POLICY_ONLY:
         return _NOWHERE
     if low in AMBIGUOUS_REGIONS:  # "Americas" / "Worldwide" — includes the US, undecidable
         return _NOWHERE
+    explicit = _explicit_country(segment.strip())
+    if explicit:
+        return explicit
     # A pack's STRONG signals (country marker, bare country token, subdivision code or name)
     # are checked BEFORE any foreign token, so a US town that shares a foreign name — "Vienna,
     # VA", "Athens, GA", "Lebanon, NH", "Mexico, MO" — is kept, not silently dropped. This
@@ -213,12 +273,22 @@ def _resolve_segment(segment: str, packs: tuple[_CompiledPack, ...]) -> frozense
         _CITY_RE, _CITY_TO_ISO3, low
     )
     if named:
+        # "San Francisco, Palo Alto, Toronto": two pack cities beside a foreign one are a list of
+        # offices, not one foreign place that shares a name.
+        for pack in packs:
+            if pack.cities is not None and len(set(pack.cities.findall(low))) > 1:
+                return frozenset(named) | {pack.iso3}
         return frozenset(named)
     # After every strong signal above, so "USA-GA-Remote Location" has already resolved US and a
     # US state code in the same shape can never reach here. BEFORE the pack cities, so an
-    # explicit country code beats a curated city name: "Kirkland, QC, CAN" is Quebec.
+    # explicit country code beats a curated city name: "Kirkland, QC, CAN" is Quebec. A code in
+    # front or in brackets does not: "Indianapolis (IND)" and "AUS - Austin" are airports.
     code = _country_code(segment)
     if code is not None:
+        if _ISO3_SUFFIX_RE.search(segment.strip()) is None:
+            for pack in packs:
+                if pack.cities is not None and pack.cities.search(low):
+                    return frozenset({pack.iso3})
         return frozenset({code})
     regions = _named(_REGION_RE, _REGION_TO_ISO3, low)
     if regions:
@@ -233,26 +303,32 @@ def _resolve_segment(segment: str, packs: tuple[_CompiledPack, ...]) -> frozense
 
 
 def _city_country(segment: str) -> str | None:
-    """Read a two-letter suffix only when the preceding city corroborates it."""
-    prefix, comma, suffix = segment.rpartition(",")
-    code = suffix.strip()
-    if comma and len(code) == 2:
-        city = _fold(prefix.rpartition(",")[2])
-        for iso3 in _CITY_TO_ISO3.get(city, _NOWHERE):
-            if ISO3166_ALPHA2.get(iso3) == code:
+    """A two-letter suffix read as a country, when a city before it is catalogued in that country
+    ("Bangalore, IN", "Toronto, ON, CA") or no US state has the code ("San Jose, CR").
+
+    "Bangalore, IN" read as Indiana until T424, because nothing corroborated the code (D-251). A
+    city catalogued in the code's own country does."""
+    *places, suffix = (part.strip() for part in segment.split(","))
+    if not places or len(suffix) != 2:
+        return None
+    if (_fold(places[-1]), suffix) in FOREIGN_CITY_CODES:
+        return FOREIGN_CITY_CODES[_fold(places[-1]), suffix]
+    for place in places:
+        for iso3 in _CITY_TO_ISO3.get(_fold(place), _NOWHERE):
+            if ISO3166_ALPHA2.get(iso3) == suffix:
                 return iso3
-    return None
+    return COUNTRY_PREFIXES.get(suffix)
 
 
 def resolve_countries(
-    locations: Sequence[str], packs: Sequence[CountryPack] = BUNDLED_PACKS,
-    *, disambiguate_subdivisions: bool = False,
+    locations: Sequence[str], packs: Sequence[CountryPack] = BUNDLED_PACKS
 ) -> frozenset[str]:
     """The ISO-3 countries a posting's locations name; empty when none can be resolved.
 
     `packs` is in PRECEDENCE order: when two packs both claim a segment, the first one wins,
     so a caller that puts the tenant's target countries first gets the target-first reading.
-    Authorization disambiguates "Bangalore, IN" before the Indiana fallback that ranking keeps.
+    "Bangalore, IN" is India: the city is catalogued in one country and the code is that country's
+    (T424; D-251 read it as Indiana, fail-open, when nothing corroborated the code).
     Policy-only segments ("Hybrid", "Remote") are skipped so a real place beside them decides.
     """
     compiled = tuple(_compiled(pack) for pack in packs)
@@ -261,7 +337,7 @@ def resolve_countries(
         for segment in _SEGMENT_SPLIT.split(location):
             if segment.strip().casefold() in POLICY_ONLY:
                 continue
-            if disambiguate_subdivisions and (country := _city_country(segment)):
+            if country := _city_country(segment):
                 found.add(country)
                 continue
             found |= _resolve_segment(segment, compiled)

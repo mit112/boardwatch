@@ -382,4 +382,4 @@ def test_country_code_disambiguation_preserves_subdivisions_and_other_locations(
     assert countries_of(["Indianapolis, IN"]) == US
     assert countries_of(["St. John's, NL"]) == CANADA
     assert countries_of(["Bangalore, IN / Amsterdam, NL", "Austin, TX"]) == {"IND", "NLD", "USA"}
-    assert classify_location(["Bangalore, IN"]) == "us"
+    assert classify_location(["Bangalore, IN"]) == "non_us"
