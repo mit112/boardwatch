@@ -59,6 +59,9 @@ All notable changes to this project are documented here. The format follows
   path with none, sponsorship for an export licence, "some positions require citizenship", another level's years
   ("Senior Software Engineer: 5+ years"), and a list under a heading such
   as "Ideally, you'll also have:" or "Preferred Education, Experience, & Skills".
+- **A benefit that grows with your years at the company is no longer read as an experience bar (T433).** "Increases after 3 years
+  of service" rejected the job. Lists under "Preferred background" and "Desired Skill Sets" are read as preferences, and a shop's
+  "Front End Lead Full Time" is no longer read as a software job.
 - **Reading a posting's requirements is about six times faster (T421).** The engine now skips a rule on every line that
   cannot contain it, which it works out from the rule itself. Results are identical. Re-reading every open posting after a
   rule change took about 50 minutes on a store of 700,000 and now takes about 32, measured on 717,623 postings on a busy

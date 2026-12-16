@@ -731,8 +731,9 @@ _LEADING_LABEL = re.compile(r"[^:\n]{1,60}:")
 # part may open with `technical`/`professional` (`Preferred Technical and Professional Experience`).
 _HEDGE_HEADING_NOUN = (
     r"(?:(?:technical|professional)\s+(?:and\s+)?)*"
-    r"(?:qualifications?|skills?|requirements?|experiences?|knowledge|abilities|attributes|"
-    r"competencies|education|expertise|background|certifications?|capabilities|aptitudes|training)"
+    r"(?:qualifications?|skill[\s-]?sets?|skills?|requirements?|experiences?|knowledge|abilities|"
+    r"attributes|competencies|education|expertise|background|certifications?|capabilities|"
+    r"aptitudes|training)"
 )
 _HEDGE_HEADING = re.compile(
     r"^[\s•‣●\-\*]*(?:preferred|desired|desirable|bonus|nice[\s-]to[\s-]have)"
@@ -816,6 +817,25 @@ _IDEALLY = re.compile(r"ideally", re.IGNORECASE)
 _BEYOND_HEADING = re.compile(
     r"you\s*(?:['’]ll|will)\s+go\s+above\s+and\s+beyond\s+our\s+minimum\s+"
     r"(?:requirements|qualifications)\s+if\s+you(?:\s+(?:have|possess)(?:\s+an?)?)?\s*(?:\.{2,3}|…)?",
+    re.IGNORECASE,
+)
+# T433: the sentence-case twin of `Preferred Background`, which the header test rejects for its
+# lowercase noun (Databento, 16 postings). Closed on the whole line and on ONE noun, on purpose:
+# `Desired skills` / `Preferred experience` read the same way, but a preference that is read as a
+# heading reaches past any later binding heading the reader does not know, and two of the first
+# eight such postings lost a real bar that way.
+# `Preferred skills and experience` stays content (H104).
+_SENTENCE_PREFERENCE_HEADING = re.compile(
+    r"(?:preferred|desired|desirable)\s+background", re.IGNORECASE
+)
+# T433: `What you'll need:` and sentence-case `Required skills` open the employer's bar, so they END
+# a preferred list. The header test rejects them for their lowercase words, and the preference above
+# them then reached past them and hedged real bars. Closed on the whole line.
+_NEED_HEADING = re.compile(
+    r"what\s+you(?:['\u2019]ll|\s+will)?\s+need"
+    r"(?:\s+to\s+(?:succeed|have|bring|be\s+successful))?|"
+    rf"(?:required|mandatory|must[\s-]have)\s+{_HEDGE_HEADING_NOUN}"
+    rf"(?:\s*(?:,|/|&|and)\s*{_HEDGE_HEADING_NOUN})*",
     re.IGNORECASE,
 )
 # `Preferred Education, Experience, & Skills`: a comma list of the closed section nouns. The header
@@ -1031,8 +1051,14 @@ def _classify_heading_line(line: str) -> str | None:
     # must win over the leading-label fallback that used to resurrect it (the colon hole).
     if _BARE_SUBLABEL.match(inner) is not None and _LABEL_BINDS.search(inner) is None:
         return "sublabel"
-    if _IDEALLY_HEADING.fullmatch(inner) or _BEYOND_HEADING.fullmatch(inner):
+    if (
+        _IDEALLY_HEADING.fullmatch(inner)
+        or _BEYOND_HEADING.fullmatch(inner)
+        or _SENTENCE_PREFERENCE_HEADING.fullmatch(inner)
+    ):
         return "preference"
+    if _NEED_HEADING.fullmatch(inner) is not None:
+        return "terminator"
     if (listed := _COMMA_HEADING.fullmatch(inner)) is not None:
         return "preference" if listed["preference"] else "terminator"
     # MIXED before preference, in either order: a heading that names both a preference

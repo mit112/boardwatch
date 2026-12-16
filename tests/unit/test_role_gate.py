@@ -513,6 +513,12 @@ class TestOwnerRulingTeamLeader:
         # Walmart's store-floor forms.
         "(USA) Front End Coach",
         "(CAN) Front End Checkout Team Associate",
+        # T433: BJ's Wholesale Club (23 open rows) and Marshalls, whose body is a store shift.
+        "Front End Lead Full Time",
+        "Front End Lead Part Time",
+        "Front End Lead Full TIme",
+        "$1000 Sign On Bonus Front End Lead Full Time",
+        "Front End Lead (Customer Experience Coordinator)",
     ])
     def test_a_store_front_end_title_is_vetoed(self, title: str) -> None:
         verdict, reason = role_verdict(title)
@@ -522,6 +528,14 @@ class TestOwnerRulingTeamLeader:
         "Front End Tech Lead",  # the rescue's `lead` head noun exists for exactly this title
         "Frontend Team Leader",  # pinned software above; the store deny must not reach it
         "Front End Developer Trainee",  # `trainee` drops the rescue, the signal still carries it
+        # T433: the shift tail vetoes only `lead` itself, never an engineer or a tech lead.
+        "Front End Lead Engineer - Full Time",
+        "React Frontend Lead Full-Time",
+        "Angular Front End Lead Full Time - Remote",
+        "Frontend Lead (Customer Experience Platform)",
+        "Front End Development Lead",
+        "Front-End Tech Lead – Angular & Accessibility || Des Moines, IA",
+        "Senior Front End Developer Part Time",
     ])
     def test_the_store_deny_spares_a_real_front_end_role(self, title: str) -> None:
         verdict, reason = role_verdict(title)

@@ -222,6 +222,13 @@ _DENY_CLINICAL: tuple[str, ...] = tuple([
     r"community\s+health\s+worker|home\s+health\s+aide|dietary\s+aide)\b",
 ])
 
+# T433: BJ's "Front End Lead Full Time" / "... Part Time" and Marshalls' "Front End Lead (Customer
+# Experience Coordinator)" are shop jobs. The WHOLE title, because any other word beside it can name
+# a software job ("React Frontend Lead Full-Time").
+_SHOP_LEAD = (
+    r"^(?:\$[\d,]+\s+sign[\s-]on\s+bonus\s+)?front[\s-]?end\s+lead\s+"
+    r"(?:(?:full|part)[\s-]*time|\(customer\s+experience\s+coordinator\))\s*$"
+)
 # Food, retail, hospitality, front desk.
 _DENY_SERVICE: tuple[str, ...] = tuple([
     r"\bchef\b|\bcook\b|\bbarista\b|\bbartender\b|\bbaker\b|\bbutcher\b|\bdishwasher\b",
@@ -243,6 +250,8 @@ _DENY_SERVICE: tuple[str, ...] = tuple([
     # is spelled with a separator on purpose: "Frontend Team Leader" is a pinned software title
     # and stays clear, while the two-word store form is what retail HR writes.
     r"\bfront[\s-]?end\s+(?:lead\s+trainee|coach|checkout|cashier|clerk)\b|"
+    # T433: a whole-title shop lead (the rescue has the same guard, or it would skip this deny).
+    rf"{_SHOP_LEAD}|"
     r"\bfront[\s-]end\s+team\s+lead(?:er)?\b|\btrainee,\s+front[\s-]?end\b",
     # T423: store, kitchen and hotel heads. The largest are the merchandisers and demonstrators
     # (9,400 open rows) and "Delivery Expert", which the judge read as eligible entry-level jobs.
@@ -630,7 +639,9 @@ _TITLE_SWE_RESCUE = (
     # track, 47 open rows -- matched `front end ... lead` and, the rescue being unconditional,
     # reached the apply lane with tailored PDFs (D-487). A software title that says `trainee`
     # loses only the RESCUE; "Front End Developer Trainee" is still carried by the signal.
-    r"^(?!.*\btrainee\b).*?\b(front[\s-]?end|frontend)\b.{0,30}"
+    r"^(?!.*\btrainee\b)"
+    rf"(?!{_SHOP_LEAD})"
+    r".*?\b(front[\s-]?end|frontend)\b.{0,30}"
     r"\b(?:(?:engineer|developer|architect|programmer)\w*|lead)\b|"
     # ...and the same pair in the other order ("AI/ML Agent Engineer - Front-End Focus").
     r"^(?!.*\btrainee\b).*?\b(?:(?:engineer|developer|architect|programmer)\w*|lead)\b.{0,30}"
