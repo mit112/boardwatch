@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import os
 from collections import deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
@@ -78,9 +78,14 @@ PARALLEL_THRESHOLD = 500
 # Postings per worker task: one posting each made the hand-off between processes a visible share.
 TASK_SIZE = 10
 TASKS_AHEAD_PER_WORKER = 6
+# Bodies read per query while evaluating. A re-key has every open posting pending, and holding all
+# their bodies at once was several GB of the stage's peak memory.
+BODY_READ_SIZE = 1000
 
+# (posting version id, the countries the posting's location names)
+_Pending = tuple[int, frozenset[str]]
 # (posting version id, body, the countries the posting's location names)
-_Pending = tuple[int, str, frozenset[str]]
+_Posting = tuple[int, str, frozenset[str]]
 
 
 @dataclass
@@ -106,7 +111,10 @@ def _pending(
     first_seen_since: datetime | None = None,
 ) -> list[_Pending]:
     """Current versions of OPEN postings with no evaluation for the CURRENT input identity, as
-    (version id, body, the countries the posting's location names).
+    (version id, the countries the posting's location names).
+
+    Never the bodies: sorting them with the ids cost more than the read itself, and `_with_bodies`
+    reads them as they are needed.
 
     ONE query, an anti-join, mirroring extract/preflight.py:63-81. The `newer` correlated
     EXISTS restricts to each posting's newest version exactly as current_posting_versions
@@ -131,16 +139,33 @@ def _pending(
         .exists()
     )
     stmt = (
-        select(posting_versions.c.id, posting_versions.c.body_text, postings.c.locations_json)
+        select(posting_versions.c.id, postings.c.locations_json)
         .join(postings, posting_versions.c.posting_id == postings.c.id)
         .where(current_open_version(first_seen_since), ~evaluated)
         .order_by(posting_versions.c.id)
     )
     with engine.connect() as conn:
         return [
-            (int(row.id), str(row.body_text), countries_of(row.locations_json))
+            (int(row.id), countries_of(row.locations_json))
             for row in conn.execute(stmt).all()
         ]
+
+
+def _with_bodies(engine: Engine, pending: Sequence[_Pending]) -> Iterator[_Posting]:
+    """Each pending posting with its body, in order, read BODY_READ_SIZE at a time.
+
+    A stored version's body never changes, so reading it after the pending scan reads the same text.
+    Each read closes its connection before yielding: a read transaction held open across the
+    caller's writes would stop SQLite from checkpointing the WAL."""
+    for start in range(0, len(pending), BODY_READ_SIZE):
+        chunk = pending[start : start + BODY_READ_SIZE]
+        stmt = select(posting_versions.c.id, posting_versions.c.body_text).where(
+            posting_versions.c.id.in_([version_id for version_id, _countries in chunk])
+        )
+        with engine.connect() as conn:
+            bodies = {int(row.id): str(row.body_text) for row in conn.execute(stmt)}
+        for version_id, countries in chunk:
+            yield version_id, bodies[version_id], countries
 
 
 def engine_facts(raw: object, config_dir: Path) -> Facts:
@@ -261,7 +286,7 @@ def _init_worker(
     _WORKER_INPUTS = (facts, policy, catalog)
 
 
-def _evaluate_in_worker(task: Sequence[_Pending]) -> list[EvaluationResult]:
+def _evaluate_in_worker(task: Sequence[_Posting]) -> list[EvaluationResult]:
     """One task's verdicts, in a child and in its order. Returns the RESULTS only.
 
     Not the InputIdentity: it carries `rules_snapshot` and `profile_snapshot`, so returning
@@ -279,22 +304,23 @@ def _evaluate_in_worker(task: Sequence[_Pending]) -> list[EvaluationResult]:
 
 
 def _evaluated_ahead(
-    pool: ProcessPoolExecutor, pending: Sequence[_Pending], workers: int
+    pool: ProcessPoolExecutor, with_bodies: Iterable[_Posting], workers: int
 ) -> Iterator[EvaluationResult]:
     """Every pending posting's result, in order, evaluated AHEAD of the caller's writes.
 
     The writes are serial and in the parent. Evaluating a batch, then writing it, left every worker
     idle for the write and waiting on the batch's slowest posting; here the next tasks are already
     running. The window bounds how many results wait in memory."""
-    starts = iter(range(0, len(pending), TASK_SIZE))
+    source = iter(with_bodies)
+    tasks = iter(lambda: list(islice(source, TASK_SIZE)), [])
     window = deque(
-        pool.submit(_evaluate_in_worker, pending[start : start + TASK_SIZE])
-        for start in islice(starts, workers * TASKS_AHEAD_PER_WORKER)
+        pool.submit(_evaluate_in_worker, task)
+        for task in islice(tasks, workers * TASKS_AHEAD_PER_WORKER)
     )
     while window:
         yield from window.popleft().result()
-        if (start := next(starts, None)) is not None:
-            window.append(pool.submit(_evaluate_in_worker, pending[start : start + TASK_SIZE]))
+        if (task := next(tasks, None)) is not None:
+            window.append(pool.submit(_evaluate_in_worker, task))
 
 
 def run_eligibility(
@@ -407,12 +433,13 @@ def run_eligibility(
         if count > 1 and len(pending) >= parallel_threshold
         else None
     )
+    with_bodies = _with_bodies(engine, pending)
     evaluated = (
-        _evaluated_ahead(pool, pending, count)
+        _evaluated_ahead(pool, with_bodies, count)
         if pool is not None
         else (
             evaluate(body_text, facts, policy, catalog, countries)
-            for _id, body_text, countries in pending
+            for _id, body_text, countries in with_bodies
         )
     )
     try:
@@ -422,7 +449,7 @@ def run_eligibility(
             # The write stays SERIAL and in the parent: one commit per batch, so a crash
             # between batches leaves a consistent, resumable state exactly as before.
             with engine.begin() as conn:
-                for (posting_version_id, _body, _countries), result in zip(
+                for (posting_version_id, _countries), result in zip(
                     chunk, results, strict=True
                 ):
                     identity = build_identity(
