@@ -8,7 +8,7 @@ import type { FastRejections as FastRejectionsData } from "../api/types";
 import { FastRejections } from "../components/FastRejections";
 
 /*
- * T400: the Outcomes panel's list of fast rejections. Every expected line is read off the
+ * T400: the "Rejected within two days" panel. Every expected line is read off the
  * fixture by hand. The wording is the ticket's: "possible unstated requirement", never a verdict.
  */
 
@@ -78,10 +78,14 @@ beforeEach(() => {
 it("lists each fast rejection with the rules that abstained, never as a verdict", async () => {
   vi.mocked(getFastRejections).mockResolvedValue(report());
   render(<FastRejections />);
-  const section = await screen.findByRole("region", { name: "Fast rejections" });
+  const section = await screen.findByRole("region", { name: "Rejected within two days" });
+  // One short sentence at rest; the longer one, with the wording, is in "How this is counted".
+  expect(
+    within(section).getByText("An answer that fast usually comes from an automated screen."),
+  ).toBeDefined();
   expect(
     within(section).getByText(
-      "3 applications were rejected within 48 h of submitting. An answer that fast usually comes from an automated screen. Below are the rules that could not decide on each posting: a possible unstated requirement, never a verdict. If one names a fact you can state, add it to your profile.",
+      "3 applications were rejected within 48 h of submitting. Each is shown with the rules that could not decide on its job: a possible unstated requirement, never a verdict. If one names a fact you can state, add it to your profile.",
     ),
   ).toBeDefined();
   expect(
@@ -97,22 +101,24 @@ it("lists each fast rejection with the rules that abstained, never as a verdict"
   // Group D follow-up 17: the family counts mix current and historical evaluations.
   expect(
     within(section).getByText(
-      "1 of the 2 evaluations below is historical: made with an earlier profile or rules catalog.",
+      "1 of the 2 evaluations is historical: made with an earlier profile or rules catalog.",
     ),
   ).toBeDefined();
   const rows = within(section).getByRole("list", { name: "Fast rejections by application" });
   const items = Array.from(rows.querySelectorAll(":scope > li"));
   expect(items).toHaveLength(3);
   expect(items[0]?.textContent).toBe(
-    "Acme — SWE · rejected after 30.0 h · stored evaluation, not the current one" +
+    "Acme — SWE30.0 hStored evaluation, not the current one" +
       "work_authorization:needs_sponsorship (required): missing fact work_authorization.needs_sponsorship" +
       "clearance:active (preferred): no reason recorded",
   );
   expect(items[1]?.textContent).toBe(
-    "Beta — SRE · rejected after 12.3 h · current evaluationNo rule abstained on this posting.",
+    "Beta — SRE12.3 hCurrent evaluationNo rule abstained on this job.",
   );
+  // "No evaluation of the version sent" is true of most rows, so a row does not repeat it: the
+  // closed "How this is counted" says how many have none.
   expect(items[2]?.textContent).toBe(
-    "Posting not recorded · rejected after 5.0 h · no evaluation of the version sent",
+    "Job not recorded5.0 h",
   );
 });
 
@@ -128,7 +134,7 @@ it("says so when nothing was rejected that fast", async () => {
     }),
   );
   render(<FastRejections />);
-  const section = await screen.findByRole("region", { name: "Fast rejections" });
+  const section = await screen.findByRole("region", { name: "Rejected within two days" });
   expect(section.textContent).toContain(
     "No application was rejected within 48 h of submitting.",
   );

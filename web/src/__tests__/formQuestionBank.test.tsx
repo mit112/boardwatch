@@ -39,10 +39,11 @@ it("lists each question with its count and answered state, in the order served",
   const rows = within(section)
     .getAllByRole("listitem")
     .map((r) => r.textContent);
-  expect(rows).toEqual(["Unanswered3Desired salary?", "Answered4Are you authorized?"]);
-  expect(section.textContent).toMatch(/2 questions across 4 open eligible forms, 1 unanswered\./);
+  expect(rows).toEqual(["Desired salary?Unanswered3", "Are you authorized?Answered4"]);
+  expect(section.textContent).toMatch(/2 questions on 4 eligible forms\./);
+  expect(within(section).getByText("1 unanswered")).toBeDefined();
   // Abstaining forms are named apart, not folded into the 4.
-  expect(section.textContent).toMatch(/Abstaining forms \(3\) are not counted/);
+  expect(section.textContent).toMatch(/3 undecided forms are not counted/);
   expect(within(section).queryByRole("alert")).toBeNull();
 });
 
@@ -58,7 +59,8 @@ it("says so, and marks no question, when the answers file could not be read", as
   const section = await screen.findByRole("region", { name: "Form questions" });
   expect(within(section).getByRole("alert").textContent).toMatch(/could not be read/);
   expect(within(section).getByText("Unknown")).toBeDefined();
-  expect(section.textContent).toMatch(/2 questions across 4 open eligible forms\. Abstaining/);
+  expect(section.textContent).toMatch(/2 questions on 4 eligible forms\./);
+  expect(section.textContent).not.toMatch(/\d unanswered/);
 });
 
 it("reports a failed load instead of vanishing", async () => {

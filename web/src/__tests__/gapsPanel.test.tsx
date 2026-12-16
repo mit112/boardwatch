@@ -67,16 +67,20 @@ it("prints the population, the no-requirements count and a row per term with its
   const section = await loaded();
   expect(getGaps).toHaveBeenCalledWith(30);
   expect(section.textContent).toContain(
-    "23 leads delivered in the last 30 days (apply 15, review 6, closed 2), ineligible ones left out.",
+    "23 jobs delivered in the last 30 days.",
   );
+  expect(section.textContent).toContain("15 are on the apply list, 6 in review and 2 closed. Ineligible jobs are left out.");
   expect(section.textContent).toContain("No recognizable requirements: 3");
   expect(section.textContent).toContain("Your bullets and skill groups already claim 4 of the terms asked for");
   expect(within(section).getByRole("row", { name: /^Kubernetes/ }).textContent).toBe(
-    "Kubernetes1260%apply, reviewNot on itPlatform Engineer at Birch (opens in a new tab)",
+    "Kubernetes1260%apply, reviewNot on it1 example",
   );
   expect(within(section).getByRole("row", { name: /^Rust/ }).textContent).toBe(
-    "Rust315%closedOn it, not as a skill—",
+    "Rust315%closedOn it, not as a skillNone",
   );
+  // The examples are not drawn until the row is opened.
+  expect(within(section).queryByRole("link", { name: /Platform Engineer at Birch/ })).toBeNull();
+  fireEvent.click(within(section).getByRole("button", { name: "Examples for Kubernetes" }));
   const link = within(section).getByRole("link", { name: /Platform Engineer at Birch/ });
   expect(link.getAttribute("href")).toBe("https://boards.test/101");
   expect(link.getAttribute("target")).toBe("_blank");
@@ -97,11 +101,11 @@ it("sorts by a header and says which way in aria-sort", async () => {
   render(<GapsPanel />);
   const section = await loaded();
   const header = (name: string) => within(section).getByRole("columnheader", { name: new RegExp(`^${name}`) });
-  expect(header("Leads").getAttribute("aria-sort")).toBe("descending");
+  expect(header("Jobs").getAttribute("aria-sort")).toBe("descending");
   expect(header("Term").getAttribute("aria-sort")).toBe("none");
   fireEvent.click(within(header("Term")).getByRole("button"));
   expect(header("Term").getAttribute("aria-sort")).toBe("ascending");
-  expect(header("Leads").getAttribute("aria-sort")).toBe("none");
+  expect(header("Jobs").getAttribute("aria-sort")).toBe("none");
   expect(termNames(section)).toEqual(["Kubernetes", "Rust"]);
   fireEvent.click(within(header("Term")).getByRole("button"));
   expect(header("Term").getAttribute("aria-sort")).toBe("descending");
@@ -113,7 +117,7 @@ it("names a rising term with both shares and both counts", async () => {
   render(<GapsPanel />);
   const section = await loaded();
   const rising = within(section).getByRole("list", { name: "Rising terms" });
-  expect(rising.textContent).toBe("Kubernetes: 11% → 60% (2 of 18 → 12 of 20 leads), not on your résumé");
+  expect(rising.textContent).toBe("Kubernetes: 11% → 60% (2 of 18 → 12 of 20 jobs), not on your résumé");
 });
 
 it("says no term rose when none did", async () => {
@@ -132,7 +136,7 @@ it("prints both counts and too few leads to compare when a window is thin", asyn
   const section = await loaded();
   expect(within(section).queryByRole("list", { name: "Rising terms" })).toBeNull();
   expect(section.textContent).toContain(
-    "These 30 days: 20 leads that named a term; the previous 30 days: 9. Too few leads to compare: each window needs 10.",
+    "These 30 days: 20 jobs that named a term; the previous 30 days: 9. Too few jobs to compare: each window needs 10.",
   );
 });
 
@@ -156,7 +160,7 @@ it("says so when nothing was delivered in the window", async () => {
   });
   render(<GapsPanel />);
   const section = await loaded();
-  expect(section.textContent).toContain("No lead was delivered in the last 30 days.");
+  expect(section.textContent).toContain("No job was delivered in the last 30 days.");
   expect(within(section).queryByRole("table")).toBeNull();
 });
 

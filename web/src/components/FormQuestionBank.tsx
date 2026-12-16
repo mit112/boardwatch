@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { getFormQuestionBank } from "../api/client";
 import type { FormQuestionBank } from "../api/types";
+import { Panel } from "./desk/DeskFrame";
 
 /*
  * T312: the questions employers ask most across open, eligible postings, and whether a standing
@@ -36,48 +37,52 @@ export function FormQuestionBankPanel() {
 
   if (failed) {
     return (
-      <section aria-label="Form questions" className="mt-8 rounded-md bg-surface p-4 text-sm text-fg-2">
-        Form questions could not be loaded.
-      </section>
+      <Panel title="Form questions">
+        <p className="text-sm text-fg-2">Form questions could not be loaded.</p>
+      </Panel>
     );
   }
   if (bank === null) return null;
 
   const { forms } = bank;
   return (
-    <section aria-label="Form questions" className="mt-8 rounded-md bg-surface p-4">
-      <h3 className="text-sm font-medium text-fg">Form questions</h3>
-      <p className="mt-1 text-sm text-fg-2">
-        {String(bank.distinct)} {bank.distinct === 1 ? "question" : "questions"} across{" "}
-        {String(forms.eligible)} open eligible {forms.eligible === 1 ? "form" : "forms"}
-        {bank.unanswered === null ? "" : `, ${String(bank.unanswered)} unanswered`}. Abstaining
-        forms ({String(forms.abstain)}) are not counted. Answer the unanswered ones once, in your
-        answers file; this page never receives the answers.
+    <Panel
+      title="Form questions"
+      end={
+        bank.unanswered === null ? undefined : (
+          <span className="text-sm text-fg-3 tabular-nums">{`${String(bank.unanswered)} unanswered`}</span>
+        )
+      }
+    >
+      <p
+        className="text-sm text-fg-2"
+        title={`Counted over open eligible jobs. Left out, because every form asks them: ${bank.standard_fields.join(", ")}.`}
+      >
+        {`${String(bank.distinct)} ${bank.distinct === 1 ? "question" : "questions"} on ${String(forms.eligible)} eligible ${forms.eligible === 1 ? "form" : "forms"}. ${String(forms.abstain)} undecided ${forms.abstain === 1 ? "form is" : "forms are"} not counted. Answer once, in your answers file.`}
       </p>
       {!bank.answers_readable ? (
-        <p role="alert" className="mt-2 text-sm text-fg">
+        <p role="alert" className="text-sm text-fg">
           Your answers file could not be read, so no question is marked answered or unanswered.
         </p>
       ) : null}
       {bank.questions.length === 0 ? (
-        <p className="mt-2 text-sm text-fg-2">No questions to show yet.</p>
+        <p className="text-sm text-fg-2">No questions to show yet.</p>
       ) : (
-        <ul className="mt-2 divide-y divide-divider text-sm">
+        <ul className="divide-y divide-divider border-t border-divider text-sm">
           {bank.questions.map((q) => (
-            <li key={q.question} className="flex items-baseline gap-3 py-1.5">
-              <span className="w-24 shrink-0 text-fg">{status(q.answered)}</span>
-              <span className="w-10 shrink-0 text-right tabular-nums text-fg-2">
+            <li key={q.question} className="flex items-baseline gap-4 py-3">
+              <span className="min-w-0 flex-1 break-words text-fg">{q.question}</span>
+              <span className={q.answered === true ? "text-fg-3" : "text-fg"}>{status(q.answered)}</span>
+              <span
+                className="w-10 shrink-0 text-right text-fg-3 tabular-nums"
+                title={`On ${String(q.count)} open eligible ${q.count === 1 ? "form" : "forms"}`}
+              >
                 {String(q.count)}
               </span>
-              <span className="min-w-0 break-words text-fg">{q.question}</span>
             </li>
           ))}
         </ul>
       )}
-      <p className="mt-2 text-xs text-fg-2">
-        Count is open eligible postings that ask it. Left out as built-ins every form asks:{" "}
-        {bank.standard_fields.join(", ")}.
-      </p>
-    </section>
+    </Panel>
   );
 }

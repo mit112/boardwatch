@@ -688,6 +688,9 @@ def _row_json(
         "first_seen": _iso_utc(row.first_seen),
         "status": row.status,
         "verdict": row.verdict,
+        # The years bar the current evaluation found required and unmet, or None when there is
+        # none. A row fact for display, never a ranking or lane input.
+        "years_asked": row.requirement_flags.years_asked,
         # Beside `verdict`, never merged into it: the rules engine and the final gate are two
         # engines and the page has to be able to say which one said what.
         "judge_verdict": row.judge_verdict,
@@ -817,6 +820,8 @@ def _requirements_json(detail: QueueDetail, facts: LiveFacts) -> list[dict[str, 
                 # Sliced from the immutable `posting_versions.body_text` by `load_audit`, so it
                 # is rendered as text by the client and never as markup.
                 "quote": req.quote or None,
+                # In characters of the judged body: which of two identical phrases the rule read.
+                "quote_start": req.quote_start,
                 "rationale": req.rationale,
             }
         )

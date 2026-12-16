@@ -67,7 +67,7 @@ it("shows the pace with no companion installed", async () => {
       rows={[appliedRow({ submitted_at: new Date().toISOString() })]}
     />,
   );
-  const section = screen.getByRole("region", { name: "Apply-lane readiness" });
+  const section = screen.getByRole("region", { name: "Ready to apply" });
   // One application today over a 7-day window is 1/7 = 0.1 a day.
   expect(
     await within(section).findByText(
@@ -85,7 +85,7 @@ it("shows the days of capacity and the amber line from a companion plan", async 
     appliedRow({ submitted_at: today }),
   );
   render(<ApplyReadiness rows={rows} />);
-  // 7 today over 7 days is 1 a day; 1 fillable lead is 1.0 day, under the 2-day line.
-  expect(await screen.findByText("Under 2 days of ready leads.")).toBeDefined();
+  // 7 today over 7 days is 1 a day; 1 fillable job is 1.0 day, under the 2-day line.
+  expect(await screen.findByText("Under 2 days of ready jobs.")).toBeDefined();
   expect(screen.getByText("1.0")).toBeDefined();
 });

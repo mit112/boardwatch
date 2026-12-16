@@ -3,13 +3,13 @@ import { useMemo, useState } from "react";
 import { checkCountLine, checksForList, checksOf, uncheckedSkills } from "../../lib/jobChecks";
 import type { ChecksPanelProps, JobCheck } from "./contracts";
 
-const STATE_WORD: Record<JobCheck["state"], string> = {
+export const STATE_WORD: Record<JobCheck["state"], string> = {
   met: "Met",
   unmet: "Not met",
   unknown: "Not known",
 };
 // Colour only ever backs the word: green for one requirement confirmed met, red for a confirmed blocker.
-const STATE_TONE: Record<JobCheck["state"], string> = {
+export const STATE_TONE: Record<JobCheck["state"], string> = {
   met: "text-ok",
   unmet: "text-bad",
   unknown: "text-fg-3",
@@ -86,9 +86,11 @@ function Check({
                   Show in text
                 </button>
               )}
-              <button type="button" onClick={onWrong} className={TEXT_BUTTON}>
-                This is wrong
-              </button>
+              {onWrong === undefined ? null : (
+                <button type="button" onClick={onWrong} className={TEXT_BUTTON}>
+                  This is wrong
+                </button>
+              )}
             </div>
           </div>
         ) : null}
@@ -97,8 +99,11 @@ function Check({
   );
 }
 
-function Inner({ row, detail, activeCheck, onActiveCheck, onShowMark, onWrong }: ChecksPanelProps) {
-  const checks = useMemo(() => (detail === null ? [] : checksOf(detail)), [detail]);
+function Inner({ row, title, except, detail, activeCheck, onActiveCheck, onShowMark, onWrong }: ChecksPanelProps) {
+  const checks = useMemo(
+    () => (detail === null ? [] : checksOf(detail).filter((check) => check.number !== except)),
+    [detail, except],
+  );
   const listed = useMemo(() => checksForList(checks), [checks]);
   const skills = useMemo(
     () => (detail === null ? { count: 0, names: [] } : uncheckedSkills(detail)),
@@ -117,7 +122,7 @@ function Inner({ row, detail, activeCheck, onActiveCheck, onShowMark, onWrong }:
     >
       <div className="flex min-h-14 items-center gap-3 border-b border-frame px-6 py-3">
         <h2 id="checks-title" className="text-sm font-semibold text-fg">
-          Check before you apply
+          {title ?? "Check before you apply"}
         </h2>
         <span className="ml-auto text-sm text-fg-3">
           {detail === null ? "" : checkCountLine(checks)}

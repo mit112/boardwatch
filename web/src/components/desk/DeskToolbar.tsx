@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
+import { isPlainDesk } from "../../lib/savedViews";
 import type { SortState } from "../../lib/sort";
 import { FILTER_INPUT_ID } from "../QueueToolbar";
 
@@ -51,13 +52,20 @@ export function DeskToolbar({
   filters,
   run,
   onReset,
+  onSaveView,
 }: {
   filters: DeskFilters;
   /** The run the list is limited to from the address, or null. */
   run: number | null;
   onReset: () => void;
+  /** Keeps the search, filters and order under a name; true when it was kept. */
+  onSaveView?: (name: string) => boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [hint, setHint] = useState<string | null>(null);
+  const nameId = useId();
+  const hintId = useId();
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -187,6 +195,46 @@ export function DeskToolbar({
             <button type="button" onClick={onReset} className={`${BUTTON} justify-center`}>
               Clear filters
             </button>
+            {onSaveView === undefined || isPlainDesk(filters) ? null : (
+              <form
+                className="flex flex-col gap-2 border-t border-divider pt-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (name.trim() === "") {
+                    setHint("Name the view first.");
+                    return;
+                  }
+                  if (!onSaveView(name.trim())) return;
+                  setName("");
+                  setHint(null);
+                  setOpen(false);
+                  button.current?.focus();
+                }}
+              >
+                <label htmlFor={nameId} className="text-xs text-fg-3">
+                  Save this view
+                </label>
+                <input
+                  id={nameId}
+                  value={name}
+                  maxLength={60}
+                  {...(hint === null ? {} : { "aria-describedby": hintId, "aria-invalid": true })}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    setHint(null);
+                  }}
+                  className={`${FIELD} w-full`}
+                />
+                {hint === null ? null : (
+                  <p id={hintId} className="text-sm text-fg">
+                    {hint}
+                  </p>
+                )}
+                <button type="submit" className={`${BUTTON} justify-center`}>
+                  Save
+                </button>
+              </form>
+            )}
           </div>
         ) : null}
       </div>

@@ -97,18 +97,18 @@ it("calls a rule that abstains on every row a monitoring failure, and a dead one
       .getAllByRole("listitem")
       .map((li) => li.textContent),
   ).toEqual([
-    "work_auth:uk_authorization_required: abstains on every row: a monitoring failure, it can never decide",
+    "work_auth:uk_authorization_required: could not decide on any row: a monitoring failure, it can never decide",
     "degree:field_required: never fired",
   ]);
 });
 
-it("prints a dash, not 0%, for a rule with no rows", () => {
+it("prints Not measured, not 0%, for a rule with no rows", () => {
   render(<RuleDispositions abstain={report(RULES)} />);
   const row = screen.getByRole("row", { name: /degree:field_required/ });
-  expect(row.querySelectorAll("td")[3]?.textContent).toBe("—");
+  expect(row.querySelectorAll("td")[3]?.textContent).toBe("Not measured");
 });
 
 it("says so when the funnel predates the report", () => {
   render(<RuleDispositions abstain={undefined} />);
-  expect(screen.getByText(/predates the per-rule report/)).toBeDefined();
+  expect(screen.getByText(/details predate the per-rule report/)).toBeDefined();
 });

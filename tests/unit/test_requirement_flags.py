@@ -32,12 +32,18 @@ import pytest
 from sqlalchemy import Engine, insert
 
 from boardwatch.core.clock import utcnow
-from boardwatch.eligibility.engine import engine_version
+from boardwatch.core.settings import load_settings
+from boardwatch.eligibility.catalog import load_rules
+from boardwatch.eligibility.engine import engine_version, evaluate, write_evaluation
+from boardwatch.eligibility.facts import Facts, Policy
+from boardwatch.eligibility.hashing import build_identity
 from boardwatch.eligibility.read import NO_REQUIREMENT_FLAGS, current_requirement_flags
+from boardwatch.eligibility.resolve import declared_fields
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.eligibility import RequirementItem, record_evaluation
 from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.tables import companies, jobs, posting_versions
+from tests.conftest import as_engine_reads
 
 NOW = utcnow()
 #: DERIVED, never pinned: `engine_version` is a digest that moves on any edit to a digested
@@ -271,7 +277,7 @@ def test_the_zero_row_flag_excludes_the_two_unconfirmed_flags(engine: Engine) ->
             conn, "q", ("work_auth:us_authorization_required", "required", "unknown")
         )
     flags = _flags(engine, [empty_vid, held_vid])
-    assert flags[empty_pid] == (False, False, True)
+    assert flags[empty_pid] == (False, False, True, None)
     assert flags[held_pid].no_requirement_rows is False
     assert flags[held_pid].eligibility_unconfirmed is True
 
@@ -289,3 +295,139 @@ def test_a_posting_with_NO_evaluation_is_absent_rather_than_zero_row(engine: Eng
         pid, vid = _version(conn, "r")
     assert _flags(engine, [vid]) == {}
     assert pid not in _flags(engine, [vid])
+
+
+# --------------------------------------------------------- years_asked, from REAL engine output
+
+
+def _evaluate_real(
+    conn, slug: str, body: str, *, years: int = 1
+) -> tuple[int, int, str, str]:
+    """Seed one posting and write its evaluation through the REAL engine.
+
+    The rationale and requirement_text are produced by `evaluate`, never written by hand, so a
+    change in the engine's wording has to fail these tests rather than keep matching a pinned
+    string.
+    """
+    pid, vid = _version(conn, slug)
+    config_dir = load_settings().config_dir
+    catalog = load_rules(config_dir)
+    facts = as_engine_reads(Facts(total_years_experience=years), config_dir)
+    policy = Policy()
+    result = evaluate(body, facts, policy, catalog)
+    identity = build_identity(
+        posting_version_id=vid,
+        facts=facts,
+        policy=policy,
+        catalog=catalog,
+        declared_fields=declared_fields(),
+    )
+    write_evaluation(conn, posting_version_id=vid, identity=identity, result=result)
+    return pid, vid, identity.profile_hash, identity.rules_hash
+
+
+def test_years_asked_reads_the_one_total_bar_from_the_real_engine(engine: Engine) -> None:
+    body = "At least 10 years of total experience required."
+    with engine.begin() as conn:
+        pid, vid, profile, rules = _evaluate_real(conn, "y-total", body)
+    summary = _flags(engine, [vid], profile=profile, rules=rules)[pid]
+    assert summary.years_asked == 10
+    assert (
+        summary.experience_unconfirmed,
+        summary.eligibility_unconfirmed,
+        summary.no_requirement_rows,
+    ) == (True, False, False)
+
+
+def test_years_asked_takes_the_larger_of_two_bars(engine: Engine) -> None:
+    body = (
+        "At least 6 years of total experience required. "
+        "At least 10 years of total experience required."
+    )
+    with engine.begin() as conn:
+        pid, vid, profile, rules = _evaluate_real(conn, "y-two", body)
+    summary = _flags(engine, [vid], profile=profile, rules=rules)[pid]
+    assert summary.years_asked == 10
+    assert (
+        summary.experience_unconfirmed,
+        summary.eligibility_unconfirmed,
+        summary.no_requirement_rows,
+    ) == (True, False, False)
+
+
+def test_years_asked_reads_a_bar_scoped_to_a_skill(engine: Engine) -> None:
+    body = "At least 6 years of Python experience required."
+    with engine.begin() as conn:
+        pid, vid, profile, rules = _evaluate_real(conn, "y-scoped", body)
+    summary = _flags(engine, [vid], profile=profile, rules=rules)[pid]
+    assert summary.years_asked == 6
+    assert (
+        summary.experience_unconfirmed,
+        summary.eligibility_unconfirmed,
+        summary.no_requirement_rows,
+    ) == (True, False, False)
+
+
+def test_years_asked_is_None_for_a_preferred_only_bar(engine: Engine) -> None:
+    body = "At least 10 years of total experience is preferred."
+    with engine.begin() as conn:
+        pid, vid, profile, rules = _evaluate_real(conn, "y-pref", body)
+    flags = _flags(engine, [vid], profile=profile, rules=rules)
+    assert pid not in flags
+    default = flags.get(pid, NO_REQUIREMENT_FLAGS)
+    assert default.years_asked is None
+    assert (
+        default.experience_unconfirmed,
+        default.eligibility_unconfirmed,
+        default.no_requirement_rows,
+    ) == (False, False, False)
+
+
+def test_years_asked_is_None_for_a_met_bar(engine: Engine) -> None:
+    body = "At least 4 years of total experience required."
+    with engine.begin() as conn:
+        pid, vid, profile, rules = _evaluate_real(conn, "y-met", body, years=10)
+    flags = _flags(engine, [vid], profile=profile, rules=rules)
+    assert pid not in flags
+    default = flags.get(pid, NO_REQUIREMENT_FLAGS)
+    assert default.years_asked is None
+    assert (
+        default.experience_unconfirmed,
+        default.eligibility_unconfirmed,
+        default.no_requirement_rows,
+    ) == (False, False, False)
+
+
+def test_years_asked_is_None_for_a_months_bar(engine: Engine) -> None:
+    body = "At least 48 months of total experience required."
+    with engine.begin() as conn:
+        pid, vid, profile, rules = _evaluate_real(conn, "y-months", body)
+    summary = _flags(engine, [vid], profile=profile, rules=rules)[pid]
+    assert summary.years_asked is None
+    assert (
+        summary.experience_unconfirmed,
+        summary.eligibility_unconfirmed,
+        summary.no_requirement_rows,
+    ) == (True, False, False)
+
+
+def test_years_asked_is_None_when_there_is_no_experience_row(engine: Engine) -> None:
+    auth_body = "Applicants must be authorized to work in the United States."
+    silent_body = "We build lovely software."
+    with engine.begin() as conn:
+        auth_pid, auth_vid, profile, rules = _evaluate_real(conn, "y-auth", auth_body)
+        silent_pid, silent_vid, profile2, rules2 = _evaluate_real(conn, "y-none", silent_body)
+    auth = _flags(engine, [auth_vid], profile=profile, rules=rules)[auth_pid]
+    assert auth.years_asked is None
+    assert (
+        auth.experience_unconfirmed,
+        auth.eligibility_unconfirmed,
+        auth.no_requirement_rows,
+    ) == (False, True, False)
+    silent = _flags(engine, [silent_vid], profile=profile2, rules=rules2)[silent_pid]
+    assert silent.years_asked is None
+    assert (
+        silent.experience_unconfirmed,
+        silent.eligibility_unconfirmed,
+        silent.no_requirement_rows,
+    ) == (False, False, True)

@@ -2,10 +2,11 @@ import { useMemo } from "react";
 
 import type { AppliedRow } from "../api/types";
 import { AVERAGE_DAYS, PACE_DAYS, applicationPace } from "../lib/applicationPace";
-import type { PaceSplitEntry } from "../lib/applicationPace";
+import { Panel } from "./desk/DeskFrame";
+import { CountList } from "./PanelParts";
 
 /*
- * Application pace: a bar per day for the last 30 days, the 7-day average, and where the
+ * Sent in the last 30 days: a bar per day for the last 30 days, the 7-day average, and where the
  * applications went (apply board) and where they came from (discovery source).
  *
  * The chart is a plain `<ol>` of 30 items rather than an SVG: every day is a list item whose
@@ -28,50 +29,26 @@ function applicationsWord(count: number): string {
   return count === 1 ? "1 application" : `${count.toLocaleString()} applications`;
 }
 
-function SplitList({ heading, entries }: { heading: string; entries: PaceSplitEntry[] }) {
-  return (
-    <div className="flex min-w-40 flex-1 flex-col gap-1">
-      <h3 className="label-micro text-fg-3">{heading}</h3>
-      <ul className="flex flex-col gap-0.5 text-sm text-fg-2">
-        {entries.map((entry) => (
-          <li key={entry.label} className="flex items-baseline justify-between gap-4">
-            <span>{entry.label}</span>
-            <span className="tabular-nums text-fg">{entry.count.toLocaleString()}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export function ApplicationPace({ rows }: { rows: readonly AppliedRow[] }) {
   const pace = useMemo(() => applicationPace(rows, new Date()), [rows]);
   const first = pace.days[0];
   const last = pace.days[pace.days.length - 1];
+  const average = pace.average.toLocaleString(undefined, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   return (
-    <section
-      aria-labelledby="application-pace-heading"
-      className="flex flex-col gap-3 rounded-md border border-divider bg-surface px-4 py-3"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-        <h2 id="application-pace-heading" className="label-micro text-fg-3">
-          Application pace, last {PACE_DAYS} days
-        </h2>
+    <Panel
+      title={`Sent in the last ${String(PACE_DAYS)} days`}
+      end={
         <p className="text-sm text-fg-2 tabular-nums">
-          <span className="font-display text-base text-fg">{pace.total.toLocaleString()}</span>{" "}
-          submitted
+          {`${pace.total.toLocaleString()} submitted`}
           <span aria-hidden="true"> · </span>
           <span className="sr-only">, </span>
-          <span className="font-display text-base text-fg">
-            {pace.average.toLocaleString(undefined, {
-              minimumFractionDigits: 1,
-              maximumFractionDigits: 1,
-            })}
-          </span>{" "}
-          a day over the last {AVERAGE_DAYS} days
+          {`${average} a day over the last ${String(AVERAGE_DAYS)} days`}
         </p>
-      </div>
-
+      }
+    >
       <figure className="flex flex-col gap-1">
         <div className="flex gap-2">
           <span
@@ -82,21 +59,21 @@ export function ApplicationPace({ rows }: { rows: readonly AppliedRow[] }) {
           </span>
           <ol
             aria-label="Applications per day, oldest first"
-            className="flex flex-1 items-end gap-0.5 border-b border-control"
+            className="flex flex-1 items-end gap-0.5 border-b border-divider"
             style={{ height: CHART_HEIGHT_PX }}
           >
-            {pace.days.map((day) => {
+            {pace.days.map((day, at) => {
               const text = `${dayLabel(day.date)}: ${applicationsWord(day.count)}`;
               return (
                 <li
                   key={day.key}
                   title={text}
-                  className="flex h-full flex-1 items-end"
+                  className="group flex h-full min-w-0 flex-1 items-end"
                 >
                   <span className="sr-only">{text}</span>
                   <span
                     aria-hidden="true"
-                    className="w-full rounded-t-sm bg-accent"
+                    className={`w-full rounded-t-sm group-hover:bg-fg ${at === pace.days.length - 1 ? "bg-fg" : "bg-fg-3"}`}
                     style={{ height: `${String((day.count / pace.peak) * 100)}%` }}
                   />
                 </li>
@@ -120,11 +97,11 @@ export function ApplicationPace({ rows }: { rows: readonly AppliedRow[] }) {
           No submitted applications are recorded in these {PACE_DAYS} days.
         </p>
       ) : (
-        <div className="flex flex-wrap gap-x-8 gap-y-3">
-          <SplitList heading="By apply board" entries={pace.byBoard} />
-          <SplitList heading="By discovery source" entries={pace.bySource} />
+        <div className="flex flex-wrap gap-x-8 gap-y-6">
+          <CountList heading="By apply board" entries={pace.byBoard} />
+          <CountList heading="By discovery source" entries={pace.bySource} />
         </div>
       )}
-    </section>
+    </Panel>
   );
 }

@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 
 import { getBuildEconomics } from "../api/client";
 import type { BuildEconomics as BuildEconomicsData } from "../api/types";
-import { EM_DASH, formatCount, formatFraction, formatTimestamp } from "../lib/format";
+import { formatCount, formatFraction, formatTimestamp } from "../lib/format";
 import { formatDuration } from "../lib/runTrends";
+import { Panel } from "./desk/DeskFrame";
+import { type Col, DataTable, Explain, Lead, Part, measured } from "./PanelParts";
 
 /*
  * T310: does building a résumé ahead of the fill session pay off? Each job counts once, at its first
@@ -14,6 +16,32 @@ import { formatDuration } from "../lib/runTrends";
  * No run stores a per-lead tailor time, so the cost is the run's whole tailor stage divided by what
  * it built: an average, and an upper bound. A run that was not timed, or built nothing, is a dash.
  */
+
+type Board = BuildEconomicsData["boards"][number];
+type Run = BuildEconomicsData["runs"][number];
+
+const frac = (value: number | null) => measured(value, formatFraction);
+const duration = (value: number | null) => measured(value, formatDuration);
+
+const BOARD_COLS: Col<Board>[] = [
+  { head: "Board", row: true, cell: (b) => b.board },
+  { head: "Built", num: true, same: (b) => b.built, cell: (b) => formatCount(b.built) },
+  { head: "Applied", num: true, same: (b) => b.applied, cell: (b) => formatCount(b.applied) },
+  { head: "Closed, not applied", num: true, same: (b) => b.closed, cell: (b) => formatCount(b.closed) },
+  { head: "Skipped", num: true, same: (b) => b.skipped, cell: (b) => formatCount(b.skipped) },
+  { head: "Still open", num: true, same: (b) => b.open, cell: (b) => formatCount(b.open) },
+  { head: "Applied ÷ built", num: true, same: (b) => b.apply_rate, cell: (b) => frac(b.apply_rate) },
+  { head: "Applied ÷ settled", num: true, same: (b) => b.settled_rate, cell: (b) => frac(b.settled_rate) },
+];
+
+const RUN_COLS: Col<Run>[] = [
+  { head: "Run", row: true, cell: (r) => r.id },
+  { head: "Finished", cell: (r) => formatTimestamp(r.finished) },
+  { head: "Built", num: true, same: (r) => r.built, cell: (r) => formatCount(r.built) },
+  { head: "Not rendered", num: true, same: (r) => r.not_rendered, cell: (r) => formatCount(r.not_rendered) },
+  { head: "Tailor stage", num: true, cell: (r) => duration(r.tailor_seconds) },
+  { head: "Average per résumé", num: true, cell: (r) => duration(r.seconds_per_resume) },
+];
 
 export function BuildEconomics() {
   const [data, setData] = useState<BuildEconomicsData | null>(null);
@@ -36,9 +64,9 @@ export function BuildEconomics() {
 
   if (failed) {
     return (
-      <section aria-label="Résumé build economics" className="rounded-md bg-surface p-4 text-sm text-fg-2">
-        Résumé build economics could not be loaded.
-      </section>
+      <Panel title="Résumés built">
+        <Lead>Résumés built could not be loaded.</Lead>
+      </Panel>
     );
   }
   // `Array.isArray`: an older server answers a path it does not know with another shape.
@@ -48,114 +76,48 @@ export function BuildEconomics() {
   const wasted = totals.closed + totals.skipped;
 
   return (
-    <section aria-label="Résumé build economics" className="rounded-md bg-surface p-4">
-      <h2 className="text-sm text-fg">Résumé build economics</h2>
-      <p className="mt-1 text-sm text-fg-2">
-        {formatCount(totals.built)} résumés built, one per job at its first delivery.{" "}
-        {formatCount(totals.applied)} were applied to ({formatFraction(totals.apply_rate)}).{" "}
-        <span className="text-fg">
-          {formatCount(wasted)} were wasted: {formatCount(totals.closed)} closed without being
-          applied to and {formatCount(totals.skipped)} skipped.
-        </span>{" "}
-        {formatCount(totals.open)} are still open and are not counted as wasted. Of the builds whose
-        outcome is settled, {formatFraction(totals.settled_rate)} were applied to.
-      </p>
-      {data.not_rendered_leads === 0 ? null : (
-        <p className="mt-1 text-sm text-fg-2">
-          {formatCount(data.not_rendered_leads)} leads were delivered without a rendered PDF (an
-          unrendered review stub or a failed compile), so no résumé was built for them and they are
-          in none of these counts.
-        </p>
-      )}
-      {data.applied_before_build_leads === 0 ? null : (
-        <p className="mt-1 text-sm text-fg-2">
-          {formatCount(data.applied_before_build_leads)} leads were applied to before their résumé
-          was built, so the build was not what was sent and they are in none of these counts.
-        </p>
-      )}
-
-      {data.boards.length === 0 ? null : (
-        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Résumé builds by board">
-          <table className="mt-3 text-sm">
-            <caption className="label-micro pb-1 text-left text-fg-3">
-              By board (the source that first delivered the job)
-            </caption>
-            <thead className="text-fg-3">
-              <tr>
-                <th className="pr-5 text-left font-normal">Board</th>
-                <th className="pr-5 text-right font-normal">Built</th>
-                <th className="pr-5 text-right font-normal">Applied</th>
-                <th className="pr-5 text-right font-normal">Closed, not applied</th>
-                <th className="pr-5 text-right font-normal">Skipped</th>
-                <th className="pr-5 text-right font-normal">Still open</th>
-                <th className="pr-5 text-right font-normal">Applied ÷ built</th>
-                <th className="text-right font-normal">Applied ÷ settled</th>
-              </tr>
-            </thead>
-            <tbody className="text-fg">
-              {data.boards.map((b) => (
-                <tr key={b.board}>
-                  <th scope="row" className="pr-5 text-left font-normal">
-                    {b.board}
-                  </th>
-                  <td className="pr-5 text-right tabular-nums">{formatCount(b.built)}</td>
-                  <td className="pr-5 text-right tabular-nums">{formatCount(b.applied)}</td>
-                  <td className="pr-5 text-right tabular-nums">{formatCount(b.closed)}</td>
-                  <td className="pr-5 text-right tabular-nums">{formatCount(b.skipped)}</td>
-                  <td className="pr-5 text-right tabular-nums">{formatCount(b.open)}</td>
-                  <td className="pr-5 text-right tabular-nums">{formatFraction(b.apply_rate)}</td>
-                  <td className="text-right tabular-nums">{formatFraction(b.settled_rate)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {data.runs.length === 0 ? null : (
-        <details className="mt-3">
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm text-fg-2 hover:text-fg">
-            The latest {formatCount(data.runs.length)} finished nightly runs, newest first (the totals above are all time)
-          </summary>
-          <p className="text-xs text-fg-3">
-            Seconds per résumé is an average: the run&apos;s whole tailor stage divided by the
-            résumés it built. No per-lead time is stored, and the stage also delivers review stubs
-            and runs the gate backlog, so the real cost per résumé is lower.
+    <Panel title="Résumés built">
+      <Part>
+        <Lead>
+          {formatCount(totals.built)} built, {formatCount(totals.applied)} applied to (
+          {frac(totals.apply_rate)}), {formatCount(wasted)} wasted.
+        </Lead>
+        <Explain>
+          <p>
+            One résumé is counted per job, at its first delivery. Wasted means the job closed
+            without being applied to ({formatCount(totals.closed)}) or was skipped (
+            {formatCount(totals.skipped)}). {formatCount(totals.open)} are still open and are not
+            counted as wasted. Of the builds whose outcome is settled,{" "}
+            {frac(totals.settled_rate)} were applied to.
           </p>
-          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Résumé builds by run">
-            <table className="mt-1 text-sm">
-              <thead className="text-fg-3">
-                <tr>
-                  <th className="pr-5 text-left font-normal">Run</th>
-                  <th className="pr-5 text-left font-normal">Finished</th>
-                  <th className="pr-5 text-right font-normal">Built</th>
-                  <th className="pr-5 text-right font-normal">Not rendered</th>
-                  <th className="pr-5 text-right font-normal">Tailor stage</th>
-                  <th className="text-right font-normal">Average per résumé</th>
-                </tr>
-              </thead>
-              <tbody className="text-fg">
-                {data.runs.map((r) => (
-                  <tr key={r.id}>
-                    <th scope="row" className="pr-5 text-left font-normal">
-                      {r.id}
-                    </th>
-                    <td className="pr-5 text-fg-2">{formatTimestamp(r.finished)}</td>
-                    <td className="pr-5 text-right tabular-nums">{formatCount(r.built)}</td>
-                    <td className="pr-5 text-right tabular-nums">{formatCount(r.not_rendered)}</td>
-                    <td className="pr-5 text-right tabular-nums">
-                      {r.tailor_seconds == null ? EM_DASH : formatDuration(r.tailor_seconds)}
-                    </td>
-                    <td className="text-right tabular-nums">
-                      {r.seconds_per_resume == null ? EM_DASH : formatDuration(r.seconds_per_resume)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      )}
-    </section>
+          {data.not_rendered_leads === 0 ? null : (
+            <p>
+              {formatCount(data.not_rendered_leads)} jobs were delivered without a rendered PDF (an
+              unrendered review stub or a failed compile), so no résumé was built for them and they
+              are in none of these counts.
+            </p>
+          )}
+          {data.applied_before_build_leads === 0 ? null : (
+            <p>
+              {formatCount(data.applied_before_build_leads)} jobs were applied to before their
+              résumé was built, so the build was not what was sent and they are in none of these
+              counts.
+            </p>
+          )}
+          <p>
+            Time per résumé is an average: the run&apos;s whole tailor stage divided by the résumés
+            it built. No per-job time is stored, and the stage also delivers review stubs, so the
+            real cost per résumé is lower. The by-run table covers the latest{" "}
+            {formatCount(data.runs.length)} finished nightly runs; the totals are all time.
+          </p>
+        </Explain>
+      </Part>
+      <Part title="By board" end={<span className="text-sm text-fg-3">The source that first delivered the job</span>}>
+        <DataTable label="Résumés built by board" rows={data.boards} cols={BOARD_COLS} rowKey={(b) => b.board} />
+      </Part>
+      <Part title="By run">
+        <DataTable label="Résumés built by run" rows={data.runs} cols={RUN_COLS} rowKey={(r) => r.id} />
+      </Part>
+    </Panel>
   );
 }

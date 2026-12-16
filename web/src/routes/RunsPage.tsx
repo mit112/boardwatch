@@ -1,441 +1,33 @@
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getFunnel, getRuns } from "../api/client";
-import { RunTrends } from "../components/RunTrends";
+import type { RunFunnel, RunSummary } from "../api/types";
 import { BoardHealth } from "../components/BoardHealth";
 import { BuildEconomics } from "../components/BuildEconomics";
-import type { FunnelStage, RunFunnel, RunSummary } from "../api/types";
 import { CompanionHistory } from "../components/CompanionHistory";
 import { CompanyHiring } from "../components/CompanyHiring";
+import { DeskFrame } from "../components/desk/DeskFrame";
+import { RecordList } from "../components/desk/RecordList";
 import { GapsPanel } from "../components/GapsPanel";
 import { JudgeAgreementPanel } from "../components/JudgeAgreementPanel";
 import { NearMissPanel } from "../components/NearMissPanel";
 import { RuleDispositions } from "../components/RuleDispositions";
 import { RunProgress } from "../components/RunProgress";
+import {
+  BoardsPanel,
+  CoveragePanel,
+  LanesPanel,
+  ReviewPanel,
+  RunSummaryPanel,
+  StepsPanel,
+} from "../components/RunPanels";
+import { RunTrends } from "../components/RunTrends";
 import { SourceYield } from "../components/SourceYield";
 import { StoreHygiene } from "../components/StoreHygiene";
-import { EM_DASH, formatCount, formatFraction, formatTimestamp } from "../lib/format";
-
-/*
- * Stage and drop notes are the decision log speaking to an engineer: "The stage D-016 exists
- * for: …", "D-006's silent degrade", with literal backticks around the identifiers. Two small
- * splitters render that as prose instead of as a paste.
- *
- * Deliberately NOT a markdown library. Backtick spans are the only markup these notes contain,
- * a dependency for that is the wrong trade in a bundle served off localhost, and a general
- * renderer would also interpret the `*` and `_` that appear in identifiers.
- */
-
-/** `\`code\`` spans become `<code>`; everything else is text, never markup. */
-function withCode(text: string, keyPrefix: string): ReactNode[] {
-  return text.split(/(`[^`]+`)/).map((part, index) =>
-    part.length > 1 && part.startsWith("`") && part.endsWith("`") ? (
-      <code key={`${keyPrefix}:${String(index)}`} className="font-display text-fg-2">
-        {part.slice(1, -1)}
-      </code>
-    ) : (
-      part
-    ),
-  );
-}
-
-/**
- * The first sentence, and the rest. These notes lead with the answer and follow with the
- * argument, so the split is where the card stops being a readout and starts being a rationale.
- * A note with no sentence break is entirely first sentence and gets no disclosure.
- */
-function splitFirstSentence(note: string): [string, string] {
-  const match = /^(.*?[.!?])\s+(\S.*)$/s.exec(note);
-  if (match === null) return [note, ""];
-  return [match[1] ?? note, match[2] ?? ""];
-}
-
-/** A stage's wall clock. One decimal, tabular, in seconds throughout — the durations run from
- * fractions of a second to tens of minutes and a mixed unit makes two of them incomparable. */
-function formatSeconds(seconds: number): string {
-  return `${seconds.toFixed(1)} s`;
-}
-
-function StageNote({ name, note }: { name: string; note: string }) {
-  const [lead, rest] = splitFirstSentence(note);
-  return (
-    <div className="mt-1">
-      <p className="text-xs text-fg-3">{withCode(lead, `${name}:note`)}</p>
-      {rest === "" ? null : (
-        <details>
-          <summary className="flex min-h-11 cursor-pointer items-center label-micro text-fg-3 transition-colors duration-150 ease-in-out hover:text-fg-2">
-            why
-          </summary>
-          <p className="pb-1 text-xs text-fg-3">{withCode(rest, `${name}:why`)}</p>
-        </details>
-      )}
-    </div>
-  );
-}
-
-function StageCard({
-  stage,
-  last,
-  seconds,
-}: {
-  stage: FunnelStage;
-  last: boolean;
-  seconds: number | undefined;
-}) {
-  return (
-    <li className="relative pl-6">
-      {/* The connector. Decorative only: it carries no meaning that is not also in the text. */}
-      {last ? null : (
-        <span
-          aria-hidden="true"
-          className="absolute top-3 left-[0.3125rem] h-full w-px bg-divider"
-        />
-      )}
-      <span
-        aria-hidden="true"
-        className="absolute top-2.5 left-0 size-2.5 rounded-full border border-control bg-bg"
-      />
-
-      <div className="rounded-md border border-divider bg-surface p-3">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h3 className="text-sm text-fg">{stage.name}</h3>
-          {seconds === undefined ? null : (
-            <p className="text-sm text-fg-2 tabular-nums">{formatSeconds(seconds)}</p>
-          )}
-          {stage.instrumented ? (
-            <p className="text-sm text-fg-2 tabular-nums">
-              {formatCount(stage.entered)} entered {"→"} {formatCount(stage.advanced)} advanced
-            </p>
-          ) : (
-            <p className="text-sm text-fg-2">
-              not instrumented — this stage reported nothing, which is not the same as measuring
-              zero
-            </p>
-          )}
-          {stage.derived ? (
-            <span
-              className="rounded-sm border border-control px-1.5 py-0.5 label-micro text-fg-2"
-              title="One drop bucket is the remainder of the others, so this stage balances by construction. Bookkeeping, not evidence."
-            >
-              derived · bookkeeping
-            </span>
-          ) : null}
-          {stage.reconciled === false ? (
-            <span className="rounded-sm border border-fg-2 px-1.5 py-0.5 label-micro text-fg">
-              does not reconcile
-            </span>
-          ) : null}
-        </div>
-
-        {stage.note === "" ? null : <StageNote name={stage.name} note={stage.note} />}
-
-        {!stage.instrumented ? null : stage.drops.length === 0 ? (
-          <p className="mt-2 text-xs text-fg-3">no drops recorded at this stage</p>
-        ) : (
-          <ul className="mt-2 divide-y divide-divider">
-            {stage.drops.map((drop) => (
-              <li key={drop.reason} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1">
-                <span className="w-24 shrink-0 text-right text-sm text-fg tabular-nums">
-                  {drop.count.toLocaleString()}
-                </span>
-                <span className="min-w-0 text-sm break-words text-fg-2">{drop.reason}</span>
-                {drop.note === "" ? null : (
-                  // Shown whole: a drop note is one clause, and hiding half of it would cost more
-                  // than it saves. Its backticks are still backticks.
-                  <span className="min-w-0 text-xs break-words text-fg-3">
-                    {withCode(drop.note, `${drop.reason}:note`)}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {stage.run_scoped_attribution == null ? null : (
-          <p className="mt-2 text-xs text-fg-3">
-            run-scoped attribution ·{" "}
-            {Object.entries(stage.run_scoped_attribution)
-              .map(([key, value]) => `${key} ${String(value)}`)
-              .join(" · ")}
-          </p>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function GateBand({ funnel }: { funnel: RunFunnel }) {
-  /*
-   * The T42 final gate: the only thing on this page that says whether the delivered slate was
-   * judged at all, and STATE's own check for a run ("judged > 0, fatal absent") could not be read
-   * off this page before it existed.
-   *
-   * An artifact older than the gate omits the key entirely, which is the same statement as a run
-   * whose gate was never armed — both are answered in words rather than as a block of zeros, the
-   * convention `gate_to_dict` goes out of its way to keep on the wire.
-   */
-  const gate = funnel.gate as RunFunnel["gate"] | undefined;
-  if (gate == null || !gate.instrumented) {
-    return (
-      <section
-        aria-label="Final eligibility gate"
-        className="rounded-md border border-divider bg-surface px-4 py-3"
-      >
-        <span className="label-micro text-fg-3">final gate</span>
-        <p className="mt-1 text-sm text-fg-2">
-          not instrumented — no judge ran over this run&apos;s slate, which is not the same as
-          judging nothing
-        </p>
-      </section>
-    );
-  }
-  const failedOpen = gate.failed_open_batches ?? 0;
-  const cells: [string, string, boolean][] = [
-    ["judged", formatCount(gate.judged), false],
-    ["eligible", formatCount(gate.eligible), false],
-    ["ineligible", formatCount(gate.ineligible), false],
-    ["uncertain", formatCount(gate.uncertain), false],
-    ["failed open", formatCount(gate.failed_open_batches), failedOpen > 0],
-  ];
-  return (
-    <section aria-label="Final eligibility gate" className="flex flex-col">
-      <dl className="ledger flex flex-wrap items-stretch gap-y-2 py-2">
-        {cells.map(([label, value, emphasis]) => (
-          <div key={label} className="flex min-w-32 flex-col gap-1 px-4 py-3">
-            <dt className="label-micro text-fg-3">{label}</dt>
-            <dd className={`text-base tabular-nums ${emphasis ? "text-fg" : "text-fg-2"}`}>
-              {value}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {/* Said in words as well as weighted. A fail-open batch is the one number here that changes
-          what the reader does with the leads, and weight alone would carry the whole signal. */}
-      {failedOpen > 0 ? (
-        <p className="mt-1.5 text-sm text-fg-2">
-          {formatCount(failedOpen)} {failedOpen === 1 ? "batch" : "batches"} failed open — those
-          leads were delivered without a judge verdict.
-        </p>
-      ) : null}
-    </section>
-  );
-}
-
-function CoverageBand({ funnel }: { funnel: RunFunnel }) {
-  /*
-   * Unlike every other payload on this page, a funnel is read straight off DISK and passed through
-   * unchanged, so its shape follows the artifact's AGE, not the API's version — older runs predate
-   * both `coverage` and `run_scoped_attribution`. Only `RUNS_LIMIT = 20` keeps those artifacts out
-   * of the selector today, and that constant was not chosen for this reason.
-   */
-  const coverage = funnel.coverage as RunFunnel["coverage"] | undefined;
-  if (coverage == null) return null;
-  const cells: [string, string][] = [
-    ["leads measured", formatCount(coverage.leads_measured)],
-    ["with a fraction", formatCount(coverage.leads_with_fraction)],
-    ["mean", formatFraction(coverage.mean_fraction)],
-    ["median", formatFraction(coverage.median_fraction)],
-  ];
-  return (
-    <section
-      aria-label="Résumé coverage"
-      className="flex flex-wrap items-stretch rounded-md border border-divider bg-surface"
-    >
-      {cells.map(([label, value]) => (
-        <div key={label} className="flex min-w-32 flex-col gap-1 px-4 py-3">
-          <span className="label-micro text-fg-3">{label}</span>
-          <span className="text-base text-fg-2 tabular-nums">{value}</span>
-        </div>
-      ))}
-      <div className="flex flex-1 flex-col gap-1 px-4 py-3">
-        <span className="label-micro text-fg-3">most-missed terms</span>
-        <span className="text-sm text-fg-2">
-          {coverage.top_missing.length === 0
-            ? EM_DASH
-            : coverage.top_missing
-                .map((item) => `${item.term} (${String(item.count)})`)
-                .join(", ")}
-        </span>
-      </div>
-    </section>
-  );
-}
-
-function LanesAccordion({ funnel }: { funnel: RunFunnel }) {
-  /*
-   * The JD-acquisition lanes. Deliberately not a funnel stage — a lane ADDS to the corpus, so its
-   * attempts enter no stage's `entered` — which is exactly why nothing on this page showed them.
-   *
-   * `[]` is a run with no lane and renders nothing; `undefined` is an artifact older than the
-   * block. The ten `counts` keys are printed WHOLE, zeros included: dropping the empty ones turns
-   * a measured zero back into an absence, which is the confusion the catalog exists to end.
-   */
-  const lanes = funnel.lanes as RunFunnel["lanes"] | undefined;
-  if (lanes == null || lanes.length === 0) return null;
-  const headings = ["lane", "attempted", "resolved", "admitted", "refused", "fetch", "apply"];
-  return (
-    <details className="rounded-md border border-divider bg-surface">
-      <summary className="flex min-h-11 cursor-pointer items-center px-4 text-sm text-fg transition-colors duration-150 ease-in-out hover:bg-surface-2">
-        Lanes ({lanes.length.toLocaleString()})
-      </summary>
-      <div className="overflow-x-auto border-t border-divider">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="label-micro text-fg-3">
-              {headings.map((heading) => (
-                <th key={heading} className="px-3 py-2 text-left font-normal">
-                  {heading}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          {lanes.map((lane) => (
-            // One `tbody` per lane, so the outcome catalog stays attached to the row it belongs to
-            // and the divider falls between lanes rather than between a lane and its own counts.
-            <tbody key={lane.name} className="divide-y divide-divider border-t border-divider">
-              <tr>
-                <td className="px-3 py-1.5 text-fg">
-                  {lane.name}
-                  {lane.is_silent_outage ? (
-                    <span className="ml-2 rounded-sm border border-fg-2 px-1.5 py-0.5 label-micro text-fg">
-                      silent outage
-                    </span>
-                  ) : null}
-                </td>
-                <td className="px-3 py-1.5 text-fg-2 tabular-nums">
-                  {lane.attempted.toLocaleString()}
-                </td>
-                <td className="px-3 py-1.5 text-fg tabular-nums">
-                  {lane.resolved.toLocaleString()}
-                </td>
-                <td className="px-3 py-1.5 text-fg-2 tabular-nums">
-                  {lane.admitted.length.toLocaleString()}
-                </td>
-                <td className="px-3 py-1.5 text-fg-2 tabular-nums">
-                  {lane.refused.length.toLocaleString()}
-                </td>
-                <td className="px-3 py-1.5 text-fg-2 tabular-nums">
-                  {lane.fetch_seconds == null ? EM_DASH : formatSeconds(lane.fetch_seconds)}
-                </td>
-                <td className="px-3 py-1.5 text-fg-2 tabular-nums">
-                  {lane.apply_seconds == null ? EM_DASH : formatSeconds(lane.apply_seconds)}
-                </td>
-              </tr>
-              <tr>
-                <td colSpan={headings.length} className="px-3 pb-2 text-xs text-fg-3">
-                  {Object.entries(lane.counts)
-                    .map(([outcome, count]) => `${outcome} ${count.toLocaleString()}`)
-                    .join(" · ")}
-                </td>
-              </tr>
-            </tbody>
-          ))}
-        </table>
-      </div>
-    </details>
-  );
-}
-
-function BoardsAccordion({ funnel }: { funnel: RunFunnel }) {
-  const [filter, setFilter] = useState("");
-  // 670 rows on a live run, and the reader arrives knowing which board they came for. Matched
-  // against the three identifying columns only — a number is found by reading the row, not by
-  // typing it.
-  const needle = filter.trim().toLowerCase();
-  const shown =
-    needle === ""
-      ? funnel.sources
-      : funnel.sources.filter((source) =>
-          [source.provider, source.board_slug, source.company_source].some((field) =>
-            field.toLowerCase().includes(needle),
-          ),
-        );
-  return (
-    <details className="rounded-md border border-divider bg-surface">
-      <summary className="flex min-h-11 cursor-pointer items-center px-4 text-sm text-fg transition-colors duration-150 ease-in-out hover:bg-surface-2">
-        Boards ({funnel.sources.length.toLocaleString()})
-      </summary>
-      <label className="flex flex-wrap items-center gap-3 border-t border-divider px-4 py-2">
-        <span className="label-micro text-fg-3">filter</span>
-        <input
-          type="search"
-          value={filter}
-          onChange={(event) => {
-            setFilter(event.target.value);
-          }}
-          placeholder="provider, board or source"
-          className="min-h-11 min-w-64 rounded-sm border border-control bg-bg px-3 text-sm text-fg transition-colors duration-150 ease-in-out hover:border-fg-2"
-        />
-        {needle === "" ? null : (
-          <span className="text-sm text-fg-2 tabular-nums">
-            {shown.length.toLocaleString()} of {funnel.sources.length.toLocaleString()}
-          </span>
-        )}
-      </label>
-      <div className="overflow-x-auto border-t border-divider">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="label-micro text-fg-3">
-              {["provider", "board", "source", "open", "unique", "assisted", "eligible", "leads"].map(
-                (heading) => (
-                  <th key={heading} className="px-3 py-2 text-left font-normal">
-                    {heading}
-                  </th>
-                ),
-              )}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-divider">
-            {shown.map((source) => (
-              <tr key={`${source.provider}:${source.board_slug}`}>
-                <td className="px-3 py-1.5 text-fg-2">{source.provider}</td>
-                <td className="px-3 py-1.5 text-fg">{source.board_slug}</td>
-                <td className="px-3 py-1.5 text-fg-3">{source.company_source}</td>
-                <td className="px-3 py-1.5 text-fg-2 tabular-nums">
-                  {source.open_postings.toLocaleString()}
-                </td>
-                <td className="px-3 py-1.5 text-fg-2 tabular-nums">
-                  {formatCount(source.unique)}
-                </td>
-                <td className="px-3 py-1.5 text-fg-2 tabular-nums">
-                  {formatCount(source.assisted)}
-                </td>
-                <td className="px-3 py-1.5 text-fg-2 tabular-nums">
-                  {source.eligible.toLocaleString()}
-                </td>
-                <td className="px-3 py-1.5 text-fg tabular-nums">
-                  {source.leads.toLocaleString()}
-                </td>
-              </tr>
-            ))}
-            {shown.length > 0 ? null : (
-              <tr>
-                <td colSpan={8} className="px-3 py-2 text-sm text-fg-2">
-                  no board matches that filter
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </details>
-  );
-}
-
-/**
- * How a run reads in the picker. `finished_at` NULL means only that nothing ever CLOSED the row
- * (`store/queries.finish_run`) — in flight, killed, or a standalone lane that raised — so
- * "running" is the narrowest true thing to say, and the status column says the same word for all
- * three. Before this, such a run printed its START time in the FINISH position with no marker.
- */
-function runLabel(run: RunSummary): string {
-  if (run.finished === null) {
-    return `${run.id} · started ${formatTimestamp(run.started)} · running`;
-  }
-  return `${run.id} · ${formatTimestamp(run.finished)} · ${run.status ?? "unknown"}`;
-}
-
+import { useSettled } from "../hooks/useSettled";
+import { runRow } from "../lib/runRow";
+import { nightKind, runVerdict, usualFailed, type FunnelView, type TodoTarget, type VerdictKind } from "../lib/runVerdict";
 
 function RunsNotice({
   title,
@@ -447,8 +39,8 @@ function RunsNotice({
   actions: { label: string; onClick: () => void }[];
 }) {
   return (
-    <section role="alert" className="max-w-2xl rounded-md bg-surface-2 p-5">
-      <h2 className="text-sm text-fg">{title}</h2>
+    <section role="alert" className="rounded-md border border-frame bg-surface p-6">
+      <h2 className="text-sm font-semibold text-fg">{title}</h2>
       <p className="mt-1 text-sm text-fg-2">{body}</p>
       {actions.length === 0 ? null : (
         <div className="mt-4 flex flex-wrap gap-2">
@@ -457,10 +49,10 @@ function RunsNotice({
               key={action.label}
               type="button"
               onClick={action.onClick}
-              className={`min-h-11 rounded-sm px-4 text-sm transition-colors duration-150 ease-in-out ${
+              className={`h-8 rounded-sm px-3 text-sm ${
                 index === 0
                   ? "bg-primary text-on-primary hover:bg-primary-strong"
-                  : "text-fg-2 underline underline-offset-4 hover:text-fg"
+                  : "border border-control text-fg hover:bg-surface-3"
               }`}
             >
               {action.label}
@@ -481,8 +73,7 @@ function isNotFound(caught: unknown): boolean {
 /**
  * Whether a funnel record has every part the page reads. The server passes the stored file through
  * unchanged, so a file from an older writer or a cut-off one is a real input, and a missing array
- * would otherwise throw inside the render. `null` is allowed where the type allows it: that is an
- * artifact older than a measurement saying so, not a hole.
+ * would otherwise throw inside the render. `null` is allowed where the type allows it.
  */
 function isDrawable(funnel: unknown): funnel is RunFunnel {
   if (typeof funnel !== "object" || funnel === null) return false;
@@ -502,33 +93,59 @@ function isDrawable(funnel: unknown): funnel is RunFunnel {
 /** How many older runs the page will try before it stops looking for one that has a funnel. A
  *  bound, so a store where none has one costs a handful of fast 404s and not a walk of the table. */
 const FALLBACK_LOOKBACK = 12;
+/** Choosing a run asks the server for its details, so holding `j` must not ask for every one passed. */
+const SETTLE_MS = 120;
 
 type FunnelState =
   | { kind: "loading" }
   | { kind: "ready"; funnel: RunFunnel }
-  /** The run is listed but no funnel record is stored for it. NOT a failure of the request. */
+  /** The run is listed but no details are stored for it. NOT a failure of the request. */
   | { kind: "absent" }
-  /** A funnel file came back but lacks parts the page reads (an older writer, or a truncated
-   *  file). Drawing it would throw; it is told apart from "absent" so the words are right. */
+  /** A file came back but lacks parts the page reads (an older writer, or a cut-off file). */
   | { kind: "unusable" }
   | { kind: "failed" };
+
+type ViewId = "overview" | "steps" | "boards" | "review" | "sources" | "trends" | "store";
+
+const VIEWS: { id: ViewId; label: string; group: string; needsFunnel: boolean }[] = [
+  { id: "overview", label: "Overview", group: "This run", needsFunnel: false },
+  { id: "steps", label: "Steps", group: "This run", needsFunnel: true },
+  { id: "boards", label: "Boards", group: "This run", needsFunnel: true },
+  { id: "review", label: "Review", group: "This run", needsFunnel: true },
+  { id: "sources", label: "Sources", group: "Across runs", needsFunnel: true },
+  { id: "trends", label: "Trends", group: "Across runs", needsFunnel: false },
+  { id: "store", label: "Store", group: "Across runs", needsFunnel: false },
+];
+
+const TARGET_VIEW: Record<TodoTarget, ViewId> = { boards: "boards", judge: "review", path: "steps" };
+
+const LINK =
+  "inline-flex min-h-8 items-center rounded-sm text-left text-sm text-fg underline underline-offset-4 hover:text-fg-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg";
 
 export function RunsPage() {
   const [runs, setRuns] = useState<RunSummary[] | null>(null);
   const [runsFailed, setRunsFailed] = useState(false);
   const [runId, setRunId] = useState<number | null>(null);
-  const [state, setState] = useState<FunnelState>({ kind: "loading" });
+  /* What was read, and for which run: an answer for another run is never shown as this one's. */
+  const [result, setResult] = useState<{ id: number; state: FunnelState } | null>(null);
   /*
-   * Set while the PAGE is choosing the run — the opening load — and cleared the moment the reader
-   * picks one. Run 529 was a résumé re-render, which writes a run row and no funnel; opening the
-   * page on it meant the first thing shown was an error, with the real runs a menu away. While
-   * this is set, a run with no stored funnel hands over to the next older one instead.
+   * Set while the PAGE is choosing the run (the opening load) and cleared the moment the reader
+   * picks one. A run with no stored funnel (a résumé re-render writes a run row and no funnel)
+   * hands over to the next older one instead of opening on an error.
    */
   const [choosing, setChoosing] = useState(true);
-  /* The run the page skipped past, so the reader is told what was left out and not just shown a
-     different run than the newest in the list. */
+  /* The run the page skipped past, so the reader is told what was left out. */
   const [skipped, setSkipped] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
+  /* Reads this run's details again. `attempt` reads the list again, which starts over at the newest. */
+  const [detailAttempt, setDetailAttempt] = useState(0);
+  const [view, setView] = useState<ViewId>("overview");
+  const record = useRef<HTMLDivElement>(null);
+  const focusRecord = useRef(false);
+
+  // The page's own walk is not debounced; a reader moving down the list is.
+  const settledId = useSettled(runId, SETTLE_MS);
+  const fetchId = choosing ? runId : settledId;
 
   useEffect(() => {
     let live = true;
@@ -549,32 +166,34 @@ export function RunsPage() {
   }, [attempt]);
 
   useEffect(() => {
-    if (runId === null) return;
+    if (fetchId === null) return;
     let live = true;
-    /* This run has no funnel the page can draw — none stored, or one it cannot read. While the
-       page is still choosing the run, hand over to the next older one; otherwise say which. */
+    const done = (state: FunnelState) => {
+      setResult({ id: fetchId, state });
+    };
+    /* This run has no funnel the page can draw. While the page is still choosing the run, hand
+       over to the next older one; otherwise say which. */
     const passOver = (kind: "absent" | "unusable") => {
       const list = runs ?? [];
-      const index = list.findIndex((run) => run.id === runId);
+      const index = list.findIndex((run) => run.id === fetchId);
       const next = list[index + 1];
       if (choosing && next !== undefined && index + 1 < FALLBACK_LOOKBACK) {
-        setSkipped((current) => current ?? runId);
-        setState({ kind: "loading" });
+        setSkipped((current) => current ?? fetchId);
         setRunId(next.id);
         return;
       }
-      setState({ kind });
+      done({ kind });
     };
-    void getFunnel(runId)
+    void getFunnel(fetchId)
       .then((funnel) => {
         if (!live) return;
-        if (isDrawable(funnel)) setState({ kind: "ready", funnel });
+        if (isDrawable(funnel)) done({ kind: "ready", funnel });
         else passOver("unusable");
       })
       .catch((caught: unknown) => {
         if (!live) return;
         if (!isNotFound(caught)) {
-          setState({ kind: "failed" });
+          done({ kind: "failed" });
           return;
         }
         passOver("absent");
@@ -585,258 +204,283 @@ export function RunsPage() {
     // `runs` and `choosing` are read to decide where to go on a 404 and are not triggers: the run
     // list only changes with `attempt`, which also resets `runId`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runId, attempt]);
+  }, [fetchId, attempt, detailAttempt]);
 
-  /* "Show the newest run that has a funnel" — the same walk the opening load does, on request. */
+  useEffect(() => {
+    if (focusRecord.current) {
+      focusRecord.current = false;
+      record.current?.focus();
+    }
+  }, [view]);
+
+  const state: FunnelState =
+    result !== null && result.id === runId ? result.state : { kind: "loading" };
+  const funnel = state.kind === "ready" ? state.funnel : null;
+  const selected = runs?.find((run) => run.id === runId) ?? null;
+  const funnelView: FunnelView = funnel !== null ? funnel : state.kind === "ready" ? "loading" : state.kind;
+  const verdict =
+    selected === null
+      ? null
+      : runVerdict({
+          run: selected,
+          funnel: funnelView,
+          newest: runs?.[0]?.id === selected.id,
+          usual: usualFailed(selected, runs ?? []),
+          now: new Date(),
+        });
+
+  /* A view that needs the stored funnel is left out while this run has none, and the page shows
+     Overview; the choice is kept, so a run that has it brings the view back. */
+  const available = VIEWS.filter((entry) => !entry.needsFunnel || funnel !== null);
+  const current: ViewId = available.some((entry) => entry.id === view) ? view : "overview";
+
+  const retry = () => {
+    setResult(null);
+    setDetailAttempt((value) => value + 1);
+  };
   const showNewestWithFunnel = () => {
     setChoosing(true);
     setSkipped(null);
-    setState({ kind: "loading" });
+    setResult(null);
     setRunId(runs?.[0]?.id ?? null);
-    setAttempt((current) => current + 1);
+    setAttempt((value) => value + 1);
+  };
+  const selectRun = useCallback((run: RunSummary) => {
+    setChoosing(false);
+    setSkipped(null);
+    setRunId(run.id);
+  }, []);
+  const openTarget = (target: TodoTarget) => {
+    focusRecord.current = true;
+    setView(TARGET_VIEW[target]);
+  };
+  const toRow = () => {
+    document.querySelector<HTMLElement>(`[data-row-id="${String(runId)}"]`)?.focus();
   };
 
-  const funnel = state.kind === "ready" ? state.funnel : null;
-  const selected = runs?.find((run) => run.id === runId) ?? null;
-  /* `stage_durations` names its own stages, and the two lists agree only by convention — a stage
-   * the timer never marked simply has no duration, which is why this is a lookup and not a zip. */
-  const durations = new Map(
-    (funnel?.stage_durations ?? []).map((row) => [row.name, row.seconds] as const),
+  /* The list says what each night's summary alone can say, except for the run that is open: its
+     row follows the verdict, so the two cannot disagree. */
+  const kindOf = (run: RunSummary): VerdictKind =>
+    verdict !== null && run.id === runId && funnelView !== "loading" ? verdict.kind : nightKind(run, usualFailed(run, runs ?? []));
+
+  const list = (
+    <RecordList<RunSummary>
+      label="Runs"
+      rows={runs ?? []}
+      itemOf={(run) => runRow(run, kindOf(run))}
+      selectedId={runId}
+      onSelect={selectRun}
+      onEnter={() => {
+        record.current?.focus();
+      }}
+      toolbar={
+        <span className="text-sm font-semibold text-fg">
+          {runs === null ? "Runs" : `Last ${runs.length.toLocaleString()} runs`}
+        </span>
+      }
+      empty={runsFailed ? "No runs to show." : runs === null ? "Loading runs…" : "No runs are recorded yet."}
+    />
   );
 
-  return (
-    <div className="flex max-w-6xl flex-col gap-4">
-      <header>
-        <h1 className="page-title">Runs</h1>
-        <p className="mt-1 text-sm text-fg-2">See what each scan found, what reached Jobs, and where a run ran into trouble.</p>
-      </header>
-      <RunProgress />
-      <div className="flex flex-col gap-4">
-        <label className="flex max-w-md flex-col gap-1.5">
-          <span className="label-micro text-fg-2">Run</span>
-          <select
-            value={runId ?? ""}
-            onChange={(event) => {
-              setChoosing(false);
-              setSkipped(null);
-              setState({ kind: "loading" });
-              setRunId(Number(event.target.value));
-            }}
-            className="min-h-11 w-full rounded-sm border border-control bg-surface px-3 text-sm text-fg transition-colors duration-150 ease-in-out hover:border-fg-2"
-          >
-            {(runs ?? []).map((run) => (
-              <option key={run.id} value={run.id}>
-                {runLabel(run)}
-              </option>
-            ))}
-          </select>
-        </label>
+  const showErrors = funnel !== null && (funnel.fatal != null || funnel.errors.length > 0);
 
-        {selected === null ? null : (
-          <section aria-label="Run summary">
-            <dl className="ledger flex flex-wrap items-stretch gap-y-2 py-2">
-              {(
-                [
-                  // Only on a run nothing has closed. A finished run's status is already in the
-                  // picker, and a cell that reads "complete" on every other run is noise.
-                  ...(selected.finished === null
-                    ? ([["status", "running", false]] as [string, ReactNode, boolean][])
-                    : []),
-                  ["Boards completed", `${formatCount(selected.boards_complete)} / ${formatCount(selected.boards_attempted)}`, false],
-                  ["Partial boards", formatCount(selected.boards_partial), false],
-                  ["Unchanged boards", formatCount(selected.boards_unchanged), false],
-                  // T340: shown only once a head scan has run, so a run without one reads as before.
-                  ...((selected.boards_head ?? 0) > 0
-                    ? ([["Head-scanned boards", formatCount(selected.boards_head ?? null), false]] as [string, ReactNode, boolean][])
-                    : []),
-                  // The ONE cell in this row whose value changes what you should do about the run,
-                  // and it was rendered in the same weight as the zeros beside it.
-                  ["Failed boards", formatCount(selected.boards_failed), (selected.boards_failed ?? 0) > 0],
-                  ["Postings seen", formatCount(selected.postings_seen), false],
-                  ["New postings", formatCount(selected.new_count), false],
-                  // The run's leads are a QUERY the other page can answer, and this was the only
-                  // place on either page that knew which run a lead came from. Hash-routed, so
-                  // the loopback server still needs no SPA fallback.
-                  [
-                    "Jobs delivered",
-                    (selected.leads ?? 0) > 0 ? (
-                      <a
-                        href={`#/queue?run=${String(selected.id)}`}
-                        className="underline underline-offset-4 transition-colors duration-150 ease-in-out hover:text-fg"
-                      >
-                        {formatCount(selected.leads)}
-                      </a>
-                    ) : (
-                      formatCount(selected.leads)
-                    ),
-                    false,
-                  ],
-                ] as [string, ReactNode, boolean][]
-              ).map(([label, value, emphasis]) => (
-                <div key={label} className="flex min-w-28 flex-col gap-1 px-4 py-2">
-                  <dt className="label-micro text-fg-3">{label}</dt>
-                  <dd className={`text-base tabular-nums ${emphasis ? "text-fg" : "text-fg-2"}`}>
-                    {value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        )}
-      </div>
-
-      {runsFailed ? (
-        <RunsNotice
-          title="The run list could not be loaded."
-          body="Your jobs are unaffected. This is the pipeline's own history, and it only reads from the store."
-          actions={[
-            {
-              label: "Try again",
-              onClick: () => {
-                setRunsFailed(false);
-                setAttempt((current) => current + 1);
-              },
+  const overview: ReactNode =
+    runsFailed ? (
+      <RunsNotice
+        title="The run list could not be loaded."
+        body="Your jobs are unaffected. This is the pipeline's own history, and it only reads from the store."
+        actions={[
+          {
+            label: "Try again",
+            onClick: () => {
+              setRunsFailed(false);
+              setAttempt((value) => value + 1);
             },
-          ]}
-        />
-      ) : runs !== null && runs.length === 0 ? (
-        <RunsNotice
-          title="No runs are recorded yet."
-          body="A run appears here once the pipeline has run at least once."
-          actions={[]}
-        />
-      ) : state.kind === "absent" ? (
-        <RunsNotice
-          title={`No funnel is stored for run ${String(runId)}.`}
-          body="The run is listed above, but the funnel breakdown for it is not on disk, so it cannot be shown. Nothing about your jobs depends on it."
-          actions={[
-            { label: "Show the newest run that has one", onClick: showNewestWithFunnel },
-            {
-              label: "Try again",
-              onClick: () => {
-                setState({ kind: "loading" });
-                setAttempt((current) => current + 1);
-              },
-            },
-          ]}
-        />
-      ) : state.kind === "unusable" ? (
-        <RunsNotice
-          title={`The funnel for run ${String(runId)} can't be drawn.`}
-          body="Its file is missing parts this page needs — it may have been written by an older version, or cut off — so it cannot be shown. Nothing about your jobs depends on it."
-          actions={[
-            { label: "Show the newest run that has one", onClick: showNewestWithFunnel },
-            {
-              label: "Try again",
-              onClick: () => {
-                setState({ kind: "loading" });
-                setAttempt((current) => current + 1);
-              },
-            },
-          ]}
-        />
-      ) : state.kind === "failed" ? (
-        <RunsNotice
-          title="This run's details could not be loaded just now."
-          body="The run list above is still current. The store may be busy; trying again usually works."
-          actions={[
-            {
-              label: "Try again",
-              onClick: () => {
-                setState({ kind: "loading" });
-                setAttempt((current) => current + 1);
-              },
-            },
-          ]}
-        />
-      ) : funnel === null ? (
-        <p role="status" className="p-4 text-sm text-fg-2">
-          Loading the run&apos;s funnel record…
-        </p>
-      ) : (
-        <>
-          {skipped === null ? null : (
-            <p role="status" className="text-sm text-fg-2">
-              Showing run {runId} — the newest run with a stored funnel. Run {skipped} is listed
-              but has none.
+          },
+        ]}
+      />
+    ) : verdict === null ? null : (
+      <>
+        <section
+          aria-label="Verdict"
+          className="flex flex-col gap-4 rounded-md border border-frame bg-surface p-6"
+        >
+          <div className="flex flex-col gap-1">
+            <h2 className="text-lg font-semibold text-fg">
+              {funnelView === "loading" ? "Reading this run…" : verdict.label}
+            </h2>
+            <p className="max-w-[75ch] text-sm text-fg-2">
+              {funnelView === "loading" ? `Run ${String(selected?.id ?? "")}` : verdict.detail}
             </p>
-          )}
-          {funnel.fatal != null || funnel.errors.length > 0 ? (
-            <section className="rounded-md border border-fg-2 bg-surface p-4">
-              <h2 className="text-sm text-fg">
-                {funnel.fatal == null ? "This run recorded errors." : "This run ended fatally."}
-              </h2>
-              {/* The reason, verbatim and selectable: it names the unaccounted posting ids, which
-                  is the only part of a fatal a reader can act on. Mono because it is an artifact
-                  string, not prose. */}
-              {funnel.fatal == null ? null : (
-                <p className="mt-2 font-display text-sm break-words text-fg">{funnel.fatal}</p>
-              )}
-              <ul className="mt-2 flex flex-col gap-1">
-                {funnel.errors.map((message, index) => (
-                  // Keyed on position AND text: two identical errors are two errors, and a
-                  // message-keyed list silently renders one of them.
-                  <li key={`${String(index)}:${message}`} className="text-sm text-fg-2">
-                    {message}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
-          <section aria-label="Run funnel">
-            <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h2 className="text-lg text-fg">Run funnel</h2>
-              <p className="text-sm text-fg-2">
-                Artifact v{funnel.artifact_version} · {funnel.reconciles ? "Counts reconcile" : "Counts do not reconcile"}
+            {skipped === null ? null : (
+              <p role="status" className="text-sm text-fg-3">
+                Showing run {runId}, the newest with details. Run {skipped} has none.
               </p>
-            </div>
-            {/* Bounded measure. At full width a stage card was a 1,568px box holding "38
-                malformed_payload", with a `divide-y` rule running the whole way across it — the
-                numbers and their labels ended up a screen apart. */}
-            <ol className="flex max-w-5xl flex-col gap-3">
-              {funnel.stages.map((stage, index) => (
-                <StageCard
-                  key={stage.name}
-                  stage={stage}
-                  last={index === funnel.stages.length - 1}
-                  seconds={durations.get(stage.name)}
-                />
+            )}
+          </div>
+          {funnel !== null && funnel.fatal != null ? (
+            /* The reason, verbatim and selectable: it names the unaccounted job ids, the only part
+               of a fatal a reader can act on. Mono: an artifact string, not prose. */
+            <p className="font-display text-sm break-words text-fg">{funnel.fatal}</p>
+          ) : null}
+          {showErrors && funnel.errors.length > 0 ? (
+            <ul className="flex flex-col gap-1">
+              {funnel.errors.map((message, index) => (
+                // Keyed on position AND text: two identical errors are two errors.
+                <li key={`${String(index)}:${message}`} className="text-sm text-fg-2">
+                  {message}
+                </li>
               ))}
-            </ol>
-          </section>
+            </ul>
+          ) : null}
+          {funnelView === "loading" ? null : (
+            <div className="flex flex-col gap-1 border-t border-divider pt-4">
+              <h3 className="text-xs text-fg-3">What to do</h3>
+              {verdict.todo.length === 0 ? (
+                <p className="text-sm text-fg-2">Nothing to do.</p>
+              ) : (
+                <ul className="flex flex-col">
+                  {verdict.todo.map((item) => (
+                    <li key={item.text}>
+                      {item.target === null ? (
+                        <span className="inline-flex min-h-8 items-center text-sm text-fg-2">{item.text}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openTarget(item.target as TodoTarget);
+                          }}
+                          className={LINK}
+                        >
+                          {item.text}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+        {state.kind === "absent" ? (
+          <RunsNotice
+            title={`No details are stored for run ${String(runId)}.`}
+            body="The run is listed, but its breakdown is not on disk, so it cannot be shown. Nothing about your jobs depends on it."
+            actions={[
+              { label: "Show the newest run that has details", onClick: showNewestWithFunnel },
+              { label: "Try again", onClick: retry },
+            ]}
+          />
+        ) : state.kind === "unusable" ? (
+          <RunsNotice
+            title={`The details for run ${String(runId)} can't be drawn.`}
+            body="Its file is missing parts this page needs. It may have been written by an older version, or cut off. Nothing about your jobs depends on it."
+            actions={[
+              { label: "Show the newest run that has details", onClick: showNewestWithFunnel },
+              { label: "Try again", onClick: retry },
+            ]}
+          />
+        ) : state.kind === "failed" ? (
+          <RunsNotice
+            title="This run's details could not be loaded just now."
+            body="The run list is still current. The store may be busy; trying again usually works."
+            actions={[{ label: "Try again", onClick: retry }]}
+          />
+        ) : null}
+        {selected === null ? null : <RunSummaryPanel run={selected} />}
+      </>
+    );
 
-          <h2 className="mt-2 text-lg text-fg">Run diagnostics</h2>
-          <GateBand funnel={funnel} />
-          <CoverageBand funnel={funnel} />
-          <LanesAccordion funnel={funnel} />
-          <BoardsAccordion funnel={funnel} />
-
-          <RuleDispositions abstain={funnel.abstain} />
-
-          <NearMissPanel />
-
-          <SourceYield boards={funnel.sources} />
-
+  let middle: ReactNode = overview;
+  let side: ReactNode = null;
+  if (current === "overview") {
+    side = (
+      <>
+        <RunProgress />
+        {funnel === null ? null : (
+          <>
+            <ReviewPanel funnel={funnel} />
+            <CoveragePanel funnel={funnel} />
+          </>
+        )}
+      </>
+    );
+  } else if (funnel !== null) {
+    if (current === "steps") {
+      middle = <StepsPanel funnel={funnel} />;
+      side = (
+        <>
+          {selected === null ? null : <RunSummaryPanel run={selected} />}
+          <LanesPanel funnel={funnel} />
+        </>
+      );
+    } else if (current === "boards") {
+      middle = <BoardsPanel funnel={funnel} />;
+      side = <BoardHealth />;
+    } else if (current === "review") {
+      middle = (
+        <>
+          <ReviewPanel funnel={funnel} />
           <JudgeAgreementPanel />
         </>
-      )}
-      <section aria-labelledby="run-trends" className="mt-4 flex flex-col gap-4">
-        <h2 id="run-trends" className="text-lg text-fg">Across runs</h2>
+      );
+      side = (
+        <>
+          <RuleDispositions abstain={funnel.abstain} />
+          <NearMissPanel />
+        </>
+      );
+    } else if (current === "sources") {
+      middle = (
+        <>
+          <SourceYield boards={funnel.sources} />
+          <CompanyHiring />
+        </>
+      );
+      side = <CompanionHistory />;
+    }
+  }
+
+  const whole: ReactNode | undefined =
+    current === "trends" ? (
+      <div className="flex flex-col gap-4 min-[2100px]:gap-6">
         <RunTrends />
-        <BuildEconomics />
-      </section>
-      <section aria-labelledby="your-leads" className="mt-4 flex flex-col gap-4">
-        <h2 id="your-leads" className="text-lg text-fg">Your leads</h2>
-        <GapsPanel />
-      </section>
-      <section aria-labelledby="monitoring" className="mt-4 flex flex-col gap-4">
-        <h2 id="monitoring" className="text-lg text-fg">Sources and monitoring</h2>
-        <BoardHealth />
-        <CompanyHiring />
-        <CompanionHistory />
-        <StoreHygiene />
-      </section>
-    </div>
+        <div className="grid items-start gap-4 min-[1400px]:grid-cols-2 min-[2100px]:gap-6">
+          <BuildEconomics />
+          <GapsPanel />
+        </div>
+      </div>
+    ) : current === "store" ? (
+      <StoreHygiene />
+    ) : undefined;
+
+  return (
+    <DeskFrame<ViewId>
+      title="Runs"
+      railLabel="Run views"
+      items={available.map(({ id, label, group }) => ({ id, label, group, count: null }))}
+      current={current}
+      onSelect={setView}
+      list={list}
+      record={
+        <div
+          ref={record}
+          role="region"
+          aria-label="Selected run"
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            const target = event.target as HTMLElement;
+            if (event.key !== "Escape" || ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName)) return;
+            event.preventDefault();
+            toRow();
+          }}
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto focus:outline-none min-[2100px]:gap-6"
+        >
+          {middle}
+        </div>
+      }
+      side={side}
+      {...(whole === undefined ? {} : { whole })}
+    />
   );
 }

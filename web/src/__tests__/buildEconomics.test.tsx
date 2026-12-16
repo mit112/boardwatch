@@ -8,7 +8,7 @@ vi.mock("../api/client", () => ({ getBuildEconomics: vi.fn() }));
 import { getBuildEconomics } from "../api/client";
 import { BuildEconomics } from "../components/BuildEconomics";
 
-const NAME = "Résumé build economics";
+const NAME = "Résumés built";
 
 const DATA: BuildEconomicsData = {
   not_rendered_leads: 7,
@@ -29,13 +29,13 @@ it("separates wasted builds from leads that are still open", async () => {
   vi.mocked(getBuildEconomics).mockResolvedValue(DATA);
   render(<BuildEconomics />);
   const section = await screen.findByRole("region", { name: NAME });
-  expect(within(section).getByText(/10 résumés built, one per job/)).toBeDefined();
+  expect(within(section).getByText(/10 built, 2 applied to \(20%\), 4 wasted/)).toBeDefined();
   // Wasted is closed + skipped = 3 + 1; the 4 open ones are named as not wasted.
-  expect(within(section).getByText(/4 were wasted: 3 closed without being applied to and 1 skipped/)).toBeDefined();
+  expect(within(section).getByText(/Wasted means the job closed without being applied to \(3\) or was skipped \(1\)/)).toBeDefined();
   expect(within(section).getByText(/4 are still open and are not counted as wasted/)).toBeDefined();
   expect(within(section).getByText(/33% were applied to/)).toBeDefined();
-  expect(within(section).getByText(/7 leads were delivered without a rendered PDF/)).toBeDefined();
-  expect(within(section).getByText(/2 leads were applied to before their résumé was built/)).toBeDefined();
+  expect(within(section).getByText(/7 jobs were delivered without a rendered PDF/)).toBeDefined();
+  expect(within(section).getByText(/2 jobs were applied to before their résumé was built/)).toBeDefined();
 });
 
 it("prints the board table with the all-in and the settled rate", async () => {
@@ -50,7 +50,7 @@ it("prints the board table with the all-in and the settled rate", async () => {
   );
 });
 
-it("draws an untimed run, or one that built nothing, as dashes and never zero seconds", async () => {
+it("draws an untimed run, or one that built nothing, as Not measured and never zero seconds", async () => {
   vi.mocked(getBuildEconomics).mockResolvedValue(DATA);
   render(<BuildEconomics />);
   const section = await screen.findByRole("region", { name: NAME });
@@ -60,12 +60,12 @@ it("draws an untimed run, or one that built nothing, as dashes and never zero se
   // Run 12: 90 s over 3 builds is 30 s each.
   expect(cells("12")).toEqual(["12", "—", "3", "1", "1.5 min", "30 s"]);
   // Run 11 timed 40 s but built nothing; run 10 built five but was not timed.
-  expect(cells("11")).toEqual(["11", "—", "0", "2", "40 s", "—"]);
-  expect(cells("10")).toEqual(["10", "—", "5", "0", "—", "—"]);
+  expect(cells("11")).toEqual(["11", "—", "0", "2", "40 s", "Not measured"]);
+  expect(cells("10")).toEqual(["10", "—", "5", "0", "Not measured", "Not measured"]);
   expect(within(section).getByText(/is an average/)).toBeDefined();
 });
 
-it("says nothing about stubs when there are none, and shows dashes for unmeasured rates", async () => {
+it("says nothing about stubs when there are none, and says Not measured for unmeasured rates", async () => {
   vi.mocked(getBuildEconomics).mockResolvedValue({
     not_rendered_leads: 0,
     applied_before_build_leads: 0,
@@ -77,7 +77,8 @@ it("says nothing about stubs when there are none, and shows dashes for unmeasure
   const section = await screen.findByRole("region", { name: NAME });
   expect(within(section).queryByText(/without a rendered PDF/)).toBeNull();
   expect(within(section).queryByText(/applied to before their résumé/)).toBeNull();
-  expect(within(section).getByText(/— were applied to/)).toBeDefined();
+  expect(within(section).getByText(/applied to \(Not measured\)/)).toBeDefined();
+  expect(within(section).getByText(/Not measured were applied to/)).toBeDefined();
 });
 
 it("reports a failed load without taking the page down", async () => {

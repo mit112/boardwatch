@@ -24,6 +24,7 @@ import { DeskToolbar } from "../components/desk/DeskToolbar";
 import { JobList } from "../components/desk/JobList";
 import { JobPanel } from "../components/desk/JobPanel";
 import { JobRail } from "../components/desk/JobRail";
+import { PickBar } from "../components/desk/PickBar";
 import { useApplySession } from "../hooks/useApplySession";
 import { useHashRoute } from "../hooks/useHashRoute";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -31,10 +32,20 @@ import { usePaneDetail } from "../hooks/usePaneDetail";
 import { useQueueData } from "../hooks/useQueueData";
 import { useQueueFilters } from "../hooks/useQueueFilters";
 import { useRecordActions } from "../hooks/useRecordActions";
+import { useSettled } from "../hooks/useSettled";
 import type { ToastRequest } from "../hooks/useToasts";
 import { errorMessage } from "../lib/errorMessage";
 import { isoDaysFromToday } from "../lib/format";
 import { jobBanner } from "../lib/jobBanner";
+import {
+  deskFiltersOf,
+  deskViewOf,
+  listOfView,
+  readSaved,
+  sameDeskView,
+  writeSaved,
+} from "../lib/savedViews";
+import type { Saved } from "../lib/savedViews";
 import { groupsOf, jobViews, rowsForGroups } from "../lib/jobViews";
 import { factFor } from "../lib/rowFact";
 import { firstOfEachGroup, similarGroups } from "../lib/similar";
@@ -76,19 +87,6 @@ const isField = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName));
 
-function useSettled<T>(value: T, delay: number): T {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setSettled(value);
-    }, delay);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [value, delay]);
-  return settled;
-}
-
 /** True at most once every `ms`: the first caller gets it, and the rest are turned away. */
 function useLock(ms: number): () => boolean {
   const until = useRef(0);
@@ -101,6 +99,21 @@ function useLock(ms: number): () => boolean {
 }
 
 const NO_SHEET = () => undefined;
+
+/** Where picking began, and what was picked before the run from there. */
+interface Anchor {
+  id: number;
+  base: ReadonlySet<number>;
+}
+
+const jobs = (count: number): string => `${count.toLocaleString()} ${count === 1 ? "job" : "jobs"}`;
+const short = (text: string): string => (text.length > 40 ? `${text.slice(0, 39)}\u2026` : text);
+/** How many were turned back, and the first three by name, so the reader knows which. */
+const refusedNote = (refused: readonly QueueRow[]): string => {
+  const names = refused.slice(0, 3).map((entry) => short(entry.title)).join(", ");
+  const rest = refused.length - 3;
+  return `${jobs(refused.length)} already decided elsewhere: ${names}${rest > 0 ? ` and ${rest.toLocaleString()} more` : ""}.`;
+};
 
 export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
   const [, , params, setParams] = useHashRoute();
@@ -123,6 +136,17 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
     setRouteParams: setParams,
   });
   const { filtered, filteredReview, filteredManual, sort, hideSimilar } = filters;
+
+  /* Saved views: the narrow page's own storage, so a view saved on either page applies on both. */
+  const [saved, setSaved] = useState<Saved[]>(readSaved);
+  const store = (next: Saved[]): boolean => {
+    if (!writeSaved(next)) {
+      push({ message: "This browser would not store the view. Storage is disabled or full.", tone: "error" });
+      return false;
+    }
+    setSaved(next);
+    return true;
+  };
 
   /* The lists, before and after folding repeats. */
   const views = useMemo<JobView[]>(
@@ -152,6 +176,11 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
   const viewId: JobViewId = chosen ?? holding?.id ?? "next";
   const view = views.find((entry) => entry.id === viewId);
 
+  const [picks, setPicks] = useState<{ ids: ReadonlySet<number>; anchor: Anchor | null }>({
+    ids: new Set(),
+    anchor: null,
+  });
+  const picked = picks.ids;
   const ranked = sort.key === "rank";
   const shown = useMemo(() => {
     if (view === undefined) return { rows: [], groups: [], folded: new Map<number, number>() };
@@ -166,6 +195,45 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
   }, [view, ranked, newestRun, sort, hideSimilar]);
   const { rows, groups, folded } = shown;
   const factOf = useMemo(() => factFor(rows), [rows]);
+
+  /* Picked, in list order. */
+  const pickedRows = useMemo(() => rows.filter((entry) => picked.has(entry.posting_id)), [rows, picked]);
+  const clearPicks = useCallback(() => {
+    setPicks((current) => (current.ids.size === 0 ? current : { ids: new Set(), anchor: null }));
+  }, []);
+  // A new list, search, filter or order is a new question: what was picked answered the old one.
+  const { query, location: place, mode, board } = filters;
+  const question = [viewId, query, place, mode, board, hideSimilar, sort.key, sort.direction, params.run].join("\u0000");
+  const [asked, setAsked] = useState(question);
+  if (asked !== question) {
+    setAsked(question);
+    clearPicks();
+  }
+  // A picked job that leaves the list is no longer picked.
+  if (pickedRows.length !== picked.size) {
+    setPicks({ ids: new Set(pickedRows.map((entry) => entry.posting_id)), anchor: null });
+  }
+  const toggle = (target: QueueRow) => {
+    const next = new Set(picked);
+    if (!next.delete(target.posting_id)) next.add(target.posting_id);
+    setPicks({ ids: next, anchor: { id: target.posting_id, base: next } });
+  };
+  const range = (target: QueueRow, from: QueueRow) => {
+    const start =
+      picks.anchor !== null && rows.some((entry) => entry.posting_id === picks.anchor?.id)
+        ? picks.anchor
+        : { id: from.posting_id, base: picked };
+    const a = rows.findIndex((entry) => entry.posting_id === start.id);
+    const b = rows.indexOf(target);
+    const next = new Set(start.base);
+    for (const entry of rows.slice(Math.min(a, b), Math.max(a, b) + 1)) next.add(entry.posting_id);
+    setPicks({ ids: next, anchor: start });
+  };
+  /* Said aloud: the count while jobs are picked, and that none are once they were. */
+  const [everPicked, setEverPicked] = useState(false);
+  if (pickedRows.length > 0 && !everPicked) setEverPicked(true);
+  const announced =
+    pickedRows.length > 0 ? `${pickedRows.length.toLocaleString()} picked` : everPicked ? "Nothing picked" : "";
 
   /* A job is always selected. The address follows, without a history entry a job. */
   const row = rows.find((entry) => entry.posting_id === params.lead) ?? rows[0] ?? null;
@@ -226,24 +294,38 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
 
   const unlocked = useLock(DECISION_LOCK_MS);
 
-  /** A write that sends jobs to another list. The server says which, so the queue is read again. */
+  /* The row a write on several jobs hands the focus to. It may be on the next page of the list, so it
+     waits until the row is drawn. */
+  const wantRow = useRef<number | null>(null);
+  useEffect(() => {
+    if (wantRow.current === null) return;
+    const target = document.querySelector<HTMLElement>(`[data-row-id="${String(wantRow.current)}"]`);
+    if (target === null) return;
+    wantRow.current = null;
+    target.focus();
+  });
+
+  /** A write that sends jobs to another list. The server says which, so the queue is read again.
+   *  False when the lock turned it away and nothing was started. */
   const moveJobs = (
     moving: readonly QueueRow[],
     /** Answers the job ids it really moved. */
     write: () => Promise<readonly number[]>,
     inverse: (jobIds: number[]) => Promise<unknown>,
     done: (count: number) => string,
-  ) => {
-    if (!unlocked()) return;
+    /** Told the next row: the caller's own control is about to leave the page, and the focus with it. */
+    refocus?: (postingId: number) => void,
+  ): boolean => {
+    if (!unlocked()) return false;
     const leaving = new Set(moving.map((entry) => entry.posting_id));
     const at = rows.findIndex((entry) => entry.posting_id === rowId);
     const next =
       rows.slice(at + 1).find((entry) => !leaving.has(entry.posting_id)) ??
       rows.slice(0, Math.max(0, at)).reverse().find((entry) => !leaving.has(entry.posting_id));
-    const settle = (present: boolean) => {
+    const settle = (present: boolean, ids: ReadonlySet<number> = leaving) => {
       setRemoved((current) => {
         const after = new Map(current);
-        for (const id of leaving) {
+        for (const id of ids) {
           if (present) after.delete(id);
           else after.set(id, "moved");
         }
@@ -251,16 +333,32 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
       });
     };
     settle(false);
-    if (next !== undefined) moveOn(next.posting_id);
+    if (next !== undefined) {
+      moveOn(next.posting_id);
+      refocus?.(next.posting_id);
+    } else if (refocus !== undefined) {
+      window.setTimeout(() => document.getElementById(FILTER_INPUT_ID)?.focus(), 0);
+    }
     void write()
       .then((wrote) => {
+        const wroteSet = new Set(wrote);
+        // Only the server knows which it wrote: what it turned back returns to the list.
+        const refused = moving.filter((entry) => !wroteSet.has(entry.job_id));
+        if (refused.length > 0) settle(true, new Set(refused.map((entry) => entry.posting_id)));
         refetch();
         if (wrote.length === 0) {
-          push({ message: "Nothing moved. That job was already decided elsewhere.", tone: "error" });
+          push({
+            message:
+              moving.length === 1
+                ? "Nothing moved. That job was already decided elsewhere."
+                : `Nothing moved. ${refusedNote(refused)}`,
+            tone: "error",
+          });
           return;
         }
         push({
-          message: done(wrote.length),
+          message: refused.length === 0 ? done(wrote.length) : `${done(wrote.length)}. ${refusedNote(refused)}`,
+          // Exactly what was written, so Undo cannot reverse what another page decided.
           undo: () => {
             void inverse([...wrote])
               .then(refetch)
@@ -274,6 +372,7 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
         settle(true);
         fail(caught, "That could not be saved. The job is back where it was.");
       });
+    return true;
   };
 
   const decide = (what: JobAct, target: QueueRow) => {
@@ -287,6 +386,99 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
     if (!unlocked()) return;
     answered(target);
     act(target, what === "record" ? "applied" : what === "skip" ? "skipped" : "reported");
+  };
+
+  /* The letters on the list and on the job: with jobs picked, `s` skips them and the rest do nothing.
+     The buttons on the job itself still act on the one current job. */
+  const keyed = (what: JobAct, target: QueueRow) => {
+    if (pickedRows.length === 0) decide(what, target);
+    else if (what === "skip") skipPicked();
+  };
+
+  const focusNext = (postingId: number) => {
+    wantRow.current = postingId;
+  };
+  const skipPicked = () => {
+    const moving = pickedRows;
+    if (moving.length === 0) return;
+    const ids = moving.map((entry) => entry.job_id);
+    const started = moveJobs(
+      moving,
+      () => skipMany(ids).then((response) => response.skipped ?? []),
+      (done) => unskipMany(done),
+      (count) => `Skipped ${jobs(count)}`,
+      focusNext,
+    );
+    if (started) clearPicks();
+  };
+
+  const manualIds = new Set((data?.manual ?? []).map((entry) => entry.posting_id));
+  const leaveHand = pickedRows.length > 0 && pickedRows.every((entry) => manualIds.has(entry.posting_id));
+  const movePicked = () => {
+    // A job already in Apply by hand is left out of a move into it, so Undo cannot take back an
+    // earlier move.
+    const moving = leaveHand ? pickedRows : pickedRows.filter((entry) => !manualIds.has(entry.posting_id));
+    if (moving.length === 0) return;
+    const ids = moving.map((entry) => entry.job_id);
+    const started = moveJobs(
+      moving,
+      () => (leaveHand ? unmanualMany : manualMany)(ids).then((response) => response.manual ?? []),
+      (done) => (leaveHand ? manualMany : unmanualMany)(done),
+      (count) => (leaveHand ? `Moved ${jobs(count)} out of Apply by hand` : `Moved ${jobs(count)} to Apply by hand`),
+      focusNext,
+    );
+    if (started) clearPicks();
+  };
+  const cancelPicks = () => {
+    const inBar = document.activeElement?.closest('[aria-label="Picked jobs"]') != null;
+    clearPicks();
+    // The bar leaves with the picks, and focus must not leave with it.
+    if (inBar) focusRow();
+  };
+
+  /* Saved views. */
+  const deskState = { query, location: place, mode, board, hideSimilar, sort };
+  const listIds = views.map((entry) => entry.id);
+  const savedNames = saved.filter((entry, at) => saved.findIndex((other) => other.name === entry.name) === at);
+  const inForce = savedNames.find((entry) => sameDeskView(entry.view, deskState, viewId, listIds))?.name;
+  const applySaved = (name: string) => {
+    const entry = savedNames.find((candidate) => candidate.name === name);
+    if (entry === undefined) return;
+    const held = deskFiltersOf(entry.view);
+    filters.setQuery(held.query);
+    filters.setLocation(held.location);
+    filters.setMode(held.mode);
+    filters.setBoard(held.board);
+    filters.setHideSimilar(held.hideSimilar);
+    filters.setSort(held.sort);
+    // This screen has no control for these, so a view from the narrow page must not leave one on
+    // where nothing shows it.
+    filters.setMinScore("");
+    filters.setApplyFirst("");
+    filters.setHideThin("");
+    filters.setHideUnverifiable("");
+    setChosen(listOfView(entry.view, listIds));
+  };
+  const saveView = (name: string): boolean => {
+    // Read again: another window may have saved one since this page was opened.
+    const kept = store([...readSaved().filter((entry) => entry.name !== name), { name, view: deskViewOf(deskState, viewId) }]);
+    if (kept) push({ message: `Saved the view ${name}` });
+    return kept;
+  };
+  const removeView = (name: string) => {
+    const before = readSaved();
+    const at = before.findIndex((entry) => entry.name === name);
+    const gone = before[at];
+    if (gone === undefined || !store(before.filter((entry) => entry.name !== name))) return;
+    push({
+      message: `Deleted the view ${name}`,
+      undo: () => {
+        // Back where it was, unless the reader has since saved another under that name.
+        const now = readSaved();
+        if (now.some((entry) => entry.name === name)) return;
+        store([...now.slice(0, at), gone, ...now.slice(at)]);
+      },
+    });
   };
 
   const [activeCheck, setActiveCheck] = useState<number | null>(null);
@@ -332,7 +524,7 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
     }
     const acts: Record<string, JobAct> = { o: "open-form", a: "record", s: "skip", r: "report" };
     const what = acts[event.key];
-    if (what !== undefined) decide(what, row);
+    if (what !== undefined) keyed(what, row);
   };
 
   const railWide = useMediaQuery("(min-width: 1700px)");
@@ -486,19 +678,38 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
       className="grid h-[calc(100dvh-3rem)] min-h-[36rem] grid-cols-[22.5rem_minmax(0,1fr)_23.75rem] gap-4 p-4 min-[1700px]:grid-cols-[13rem_minmax(22.5rem,38.75rem)_minmax(0,1fr)_minmax(24rem,35rem)] min-[2100px]:gap-6 min-[2100px]:p-6">
       {railWide ? (
         <div className="flex min-h-0 flex-col gap-8 overflow-auto">
-          <JobRail views={views} current={viewId} onSelect={select} />
+          <JobRail
+            views={views}
+            current={viewId}
+            onSelect={select}
+            saved={savedNames.map((entry) => ({ name: entry.name, current: entry.name === inForce }))}
+            onSelectSaved={applySaved}
+            onRemoveSaved={removeView}
+          />
           {notices}
         </div>
       ) : null}
 
-      <div data-desk-list className="flex min-h-0 flex-col gap-3">
+      <div
+        data-desk-list
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && pickedRows.length > 0 && !isField(event.target)) {
+            event.stopPropagation();
+            cancelPicks();
+          }
+        }}
+        className="flex min-h-0 flex-col gap-3">
+        <p role="status" className="sr-only">
+          {announced}
+        </p>
         {railWide ? null : (
           <div className="flex items-center gap-3">
             <select
               aria-label="Job lists"
               value={viewId}
               onChange={(event) => {
-                select(event.target.value as JobViewId);
+                if (event.target.value.startsWith("view:")) applySaved(event.target.value.slice(5));
+                else select(event.target.value as JobViewId);
               }}
               className="h-9 min-w-0 flex-1 rounded-sm border border-control bg-surface px-3 text-sm font-semibold text-fg"
             >
@@ -507,6 +718,15 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
                   {`${entry.label} (${entry.rows.length.toLocaleString()})`}
                 </option>
               ))}
+              {savedNames.length === 0 ? null : (
+                <optgroup label="Your views">
+                  {savedNames.map((entry) => (
+                    <option key={entry.name} value={`view:${entry.name}`}>
+                      {entry.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
             {notices}
           </div>
@@ -524,8 +744,27 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
               openLead(entry.posting_id);
             }}
             onEnter={focusJob}
-            onAct={decide}
-            toolbar={<DeskToolbar filters={filters} run={params.run} onReset={filters.resetFilters} />}
+            onAct={keyed}
+            pick={{ picked, onToggle: toggle, onRange: range }}
+            toolbar={
+              pickedRows.length > 0 ? (
+                <PickBar
+                  count={pickedRows.length}
+                  morePlaces={pickedRows.reduce((sum, entry) => sum + (folded.get(entry.posting_id) ?? 0), 0)}
+                  moveLabel={leaveHand ? "Move out of Apply by hand" : "Move to Apply by hand"}
+                  onSkip={skipPicked}
+                  onMove={movePicked}
+                  onCancel={cancelPicks}
+                />
+              ) : (
+                <DeskToolbar
+                  filters={filters}
+                  run={params.run}
+                  onReset={filters.resetFilters}
+                  onSaveView={saveView}
+                />
+              )
+            }
             {...(NOTES[viewId] === undefined ? {} : { note: NOTES[viewId] })}
             empty={filters.activeFilters.length > 0 ? "No job matches the filters." : EMPTY[viewId]}
           />

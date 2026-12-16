@@ -116,26 +116,27 @@ beforeEach(() => {
   });
 });
 
-it("holds the fast rejections inside the panel", async () => {
+it("draws the fast rejections as their own panel beside Answers, not inside it", async () => {
   vi.mocked(getOutcomes).mockResolvedValue(report());
   render(<OutcomesPanel />);
-  const panel = await screen.findByRole("region", { name: "Outcomes" });
-  expect(await within(panel).findByRole("region", { name: "Fast rejections" })).toBeDefined();
+  const panel = await screen.findByRole("region", { name: "Answers" });
+  const fast = await screen.findByRole("region", { name: "Rejected within two days" });
+  expect(panel.contains(fast)).toBe(false);
 });
 
-it("shows a rate and its interval over the floor, and only k of n under it", async () => {
+it("shows a rate and its interval over the floor, and only a count of n under it", async () => {
   vi.mocked(getOutcomes).mockResolvedValue(report());
   render(<OutcomesPanel />);
-  const panel = await screen.findByRole("region", { name: "Outcomes" });
-  const table = within(panel).getByRole("table", { name: "Outcomes by score band" });
+  const panel = await screen.findByRole("region", { name: "Answers" });
+  const table = within(panel).getByRole("table", { name: "Answers by score" });
   expect(cells(table)).toEqual([
-    ["Score band", "Resolved", "In flight", "Responded", "Interviewed", "Offer"],
+    ["Score", "Counted", "No answer yet", "Responded", "Interviewed", "Offer"],
     ["0.2-0.4", "7", "2", "3 of 7", "0 of 7", "0 of 7"],
     ["0.6-0.8", "10", "3", "40.0% (16.8%–68.7%)", "10.0% (1.8%–40.4%)", "0.0% (0.0%–27.8%)"],
   ]);
   expect(
     within(panel).getByText(
-      "Under 10 resolved applications a cell shows k of n, not a rate; — means none is resolved yet. Each rate's range is its Wilson 95% interval. Two segments differ only when each has 20 resolved and the ranges do not overlap.",
+      'Under 10 counted applications a cell shows "3 of 8", not a rate; — means none is counted yet. Each rate\'s range is its 95% interval. Two groups differ only when each has 20 counted and the ranges do not overlap.',
     ),
   ).toBeDefined();
 });
@@ -143,11 +144,13 @@ it("shows a rate and its interval over the floor, and only k of n under it", asy
 it("states the headline, the in-flight count and what the median leaves out", async () => {
   vi.mocked(getOutcomes).mockResolvedValue(report());
   render(<OutcomesPanel />);
-  const panel = await screen.findByRole("region", { name: "Outcomes" });
+  const panel = await screen.findByRole("region", { name: "Answers" });
+  // One short sentence at rest; the rest is in the closed "How this is counted".
+  expect(within(panel).getByText("5 have no answer yet and are not counted.")).toBeDefined();
   expect(within(panel).getByText(report().headline.text)).toBeDefined();
   expect(
     within(panel).getByText(
-      "In flight: 5 (no answer yet, under 21 days old; in no rate). 17 resolved of 22 applications.",
+      "No answer yet: under 21 days old with no reply, so in no rate. 17 counted of 22 applications.",
     ),
   ).toBeDefined();
   expect(
@@ -157,17 +160,17 @@ it("states the headline, the in-flight count and what the median leaves out", as
   ).toBeDefined();
   expect(
     within(panel).getByText(
-      '2 have no record of what was sent, so they sit in the segment "unknown".',
+      '2 have no record of what was sent, so they sit in the group "unknown".',
     ),
   ).toBeDefined();
 });
 
-it("switches the table to another segment through a labelled select", async () => {
+it("switches the table to another group through a labelled select", async () => {
   vi.mocked(getOutcomes).mockResolvedValue(report());
   render(<OutcomesPanel />);
-  const select = await screen.findByLabelText("Segment by");
+  const select = await screen.findByLabelText("Group by");
   fireEvent.change(select, { target: { value: "lane" } });
-  const table = screen.getByRole("table", { name: "Outcomes by lane" });
+  const table = screen.getByRole("table", { name: "Answers by lane" });
   expect(cells(table).slice(1)).toEqual([
     ["apply", "17", "4", "41.2% (21.6%–64.0%)", "0.0% (0.0%–18.4%)", "0.0% (0.0%–18.4%)"],
     ["review", "0", "1", "—", "—", "—"],
@@ -179,7 +182,7 @@ it("says plainly when nothing has been recorded as applied", async () => {
     report({ applications: 0, in_flight: 0, resolved: 0, withdrawn_left_out: 0, segments: {} }),
   );
   render(<OutcomesPanel />);
-  const panel = await screen.findByRole("region", { name: "Outcomes" });
+  const panel = await screen.findByRole("region", { name: "Answers" });
   expect(within(panel).queryByRole("table")).toBeNull();
   expect(within(panel).getByText(/No application is recorded as applied yet/)).toBeDefined();
 });
@@ -187,21 +190,21 @@ it("says plainly when nothing has been recorded as applied", async () => {
 it("says so when the report cannot be loaded", async () => {
   vi.mocked(getOutcomes).mockRejectedValue(new Error("503 from /api/outcomes"));
   render(<OutcomesPanel />);
-  expect(await screen.findByText("Outcomes could not be loaded.")).toBeDefined();
+  expect(await screen.findByText("Answers could not be loaded.")).toBeDefined();
 });
 
 it("recovers from a failed read when the applied list reloads", async () => {
   // One 503 (a busy store during a run) must not hold the panel on its error until a page reload.
   vi.mocked(getOutcomes).mockRejectedValueOnce(new Error("503 from /api/outcomes"));
   const { rerender } = render(<OutcomesPanel refresh={1} />);
-  expect(await screen.findByText("Outcomes could not be loaded.")).toBeDefined();
+  expect(await screen.findByText("Answers could not be loaded.")).toBeDefined();
   vi.mocked(getOutcomes).mockResolvedValueOnce(report());
   await act(async () => {
     rerender(<OutcomesPanel refresh={2} />);
     await Promise.resolve();
   });
-  expect(await screen.findByText(/^In flight: 5 /)).toBeDefined();
-  expect(screen.queryByText("Outcomes could not be loaded.")).toBeNull();
+  expect(await screen.findByText("5 have no answer yet and are not counted.")).toBeDefined();
+  expect(screen.queryByText("Answers could not be loaded.")).toBeNull();
 });
 
 it("separates two ranges whole percentages would print as touching", async () => {
@@ -219,8 +222,10 @@ it("separates two ranges whole percentages would print as touching", async () =>
     }),
   );
   render(<OutcomesPanel />);
-  const table = await screen.findByRole("table", { name: "Outcomes by score band" });
-  expect(cells(table).slice(1).map((r) => r[3])).toEqual([
+  const table = await screen.findByRole("table", { name: "Answers by score" });
+  // Both groups count 20 and have no job waiting, so those columns say nothing and are not drawn:
+  // the responded cell is the second.
+  expect(cells(table).slice(1).map((r) => r[1])).toEqual([
     "5.0% (1.0%–20.4%)",
     "50.0% (20.5%–70.0%)",
   ]);
@@ -229,13 +234,13 @@ it("separates two ranges whole percentages would print as touching", async () =>
 it("re-reads the report when the applied list reloads", async () => {
   vi.mocked(getOutcomes).mockResolvedValueOnce(report());
   const { rerender } = render(<OutcomesPanel refresh={1} />);
-  await screen.findByText(/^In flight: 5 /);
+  await screen.findByText("5 have no answer yet and are not counted.");
   vi.mocked(getOutcomes).mockResolvedValueOnce(report({ in_flight: 4, resolved: 18 }));
   await act(async () => {
     rerender(<OutcomesPanel refresh={2} />);
     await Promise.resolve();
   });
-  expect(await screen.findByText(/^In flight: 4 /)).toBeDefined();
+  expect(await screen.findByText("4 have no answer yet and are not counted.")).toBeDefined();
   expect(vi.mocked(getOutcomes)).toHaveBeenCalledTimes(2);
 });
 
@@ -260,12 +265,12 @@ it("reads every number in its lines from the report's rules, singular where it i
     }),
   );
   render(<OutcomesPanel />);
-  const panel = await screen.findByRole("region", { name: "Outcomes" });
+  const panel = await screen.findByRole("region", { name: "Answers" });
   for (const line of [
-    "In flight: 5 (no answer yet, under 30 days old; in no rate). 17 resolved of 22 applications.",
+    "No answer yet: under 30 days old with no reply, so in no rate. 17 counted of 22 applications.",
     "Median days to an answer: — (n = 0). Left out: 1 still waiting, 1 same-day entry recorded late, 0 with no submission time.",
-    '1 has no record of what was sent, so it sits in the segment "unknown".',
-    "Under 5 resolved applications a cell shows k of n, not a rate; — means none is resolved yet. Each rate's range is its Wilson 95% interval. Two segments differ only when each has 15 resolved and the ranges do not overlap.",
+    '1 has no record of what was sent, so it sits in the group "unknown".',
+    'Under 5 counted applications a cell shows "3 of 8", not a rate; — means none is counted yet. Each rate\'s range is its 95% interval. Two groups differ only when each has 15 counted and the ranges do not overlap.',
   ]) {
     expect(within(panel).getByText(line)).toBeDefined();
   }
@@ -276,10 +281,12 @@ it("says withdrawn applications are left out when nothing else is applied", asyn
     report({ applications: 0, in_flight: 0, resolved: 0, withdrawn_left_out: 2, segments: {} }),
   );
   render(<OutcomesPanel />);
-  const panel = await screen.findByRole("region", { name: "Outcomes" });
+  const panel = await screen.findByRole("region", { name: "Answers" });
   expect(
     within(panel).getByText(
-      "No application is recorded as applied now. 2 withdrawn are left out of this report.",
+      "No application is recorded as applied now.",
     ),
   ).toBeDefined();
+  // The count of what is left out is kept, in the closed "How this is counted".
+  expect(within(panel).getByText("2 withdrawn are left out of this report.")).toBeDefined();
 });

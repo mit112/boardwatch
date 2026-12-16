@@ -42,6 +42,17 @@ read and decide with, not a page of text:** when a screen feels busy, take words
 - `j` `k` move, Enter goes to the job, Escape returns, `o` opens the form, `a` records, `s` skips, `r` reports, `/` searches, `1` to `9` copy an answer. Every
   write has one Undo. Focus never falls to the page body.
 
+- Several jobs: Shift or Cmd click, Shift with the arrows, or `x`. Checkboxes exist only while something is picked, and the list's bar then holds the
+  acts. The current job keeps its bar and ground: picked and current are never drawn alike.
+
+## The other screens
+
+- Same grid, same parts (`DeskFrame`, `ListRail`, `RecordList`, `Panel`): lists, list, record, side panels. A new screen starts from these.
+- The first row is selected on arrival, and a record stays on screen when a write moves it to another list. The page follows it there.
+- A list on the left replaces a filter chip. A search that finds nothing here says where it does.
+- Charts and tables that belong to no row take the whole width. One short sentence a panel; longer caveats wait in "How this is counted".
+- **An alarm that is true every day is not an alarm.** Runs compares a run with earlier ones of its sort and asks for something only when it is worse.
+
 ## Words
 
 Job, never posting or lead. Next up, Apply by hand, Senior roles, Set aside. Met, Not met, Not known. Short: if a sentence can lose words, it does.

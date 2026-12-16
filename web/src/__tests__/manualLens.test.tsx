@@ -123,6 +123,20 @@ describe("Apply by hand", () => {
     expect(vi.mocked(unmanualMany)).toHaveBeenCalledWith([a.job_id, c.job_id]);
   });
 
+  it("shows jobs another window had already moved in their list, without a reload", async () => {
+    vi.mocked(getQueue)
+      .mockResolvedValueOnce(withManual([a, b], []))
+      .mockResolvedValueOnce(withManual([b], [a]));
+    vi.mocked(manualMany).mockResolvedValue({ manual: [], failed: [], already: [a.job_id] });
+    render(<App />);
+    await settle();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select: Backend Engineer at Globex" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Move to manual 1 selected/ }));
+    await settle(COLLAPSE_MS);
+    fireEvent.click(lensTab("Apply by hand"));
+    expect(titlesIn("Moved here by you")).toEqual(["Backend Engineer"]);
+  });
+
   it("leaves a job already moved out of a mixed move, so Undo cannot take back the earlier move", async () => {
     vi.mocked(getQueue)
       .mockResolvedValueOnce(withManual([a, b], [c]))

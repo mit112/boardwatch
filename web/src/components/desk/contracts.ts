@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { Answers, QueueDetail, QueueRow } from "../../api/types";
+import type { PickProps } from "./RecordList";
 
 /*
  * What the parts of the Jobs screen promise each other. Every part is a controlled component: it
@@ -37,6 +38,10 @@ export interface JobRailProps {
   views: JobView[];
   current: JobViewId;
   onSelect: (id: JobViewId) => void;
+  /** The reader's saved views, a third group under the lists. `current` only while the screen still shows it. */
+  saved?: { name: string; current: boolean }[];
+  onSelectSaved?: (name: string) => void;
+  onRemoveSaved?: (name: string) => void;
 }
 
 export interface JobListProps {
@@ -54,6 +59,7 @@ export interface JobListProps {
   onEnter: (row: QueueRow) => void;
   /** A letter key on a row (`o a s r`). Never fires with a modifier or on auto-repeat. */
   onAct: (act: JobAct, row: QueueRow) => void;
+  pick?: PickProps<QueueRow>;
   /** Search, filter and sort controls. */
   toolbar: ReactNode;
   /** One short sentence saying what this list is, when its name is not enough. */
@@ -62,9 +68,35 @@ export interface JobListProps {
   empty: string;
 }
 
+/** What the job panel reads of a job: a queue row, or a filtered-out row, which has less. */
+export type JobHead = Pick<
+  QueueRow,
+  "posting_id" | "title" | "company" | "location" | "posted_days" | "apply_url" | "pdf_available"
+> &
+  Partial<Pick<QueueRow, "locations" | "verdict" | "judge_verdict" | "status">>;
+
+/** One button of the action bar. The first three are drawn; any others go under "More". */
+export interface PanelAction {
+  label: string;
+  title?: string;
+  /** A link that opens in a new tab. Set only for a safe http(s) URL. */
+  href?: string;
+  onSelect?: () => void;
+  /** The one main button of the screen. */
+  primary?: boolean;
+  /** A write for this job is unanswered: the button stays focusable and does nothing. */
+  busy?: boolean;
+}
+
 export interface JobPanelProps {
   /** The selected row is always known; `detail` arrives after it. */
-  row: QueueRow;
+  row: JobHead;
+  /** Replaces the Jobs buttons (Open form, Record application, Skip). */
+  actions?: PanelAction[];
+  /** False hides the four readings under the title. Default true. */
+  readings?: boolean;
+  /** Replaces the sentence shown when the job has no saved text. */
+  noText?: string;
   detail: QueueDetail | null;
   error: string | null;
   onRetry: () => void;
@@ -81,14 +113,18 @@ export interface JobPanelProps {
 }
 
 export interface ChecksPanelProps {
-  row: QueueRow;
+  row: Pick<QueueRow, "posting_id">;
+  /** Replaces "Check before you apply". */
+  title?: string;
+  /** Leaves this check out, by its number: the screen shows it elsewhere. */
+  except?: number;
   detail: QueueDetail | null;
   activeCheck: number | null;
   onActiveCheck: (index: number | null) => void;
   /** Scroll the job text to this check's mark. */
   onShowMark: (index: number) => void;
-  /** "This is wrong": the reader says a reading is mistaken. */
-  onWrong: () => void;
+  /** "This is wrong": the reader says a reading is mistaken. Without it the button is not drawn. */
+  onWrong?: () => void;
 }
 
 export interface ApplyKitPanelProps {
@@ -124,4 +160,7 @@ export interface JobCheck {
   quote: string | null;
   /** Where the quote sits in `jd_body`, or null when it has none or it is not found. */
   span: [number, number] | null;
+  /** The rule and profile field behind it, for a "Details" view. Never shown at rest. */
+  rule?: string | null;
+  field?: string | null;
 }

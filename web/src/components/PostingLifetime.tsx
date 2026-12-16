@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { getPostingLifetime } from "../api/client";
 import type { PostingLifetime as PostingLifetimeData } from "../api/types";
 import { EM_DASH, formatCount, formatFraction } from "../lib/format";
+import { Panel } from "./desk/DeskFrame";
+import { Explain, Lead, TextTable } from "./PanelParts";
 
 /*
  * T307: how long postings stay open, against how fast we apply. Lifetime is first seen to the
@@ -19,6 +21,8 @@ function days(value: number | null): string {
 function urgency(value: boolean | null): string {
   return value === null ? EM_DASH : value ? "Yes" : "No";
 }
+
+const TITLE = "How long jobs stay open";
 
 export function PostingLifetime() {
   const [data, setData] = useState<PostingLifetimeData | null>(null);
@@ -41,109 +45,94 @@ export function PostingLifetime() {
 
   if (failed) {
     return (
-      <section
-        aria-label="Posting lifetime"
-        className="rounded-md bg-surface p-4 text-sm text-fg-2"
-      >
-        Posting lifetime could not be loaded.
-      </section>
+      <Panel title={TITLE}>
+        <Lead>How long jobs stay open could not be loaded.</Lead>
+      </Panel>
     );
   }
   if (data === null) return null;
 
   return (
-    <section aria-label="Posting lifetime" className="rounded-md bg-surface p-4">
-      <h2 className="text-sm text-fg">Posting lifetime</h2>
-      <p className="mt-1 text-sm text-fg-2">
-        {formatCount(data.closed.count)} closed postings: median life {days(data.closed.median_days)}
-        , 90th percentile {days(data.closed.p90_days)}. Median time from first seen to applied{" "}
-        {days(data.to_apply.median_days)} ({formatCount(data.to_apply.count)} applied).{" "}
-        <span className="text-fg">
+    <div className="min-w-0 min-[1400px]:col-span-2">
+      <Panel
+        title={TITLE}
+        end={
+          <p className="text-sm text-fg-2 tabular-nums">
+            {`Median ${days(data.closed.median_days)} · ${formatCount(data.closed.count)} closed`}
+          </p>
+        }
+      >
+        <Lead>
           {data.urgent === null
             ? "Urgency is not measured."
             : data.urgent
-              ? "Postings close faster than we apply."
-              : "We apply before the typical posting closes."}
-        </span>
-      </p>
-      <p className="mt-1 text-sm text-fg-2">
-        {formatCount(data.never_closed)} postings have never closed and are not in the medians.{" "}
-        {formatCount(data.reopen.postings)} closed postings later reopened (
-        {formatFraction(data.reopen.rate)} of closed), so a closed lead is not final.
-      </p>
-      <p className="mt-1 text-sm text-fg-2">
-        An import that gave no application date carries the import time instead, so{" "}
-        {formatCount(data.to_apply.excluded_imports)} imported jobs with no date are left out of
-        time to apply.
-      </p>
-      {data.providers.length === 0 ? null : (
-        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Posting lifetime by provider">
-          <table className="mt-3 text-sm">
-            <caption className="label-micro pb-1 text-left text-fg-3">By provider</caption>
-            <thead className="text-fg-3">
-              <tr>
-                <th className="pr-6 text-left font-normal">Provider</th>
-                <th className="pr-6 text-right font-normal">Closed</th>
-                <th className="pr-6 text-right font-normal">Never closed</th>
-                <th className="pr-6 text-right font-normal">Median life</th>
-                <th className="pr-6 text-right font-normal">90th percentile</th>
-                <th className="pr-6 text-right font-normal">Median to apply</th>
-                <th className="pr-6 text-right font-normal">Reopened</th>
-                <th className="text-right font-normal">Urgent</th>
-              </tr>
-            </thead>
-            <tbody className="text-fg">
-              {data.providers.map((p) => (
-                <tr key={p.provider}>
-                  <th scope="row" className="pr-6 text-left font-normal">
-                    {p.provider}
-                  </th>
-                  <td className="pr-6 text-right tabular-nums">{formatCount(p.count)}</td>
-                  <td className="pr-6 text-right tabular-nums">{formatCount(p.never_closed)}</td>
-                  <td className="pr-6 text-right tabular-nums">{days(p.median_days)}</td>
-                  <td className="pr-6 text-right tabular-nums">{days(p.p90_days)}</td>
-                  <td className="pr-6 text-right tabular-nums">{days(p.to_apply.median_days)}</td>
-                  <td className="pr-6 text-right tabular-nums">{formatFraction(p.reopen_rate)}</td>
-                  <td className="text-right">{urgency(p.urgent)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {data.companies.length === 0 ? null : (
-        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Posting lifetime by company">
-          <table className="mt-3 text-sm">
-            <caption className="label-micro pb-1 text-left text-fg-3">
-              By company (at least 5 closed postings, most closed first)
-            </caption>
-            <thead className="text-fg-3">
-              <tr>
-                <th className="pr-6 text-left font-normal">Company</th>
-                <th className="pr-6 text-left font-normal">Provider</th>
-                <th className="pr-6 text-right font-normal">Closed</th>
-                <th className="pr-6 text-right font-normal">Never closed</th>
-                <th className="pr-6 text-right font-normal">Median life</th>
-                <th className="text-right font-normal">90th percentile</th>
-              </tr>
-            </thead>
-            <tbody className="text-fg">
-              {data.companies.map((c) => (
-                <tr key={`${c.provider}/${c.company}`}>
-                  <th scope="row" className="pr-6 text-left font-normal">
-                    {c.company}
-                  </th>
-                  <td className="pr-6 text-fg-2">{c.provider}</td>
-                  <td className="pr-6 text-right tabular-nums">{formatCount(c.count)}</td>
-                  <td className="pr-6 text-right tabular-nums">{formatCount(c.never_closed)}</td>
-                  <td className="pr-6 text-right tabular-nums">{days(c.median_days)}</td>
-                  <td className="text-right tabular-nums">{days(c.p90_days)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+              ? "Jobs close faster than we apply."
+              : "We apply before the typical job closes."}
+        </Lead>
+        {data.providers.length === 0 ? null : (
+          <TextTable
+            label="How long jobs stay open, by provider"
+            columns={[
+              { label: "Provider", text: true },
+              { label: "Closed" },
+              { label: "Never closed" },
+              { label: "Median open" },
+              { label: "90th percentile" },
+              { label: "Median to apply" },
+              { label: "Reopened" },
+              { label: "Urgent" },
+            ]}
+            rows={data.providers.map((p) => ({
+              key: p.provider,
+              cells: [
+                p.provider,
+                formatCount(p.count),
+                formatCount(p.never_closed),
+                days(p.median_days),
+                days(p.p90_days),
+                days(p.to_apply.median_days),
+                formatFraction(p.reopen_rate),
+                urgency(p.urgent),
+              ],
+            }))}
+          />
+        )}
+        {data.companies.length === 0 ? null : (
+          <TextTable
+            label="How long jobs stay open, by company"
+            columns={[
+              { label: "Company", text: true },
+              { label: "Provider", text: true },
+              { label: "Closed" },
+              { label: "Never closed" },
+              { label: "Median open" },
+              { label: "90th percentile" },
+            ]}
+            rows={data.companies.map((c) => ({
+              key: `${c.provider}/${c.company}`,
+              cells: [
+                c.company,
+                c.provider,
+                formatCount(c.count),
+                formatCount(c.never_closed),
+                days(c.median_days),
+                days(c.p90_days),
+              ],
+            }))}
+          />
+        )}
+        <Explain>
+          <p>
+            {`${formatCount(data.closed.count)} closed jobs: median open ${days(data.closed.median_days)}, 90th percentile ${days(data.closed.p90_days)}. Median time from first seen to applied ${days(data.to_apply.median_days)} (${formatCount(data.to_apply.count)} applied).`}
+          </p>
+          <p>
+            {`${formatCount(data.never_closed)} jobs have never closed and are not in the medians. ${formatCount(data.reopen.postings)} closed jobs later reopened (${formatFraction(data.reopen.rate)} of closed), so a closed job is not final.`}
+          </p>
+          <p>
+            {`Time open runs from first seen to the job's first close, so a job that reopened is counted at its first close. An import that gave no application date carries the import time instead, so ${formatCount(data.to_apply.excluded_imports)} imported jobs with no date are left out of time to apply. The company table lists companies with at least 5 closed jobs, most closed first.`}
+          </p>
+        </Explain>
+      </Panel>
+    </div>
   );
 }

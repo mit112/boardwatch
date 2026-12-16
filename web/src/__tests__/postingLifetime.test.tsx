@@ -40,18 +40,23 @@ it("prints lifetimes by provider and company, the never-closed count and the reo
     companies: [{ company: "Acme", provider: "ashby", count: 6, median_days: 2, p90_days: 3, never_closed: 1 }],
   });
   render(<PostingLifetime />);
-  const section = await screen.findByRole("region", { name: "Posting lifetime" });
+  const section = await screen.findByRole("region", { name: "How long jobs stay open" });
   expect(
-    within(section).getByText(/1 postings have never closed and are not in the medians/),
+    within(section).getByText(/1 jobs have never closed and are not in the medians/),
   ).toBeDefined();
   expect(within(section).getByText(/61 imported jobs with no date are left out of/)).toBeDefined();
-  expect(within(section).getByText(/Postings close faster than we apply/)).toBeDefined();
+  expect(within(section).getByText(/Jobs close faster than we apply/)).toBeDefined();
+  // "Closed" is 2 on both providers, so that column says nothing about either and is not drawn.
+  const byProvider = within(
+    within(section).getByRole("table", { name: "How long jobs stay open, by provider" }),
+  );
+  expect(byProvider.queryByRole("columnheader", { name: "Closed" })).toBeNull();
   expect(within(section).getByRole("row", { name: /^ashby/ }).textContent).toBe(
-    "ashby212.0 d2.8 d5.0 d0%Yes",
+    "ashby12.0 d2.8 d5.0 d0%Yes",
   );
   // No applications for this provider: a dash for the wait and for urgency, never 0 d.
   expect(within(section).getByRole("row", { name: /^greenhouse/ }).textContent).toBe(
-    "greenhouse206.0 d9.2 d—50%—",
+    "greenhouse06.0 d9.2 d—50%—",
   );
   expect(within(section).getByRole("row", { name: /^Acme/ }).textContent).toBe(
     "Acmeashby612.0 d3.0 d",
@@ -69,8 +74,8 @@ it("shows dashes, not zero days, when nothing has closed", async () => {
     companies: [],
   });
   render(<PostingLifetime />);
-  const section = await screen.findByRole("region", { name: "Posting lifetime" });
-  expect(section.textContent).toContain("median life —, 90th percentile —");
+  const section = await screen.findByRole("region", { name: "How long jobs stay open" });
+  expect(section.textContent).toContain("median open —, 90th percentile —");
   expect(section.textContent).toContain("Urgency is not measured.");
   expect(section.textContent).not.toContain("0.0 d");
 });
@@ -78,5 +83,5 @@ it("shows dashes, not zero days, when nothing has closed", async () => {
 it("says so when the figures could not be loaded", async () => {
   vi.mocked(getPostingLifetime).mockRejectedValue(new Error("down"));
   render(<PostingLifetime />);
-  expect(await screen.findByText("Posting lifetime could not be loaded.")).toBeDefined();
+  expect(await screen.findByText("How long jobs stay open could not be loaded.")).toBeDefined();
 });

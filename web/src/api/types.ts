@@ -161,6 +161,12 @@ export interface QueueRow {
    * `undefined` must read the same as `null` — hence `== null` at every use, never `=== null`.
    */
   judge_verdict?: Verdict | null;
+  /**
+   * The largest whole years bar a required experience row asked for and the current evaluation
+   * found unmet, or `null` when there is none. Optional because an older server omits it:
+   * `undefined` reads the same as `null`, so guard with `== null`.
+   */
+  years_asked?: number | null;
   apply_url: string | null;
   delivered_run_id: number | null;
   tex_uri: string;
@@ -654,6 +660,9 @@ export interface RequirementView {
   profile_field: string | null;
   /** A span quoted out of the FROZEN posting version. Rendered as text, never as markup. */
   quote: string | null;
+  /** Where the quote starts in the body the rules read, in characters (not UTF-16 units). Says which
+   *  of two identical phrases was read. An older server omits it. */
+  quote_start?: number | null;
   rationale: string | null;
 }
 
@@ -704,6 +713,8 @@ export interface SkipResponse {
 export interface BatchSkipResponse {
   skipped?: number[];
   failed?: number[];
+  /** Ids that were already so before the call. An undo leaves them alone. */
+  already?: number[];
 }
 
 /**
@@ -713,6 +724,7 @@ export interface BatchSkipResponse {
 export interface BatchManualResponse {
   manual?: number[];
   failed?: number[];
+  already?: number[];
 }
 
 export interface ReportResponse {

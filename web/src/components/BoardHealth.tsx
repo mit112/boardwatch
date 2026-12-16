@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { getBoardHealth } from "../api/client";
 import type { BoardHealthProvider, BoardHealthResponse, BoardHealthRow } from "../api/types";
 import { EM_DASH, formatCount, formatTimestamp } from "../lib/format";
+import { Panel } from "./desk/DeskFrame";
+import { type Col, DataTable, NOT_MEASURED, Part } from "./PanelParts";
 
 /*
  * Board and provider health (T305): the boards that need an action, each with what to do, a
@@ -26,7 +28,6 @@ const KNOWN_ISSUES = new Set([
 ]);
 const UNKNOWN_LABEL = "unknown status";
 const UNKNOWN_ACTION = "the status is not recognised; check the board by hand";
-const ROWS_SHOWN = 25;
 
 const COUNT_COLUMNS: [keyof BoardHealthProvider, string][] = [
   ["dead", "dead"],
@@ -39,7 +40,7 @@ const COUNT_COLUMNS: [keyof BoardHealthProvider, string][] = [
 ];
 
 function seconds(value: number | null): string {
-  return value == null ? EM_DASH : `${value.toFixed(1)} s`;
+  return value == null ? NOT_MEASURED : `${value.toFixed(1)} s`;
 }
 
 function label(row: BoardHealthRow): string {
@@ -62,9 +63,12 @@ function detail(row: BoardHealthRow): string {
   return parts.join(" · ");
 }
 
+type Slow = BoardHealthResponse["slowest"][number];
+
+const num = (n: number) => formatCount(n);
+
 export function BoardHealth() {
   const [data, setData] = useState<BoardHealthResponse | null>(null);
-  const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -84,146 +88,106 @@ export function BoardHealth() {
   }, []);
 
   if (data === null) return null;
-  const rows = showAll ? data.boards : data.boards.slice(0, ROWS_SHOWN);
+
+  const providerCols: Col<BoardHealthProvider>[] = [
+    { head: "Provider", row: true, cell: (p) => p.provider },
+    { head: "Boards", num: true, same: (p) => p.boards, cell: (p) => num(p.boards) },
+    ...COUNT_COLUMNS.map(
+      ([key, heading]): Col<BoardHealthProvider> => ({
+        head: heading.charAt(0).toUpperCase() + heading.slice(1),
+        num: true,
+        same: (p) => p[key],
+        cell: (p) => num(p[key] as number),
+      }),
+    ),
+    {
+      head: "Listing gate skipped",
+      num: true,
+      same: (p) => p.gated_postings,
+      cell: (p) =>
+        p.gated_postings === 0 ? EM_DASH : `${num(p.gated_postings)} on ${num(p.gated_boards)}`,
+    },
+    { head: "Scan avg", num: true, same: (p) => p.seconds_avg, cell: (p) => seconds(p.seconds_avg) },
+    { head: "Scan max", num: true, same: (p) => p.seconds_max, cell: (p) => seconds(p.seconds_max) },
+  ];
+  const attentionCols: Col<BoardHealthRow>[] = [
+    {
+      head: "Board",
+      row: true,
+      cell: (r) => (
+        <>
+          {r.name}
+          <span className="block font-display text-xs text-fg-3">{r.slug}</span>
+        </>
+      ),
+    },
+    { head: "Provider", same: (r) => r.provider, cell: (r) => r.provider },
+    { head: "Status", cell: (r) => label(r) },
+    { head: "What to do", wrap: true, cell: (r) => action(r) },
+    {
+      head: "Evidence",
+      wrap: true,
+      cell: (r) => (
+        <>
+          {detail(r)}
+          {r.error == null || r.error === "" ? null : (
+            <span className="block break-words text-fg-3">{r.error}</span>
+          )}
+        </>
+      ),
+    },
+    { head: "Scanned", cell: (r) => formatTimestamp(r.scanned_at) },
+  ];
+  const slowCols: Col<Slow>[] = [
+    { head: "Board", row: true, cell: (s) => s.name },
+    { head: "Provider", same: (s) => s.provider, cell: (s) => s.provider },
+    { head: "Scan time", num: true, cell: (s) => seconds(s.seconds) },
+    { head: "Status", same: (s) => s.scan_status, cell: (s) => s.scan_status },
+    { head: "Scanned", cell: (s) => formatTimestamp(s.scanned_at) },
+  ];
+
   return (
-    <section aria-label="Board health" className="flex flex-col gap-4">
-      <h2 className="label-micro text-fg-3">
-        board health · {formatCount(data.watched_boards)} watched boards ·{" "}
-        {formatCount(data.boards.length)} need attention
-      </h2>
-
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">Board health by provider</caption>
-          <thead>
-            <tr className="label-micro text-fg-3">
-              <th scope="col" className="px-3 py-1 font-normal">
-                provider
-              </th>
-              <th scope="col" className="px-3 py-1 text-right font-normal">
-                boards
-              </th>
-              {COUNT_COLUMNS.map(([, heading]) => (
-                <th key={heading} scope="col" className="px-3 py-1 text-right font-normal">
-                  {heading}
-                </th>
-              ))}
-              <th scope="col" className="px-3 py-1 text-right font-normal">
-                listing gate skipped
-              </th>
-              <th scope="col" className="px-3 py-1 text-right font-normal">
-                scan avg
-              </th>
-              <th scope="col" className="px-3 py-1 text-right font-normal">
-                scan max
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.providers.map((p) => (
-              <tr key={p.provider} className="border-t border-divider text-fg-2">
-                <th scope="row" className="px-3 py-1 font-normal text-fg">
-                  {p.provider}
-                </th>
-                <td className="px-3 py-1 text-right tabular-nums">{formatCount(p.boards)}</td>
-                {COUNT_COLUMNS.map(([key]) => (
-                  <td key={key} className="px-3 py-1 text-right tabular-nums">
-                    {formatCount(p[key] as number)}
-                  </td>
-                ))}
-                <td className="px-3 py-1 text-right tabular-nums">
-                  {p.gated_postings === 0
-                    ? EM_DASH
-                    : `${formatCount(p.gated_postings)} on ${formatCount(p.gated_boards)}`}
-                </td>
-                <td className="px-3 py-1 text-right tabular-nums">{seconds(p.seconds_avg)}</td>
-                <td className="px-3 py-1 text-right tabular-nums">{seconds(p.seconds_max)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-xs text-fg-3">
-        The listing gate skips listings on purpose (a setting, not a failure), so it never makes a
-        board need attention. Scan time is the latest scan that read the board.
-      </p>
-
-      {data.boards.length === 0 ? (
-        <p role="status" className="text-sm text-fg-2">
-          No watched board needs attention.
+    <Panel
+      title="Board health"
+      end={
+        <span className="text-sm text-fg-3">
+          {formatCount(data.watched_boards)} watched · {formatCount(data.boards.length)} need attention
+        </span>
+      }
+    >
+      <Part title="By provider">
+        <DataTable
+          label="Board health by provider"
+          rows={data.providers}
+          cols={providerCols}
+          rowKey={(p) => p.provider}
+        />
+        <p className="text-xs text-fg-3">
+          The listing gate skips listings on purpose (a setting, not a failure), so it never makes a
+          board need attention. Scan time is the latest scan that read the board.
         </p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <caption className="sr-only">Boards that need attention</caption>
-            <thead>
-              <tr className="label-micro text-fg-3">
-                {["board", "provider", "status", "what to do", "evidence", "scanned"].map((h) => (
-                  <th key={h} scope="col" className="px-3 py-1 font-normal">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr
-                  key={`${String(row.company_id)}:${row.issue}`}
-                  data-issue={row.issue}
-                  className="border-t border-divider align-top text-fg-2"
-                >
-                  <td className="px-3 py-1 text-fg">
-                    {row.name}
-                    <span className="block font-display text-xs text-fg-3">{row.slug}</span>
-                  </td>
-                  <td className="px-3 py-1">{row.provider}</td>
-                  <td className="px-3 py-1 text-fg">{label(row)}</td>
-                  <td className="px-3 py-1">{action(row)}</td>
-                  <td className="px-3 py-1 text-xs">
-                    {detail(row)}
-                    {row.error == null || row.error === "" ? null : (
-                      <span className="block break-words text-fg-3">{row.error}</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-1 text-xs tabular-nums">
-                    {formatTimestamp(row.scanned_at)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {data.boards.length > ROWS_SHOWN && !showAll ? (
-            <button
-              type="button"
-              onClick={() => {
-                setShowAll(true);
-              }}
-              className="flex min-h-11 items-center text-sm text-fg-2 underline underline-offset-4 transition-colors duration-150 ease-in-out hover:text-fg"
-            >
-              Show all {formatCount(data.boards.length)} boards
-            </button>
-          ) : null}
-        </div>
-      )}
+      </Part>
+
+      <Part title="Needs attention">
+        {data.boards.length === 0 ? (
+          <p role="status" className="text-sm text-fg-2">
+            No watched board needs attention.
+          </p>
+        ) : (
+          <DataTable
+            label="Boards that need attention"
+            rows={data.boards}
+            cols={attentionCols}
+            rowKey={(r) => `${String(r.company_id)}:${r.issue}`}
+          />
+        )}
+      </Part>
 
       {data.slowest.length === 0 ? null : (
-        <div className="overflow-x-auto">
-          <table className="w-full max-w-2xl text-left text-sm">
-            <caption className="mb-1 text-left label-micro text-fg-3">slowest boards</caption>
-            <tbody>
-              {data.slowest.map((s) => (
-                <tr key={s.company_id} className="border-t border-divider text-fg-2">
-                  <td className="px-3 py-1 text-fg">{s.name}</td>
-                  <td className="px-3 py-1">{s.provider}</td>
-                  <td className="px-3 py-1 text-right tabular-nums">{seconds(s.seconds)}</td>
-                  <td className="px-3 py-1">{s.scan_status}</td>
-                  <td className="px-3 py-1 text-xs tabular-nums">{formatTimestamp(s.scanned_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Part title="Slowest boards">
+          <DataTable label="Slowest boards" rows={data.slowest} cols={slowCols} rowKey={(s) => s.company_id} />
+        </Part>
       )}
-    </section>
+    </Panel>
   );
 }

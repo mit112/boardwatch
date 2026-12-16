@@ -5,7 +5,7 @@ import { applicationSite } from "../../lib/applicationSite";
 import { isSafeHttpUrl } from "../../lib/format";
 import { checksOf } from "../../lib/jobChecks";
 import { layoutRuns, parseJobText, type JobBlock, type Run, type TextMark } from "../../lib/jobText";
-import type { JobAct, JobPanelProps } from "./contracts";
+import type { JobAct, JobHead, JobPanelProps, PanelAction } from "./contracts";
 
 const BUTTON =
   "inline-flex h-10 items-center justify-center rounded-sm border border-control px-4 text-sm font-medium text-fg hover:bg-surface-2 aria-disabled:text-fg-3";
@@ -21,13 +21,13 @@ function postedWords(days: number | null | undefined): string | null {
   return `posted ${String(days)} days ago`;
 }
 
-function placeWords(row: QueueRow): string {
+function placeWords(row: JobHead): string {
   const places = row.locations ?? [];
   if (places.length > 1) return `${places[0] ?? ""} and ${String(places.length - 1)} more`;
   return places[0] ?? row.location ?? "Place not listed";
 }
 
-function Header({ row }: { row: QueueRow }) {
+function Header({ row }: { row: JobHead }) {
   const site = applicationSite(row.apply_url);
   const line = [
     row.company,
@@ -76,7 +76,7 @@ function availabilityWords(status: QueueRow["status"] | null | undefined): strin
 }
 
 /** Four readings, each its own word. No tick, no green, no overall grade. */
-function Readings({ row }: { row: QueueRow }) {
+function Readings({ row }: { row: JobHead }) {
   const items: [string, string][] = [
     ["Requirements", verdictWords(row.verdict, "Not assessed", "To check")],
     ["Second review", verdictWords(row.judge_verdict, "Not done", "Unsure")],
@@ -306,6 +306,60 @@ function MoreMenu({ items }: { items: JobPanelProps["more"] }) {
   );
 }
 
+function CustomBar({ actions, more }: { actions: PanelAction[]; more: JobPanelProps["more"] }) {
+  const shown = actions.slice(0, 3);
+  const overflow = [
+    ...actions.slice(3).map((action) => ({
+      label: action.label,
+      onSelect: () => {
+        if (action.href !== undefined) window.open(action.href, "_blank", "noopener,noreferrer");
+        else if (action.busy !== true) action.onSelect?.();
+      },
+    })),
+    ...more,
+  ];
+  return (
+    <div role="group" aria-label="Actions" className="flex flex-none items-center gap-3 border-t border-frame bg-surface px-6 py-3">
+      {/* Keyed by place: a label that changes ("This is wrong", then "Withdraw flag") must not make a
+          new button, which would drop the focus that is on it. */}
+      {shown.map((action, place) => {
+        const style = action.primary === true ? PRIMARY : BUTTON;
+        return action.href !== undefined ? (
+          <a
+            key={place}
+            href={action.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            {...(action.title === undefined ? {} : { title: action.title })}
+            className={style}
+          >
+            {action.label}
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        ) : (
+          <button
+            key={place}
+            type="button"
+            aria-disabled={action.busy === true}
+            {...(action.title === undefined ? {} : { title: action.title })}
+            onClick={() => {
+              if (action.busy !== true) action.onSelect?.();
+            }}
+            className={style}
+          >
+            {action.label}
+          </button>
+        );
+      })}
+      {overflow.length === 0 ? null : (
+        <div className="ml-auto">
+          <MoreMenu items={overflow} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ActionBar({
   row,
   recording,
@@ -375,7 +429,8 @@ function Body({
   banner,
   activeCheck,
   onActiveCheck,
-}: Pick<JobPanelProps, "detail" | "error" | "onRetry" | "banner" | "activeCheck" | "onActiveCheck">) {
+  noText,
+}: Pick<JobPanelProps, "detail" | "error" | "onRetry" | "banner" | "activeCheck" | "onActiveCheck" | "noText">) {
   const marks = useMemo<TextMark[]>(
     () =>
       detail === null
@@ -407,7 +462,7 @@ function Body({
       )}
       {body === null || body.trim() === "" ? (
         <p className="text-sm text-fg-2">
-          No text was saved for this job. Open the form to read it on the employer’s page.
+          {noText ?? "No text was saved for this job. Open the form to read it on the employer’s page."}
         </p>
       ) : (
         <JobText body={body} marks={marks} activeCheck={activeCheck} onActiveCheck={onActiveCheck} />
@@ -418,7 +473,8 @@ function Body({
 
 /** The selected job: who and where, four separate readings, the employer's words with their marks, and the actions. */
 export function JobPanel(props: JobPanelProps) {
-  const { row, detail, error, onRetry, banner, recording, onAct, more, activeCheck, onActiveCheck } = props;
+  const { row, detail, error, onRetry, banner, recording, onAct, more, activeCheck, onActiveCheck, actions, readings, noText } =
+    props;
   return (
     <article
       aria-label="Job"
@@ -426,9 +482,13 @@ export function JobPanel(props: JobPanelProps) {
     >
       <div className="min-h-0 flex-1 overflow-auto px-8 py-6 min-[2100px]:px-12 min-[2100px]:py-8">
         <Header row={row} />
-        <div className="mt-6 mb-8">
-          <Readings row={row} />
-        </div>
+        {readings === false ? (
+          <div className="mt-6" />
+        ) : (
+          <div className="mt-6 mb-8">
+            <Readings row={row} />
+          </div>
+        )}
         <Body
           detail={detail}
           error={error}
@@ -436,9 +496,14 @@ export function JobPanel(props: JobPanelProps) {
           banner={banner}
           activeCheck={activeCheck}
           onActiveCheck={onActiveCheck}
+          {...(noText === undefined ? {} : { noText })}
         />
       </div>
-      <ActionBar row={row} recording={recording} more={more} onAct={onAct} />
+      {actions === undefined ? (
+        <ActionBar row={row} recording={recording} more={more} onAct={onAct} />
+      ) : (
+        <CustomBar actions={actions} more={more} />
+      )}
     </article>
   );
 }

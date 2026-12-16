@@ -21,7 +21,7 @@ function reviewer(history?: NonNullable<Companion["history"]>): Companion {
   return history === undefined ? doc : { ...doc, history };
 }
 
-it("draws one row per night and a dash for a count that night did not report", async () => {
+it("draws one row per night and Not measured for a count that night did not report", async () => {
   vi.mocked(getCompanions).mockResolvedValue({
     companions: [
       reviewer([
@@ -36,8 +36,8 @@ it("draws one row per night and a dash for a count that night did not report", a
   const rows = within(table).getAllByRole("row");
   expect(rows.map((r) => r.textContent)).toEqual([
     "Nightaskedclosedagreed",
-    "2026-11-178018—",
-    "2026-11-1674—9",
+    "2026-11-178018Not measured",
+    "2026-11-1674Not measured9",
   ]);
 });
 

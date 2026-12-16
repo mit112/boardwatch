@@ -73,7 +73,7 @@ export function checksOf(detail: QueueDetail): JobCheck[] {
   const body = detail.jd_body;
   const found = detail.requirements.filter(isEligibilityEntry).map((item, index) => {
     const quote = item.quote === null || item.quote === "" ? null : item.quote;
-    const span = quote === null || body === null ? null : locateQuote(body, quote);
+    const span = quote === null || body === null ? null : locateQuote(body, quote, item.quote_start);
     return { item, index, quote, span };
   });
   const marked = found
@@ -89,6 +89,8 @@ export function checksOf(detail: QueueDetail): JobCheck[] {
       detail: detailOf(item, state),
       quote,
       span,
+      rule: item.rule,
+      field: item.profile_field,
     };
   });
 }

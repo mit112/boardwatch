@@ -66,6 +66,9 @@ class AuditRequirement:
     rationale: str | None
     quote: str
     support: tuple[AuditSupport, ...]
+    #: Where `quote` starts in the judged body, in characters. The same words can stand in a posting
+    #: twice, and only the offset says which of them the rule read. None when there is no quote.
+    quote_start: int | None = None
 
 
 class VerdictPresentation(StrEnum):
@@ -212,11 +215,13 @@ def load_audit(
     for req in req_rows:
         raw_span = (req.jd_locator_json or {}).get("span")
         quote = ""
+        quote_start: int | None = None
         # A malformed locator must not crash this read: the eval tables are append-only and
         # trigger-guarded, so a poison row could never be corrected, only superseded.
         if isinstance(raw_span, list) and len(raw_span) == 2:
             try:
                 quote = body_text[int(raw_span[0]) : int(raw_span[1])]
+                quote_start = int(raw_span[0]) if quote else None
             except (TypeError, ValueError):
                 quote = ""
         if catalog_version_matches:
@@ -240,6 +245,7 @@ def load_audit(
                 rationale=req.rationale,
                 quote=quote,
                 support=support,
+                quote_start=quote_start,
             )
         )
 

@@ -4,6 +4,8 @@ import { getRunTrends } from "../api/client";
 import type { RunTrendPoint, RunTrends as RunTrendsData } from "../api/types";
 import { EM_DASH, formatCount } from "../lib/format";
 import { formatDuration, median, segments, slowReadout } from "../lib/runTrends";
+import { Panel } from "./desk/DeskFrame";
+import { plain } from "./PanelParts";
 
 /*
  * Sparklines over the last nightly runs: how long each took, which stage made a long one long,
@@ -18,28 +20,30 @@ const WIDTH = 160;
 const HEIGHT = 28;
 const PAD = 3;
 
-function Sparkline({
+export function Sparkline({
   values,
   description,
+  width = WIDTH,
 }: {
   values: readonly (number | null)[];
   description: string;
+  width?: number;
 }) {
-  const parts = segments(values, WIDTH, HEIGHT, PAD);
+  const parts = segments(values, width, HEIGHT, PAD);
   const last = values[values.length - 1] ?? null;
   const tail = last == null ? null : parts[parts.length - 1]?.at(-1);
   return (
     <svg
       role="img"
       aria-label={description}
-      viewBox={`0 0 ${String(WIDTH)} ${String(HEIGHT)}`}
-      width={WIDTH}
+      viewBox={`0 0 ${String(width)} ${String(HEIGHT)}`}
+      width={width}
       height={HEIGHT}
       className="shrink-0 text-fg-2"
     >
       <line
         x1={PAD}
-        x2={WIDTH - PAD}
+        x2={width - PAD}
         y1={HEIGHT - PAD}
         y2={HEIGHT - PAD}
         stroke="currentColor"
@@ -83,17 +87,17 @@ function rowsFor(data: RunTrendsData): Row[] {
     data.runs.map((run) => pick(run) ?? null);
   const count = (value: number) => value.toLocaleString();
   return [
-    { key: "length", label: "run length", indent: false, values: series((r) => r.seconds), format: formatDuration },
+    { key: "length", label: "Run length", indent: false, values: series((r) => r.seconds), format: formatDuration },
     ...data.stage_names.map((name) => ({
       key: `stage:${name}`,
-      label: name,
+      label: plain(name),
       indent: true,
       values: series((r) => r.stage_seconds?.[name]),
       format: formatDuration,
     })),
-    { key: "new", label: "new postings", indent: false, values: series((r) => r.new_count), format: count },
-    { key: "eligible", label: "newly eligible", indent: false, values: series((r) => r.newly_eligible), format: count },
-    { key: "built", label: "résumés built", indent: false, values: series((r) => r.resumes_built), format: count },
+    { key: "new", label: "New jobs", indent: false, values: series((r) => r.new_count), format: count },
+    { key: "eligible", label: "Newly eligible", indent: false, values: series((r) => r.newly_eligible), format: count },
+    { key: "built", label: "Résumés built", indent: false, values: series((r) => r.resumes_built), format: count },
   ];
 }
 
@@ -142,7 +146,7 @@ export function RunTrends() {
   if (state.kind === "failed") {
     return (
       <p className="text-sm text-fg-3">
-        Run trends could not be loaded. The runs below are unaffected.
+        Run trends could not be loaded. The runs are unaffected.
       </p>
     );
   }
@@ -151,46 +155,52 @@ export function RunTrends() {
   // something other than this shape, and that must not throw inside the render.
   if (!Array.isArray(data.runs) || data.runs.length === 0) return null;
 
+  const rows = rowsFor(data);
+  const half = Math.ceil(rows.length / 2);
+  const column = (part: Row[]) => (
+    <ul className="divide-y divide-divider border-y border-divider">
+      {part.map((row) => {
+        const last = row.values[row.values.length - 1] ?? null;
+        const usual = median(row.values);
+        const latest = last == null ? EM_DASH : row.format(last);
+        const unmeasured = row.values.filter((value) => value == null).length;
+        return (
+          <li
+            key={row.key}
+            className="grid min-h-10 grid-cols-[8rem_10rem_5rem_minmax(0,1fr)] items-center gap-x-6 py-1"
+          >
+            <span className={`truncate text-sm ${row.indent ? "pl-4 text-fg-3" : "text-fg-2"}`}>
+              {row.label}
+            </span>
+            <Sparkline
+              values={row.values}
+              description={`${row.label}, last ${String(row.values.length)} runs, latest ${latest}`}
+            />
+            <span className="text-right text-sm text-fg tabular-nums">{latest}</span>
+            <span className="text-xs text-fg-3 tabular-nums">
+              {usual == null ? "Not measured" : `median ${row.format(usual)}`}
+              {unmeasured === 0 || usual == null ? "" : ` · ${formatCount(unmeasured)} not measured`}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   return (
-    <section
-      aria-label="Run trends"
-      className="flex flex-col gap-2 rounded-md border border-divider bg-surface px-4 py-3"
-    >
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <h2 className="text-sm text-fg">Run trends</h2>
-        <span className="label-micro text-fg-3">
-          last {data.runs.length.toLocaleString()} nightly {data.runs.length === 1 ? "run" : "runs"}
+    <Panel
+      title="Run trends"
+      end={
+        <span className="text-sm text-fg-3">
+          Last {data.runs.length.toLocaleString()} {data.runs.length === 1 ? "run" : "runs"}
         </span>
-      </div>
+      }
+    >
       <Readout data={data} />
-      <ul className="divide-y divide-divider">
-        {rowsFor(data).map((row) => {
-          const last = row.values[row.values.length - 1] ?? null;
-          const usual = median(row.values);
-          const latest = last == null ? EM_DASH : row.format(last);
-          const unmeasured = row.values.filter((value) => value == null).length;
-          return (
-            <li key={row.key} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-1.5">
-              <span
-                className={`w-36 shrink-0 text-sm ${row.indent ? "pl-4 text-fg-3" : "text-fg-2"}`}
-              >
-                {row.label}
-              </span>
-              <Sparkline
-                values={row.values}
-                description={`${row.label}, last ${String(row.values.length)} runs, latest ${latest}`}
-              />
-              <span className="w-24 shrink-0 text-sm text-fg tabular-nums">{latest}</span>
-              <span className="text-xs text-fg-3 tabular-nums">
-                {usual == null ? "not measured" : `median ${row.format(usual)}`}
-                {unmeasured === 0 || usual == null
-                  ? ""
-                  : ` · ${formatCount(unmeasured)} not measured`}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+      <div className="grid gap-x-12 gap-y-0 min-[1900px]:grid-cols-2">
+        {column(rows.slice(0, half))}
+        {column(rows.slice(half))}
+      </div>
+    </Panel>
   );
 }

@@ -162,8 +162,8 @@ describe("BoardHealth", () => {
     render(<BoardHealth />);
 
     const table = await screen.findByRole("table", { name: "Boards that need attention" });
-    expect(within(table).getAllByRole("row")).toHaveLength(26); // header + 25
-    fireEvent.click(screen.getByRole("button", { name: "Show all 30 boards" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(11); // header + 10
+    fireEvent.click(screen.getByRole("button", { name: "Show all 30" }));
     expect(within(table).getAllByRole("row")).toHaveLength(31);
   });
 

@@ -46,16 +46,16 @@ it("keeps the build list and the applied list apart, linking the posting and nam
     },
   });
   render(<JdChanges />);
-  const section = await screen.findByRole("region", { name: "JD changes" });
+  const section = await screen.findByRole("region", { name: "Job text changes" });
 
   const built = within(section).getByRole("list", { name: "Changed after building" });
   expect(within(built).getAllByRole("listitem")).toHaveLength(1);
   const link = within(built).getByRole("link", { name: "Acme — SWE" });
   expect(link.getAttribute("href")).toBe("https://boards.test/1");
-  expect(within(built).getByText(/2 revisions after the version it was built from/)).toBeDefined();
+  expect(within(built).getByText(/2 revisions, latest/)).toBeDefined();
   expect(within(built).getByRole("button", { name: "Compare version 11 with 30" })).toBeDefined();
   expect(
-    within(section).getByText(/2 of 5 postings with a tailored résumé were revised/),
+    within(section).getByText(/2 of 5 jobs with a tailored résumé were revised/),
   ).toBeDefined();
   expect(within(section).getByText(/Showing the 1 most recently changed\./)).toBeDefined();
 
@@ -64,18 +64,18 @@ it("keeps the build list and the applied list apart, linking the posting and nam
   // An unsafe URL is inert text, never a link.
   expect(within(applied).queryByRole("link")).toBeNull();
   expect(within(applied).getByText("Acme — Backend")).toBeDefined();
-  expect(within(applied).getByText(/1 revision after applying/)).toBeDefined();
+  expect(within(applied).getByText(/1 revision, latest/)).toBeDefined();
   // No version was live when it was sent: nothing to compare, so no button.
   expect(within(applied).queryByRole("button")).toBeNull();
   expect(within(applied).getByText(/no version was captured when it was sent/)).toBeDefined();
   expect(
     within(section).getByText(
-      /1 of 4 dated applications are on a posting revised after they were sent/,
+      /1 of 4 dated applications are on a job whose text was revised after they were sent/,
     ),
   ).toBeDefined();
   expect(
     within(section).getByText(
-      /61 imported with no recorded applied date were not compared, and 3 name no posting version/,
+      /61 imported with no recorded applied date were not compared, and 3 name no job text version/,
     ),
   ).toBeDefined();
 });
@@ -87,8 +87,8 @@ it("says so when nothing changed, with the counts as measurements", async () => 
     applied: { checked: 2, changed: 0, excluded_imports: 1, no_posting_version: 0, rows: [] },
   });
   render(<JdChanges />);
-  const section = await screen.findByRole("region", { name: "JD changes" });
-  expect(within(section).getByText(/0 of 3 postings with a tailored résumé/)).toBeDefined();
+  const section = await screen.findByRole("region", { name: "Job text changes" });
+  expect(within(section).getByText(/0 of 3 jobs with a tailored résumé/)).toBeDefined();
   expect(within(section).getByText(/0 of 2 dated applications/)).toBeDefined();
   expect(within(section).getByText(/1 imported with no recorded applied date was not compared\./)).toBeDefined();
   expect(within(section).queryAllByRole("list")).toHaveLength(0);
@@ -97,7 +97,7 @@ it("says so when nothing changed, with the counts as measurements", async () => 
 it("reports a failed load instead of vanishing", async () => {
   vi.mocked(getJdChanges).mockRejectedValue(new Error("down"));
   render(<JdChanges />);
-  expect(await screen.findByText("JD changes could not be loaded.")).toBeDefined();
+  expect(await screen.findByText("Job text changes could not be loaded.")).toBeDefined();
 });
 
 const ONE_BUILT = {

@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppliedRow } from "../api/types";
@@ -173,6 +173,8 @@ async function renderApplied(rows: AppliedRow[]): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  // The pace chart is in the closed "Numbers" panel, which mounts it only when opened.
+  fireEvent.click(screen.getByRole("button", { name: "Numbers" }));
 }
 
 beforeEach(() => {
@@ -224,11 +226,11 @@ function chart(section: HTMLElement): HTMLElement {
 describe("the pace section on the applied page", () => {
   it("shows the totals, the 30 daily bars and both splits", async () => {
     await renderApplied(fixtureRows());
-    const section = screen.getByRole("region", { name: /Application pace/ });
+    const section = screen.getByRole("region", { name: "Sent in the last 30 days" });
 
     // 7 in the window, 5 in the last seven days: 5 / 7 = 0.71 -> "0.7".
     expect(section.textContent).toContain("7 submitted");
-    expect(within(section).getByText("0.7")).toBeTruthy();
+    expect(section.textContent).toContain("0.7 a day over the last 7 days");
 
     const bars = within(chart(section)).getAllByRole("listitem");
     expect(bars).toHaveLength(30);
@@ -247,7 +249,7 @@ describe("the pace section on the applied page", () => {
 
   it("words a day with none as a count, with no failure language anywhere in the section", async () => {
     await renderApplied(fixtureRows());
-    const section = screen.getByRole("region", { name: /Application pace/ });
+    const section = screen.getByRole("region", { name: "Sent in the last 30 days" });
     const bars = within(chart(section)).getAllByRole("listitem");
     // Two days back had no application in the fixture.
     expect(bars.at(-3)?.textContent).toBe(`${dayText(2)}: 0 applications`);
@@ -258,7 +260,7 @@ describe("the pace section on the applied page", () => {
 
   it("says plainly that the window is empty, and still draws the thirty zero bars", async () => {
     await renderApplied([sent(45, 9, 0)]);
-    const section = screen.getByRole("region", { name: /Application pace/ });
+    const section = screen.getByRole("region", { name: "Sent in the last 30 days" });
     expect(section.textContent).toContain("No submitted applications are recorded in these 30 days.");
     expect(within(chart(section)).getAllByRole("listitem")).toHaveLength(30);
     expect(section.textContent).toContain("0 submitted");

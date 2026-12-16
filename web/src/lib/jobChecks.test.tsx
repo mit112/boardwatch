@@ -47,6 +47,18 @@ describe("checksOf", () => {
     expect(checks[3]?.span).toBeNull();
   });
 
+  it("marks the phrase the rule read when the same words stand in the text twice", () => {
+    // The emoji is one character to the server and two units to a string index.
+    const body = "\u{1F44B} Nice to have: 5+ years. Required: 5+ years.";
+    const second = body.lastIndexOf("5+ years");
+    const asked = (quote_start?: number | null) =>
+      checksOf(detail([req({ quote: "5+ years", ...(quote_start === undefined ? {} : { quote_start }) })], body))[0]?.span;
+    expect(asked(second - 1)).toEqual([second, second + 8]);
+    expect(asked(body.indexOf("5+ years") - 1)).toEqual([body.indexOf("5+ years"), body.indexOf("5+ years") + 8]);
+    // An older server does not say: the first one, as before.
+    expect(asked()).toEqual([body.indexOf("5+ years"), body.indexOf("5+ years") + 8]);
+  });
+
   it("reads state from the disposition, never from covered", () => {
     const states = checksOf(
       detail([

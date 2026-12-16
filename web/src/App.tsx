@@ -170,11 +170,7 @@ export function App() {
         <StaleViewerBanner />
       </div>
 
-      <main
-        id="view"
-        tabIndex={-1}
-        className={route === "queue" ? "" : "mx-auto max-w-[100rem] px-4 py-6 sm:px-6 sm:py-8"}
-      >
+      <main id="view" tabIndex={-1}>
         {/*
           * Wraps the route SWITCH, not the header — so a view that fails to draw leaves the nav
           * above it working, and the reader's way out is the tab they already know. `resetKeys`

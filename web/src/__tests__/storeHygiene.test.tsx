@@ -52,10 +52,10 @@ function data(
 it("shows the drain, the grouping rate, the size and says no growth is recorded", async () => {
   vi.mocked(getStoreHygiene).mockResolvedValue(data());
   render(<StoreHygiene />);
-  const section = await screen.findByRole("region", { name: "Store hygiene" });
+  const section = await screen.findByRole("region", { name: "Store health" });
   expect(
     within(section).getByText(
-      /1,117 bodies held, 55 drained\. Oldest held 73\.1 d/,
+      /1,117 held, 55 drained\. Oldest held: 73\.1 d/,
     ),
   ).toBeDefined();
   expect(within(section).queryByRole("alert")).toBeNull();
@@ -64,7 +64,7 @@ it("shows the drain, the grouping rate, the size and says no growth is recorded"
   ).toBeDefined();
   expect(within(section).getByText(/50\.0 GB on disk/)).toBeDefined();
   expect(
-    within(section).getByText(/No run shown has a recorded size yet/),
+    within(section).getByText(/no run shown has a recorded size yet/),
   ).toBeDefined();
   expect(within(section).getByText("eligibility_requirements")).toBeDefined();
 });
@@ -72,7 +72,7 @@ it("shows the drain, the grouping rate, the size and says no growth is recorded"
 it("marks only the estimated table sizes with an approximate sign", async () => {
   vi.mocked(getStoreHygiene).mockResolvedValue(data());
   render(<StoreHygiene />);
-  const section = await screen.findByRole("region", { name: "Store hygiene" });
+  const section = await screen.findByRole("region", { name: "Store health" });
   expect(
     within(section).getByRole("columnheader", { name: "Rows" }),
   ).toBeDefined();
@@ -83,7 +83,7 @@ it("marks only the estimated table sizes with an approximate sign", async () => 
   expect(cell("quarantined_bodies")).toBe("1,172");
 });
 
-it("shows growth per run and a dash, never 0, where a run recorded no size", async () => {
+it("shows growth per run and Not measured, never 0, where a run recorded no size", async () => {
   vi.mocked(getStoreHygiene).mockResolvedValue(
     data(
       {},
@@ -123,9 +123,9 @@ it("shows growth per run and a dash, never 0, where a run recorded no size", asy
     ),
   );
   render(<StoreHygiene />);
-  const section = await screen.findByRole("region", { name: "Store hygiene" });
+  const section = await screen.findByRole("region", { name: "Store health" });
   expect(
-    within(section).queryByText(/No run shown has a recorded size/),
+    within(section).queryByText(/no run shown has a recorded size/),
   ).toBeNull();
   const table = within(section).getByRole("table", {
     name: "Store size by run",
@@ -134,9 +134,9 @@ it("shows growth per run and a dash, never 0, where a run recorded no size", asy
   const cells = (i: number) =>
     Array.from(body[i]?.children ?? []).map((c) => c.textContent);
   // One row per run; the Finished cell is a dash because the fixture has no time.
-  expect(cells(0)).toEqual(["7", "\u2014", "1.0 GB", "0.0 MB", "\u2014"]);
+  expect(cells(0)).toEqual(["7", "\u2014", "1.0 GB", "0.0 MB", "Not measured"]);
   expect(cells(1)).toEqual(["8", "\u2014", "1.5 GB", "4.0 MB", "+500.0 MB"]);
-  expect(cells(2)).toEqual(["9", "\u2014", "\u2014", "\u2014", "\u2014"]);
+  expect(cells(2)).toEqual(["9", "\u2014", "Not measured", "Not measured", "Not measured"]);
   expect(cells(3)).toEqual([
     "10",
     "\u2014",
@@ -157,6 +157,6 @@ it("says so when the numbers cannot be loaded", async () => {
   vi.mocked(getStoreHygiene).mockRejectedValue(new Error("503"));
   render(<StoreHygiene />);
   expect(
-    await screen.findByText("Store hygiene could not be loaded."),
+    await screen.findByText("Store health could not be loaded."),
   ).toBeDefined();
 });

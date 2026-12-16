@@ -48,20 +48,23 @@ const DATA: NearMissesResponse = {
   ],
 };
 
-it("states the cohort, what the gates left out and the abstains apart, then each rule", async () => {
+it("states the cohort, what the checks left out and the undecided apart, then each rule", async () => {
   vi.mocked(getNearMisses).mockResolvedValue(DATA);
   render(<NearMissPanel />);
-  const panel = await screen.findByRole("region", { name: "Near-miss list" });
-  expect(within(panel).getByText("As of the end of run 812.")).toBeDefined();
-  const summary = within(panel).getByText(/open postings that pass the title/);
-  expect(summary.textContent).toContain("120 open postings");
-  expect(summary.textContent).toContain("Of 1,000 blocked postings, 300 hold");
+  const panel = await screen.findByRole("region", { name: "Near misses" });
+  expect(within(panel).getByText("As of run 812")).toBeDefined();
+  expect(
+    within(panel).getByText("120 open jobs are blocked by exactly one unmet requirement."),
+  ).toBeDefined();
+  // What is counted and what is left out stays readable, in the closed disclosure.
+  const summary = within(panel).getByText(/Only open jobs that pass the title/);
+  expect(summary.textContent).toContain("Of 1,000 blocked jobs, 300 hold");
   expect(summary.textContent).toContain(
-    "The gates left out 165: 150 an excluded title, 15 outside the role taxonomy.",
+    "The checks left out 165: 150 an excluded title, 15 outside the role taxonomy.",
   );
-  // The abstains stay a separate sentence and are never added to the 120.
+  // The undecided ones stay a separate sentence and are never added to the 120.
   expect(summary.textContent).toContain(
-    "15 more also abstain on a blocking rule and are not counted.",
+    "15 more also have an undecided blocking rule and are not counted.",
   );
 
   const list = within(panel).getByRole("list", { name: "Near-misses by rule" });
@@ -86,7 +89,7 @@ it("states the cohort, what the gates left out and the abstains apart, then each
 it("shows a sample's quoted span as text, never as markup", async () => {
   vi.mocked(getNearMisses).mockResolvedValue(DATA);
   render(<NearMissPanel />);
-  const panel = await screen.findByRole("region", { name: "Near-miss list" });
+  const panel = await screen.findByRole("region", { name: "Near misses" });
   expect(within(panel).getByText("Software Engineer")).toBeDefined();
   const quote = within(panel).getByText(/Requires 2 years of professional/);
   expect(quote.textContent).toBe(
@@ -113,6 +116,6 @@ it("draws nothing without a profile", async () => {
 it("says when no nightly run has computed the report yet", async () => {
   vi.mocked(getNearMisses).mockResolvedValue({ available: false });
   render(<NearMissPanel />);
-  const panel = await screen.findByRole("region", { name: "Near-miss list" });
+  const panel = await screen.findByRole("region", { name: "Near misses" });
   expect(panel.textContent).toContain("computed at the end of each nightly run; none has run yet");
 });
