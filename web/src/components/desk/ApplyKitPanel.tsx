@@ -186,7 +186,7 @@ export function ApplyKitPanel({
         ) : (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <span
-              className="min-w-0 flex-1 truncate text-sm text-fg"
+              className="min-w-40 flex-1 truncate text-sm text-fg"
               title={pdfPath}
             >
               {fileName}

@@ -236,27 +236,28 @@ export function JobList({
         onClick={() => {
           onSelect(row);
         }}
-        className={`grid h-16 cursor-pointer grid-cols-[minmax(0,1fr)_auto] content-center gap-x-4 gap-y-1 overflow-hidden border-b border-l-4 border-b-divider py-2 pr-6 pl-5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
+        className={`flex h-16 cursor-pointer flex-col justify-center gap-1 overflow-hidden border-b border-l-4 border-b-divider py-2 pr-6 pl-5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
           selected ? "border-l-fg bg-surface-3" : "border-l-transparent hover:bg-bg"
         }`}
       >
-        <span
-          id={`job-title-${key}`}
-          title={row.title}
-          className="truncate text-sm font-semibold text-fg"
-        >
-          {row.title}
+        {/* Two lines of their own, so a long note below never takes room from the title. */}
+        <span className="flex items-center gap-4">
+          <span
+            id={`job-title-${key}`}
+            title={row.title}
+            className="min-w-0 flex-1 truncate text-sm font-semibold text-fg"
+          >
+            {row.title}
+          </span>
+          <span className="text-xs text-fg-3 tabular-nums">{formatAge(row.posted_days)}</span>
         </span>
-        <span className="self-center text-right text-xs text-fg-3 tabular-nums">
-          {formatAge(row.posted_days)}
-        </span>
-        <span id={`job-meta-${key}`} className="truncate text-sm text-fg-3">
-          {place}
-        </span>
-        <span
-          className={`text-right text-xs ${fact?.tone === "blocker" ? "text-bad" : "text-fg-2"}`}
-        >
-          {fact?.text ?? ""}
+        <span className="flex items-center gap-4">
+          <span id={`job-meta-${key}`} className="min-w-0 flex-1 truncate text-sm text-fg-3">
+            {place}
+          </span>
+          <span className={`text-xs ${fact?.tone === "blocker" ? "text-bad" : "text-fg-2"}`}>
+            {fact?.text ?? ""}
+          </span>
         </span>
       </div>
     );
