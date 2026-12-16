@@ -177,3 +177,19 @@ describe("the words shown, joined, equal the words of the body", () => {
     }
   });
 });
+
+describe("a heading whose paragraph starts on the next line", () => {
+  const long = "Plan together on Monday, ship small changes during the week, and reflect on Friday.";
+  const kinds = (body: string) => parseJobText(body).map((block) => block.kind);
+  it("is a heading", () => {
+    expect(kinds(`Hello there, we are hiring.\n\nWhat you will do\n${long}`)).toEqual([
+      "paragraph",
+      "heading",
+      "paragraph",
+    ]);
+  });
+  it("is not made of a short line above another short line, or of one mid-paragraph", () => {
+    expect(kinds("Acme Inc\n12 Main Street\nBoston")).toEqual(["paragraph"]);
+    expect(kinds(`${long}\nWhat you will do\n${long}`)).toEqual(["paragraph"]);
+  });
+});

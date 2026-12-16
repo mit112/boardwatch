@@ -2,7 +2,7 @@ import { useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 
 import { openPdf } from "../../api/client";
-import { isShortAnswer, kitAnswerList, kitModel } from "../../lib/applyKit";
+import { isShortAnswer, kitAnswerList, kitModel, type KitDetail } from "../../lib/applyKit";
 import { parentDirectory, pathFromFileUri } from "../../lib/format";
 import type { ApplyKitPanelProps } from "./contracts";
 
@@ -23,6 +23,8 @@ export interface ApplyKitHandle {
 }
 
 const FLASH_MS = 1200;
+/** A value longer than this takes the row to itself instead of being cut. */
+const WIDE_VALUE = 32;
 
 const quiet =
   "rounded-sm text-fg-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg";
@@ -38,6 +40,35 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h3 className="mb-3 text-sm font-semibold text-fg">{title}</h3>
       {children}
     </section>
+  );
+}
+
+/** One saved answer: its name over its value, and the whole cell copies it. */
+function Detail({
+  detail,
+  nth,
+  copied,
+  onCopy,
+}: {
+  detail: KitDetail;
+  /** The number key that copies it, or null. */
+  nth: number | null;
+  copied: boolean;
+  onCopy: (id: string, label: string, value: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={`Copy ${detail.label}: ${detail.value}`}
+      title={nth === null ? detail.value : `${detail.value} (key ${String(nth)})`}
+      onClick={() => {
+        onCopy(detail.id, detail.label, detail.value);
+      }}
+      className={`${quiet} block min-w-0 py-2 text-left ${detail.value.length > WIDE_VALUE ? "col-span-2" : ""}`}
+    >
+      <span className="block text-xs text-fg-3">{copied ? "Copied" : detail.label}</span>
+      <span className="block truncate text-sm text-fg">{detail.value}</span>
+    </button>
   );
 }
 
@@ -105,7 +136,7 @@ export function ApplyKitPanel({
   return (
     <section
       aria-labelledby={headingId}
-      className="rounded-md border border-frame bg-surface"
+      className="max-h-full overflow-auto rounded-md border border-frame bg-surface"
     >
       {/* One status node, always mounted: a live region that appears with its text is missed. */}
       <p role="status" aria-live="polite" className="sr-only">
@@ -225,29 +256,31 @@ export function ApplyKitPanel({
           <Section title="Your details">
             <div className="grid grid-cols-2 gap-x-6">
               {model.details.map((detail, index) => (
-                <button
+                <Detail
                   key={detail.id}
-                  type="button"
-                  aria-label={`Copy ${detail.label}: ${detail.value}`}
-                  title={
-                    index < 9
-                      ? `${detail.value} (key ${String(index + 1)})`
-                      : detail.value
-                  }
-                  onClick={() => {
-                    copy(detail.id, detail.label, detail.value);
-                  }}
-                  className={`${quiet} block min-w-0 py-2 text-left`}
-                >
-                  <span className="block text-xs text-fg-3">
-                    {flash === detail.id ? "Copied" : detail.label}
-                  </span>
-                  <span className="block truncate text-sm text-fg">
-                    {detail.value}
-                  </span>
-                </button>
+                  detail={detail}
+                  nth={index < 9 ? index + 1 : null}
+                  copied={flash === detail.id}
+                  onCopy={copy}
+                />
               ))}
             </div>
+            {model.permit.length === 0 ? null : (
+              <details className="mt-2">
+                <summary className="cursor-default py-1 text-xs text-fg-3">Work permit</summary>
+                <div className="grid grid-cols-2 gap-x-6">
+                  {model.permit.map((detail) => (
+                    <Detail
+                      key={detail.id}
+                      detail={detail}
+                      nth={null}
+                      copied={flash === detail.id}
+                      onCopy={copy}
+                    />
+                  ))}
+                </div>
+              </details>
+            )}
             {model.unset.length === 0 ? null : (
               <details className="mt-2">
                 <summary className="cursor-default py-1 text-xs text-fg-3">

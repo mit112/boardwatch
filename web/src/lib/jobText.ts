@@ -58,6 +58,10 @@ function splitLines(body: string): Line[] {
   return lines;
 }
 
+/** A line at least this long is running text, not a label. */
+const RUNNING_CHARS = 60;
+const LEAD_WORDS = 6;
+
 function isBlank(body: string, line: Line): boolean {
   return body.slice(line.start, line.end).trim() === "";
 }
@@ -229,7 +233,15 @@ export function parseJobText(body: string): JobBlock[] {
       continue;
     }
 
-    if (isColonHeading(text) || (aloneBefore && aloneAfter && isStandaloneHeading(text))) {
+    // "What you will do" with its paragraph on the very next line. The next line has to read as
+    // running text, so a short line of an address or a hard-wrapped paragraph is not promoted.
+    const leadsIn =
+      next !== undefined && next.end - next.start >= RUNNING_CHARS && wordCount(text) <= LEAD_WORDS;
+
+    if (
+      isColonHeading(text) ||
+      (aloneBefore && (aloneAfter || leadsIn) && isStandaloneHeading(text))
+    ) {
       closePara();
       closeItem();
       push(make(body, "heading", line.start, line.end, line.start));

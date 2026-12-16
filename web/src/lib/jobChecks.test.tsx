@@ -128,3 +128,31 @@ describe("the list", () => {
     expect(checkCountLine([])).toBe("None found");
   });
 });
+
+describe("headlines of the engine's own wordings", () => {
+  const headline = (requirement: string, quote: string | null = null) =>
+    checksOf(
+      {
+        row: queueRow(),
+        jd_body: quote ?? "",
+        board_target: null,
+        requirements: [
+          { requirement, covered: false, rule: "r", disposition: "unknown", profile_field: null, quote, rationale: null },
+        ],
+      },
+    )[0]?.headline;
+  it("never says posting and never cuts a full sentence of the catalog", () => {
+    expect(headline("The posting requires the applicant to be currently enrolled in a degree program")).toBe(
+      "Currently enrolled in a degree program",
+    );
+    expect(headline("The posting restricts applicants to a graduating class")).toBe("Only for one graduating class");
+    expect(headline("Must be authorized to work in the country the posting names")).toBe(
+      "Must be authorized to work in the country the job names",
+    );
+  });
+  it("says what the employer asked when the rule only names a kind of requirement", () => {
+    expect(
+      headline("Years of experience scoped to a specific skill or domain", "5+ years of embedded C"),
+    ).toBe("5+ years of embedded C");
+  });
+});

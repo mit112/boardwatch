@@ -564,7 +564,7 @@ export function DeskPage({ push }: { push: (request: ToastRequest) => void }) {
                 }}
               />
             </div>
-            <div className="min-h-0 overflow-auto">
+            <div className="min-h-0">
               <ApplyKitPanel
                 ref={kit}
                 row={row}

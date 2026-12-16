@@ -26,6 +26,8 @@ export interface KitQuestion {
 
 export interface KitModel {
   details: KitDetail[];
+  /** Work-permit fields. The common questions ask the same thing in an employer's words. */
+  permit: KitDetail[];
   /** Labels of the fields the saved answers hold no value for. */
   unset: string[];
   questions: KitQuestion[];
@@ -59,9 +61,10 @@ export function isShortAnswer(value: string): boolean {
 
 export function kitModel(answers: Answers): KitModel {
   const details: KitDetail[] = [];
+  const permit: KitDetail[] = [];
   const unset: string[] = [];
-  const take = (id: string, label: string, value: string | null | undefined) => {
-    if (isSet(value)) details.push({ id, label, value });
+  const take = (id: string, label: string, value: string | null | undefined, into = details) => {
+    if (isSet(value)) into.push({ id, label, value });
     else unset.push(label);
   };
   for (const [key, value] of Object.entries(answers.identity)) {
@@ -75,7 +78,7 @@ export function kitModel(answers: Answers): KitModel {
     }
   });
   for (const [key, value] of Object.entries(answers.work_auth)) {
-    take(`work_auth.${key}`, fieldLabel(key), value);
+    take(`work_auth.${key}`, fieldLabel(key), value, permit);
   }
   const questions = answers.questions
     .filter((question) => isSet(question.a))
@@ -85,7 +88,7 @@ export function kitModel(answers: Answers): KitModel {
       value: question.a,
       note: question.note != null && question.note !== "" ? question.note : null,
     }));
-  return { details, unset, questions };
+  return { details, permit, unset, questions };
 }
 
 /** Everything the kit can copy, in the order it is drawn. */
@@ -95,6 +98,7 @@ export function kitAnswerList(answers: Answers | null): KitAnswer[] {
   return [
     ...model.details.map(({ id, label, value }) => ({ id, label, value })),
     ...model.questions.map(({ id, question, value }) => ({ id, label: question, value })),
+    ...model.permit.map(({ id, label, value }) => ({ id, label, value })),
   ];
 }
 

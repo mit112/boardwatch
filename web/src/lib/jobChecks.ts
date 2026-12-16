@@ -14,7 +14,7 @@ import { classifyRequirements, isEligibilityEntry, requirementState } from "./jo
  * printed: a rule name, a snake_case field, "rank 3 >= 3", or a value the profile never gave.
  */
 
-const MAX_HEADLINE = 64;
+const MAX_HEADLINE = 90;
 const MAX_DETAIL = 120;
 /** Marks of machine wording: a snake_case name, a comparison, a rank, a profile path, an abstain. */
 const MACHINE = /_|[<>]=?|=|\brank\b|\bprofile\.|\bfacts\b|\bresolved\b|\babstain|\bdisposition\b/i;
@@ -30,16 +30,27 @@ function shorten(text: string, max: number): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, "")}…`;
 }
 
+/** Requirement wordings that name a kind of rule. The employer's own words say which one it is. */
+const VAGUE = /^(?:Years|Months) of experience scoped to|^An upper bound on/i;
+const PLAINER: [RegExp, string][] = [
+  [/^The posting requires the applicant to be currently enrolled/i, "Currently enrolled"],
+  [/^The posting restricts applicants to a /i, "Only for one "],
+  [/^This posting is /i, "This is "],
+  [/\bthe posting\b/gi, "the job"],
+];
+
 /** Short and plain. The engine's requirement wording when it is plain; else the quoted words. */
 function headlineOf(item: RequirementView): string {
-  const text = squash(item.requirement).replace(/\.$/, "");
+  const said = item.quote === null ? "" : squash(item.quote);
+  const wording = squash(item.requirement).replace(/\.$/, "");
+  if (VAGUE.test(wording) && said !== "" && !MACHINE.test(said)) return shorten(said, MAX_HEADLINE);
+  const text = PLAINER.reduce((current, [from, to]) => current.replace(from, to), wording);
   const years = /^At least (\d+) years of total experience$/i.exec(text);
   if (years !== null) return `${years[1] ?? ""}+ years of experience`;
   const months = /^At least (\d+) months of total experience$/i.exec(text);
   if (months !== null) return `${months[1] ?? ""}+ months of experience`;
   if (text !== "" && !MACHINE.test(text)) return shorten(text, MAX_HEADLINE);
-  const quote = item.quote === null ? "" : squash(item.quote);
-  if (quote !== "" && !MACHINE.test(quote)) return shorten(quote, MAX_HEADLINE);
+  if (said !== "" && !MACHINE.test(said)) return shorten(said, MAX_HEADLINE);
   return "A requirement in the job";
 }
 
