@@ -74,7 +74,7 @@ class TestVerdicts:
         assert role_verdict("Payroll Coordinator")[0] == "out_of_field"
 
     def test_uncertain_is_reachable_and_reasoned(self) -> None:
-        verdict, reason = role_verdict("Data Warehouse Engineer")
+        verdict, reason = role_verdict("Product Engineer")
         assert verdict == "uncertain"
         assert reason == "no role signal in title"
 
@@ -872,3 +872,247 @@ class TestE5SignalMisses:
     def test_the_borderline_titles_are_left_for_a_ruling(self, title: str) -> None:
         """Deliberately untouched by E5 (open question). Update this pin with the ruling."""
         assert role_verdict(title)[0] == "uncertain"
+
+
+class TestT423DenyVocabulary:
+    """T423 (2026-12-15 census): plainly non-software heads that read `uncertain` on base.
+
+    Each title below is a live census title whose base verdict was `uncertain`; the
+    discriminating half asserts the new deny fires, the control half asserts the
+    software-neighbour and ambiguous-family titles stay unvetoed. Swap proof: the
+    discriminating titles are `uncertain` on the base code.
+    """
+
+    @pytest.mark.parametrize("title", [
+        # Brief-named families (food/delivery/hospitality/retail/cleaning).
+        "Delivery Expert",
+        "Pizza Maker",
+        "Shift Runner",
+        "Room Attendant",
+        "Server - Cast Member",
+        "Server (DRCM)",
+        "Steward",
+        "Usher",
+        "Doorperson",
+        "Porter",
+        "Teller",
+        "Front Desk Agent",
+        "Broista - San Antonio, TX",
+        "Food Runner",
+        "Kitchen/Dough Master",
+        "Retail Merchandiser",
+        "Reset/ Retail Merchandiser",
+        "Product / Event Demonstrator",
+        "Full Time - Receiver/Stocker - Day",
+        "Full Time - Loader/Cart Associate - Opening",
+        "Store Cleaning Associate",
+        "Hotel Cleanliness Expert",
+        "Warehouse Part Time Days",
+        "Deli Clerk Part Time",
+        "Cake Decorator",
+        "Personal Trainer",
+        "Certified Personal Trainer",
+        # Clinical support.
+        "Patient Transporter",
+        "CT Technologist",
+        "MRI Technologist",
+        "Surgical Technologist",
+        "Mammography Tech",
+        "Nutrition Care Associate",
+        "Dietitian",
+        "Registered Dietitian",
+        "Histology Assistant",
+        "Histotechnician",
+        "Nursing Assistant",
+        "Advanced Practice Provider",
+        "Clinical Laboratory Scientist I - 3rd Shift",
+        "Medical Laboratory Scientist",
+        "Community Health Worker",
+        "Patient Navigator",
+        "Chaplain Home Care",
+        "Animal Care Attendant",
+        # Legal/office/clerical.
+        "Legal Assistant",
+        "Presuit Secretary",
+        "Mailroom Sorter",
+        "Office Services Associate",
+        "Law Clerk I",
+        "Litigation Assistant",
+        "Accounting Clerk",
+        "Shipping & Receiving Clerk",
+        # Trades/installers/drivers.
+        "Operating Engineer",
+        "Lead Operating Engineer",
+        "Electrical Foreman",
+        "Fabricator",
+        "Carpenter",
+        "CDL Class A Driver",
+        "Store Driver (Part Time)",
+        "Data collector / Driver",
+        "Mapping Data Collection Driver",
+        "Dispatcher",
+        "Superintendent",
+        "Project Engineer",
+        "Civil Project Engineer",
+        "Commercial Construction Project Engineer- 2027",
+        "Mechanical Design Engineer",
+        "Electrical Design Engineer",
+        "Roadway Engineers and Designers",
+        "Principal Data Center Low Voltage Engineer",
+        "Mobile Building Engineer",
+        # Media.
+        "Reporter",
+        "Photojournalist",
+        "Court Reporter",
+        "B2B Content Writer (Remote, Contract)",
+        "Proofreader (Remote, Contract)",
+        "Instructional Designer",
+        # Security guards (physical) — the information-security shapes are controls below.
+        "Surveillance Officer",
+        # Marketers/recruiters/ambassadors and the census remainder.
+        "Brand Ambassador",
+        "Field Marketing Representative",
+        "Field Service Representative",
+        "Licensed Insurance Agent",
+        "Insurance Agent Trainee",
+        "Wealth Management Client Associate",
+        "Retail Data Collection Associate - PT",
+        "Key Carrier",
+        "Retail Key Holder",
+        "Store PRO",
+        "Scrum Master",
+        "Operations Supervisor",
+        "Production Supervisor",
+        "Temporary Associate",
+        "Service Associate - Night",
+        "Inventory Associate",
+        "Production Scheduler",
+        "Construction Inspector",
+        "Personal Trainer",
+    ])
+    def test_plainly_non_software_heads_are_denied(self, title: str) -> None:
+        verdict, reason = role_verdict(title)
+        assert verdict == "out_of_field", (title, reason)
+        assert reason  # never silent
+
+    @pytest.mark.parametrize("title", [
+        # Brief-named software twins that must keep their verdict.
+        "Server Engineer",
+        "Server Developer",
+        "Senior Server Engineer - NBA 2K",
+        "Server Systems Security Architect",
+        "Senior Infrastructure Developer – Application & Web Server Platform",
+        "Server-Side Developer",
+        # Ambiguous technical families kept uncertain on purpose (brief).
+        "Product Engineer",
+        "Systems Engineer",
+        "Design Engineer",
+        "Field Engineer",
+        "Simulation Engineer",
+        "Robotics Engineer",
+        "Research Engineer",
+        "Data Engineer",
+        "AI Engineer",
+        # Bare family nouns alone are not evidence (brief).
+        "Technology Associate",
+        "AI Agent Engineer",
+        "Programmer Analyst",
+        # Security shapes that are not physical guards.
+        "Security Operations Center Engineer",
+        "Software Engineer, Merchandising Systems",
+        "Data Warehouse Engineer",
+        "Data Warehouse Developer",
+        "Kernel Driver Engineer",
+        "Backend Team Leader",
+        "ML Platform Lead",
+        "Web Designer/Developer",
+        "SQL Server DBA",
+        "Hive Server",
+        "Server Admin",
+        "Linux Server Admin",
+        "Building Automation Engineer",
+        "Senior Software Project Engineer",
+        "Experienced Systems Project Engineer",
+        "Project Engineer - Automation",
+        "Distinguished Technologist - AI Model Performance Architect",
+        "Computer Scientist",
+    ])
+
+    def test_software_and_ambiguous_titles_are_not_denied(self, title: str) -> None:
+        assert role_verdict(title)[0] != "out_of_field", title
+
+    def test_pre_existing_hardware_test_qa_denies_are_unchanged(self) -> None:
+        # Already `out_of_field` on base (pre-existing denies, unchanged by T423):
+        # "Hardware Engineer" hits the hardware deny, "Test Engineer" the
+        # test-engineer deny, "QA Analyst" the analyst-family deny. Listed here so a
+        # future broadening that claims to "release" them fails loudly instead.
+        for title in ("Hardware Engineer", "Test Engineer", "QA Analyst"):
+            assert role_verdict(title)[0] == "out_of_field", title  # unchanged from base
+
+
+# T423. Expected values are the plain reading of each title, taken from the open store.
+NEWLY_READ_SOFTWARE_TITLES = [
+    ".Net Developer", ".NET Developer/Tester - Clearance Required", "C# Developer - II",
+    "Salesforce Developer", "ServiceNow Developer", "SharePoint Developer", "Power BI Developer",
+    "Informatica Developer", "SQL developer", "Tableau Developer", "Angular Developer",
+    "React Native Engineer", "UI Developer", "UI/UX Developer", "Java/J2EE Developer",
+    "Java ATG Developer", "DevSecOps Engineer", "MLOps Engineer", "Artificial Intelligence Engineer",
+    "AI Product Engineer", "AI & Data Science Engineer II", "Analytics Engineer", "LLM Engineer",
+    "Database Engineer", "Embedded Engineer", "Cloud Operations Engineer",
+    "Cloud Production Systems Engineer", "Machine Learning Operations Engineer",
+    "Identity & Access Management Engineer", "Cybersecurity Systems Engineer",
+    "Engineer, Software", "Engineer I, Software - Autonomous Pilot Integration - New Grad - 6125",
+    "Engineer II, Google Cloud", "Founding Engineer", "QA Engineer", "Quality Assurance Engineer",
+    "Developer", "Junior Developer", "Entry Level Developer", "SAP ABAP Developer",
+]
+
+# A trade a software word used to clear, through a rescue or a bare signal.
+TRADES_WITH_A_SOFTWARE_WORD = [
+    "HVAC Mobile Engineer", "HVAC Building Controls Application Engineer",
+    "CNC Programmer", "CMM Programmer Operator", "Manufacturing Automation Engineer",
+    "Senior Power Systems Automation Engineer",
+    "Product Development Engineer (Design Specialist - Packaging Hot Runner)",
+    "Full Time - Back End Clerk - Day", "Back-End Dept Supervisor",
+    "Pharmacy Technician, Back End Full Time",
+]
+
+# Must keep the reading they had: not software, or a title that does not settle it.
+STILL_NOT_READ_AS_SOFTWARE = [
+    "Business Developer", "Real Estate Developer", "Curriculum Developer", "Footwear Developer",
+    "Agenda and Materials Developer", "Developer Relations Engineer", "Developer Advocate",
+    "Sales Developer", "Product Engineer", "Systems Engineer", "Design Engineer",
+    "Simulation Engineer", "Applications Engineer", "Engineer I", "Data Center Engineer",
+    "AI Accelerator RTL Design Engineer", "Embedded Hardware Engineer", "Salesforce Architect",
+    "Cloud Architect", "Engineering Manager", "AI Solutions Engineer", "Cloud Sales Engineer",
+    "Quality Assurance Engineer - Pharmaceutical Manufacturing", "UX Designer",
+    "Data Analytics Training Developer", "NX Developer", "Packaging Developer",
+    "Courseware Developer", "Game Night Staff: Event Engineer (Part-Time/Seasonal)",
+]
+
+# Software titles near a new deny word. A veto hides the job, so `in_field` or `uncertain` passes.
+SOFTWARE_BESIDE_A_DENY_WORD = [
+    "Data Collection Engineer", "Traffic Infrastructure Engineer", "Cloud Project Engineer",
+    "Software Project Engineer", "Server Engineer", "SQL Server Developer",
+    "Data Warehouse Engineer", "Driver Development Engineer", "Back End Engineer",
+    "Senior Back-End Developer", "Backend Team Leader", "AI Agent Engineer",
+    "Project Engineer, Platform", "Blockchain Bridge Engineer", "Network Traffic Engineer",
+    "Sr. Electrical Design Engineer (Linux, Firmware, Embedded, C++)",
+]
+
+
+class TestT423Signals:
+    @pytest.mark.parametrize("title", NEWLY_READ_SOFTWARE_TITLES)
+    def test_a_technology_or_a_plain_developer_head_is_software(self, title: str) -> None:
+        assert role_verdict(title)[0] == "in_field"
+
+    @pytest.mark.parametrize("title", TRADES_WITH_A_SOFTWARE_WORD)
+    def test_a_trade_is_not_cleared_by_a_software_word(self, title: str) -> None:
+        assert role_verdict(title)[0] == "out_of_field"
+
+    @pytest.mark.parametrize("title", STILL_NOT_READ_AS_SOFTWARE)
+    def test_an_unsettled_or_other_title_is_not_read_as_software(self, title: str) -> None:
+        assert role_verdict(title)[0] != "in_field"
+
+    @pytest.mark.parametrize("title", SOFTWARE_BESIDE_A_DENY_WORD)
+    def test_a_software_title_beside_a_deny_word_is_not_vetoed(self, title: str) -> None:
+        assert role_verdict(title)[0] != "out_of_field"

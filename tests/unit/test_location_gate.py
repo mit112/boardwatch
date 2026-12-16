@@ -23,7 +23,7 @@ from boardwatch.rank.location_data import (
     US_MARKERS,
     US_STATE_NAMES,
 )
-from boardwatch.rank.location_gate import _alternation, classify_location
+from boardwatch.rank.location_gate import _alternation, classify_location, resolve_countries
 
 
 def _c(*locations: str) -> str:
@@ -111,12 +111,13 @@ class TestCollisions:
     def test_the_same_names_with_a_foreign_country_are_non_us(self, loc: str) -> None:
         assert _c(loc) == "non_us"
 
-    def test_a_bare_state_code_that_is_also_a_country_code_leaks_to_us_not_dropped(self) -> None:
-        # "Bangalore, IN" is India, but ", IN" is also Indiana's code. It resolves `us` (kept)
-        # rather than `non_us` (dropped) — a deliberate FAIL-OPEN leak, never a false drop. The
-        # spelled-out country form is still read correctly as non-US.
-        assert _c("Bangalore, IN") == "us"
+    def test_a_state_code_that_is_also_a_country_code_needs_the_city_to_agree(self) -> None:
+        # ", IN" is Indiana's code and India's. A city catalogued in India settles it (T424); a
+        # place no table knows still resolves `us` (kept), the fail-open leak D-251 accepted.
+        assert _c("Bangalore, IN") == "non_us"
         assert _c("Bangalore, India") == "non_us"
+        assert _c("Karnataka, IN") == "us"
+        assert _c("Evansville, IN") == "us"
 
 
 class TestMultiLocation:
@@ -279,7 +280,7 @@ class TestUSNamesakesStayFailOpen:
 
     @pytest.mark.parametrize(
         "loc",
-        ["Princeton University", "Armonk", "NY office", "UT MAIN CAMPUS", "Waukesha", "Lehi"],
+        ["Princeton University", "Armonk", "NY office", "UT MAIN CAMPUS", "Waukesha", "Yakima"],
     )
     def test_us_places_outside_the_city_allowlist_stay_unknown(self, loc: str) -> None:
         # These are real US locations the allowlist does not name. Fail-open keeps them; the
@@ -521,11 +522,64 @@ class TestUnicodeNormalization:
         assert _c(loc) == "us"
 
     def test_the_accepted_state_and_country_collisions_are_unchanged(self) -> None:
-        # D-251's accepted fail-open leaks. Normalization must not "fix" them into drops.
-        assert _c("Tbilisi, Georgia") == "us"
-        assert _c("Bangalore, IN") == "us"
+        # D-251's accepted fail-open leaks, where nothing beside the collision says otherwise.
+        assert _c("Kutaisi, Georgia") == "us"
+        assert _c("Glatten, DE") == "us"
 
     def test_an_accented_us_namesake_still_beats_its_foreign_reading(self) -> None:
         # The normalized form reaches the non-US catalog, but the US state suffix is resolved
         # first, so the ordering still decides.
         assert _c("Montréal, MO") == "us"
+
+
+class TestLabelledLocationStrings:
+    """T424. Real strings from the open store that were read as the wrong country, or not at all.
+    Expected values are what each string says, not what the resolver returned."""
+
+    @pytest.mark.parametrize(
+        "loc",
+        [
+            "Indianapolis (IND)", "Philadelphia (PHL)", "Austin (AUS)", "AUS - Austin",
+            "OH - Lima", "FL - Melbourne", "FL - Panama City Beach", "GA - Athens", "IN - Lebanon",
+            "MI - South Lyon", "IL - Geneva", "MA - Needham", "WI-Sun Prairie",
+            "Lebanon, OR RDC 1436", "ARP Manchester MI", "1885 Geneva IL", "AF New London WI",
+            "Olathe KS", "Vienna VA 22182", "South Jordan HQ", "Rockstar New England",
+            "London & San Francisco", "San Francisco, Palo Alto, Los Angeles, Toronto",
+            "Mexico, MO", "Athens, GA", "Peru, IN", "Vienna, VA", "Cambridge, MA",
+            "New York, Toronto, Canada", "US, Canada", "Omaha", "Las Vegas", "Fort Worth",
+            # A list with one US place, its separators all commas, whatever foreign place ends it.
+            "Austin, TX, London, UK", "New York, London, UK", "Austin, TX, Toronto, ON, CA",
+            "Austin, TX, Canada", "MX-BCN-MEXICALI-238, Desarrollo Industrial, Austin, TX",
+            # US places whose first word is a country.
+            "02495 - Bermuda Dunes Dialysis", "Jamaica, Queens", "Jamaica Plain-MA",
+            "123 Main St, Jamaica Plain 02130", "New Palestine", "Cuba City",
+        ],
+    )
+    def test_a_us_job_is_kept(self, loc: str) -> None:
+        assert _c(loc) == "us"
+
+    @pytest.mark.parametrize(
+        ("loc", "iso3"),
+        [
+            ("Madrid, MD, Spain", "ESP"), ("Perth, WA, Australia", "AUS"), ("Milano, MI, Italy", "ITA"),
+            ("Amsterdam, NH, Netherlands", "NLD"), ("Bogota, DC, Colombia", "COL"),
+            ("Tijuana, Baja California, Mexico", "MEX"), ("Mexicali, Baja California", "MEX"),
+            ("Tbilisi, Georgia", "GEO"), ("Batumi, Adjara, Georgia", "GEO"),
+            ("Vantaa, FIN, 01740", "FIN"), ("Champagne, FRA, 72470", "FRA"),
+            ("Bangalore, IN", "IND"), ("Darmstadt, DE", "DEU"), ("Toronto, ON, CA", "CAN"),
+            ("Chennai, TN", "IND"), ("Perth, WA", "AUS"), ("IN - Bangalore", "IND"),
+            ("Berlin DE", "DEU"), ("MX-BCN-MEXICALI-238", "MEX"), ("CA-QC-MIRABEL-M01", "CAN"),
+            ("CA,ON,Markham-1CV", "CAN"), ("San Jose, CR", "CRI"), ("Remote (IND)", "IND"),
+            ("32 Ave NE, Calgary, Alberta, Canada", "CAN"),
+            ("Viet Nam", "VNM"), ("Türkiye", "TUR"), ("Kuwait", "KWT"), ("Maldives", "MDV"),
+            ("Kuala Lumpur", "MYS"), ("Manila", "PHL"), ("München", "DEU"), ("Lausanne", "CHE"),
+        ],
+    )
+    def test_a_foreign_job_is_read_as_its_own_country(self, loc: str, iso3: str) -> None:
+        assert resolve_countries([loc]) == frozenset({iso3})
+
+    @pytest.mark.parametrize(
+        "loc", ["Remote", "DE - Koeln", "CA - Guelph", "Remote IN", "IT - Support"]
+    )
+    def test_a_string_that_settles_nothing_stays_unread(self, loc: str) -> None:
+        assert _c(loc) == "unknown"

@@ -38,6 +38,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The software role gate reads many more titles (T423).** ".NET Developer", "Salesforce Developer", "DevSecOps
+  Engineer", "Artificial Intelligence Engineer", "Junior Developer", "Engineer, Software", "Founding Engineer" and
+  similar titles were not recognised, so their leads were held in review and never offered. "Delivery Expert", "Retail
+  Merchandiser", "Room Attendant" and many other plainly non-software jobs passed as unknown and took delivery slots; they
+  are now hidden as not software, with the matched word as the reason. "HVAC Mobile Engineer", "CNC Programmer" and
+  "Back End Clerk" no longer count as software.
+- **Locations are read as the right country far more often (T424).** US jobs written "Indianapolis (IND)", "OH - Lima",
+  "Lebanon, OR RDC" or "London & San Francisco" read as foreign and were hidden; "Madrid, MD, Spain" and "Bangalore, IN"
+  read as US jobs. Countries such as Vietnam ("Viet Nam"), Kuwait, the Maldives and Türkiye, and cities such as Omaha,
+  Las Vegas, Kuala Lumpur and München, had no reading at all.
+- **A lead whose title boardwatch cannot read as your field no longer takes a delivery slot from one it can (T425).**
+  With the seniority hold on, a run gives its slots to leads the judge called eligible and in band. The judge does not
+  read the field, so on daytime runs about half the slots went to jobs such as "Delivery Expert", which were then held in
+  review, while eligible software leads waited below the cut.
 - **An employer date that carries a time-zone offset no longer breaks ranking, the "why" line or `stats`.**
   The recency score, the age shown beside a lead and the `stats` window now read such a date as UTC, as the queue's age
   already did. No provider writes one today; a hand-imported or legacy row would have raised.

@@ -3282,7 +3282,8 @@ def _run_pipeline_leased(
         # than shrinking the day's delivery. With `gate.seniority_hold` on, the slots go to
         # eligible in-band survivors first, then eligible ones with no seniority reading, then
         # the rest, ranker order deciding inside each group (T368, `rank/slate_order.py`): an
-        # above-band lead would only reach `_review`. The delivered leads keep ranker order.
+        # above-band lead, or one whose title the role gate could not read (T425), would only reach
+        # `_review`. The delivered leads keep ranker order.
         #
         # A cut lead gets NO `seen` row (see the disposition call at the end of this function):
         # it was never presented to anybody, and a `seen` row would bury it for the whole TTL —
@@ -3296,7 +3297,8 @@ def _run_pipeline_leased(
         if rank_limit > top_n and settings.gate.seniority_hold and len(leads) > slate_size:
             survivor_ids = [posting.posting_id for posting in survivors]
             decisions, seniority, _ = gate_readings(engine, settings, survivor_ids)
-            kept = seniority_first_cut(survivor_ids, decisions, seniority, slate_size)
+            roles = {posting.posting_id: posting.role for posting in survivors}
+            kept = seniority_first_cut(survivor_ids, decisions, seniority, roles, slate_size)
             leads = [posting for posting in survivors if posting.posting_id in kept]
             beyond_slate = [posting for posting in survivors if posting.posting_id not in kept]
         else:

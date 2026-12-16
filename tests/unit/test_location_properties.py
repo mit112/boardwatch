@@ -11,6 +11,8 @@ from boardwatch.rank.location_data import (
     AMBIGUOUS_REGIONS,
     CITIES_BY_ISO3,
     COUNTRY_NAMES_BY_ISO3,
+    FOREIGN_CITY_CODES,
+    ISO3166_ALPHA2,
     ISO3166_ALPHA3,
     NON_US_ISO3,
     NON_US_REGIONS,
@@ -229,9 +231,17 @@ def test_a_state_suffix_keeps_any_foreign_city_or_country_name() -> None:
         {token for tokens in COUNTRY_NAMES_BY_ISO3.values() for token in tokens}
         | {token for tokens in CITIES_BY_ISO3.values() for token in tokens}
     )
+    checked = 0
     for name in foreign_names:
-        for code in sorted(US_STATE_ABBREVS):
-            assert resolve_countries([f"{name}, {code.upper()}"]) == frozenset({"USA"})
+        for code in sorted(c.upper() for c in US_STATE_ABBREVS):
+            # T424: the one exception is a city whose own country (or region) has that code.
+            own = {iso3 for iso3, cities in CITIES_BY_ISO3.items() if name in cities}
+            if (name, code) in FOREIGN_CITY_CODES or code in {ISO3166_ALPHA2.get(c) for c in own}:
+                assert resolve_countries([f"{name}, {code}"]) <= own
+                continue
+            checked += 1
+            assert resolve_countries([f"{name}, {code}"]) == frozenset({"USA"}), (name, code)
+    assert checked > 20_000
 
 
 def test_every_foreign_country_alone_is_non_us_in_every_case() -> None:

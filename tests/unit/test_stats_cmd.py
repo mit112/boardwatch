@@ -71,7 +71,7 @@ def test_stats_with_profile_but_no_evals_reports_unevaluated(data_dir: Path) -> 
 # only pair the zero-signal veto fires on. "Senior" is what makes this fixture discriminating:
 # the posting is ALSO above an `entry` target band, so it is the exact overlap the gate ORDER
 # has to resolve. Live today, 3 of the 8 titles the veto drops carry Sr./Senior.
-ZERO_SIGNAL_SENIOR_TITLE = "Senior Mixed Reality Developer"
+ZERO_SIGNAL_SENIOR_TITLE = "Senior Product Engineer"
 ZERO_SKILL_BODY = (
     "We are looking for a motivated team member to join our growing operation. You will "
     "coordinate with partners, keep the floor moving, and report to the shift lead."
