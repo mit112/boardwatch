@@ -317,7 +317,8 @@ def _city_country(segment: str) -> str | None:
         for iso3 in _CITY_TO_ISO3.get(_fold(place), _NOWHERE):
             if ISO3166_ALPHA2.get(iso3) == suffix:
                 return iso3
-    return COUNTRY_PREFIXES.get(suffix)
+    # "St. John's, NL" is Newfoundland, so the Netherlands needs its city.
+    return None if suffix == "NL" else COUNTRY_PREFIXES.get(suffix)
 
 
 def resolve_countries(
