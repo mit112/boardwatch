@@ -44,6 +44,10 @@ All notable changes to this project are documented here. The format follows
 - **Reading the skill terms in a job description is about five times faster (T427).** A term is searched for only when the
   text holds a word that term cannot match without. Results are identical. The web app's first queue load after a
   restart did this for every listed job: about 10 of its 20 or more seconds on a list of 3,600.
+- **The web app's job list opens at once (T429).** The server now builds the list before the page asks: when it starts, and
+  again within a minute of a run or any other change going quiet. On a list of 3,600 jobs the first open of the morning took
+  about 20 seconds and now takes under a tenth of one, and an open tab no longer rebuilds the list every 30 seconds. A
+  change is still shown by the next request. A résumé PDF deleted by hand can read as available for up to an hour.
 
 ### Fixed
 

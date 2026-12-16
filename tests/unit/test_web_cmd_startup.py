@@ -20,6 +20,7 @@ from boardwatch.cli.app import app
 
 class _FakeServer:
     url = "http://127.0.0.1:0/#token"
+    queue_memo = object()
 
     def __init__(self, primed: threading.Event) -> None:
         self.primed = primed
@@ -36,6 +37,7 @@ def test_the_server_serves_before_the_prime_finishes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release, primed = threading.Event(), threading.Event()
+    warmed: list[object] = []
 
     def slow_prime(_ctx: Any) -> None:
         release.wait(timeout=10)
@@ -44,6 +46,7 @@ def test_the_server_serves_before_the_prime_finishes(
     server = _FakeServer(primed)
     monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setattr(web_cmd, "prime_queue", slow_prime)
+    monkeypatch.setattr(web_cmd, "keep_queue_warm", warmed.append)
     monkeypatch.setattr(web_cmd, "build_server", lambda **_kw: server)
     try:
         result = CliRunner().invoke(
@@ -54,3 +57,4 @@ def test_the_server_serves_before_the_prime_finishes(
     assert result.exit_code == 0, result.output
     assert server.served_before_prime_ended is True
     assert primed.wait(timeout=10)  # the prime still runs to the end
+    assert warmed == [server.queue_memo]  # and the queue answer is being built (T429)

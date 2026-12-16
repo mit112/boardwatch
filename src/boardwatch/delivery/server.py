@@ -99,6 +99,7 @@ from boardwatch.delivery.api import (
 )
 from boardwatch.delivery.companions import read_companions
 from boardwatch.delivery.queue import reconcile_queue, refresh_queue
+from boardwatch.delivery.queue_memo import QueueMemo
 from boardwatch.eligibility.catalog import CatalogError
 from boardwatch.eligibility.facts import ProfileRowInvalid
 from boardwatch.eligibility.preflight import current_identity
@@ -175,6 +176,8 @@ CONTENT_SECURITY_POLICY = (
     "form-action 'none'; "
     "frame-ancestors 'none'"
 )
+
+JSON_TYPE = "application/json; charset=utf-8"
 
 #: The SQLite result codes that mean contention, by number, from `sqlite3.Error.sqlite_errorcode`.
 #: Read as a code and never by matching "database is locked" in a message: this repository
@@ -409,6 +412,9 @@ class ReviewServer(ThreadingHTTPServer):
             code_fingerprint=code_fingerprint(),
             schema_chain=schema_chain(),
         )
+        self.queue_memo = QueueMemo(
+            ctx, lambda: _json_bytes(_read_store(self.deps, queue_payload))
+        )
 
     @property
     def url(self) -> str:
@@ -547,7 +553,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
         deps = self._deps
         if method == "GET":
             if _QUEUE.match(path):
-                self._json(HTTPStatus.OK, self._read(queue_payload))
+                self._send(
+                    HTTPStatus.OK, cast(ReviewServer, self.server).queue_memo.body(), JSON_TYPE
+                )
                 return
             if (item := _QUEUE_ITEM.match(path)) is not None:
                 self._detail(int(item.group(1)))
@@ -720,32 +728,10 @@ class ReviewHandler(BaseHTTPRequestHandler):
     # -------------------------------------------------------------------------------- reading
 
     def _require_current_store(self) -> None:
-        """Refuse, by name, a store the next run has not yet upgraded to this code's schema.
-
-        Before the caller opens its own connection, never on it: see `require_current_schema`.
-        """
-        deps = self._deps
-        require_current_schema(
-            deps.ctx.settings.data_dir, deps.schema_chain, busy_timeout_ms=READ_BUSY_TIMEOUT_MS
-        )
+        _require_current_store(self._deps)
 
     def _read(self, work: Any) -> dict[str, Any]:
-        """Run one read-only unit of work on a per-request read-only connection.
-
-        The engine is disposed on the way out. An engine holds a connection pool, and one per
-        request that is never disposed is one leaked SQLite handle per page load.
-        """
-        deps = self._deps
-        self._require_current_store()
-        engine = get_readonly_engine(
-            deps.ctx.settings.data_dir, busy_timeout_ms=READ_BUSY_TIMEOUT_MS
-        )
-        try:
-            with engine.connect() as conn:
-                result: dict[str, Any] = work(conn, deps.ctx)
-                return result
-        finally:
-            engine.dispose()
+        return _read_store(self._deps, work)
 
     def _detail(self, posting_id: int) -> None:
         payload = self._read(
@@ -1496,11 +1482,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------------------ responding
 
     def _json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
-        self._send(
-            status,
-            json.dumps(payload, allow_nan=False).encode("utf-8"),
-            "application/json; charset=utf-8",
-        )
+        self._send(status, _json_bytes(payload), JSON_TYPE)
 
     def _error(self, status: HTTPStatus, reason: str) -> None:
         """A JSON error, never `send_error`'s HTML page — which echoes the request path into a
@@ -1526,6 +1508,36 @@ class ReviewHandler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+
+def _json_bytes(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, allow_nan=False).encode("utf-8")
+
+
+def _require_current_store(deps: ServerDeps) -> None:
+    """Refuse, by name, a store the next run has not yet upgraded to this code's schema.
+
+    Before the caller opens its own connection, never on it: see `require_current_schema`.
+    """
+    require_current_schema(
+        deps.ctx.settings.data_dir, deps.schema_chain, busy_timeout_ms=READ_BUSY_TIMEOUT_MS
+    )
+
+
+def _read_store(deps: ServerDeps, work: Any) -> dict[str, Any]:
+    """Run one read-only unit of work on a read-only connection of its own.
+
+    The engine is disposed on the way out. An engine holds a connection pool, and one per
+    request that is never disposed is one leaked SQLite handle per page load.
+    """
+    _require_current_store(deps)
+    engine = get_readonly_engine(deps.ctx.settings.data_dir, busy_timeout_ms=READ_BUSY_TIMEOUT_MS)
+    try:
+        with engine.connect() as conn:
+            result: dict[str, Any] = work(conn, deps.ctx)
+            return result
+    finally:
+        engine.dispose()
 
 
 def _is_locked(exc: OperationalError) -> bool:
