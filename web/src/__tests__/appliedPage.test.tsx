@@ -118,11 +118,11 @@ describe("the applied route", () => {
     expect(screen.getByRole("table")).toBeTruthy();
     expect(screen.getByText("Acme Corp")).toBeTruthy();
     // The third tab is pressed and the other two are still there — the route was ADDED.
-    expect(screen.getByRole("button", { name: "Applied" }).getAttribute("aria-current")).toBe(
+    expect(screen.getByRole("link", { name: "Applied" }).getAttribute("aria-current")).toBe(
       "page",
     );
-    expect(screen.getByRole("button", { name: "Jobs" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Runs" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Jobs" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Runs" })).toBeTruthy();
   });
 
   it("contains a throw from the page in the route's own boundary, keeping the tabs", async () => {
@@ -143,8 +143,8 @@ describe("the applied route", () => {
     // The nav sits OUTSIDE the boundary, so the other two views are one click away — which is the
     // only way out this card offers. Asserted as a pair: a test that looked for the card alone
     // would pass just as happily against a blank document with one card in it.
-    expect(screen.getByRole("button", { name: "Jobs" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Runs" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Jobs" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Runs" })).toBeTruthy();
   });
 });
 

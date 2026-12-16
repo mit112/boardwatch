@@ -120,7 +120,7 @@ describe("the filtered-out page", () => {
       rejectedRow({ company: "Initech" }),
     ]);
     expect(
-      screen.getByRole("button", { name: "Filtered out" }).getAttribute("aria-current"),
+      screen.getByRole("link", { name: "Filtered out" }).getAttribute("aria-current"),
     ).toBe("page");
     expect(bodyRows()).toHaveLength(2);
 
