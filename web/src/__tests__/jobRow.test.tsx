@@ -90,7 +90,7 @@ describe("the one thing to check first", () => {
   it("is absent when nothing is flagged — and a ready résumé is the only other mark", () => {
     renderRow({ verdict: "eligible", judge_verdict: "eligible", pdf_available: true });
     screen.getByText("Résumé ready");
-    expect(screen.queryByText(/check|unsure|aren’t confirmed|differ/i)).toBeNull();
+    expect(screen.queryByText(/check|unsure|not confirmed|differ/i)).toBeNull();
   });
 
   it("flags a missing résumé once, not twice", () => {
@@ -102,7 +102,7 @@ describe("the one thing to check first", () => {
     renderRow({ verdict: "eligible", judge_verdict: "uncertain" });
     // Neither reading is dropped: the rules' clear is not hidden behind the review's doubt, and
     // the review's doubt is not hidden behind the rules' clear.
-    screen.getByText("Rules found no blocker; independent review is unsure");
+    screen.getByText("No blocker found; independent review is unsure");
     expect(screen.queryByText("Rules and independent review differ")).toBeNull();
   });
 
@@ -117,7 +117,7 @@ describe("the one thing to check first", () => {
 
   it("does not turn an unverifiable posting into an open one", () => {
     renderRow({ status: "unverifiable", verdict: "eligible", judge_verdict: "eligible" });
-    screen.getByText("Posting availability hasn’t been verified");
+    screen.getByText("Not checked if still open");
   });
 });
 

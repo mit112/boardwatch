@@ -107,7 +107,7 @@ export function NearMissPanel() {
 
   return (
     <section aria-label="Near-miss list" className="flex flex-col gap-2">
-      <h2 className="text-base text-fg">Near-misses: one unmet requirement</h2>
+      <h2 className="text-sm text-fg">Near-misses: one unmet requirement</h2>
       <p className="text-xs text-fg-2">As of the end of run {data.run_id}.</p>
       <p className="text-sm text-fg-2">
         {data.near_misses.toLocaleString()} open postings that pass the title

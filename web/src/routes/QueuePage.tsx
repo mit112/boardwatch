@@ -1903,7 +1903,7 @@ export function QueuePage({
      */
     return (
       <div role="alert" className="max-w-2xl rounded-md bg-surface-2 p-5">
-        <h2 className="text-base text-fg">The jobs could not be loaded.</h2>
+        <h2 className="text-sm text-fg">The jobs could not be loaded.</h2>
         <p className="mt-1 text-sm text-fg-2">
           The page reads the store the command line maintains. Trying again usually works; if it
           keeps failing, re-open the URL <code className="font-mono text-fg-3">boardwatch web</code>{" "}
@@ -2234,7 +2234,7 @@ export function QueuePage({
 
               {showExplore ? (
                 <section aria-labelledby="explore-heading">
-                  <h2 id="explore-heading" className="mb-2 text-base text-fg">
+                  <h2 id="explore-heading" className="mb-2 text-sm text-fg">
                     {SECTION_CLEAR}
                   </h2>
                   {table("explore")}
@@ -2255,7 +2255,7 @@ export function QueuePage({
                     resetKeys={[data]}
                   >
                     <section aria-labelledby="review-heading">
-                      <h2 id="review-heading" className="mb-1 text-base text-fg">
+                      <h2 id="review-heading" className="mb-1 text-sm text-fg">
                         Needs review
                       </h2>
                       <p className="mb-2 max-w-[72ch] text-sm text-fg-2">
@@ -2273,7 +2273,7 @@ export function QueuePage({
                   aria-labelledby="manual-heading"
                   className={showExplore || showReview ? "mt-8" : undefined}
                 >
-                  <h2 id="manual-heading" className="mb-2 text-base text-fg">
+                  <h2 id="manual-heading" className="mb-2 text-sm text-fg">
                     {SECTION_MOVED}
                   </h2>
                   {table("manual")}
@@ -2290,7 +2290,7 @@ export function QueuePage({
             aria-label="Job workspace"
             className="hidden rounded-lg border border-dashed border-control bg-surface/50 p-8 lg:sticky lg:top-0 lg:roomy:top-header lg:flex lg:min-h-40 lg:flex-col lg:justify-center lg:gap-2"
           >
-            <h2 className="text-lg text-fg">
+            <h2 className="text-base text-fg">
               {navList.length === 0 ? "No job to open" : "Select a job"}
             </h2>
             <p className="max-w-[44ch] text-sm text-fg-2">

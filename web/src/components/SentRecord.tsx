@@ -37,13 +37,13 @@ function copyMark(copy: NonNullable<SentCheck["copy"]>, reason: string | null): 
       return { tone: "ok", label: "The _applied/ copy holds the bytes you sent." };
     case "altered":
       return {
-        tone: "warn",
+        tone: "unknown",
         label:
           "The sent copy is missing or changed: the _applied/ copy's bytes no longer match the ones you sent.",
       };
     case "missing":
       return {
-        tone: "warn",
+        tone: "unknown",
         label:
           "The sent copy is missing or changed: there is no _applied/ copy where it was filed.",
       };
@@ -65,7 +65,7 @@ function currentMark(current: NonNullable<SentCheck["current"]>): Mark | null {
     case "same":
       return { tone: "ok", label: "The résumé on file now is the one you sent." };
     case "differs":
-      return { tone: "warn", label: "The résumé on file now differs from the one you sent." };
+      return { tone: "unknown", label: "The résumé on file now differs from the one you sent." };
     case "missing":
       return { tone: "quiet", label: "No résumé is on file for this posting now." };
     case "unverifiable":
@@ -145,7 +145,7 @@ export function SentRecord({
       {current === null ? null : <StatusMark size="md" mark={current} />}
       {check.jd_changed === true ? (
         <span className="flex flex-wrap items-center gap-x-2">
-          <StatusMark size="md" mark={{ tone: "warn", label: "The JD changed after you applied." }} />
+          <StatusMark size="md" mark={{ tone: "unknown", label: "The JD changed after you applied." }} />
           <button
             type="button"
             onClick={() => {

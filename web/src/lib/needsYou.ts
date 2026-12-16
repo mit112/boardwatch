@@ -49,7 +49,7 @@ export function needsYou(queue: QueueResponse | null, companions: Companion[]): 
     for (const [reason, leads] of [...byReason].sort((a, b) => b[1].length - a[1].length)) {
       groups.push({
         key: `held:${reason}`,
-        heading: `Held: ${REVIEW_REASON_LABELS[reason]}`,
+        heading: REVIEW_REASON_LABELS[reason],
         todo: REASON_PLAIN[reason].next,
         leads,
         items: [],
@@ -58,8 +58,8 @@ export function needsYou(queue: QueueResponse | null, companions: Companion[]): 
     if (unreasoned.length > 0) {
       groups.push({
         key: "held:other",
-        heading: "Held: no reason given",
-        todo: "Open the lead and decide to apply or skip",
+        heading: "No reason given",
+        todo: "Open the job and decide to apply or skip",
         leads: unreasoned,
         items: [],
       });

@@ -65,7 +65,7 @@ export function StoreHygiene() {
 
   return (
     <section aria-label="Store hygiene" className="rounded-md bg-surface p-4">
-      <h2 className="text-base text-fg">Store hygiene</h2>
+      <h2 className="text-sm text-fg">Store hygiene</h2>
 
       <h3 className="label-micro mt-3 text-fg-3">Quarantine</h3>
       <p className="mt-1 text-sm text-fg-2">

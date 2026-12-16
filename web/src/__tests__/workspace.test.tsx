@@ -162,7 +162,7 @@ describe("what to check", () => {
 
   it("says nothing was checked, rather than all clear, when no requirement was extracted", () => {
     renderPane(detailWith([], { verdict: "eligible", judge_verdict: "eligible" }));
-    screen.getByText(/nothing was actually checked/);
+    screen.getByText(/nothing was checked/);
   });
 
   it("states the clear case only as far as it goes", () => {
@@ -198,7 +198,7 @@ describe("why this status", () => {
   it("prints the rules' reading and the independent review's side by side when they differ", () => {
     renderPane(detailWith([MET], { verdict: "eligible", judge_verdict: "uncertain" }));
     const why = within(screen.getByText("Why this status?").closest("details") as HTMLElement);
-    why.getByText("Rules found no blocker");
+    why.getByText("No blocker found");
     why.getByText("Independent review is unsure");
     why.getByText(/read this job differently/);
   });

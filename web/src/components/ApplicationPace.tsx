@@ -58,11 +58,11 @@ export function ApplicationPace({ rows }: { rows: readonly AppliedRow[] }) {
           Application pace, last {PACE_DAYS} days
         </h2>
         <p className="text-sm text-fg-2 tabular-nums">
-          <span className="font-display text-lg text-fg">{pace.total.toLocaleString()}</span>{" "}
+          <span className="font-display text-base text-fg">{pace.total.toLocaleString()}</span>{" "}
           submitted
           <span aria-hidden="true"> · </span>
           <span className="sr-only">, </span>
-          <span className="font-display text-lg text-fg">
+          <span className="font-display text-base text-fg">
             {pace.average.toLocaleString(undefined, {
               minimumFractionDigits: 1,
               maximumFractionDigits: 1,

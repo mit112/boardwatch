@@ -109,7 +109,7 @@ describe("what to check", () => {
     const items = whatToCheck(detail([requirement()], row));
     const check = items.find((item) => item.key.startsWith("unconfirmed:"));
     expect(check?.headline).toBe("Check: 1+ years of professional experience");
-    expect(check?.tone).toBe("warn");
+    expect(check?.tone).toBe("unknown");
     expect(check?.quote).toBe("1+ years of professional experience");
     // And it is not also reported as a blocker.
     expect(items.some((item) => item.key.startsWith("unmet:"))).toBe(false);
@@ -118,7 +118,7 @@ describe("what to check", () => {
   it("does not leave an unsure rules verdict as 'nothing flagged' when no requirement carries it", () => {
     // The list row says "Some requirements aren't confirmed" for this job; the pane must too.
     const row = queueRow({ verdict: "uncertain", review_reason: null, judge_verdict: null });
-    expect(rowNote(row)?.label).toBe("Some requirements aren’t confirmed");
+    expect(rowNote(row)?.label).toBe("Some requirements not confirmed");
     const items = whatToCheck(detail([requirement({ disposition: "met", covered: true })], row));
     expect(items.map((item) => item.key)).toContain("rules-unsure");
   });
@@ -137,7 +137,7 @@ describe("what to check", () => {
       detail([requirement({ disposition: "unmet", requirement: "US citizenship" })], row),
     ).map((item) => item.tone);
     expect(tones).toContain("bad");
-    expect(tones).toContain("warn");
+    expect(tones).toContain("unknown");
   });
 
   it("says nothing was flagged only when something was actually checked", () => {
@@ -146,14 +146,14 @@ describe("what to check", () => {
       "Nothing flagged: the rules found no blocker and the independent review found no blocker.",
     );
     // No requirements extracted: "nothing flagged" would read as a pass, so it says it did not check.
-    expect(nothingFlaggedSentence(clear, 0)).toContain("nothing was actually checked");
+    expect(nothingFlaggedSentence(clear, 0)).toContain("nothing was checked");
   });
 });
 
 describe("the list row's one status line", () => {
   it("names the review reason in plain words rather than the pipeline's label", () => {
     const row = queueRow({ verdict: "uncertain", review_reason: "experience_requirement" });
-    expect(rowNote(row)).toEqual({ label: "Check the experience requirement", tone: "warn" });
+    expect(rowNote(row)).toEqual({ label: "Check the experience requirement", tone: "unknown" });
   });
 
   it("puts a closed posting ahead of every other signal", () => {
@@ -163,20 +163,20 @@ describe("the list row's one status line", () => {
       review_reason: "experience_requirement",
       judge_verdict: "uncertain",
     });
-    expect(rowNote(row)?.label).toBe("Posting is closed");
+    expect(rowNote(row)?.label).toBe("Job is closed");
   });
 
   it("says nothing for a job with nothing to flag, and flags a missing résumé", () => {
     expect(rowNote(queueRow({ verdict: "eligible", judge_verdict: "eligible" }))).toBeNull();
     expect(rowNote(queueRow({ verdict: "eligible", pdf_available: false }))?.label).toBe(
-      "No résumé built for this job",
+      "No résumé built",
     );
   });
 
   it("states both readings when the rules and the review differ, with the right tone", () => {
     expect(rowNote(queueRow({ verdict: "eligible", judge_verdict: "uncertain" }))).toEqual({
-      label: "Rules found no blocker; independent review is unsure",
-      tone: "warn",
+      label: "No blocker found; independent review is unsure",
+      tone: "unknown",
       coversDisagreement: true,
     });
     // A confirmed blocker on either side is not a "maybe".
@@ -205,7 +205,7 @@ describe("the list row's one status line", () => {
 
   it("does not call an unverifiable posting open or closed", () => {
     const note = rowNote(queueRow({ status: "unverifiable", verdict: "eligible" }));
-    expect(note?.label).toBe("Posting availability hasn’t been verified");
+    expect(note?.label).toBe("Not checked if still open");
   });
 
   it("has a plain sentence for every review reason the server can send", () => {

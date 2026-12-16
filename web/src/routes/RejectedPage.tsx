@@ -251,7 +251,7 @@ export function RejectedPage({ push }: { push: (request: ToastRequest) => void }
   if (error !== null) {
     return (
       <div role="alert" className="max-w-2xl rounded-md bg-surface-2 p-5">
-        <h2 className="text-base text-fg">The filtered-out jobs could not be loaded.</h2>
+        <h2 className="text-sm text-fg">The filtered-out jobs could not be loaded.</h2>
         <p className="mt-1 text-sm text-fg-2">
           Your jobs are unaffected. Trying again usually works.
         </p>
@@ -294,7 +294,7 @@ export function RejectedPage({ push }: { push: (request: ToastRequest) => void }
         <dl className="flex flex-wrap items-stretch gap-x-8 gap-y-2 rounded-md bg-surface p-4 shadow-card">
           <div className="flex min-w-28 flex-col gap-1">
             <dt className="label-micro text-fg-2">Filtered out</dt>
-            <dd className="text-2xl leading-none font-semibold text-fg tabular-nums">
+            <dd className="text-lg leading-none font-semibold text-fg tabular-nums">
               {data.counts.total.toLocaleString()}
             </dd>
           </div>
@@ -313,7 +313,7 @@ export function RejectedPage({ push }: { push: (request: ToastRequest) => void }
                 onClick={() => {
                   setGateOnly((current) => !current);
                 }}
-                className={`inline-flex min-h-11 cursor-pointer items-center rounded-sm px-2 text-2xl leading-none font-semibold tabular-nums transition-colors duration-[120ms] ease-snap ${
+                className={`inline-flex min-h-11 cursor-pointer items-center rounded-sm px-2 text-lg leading-none font-semibold tabular-nums transition-colors duration-[120ms] ease-snap ${
                   gateOnly ? "bg-primary text-on-primary" : "text-fg hover:bg-surface-2"
                 }`}
               >
@@ -323,7 +323,7 @@ export function RejectedPage({ push }: { push: (request: ToastRequest) => void }
           </div>
           <div className="flex min-w-28 flex-col gap-1">
             <dt className="label-micro text-fg-2">Flagged as wrong</dt>
-            <dd className="text-2xl leading-none font-semibold text-fg tabular-nums">
+            <dd className="text-lg leading-none font-semibold text-fg tabular-nums">
               {data.counts.disputed.toLocaleString()}
             </dd>
           </div>
