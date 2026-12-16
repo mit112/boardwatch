@@ -34,6 +34,7 @@ from boardwatch.pipeline.death_probe import (
     guarded_for_the_drain,
     sweep_unwatched_deaths,
 )
+from boardwatch.providers.greenhouse import job_api_target
 from boardwatch.scan.apply import apply_board
 from boardwatch.store import tables
 from boardwatch.store.application_destinations import record_application_destination
@@ -670,6 +671,11 @@ def test_a_guarded_greenhouse_posting_on_greenhouses_own_host_is_drained_by_two_
         ("https://job-boards.greenhouse.io/acme/jobs/1", True),
         ("https://boards.greenhouse.io/acme/jobs/1", True),
         ("HTTPS://Job-Boards.GREENHOUSE.io/acme/jobs/1", True),
+        ("https://boards.greenhouse.io/acme/jobs/1/?gh_src=abc", True),
+        # On the host, but no page the job API answers for: the prober would ask the page itself.
+        ("https://boards.greenhouse.io/embed/job_app?for=acme&token=1", False),
+        ("https://boards.greenhouse.io/acme", False),
+        ("https://boards.greenhouse.io/acme/jobs/1/apply", False),
         ("https://evilgreenhouse.io/acme/jobs/1", False),
         ("https://job-boards.evilgreenhouse.io/acme/jobs/1", False),
         ("https://boards.greenhouse.io.example.test/acme/jobs/1", False),
@@ -681,7 +687,7 @@ def test_a_guarded_greenhouse_posting_on_greenhouses_own_host_is_drained_by_two_
         ("", False),
     ],
 )
-def test_only_greenhouses_own_host_is_asked_by_exact_host_match(
+def test_only_a_job_page_on_greenhouses_own_host_is_asked(
     tmp_path: Path, url: str, asked: bool
 ) -> None:
     engine = _store(tmp_path)
@@ -693,6 +699,7 @@ def test_only_greenhouses_own_host_is_asked_by_exact_host_match(
     report = _sweep(engine, prober, tonight)
 
     assert (row in {pid for pid, _ in seen}) is asked
+    assert (job_api_target(url) is not None) is asked  # the prober asks the API for exactly these
     assert report.guard_rows_unjudgeable == (0 if asked else 1)
 
 

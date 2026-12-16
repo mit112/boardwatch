@@ -48,8 +48,15 @@ def _meta_total(payload: dict[str, Any]) -> int | None:
         return None
 
 
-HOSTED_HOSTS = frozenset({"job-boards.greenhouse.io", "boards.greenhouse.io"})
+_HOSTED_HOSTS = frozenset({"job-boards.greenhouse.io", "boards.greenhouse.io"})
 _HOSTED_JOB_PATH = re.compile(r"^/([A-Za-z0-9_-]+)/jobs/(\d{1,20})/?$")
+
+
+# `job_api_target(url) is not None`, for a SQL predicate (T417). Narrower on purpose: no port and no
+# userinfo. `test_guard_drain.py` holds the two together.
+HOSTED_JOB_URL = (
+    r"^(?i:https?://(?:job-boards|boards)\.greenhouse\.io)/[A-Za-z0-9_-]+/jobs/[0-9]{1,20}/?(?:[?#].*)?$"
+)
 
 
 def job_api_target(url: str) -> tuple[str, str] | None:
@@ -62,7 +69,7 @@ def job_api_target(url: str) -> tuple[str, str] | None:
         parts = urlsplit(url)
     except ValueError:
         return None
-    if parts.scheme not in ("http", "https") or (parts.hostname or "") not in HOSTED_HOSTS:
+    if parts.scheme not in ("http", "https") or (parts.hostname or "") not in _HOSTED_HOSTS:
         return None
     match = _HOSTED_JOB_PATH.match(parts.path)
     if match is None:

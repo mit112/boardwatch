@@ -187,7 +187,7 @@ from boardwatch.core.settings import Settings
 from boardwatch.lanes.linkedin import LANE_PROVIDER as LINKEDIN_PROVIDER
 from boardwatch.pipeline.liveness import LivenessProber, asked_url
 from boardwatch.pipeline.progress import StageProgress
-from boardwatch.providers.greenhouse import HOSTED_HOSTS as GREENHOUSE_OWN_HOSTS
+from boardwatch.providers.greenhouse import HOSTED_JOB_URL as GREENHOUSE_JOB_URL
 from boardwatch.reports.run_funnel import DeathProbeCost, DeathProbeReport
 from boardwatch.scan.apply import CLOSE_AFTER_MISSES
 from boardwatch.store.application_destinations import verified_application_url
@@ -550,10 +550,11 @@ GUARD_DRAIN_RESERVE_DIVISOR = 10
 # `<board>?error=true` then 200), so a URL probe can never strike a row whose page is not on
 # Greenhouse's own host, and an `alive` answer would only spend a probe. Ashby left this set on
 # 2026-12-15: its embedded job page, which the prober asks, answers 404 for a job not posted. A
-# guarded Greenhouse row is asked only when the page it is asked about is on Greenhouse's own
-# host (`GREENHOUSE_OWN_HOSTS`), where the prober asks the job API instead of the page (T417);
-# any other is counted and reported, never asked: its listing is empty, which the listing half
-# reads as `listing_unknown`. Lever was never here. Its dead URL answers 404 (the
+# guarded Greenhouse row is asked only when the page it is asked about is a job page on
+# Greenhouse's own host (`GREENHOUSE_JOB_URL`), for which the prober asks the job API (T417); any
+# other, an embedded application page there included, is counted and reported, never asked: its
+# listing is empty, which the listing half reads as `listing_unknown`. Lever was never here. Its
+# dead URL answers 404 (the
 # liveness probe found a genuinely dead open Lever posting by URL, METRICS P6 item 6), and a
 # guarded Lever board is exactly the case the listing half cannot answer.
 URL_PROBE_BLIND_PROVIDERS: frozenset[str] = frozenset({"greenhouse"})
@@ -563,16 +564,13 @@ def _due_predicate(cutoff: datetime) -> ColumnElement[bool]:
     return and_(unreachable_by_the_scanner(), _past_ttl(cutoff))
 
 
-def _on_hosts(
-    hosts: Collection[str], column: ColumnElement[Any] = postings.c.url
-) -> ColumnElement[bool]:
-    """The posting's stored URL (or `column`) is on one of `hosts`, compared case-folded as
-    `host_key` names a host (the funnel's `death_probe.cost` rows). A prefix ending at the host's
-    own boundary (a path, query, fragment or port), so `www.indeed.com` never matches
-    `www.indeed.com.example.test`.
+def _on_hosts(hosts: Collection[str]) -> ColumnElement[bool]:
+    """The posting's stored URL is on one of `hosts`, compared case-folded as `host_key` names
+    a host (the funnel's `death_probe.cost` rows). A prefix ending at the host's own boundary (a
+    path, query, fragment or port), so `www.indeed.com` never matches `www.indeed.com.example.test`.
     A URL carrying userinfo is not matched, and is asked in the ordinary order. False for no hosts.
     """
-    url = func.lower(column)
+    url = func.lower(postings.c.url)
     terms: list[ColumnElement[bool]] = []
     for host in sorted({h.strip().lower() for h in hosts if h.strip()}):
         for scheme in ("https", "http"):
@@ -686,8 +684,8 @@ def sweep_unwatched_deaths(
 
     T334 (D-705) adds a second URL population: the open postings of WATCHED boards the guard has
     refused for `GUARD_DRAIN_NIGHTS` consecutive pipeline nights (`guarded_for_the_drain`),
-    except a row of a provider in `URL_PROBE_BLIND_PROVIDERS` whose asked page is not on that
-    provider's own host, which is counted and left open.
+    except a row of a provider in `URL_PROBE_BLIND_PROVIDERS` whose asked page is not a job page
+    its job API answers for, which is counted and left open.
     They share the URL budget and the same two-strike rule; `due`, `attempted`, `gone`,
     `closed_by_url` and the rest keep covering the whole URL path, and the `guard_*` fields are
     the part of them that came from this population. Up to `budget // 10` is reserved for them
@@ -742,13 +740,13 @@ def sweep_unwatched_deaths(
         guarded = guarded_for_the_drain(probe_conn, run_id)
     guarded_ids = [g.company_id for g in guarded]
     # T417: the page `asked_url` names, as SQL. A guarded row of a blind provider is asked only
-    # when that page is on the provider's own host (Greenhouse's, where the prober asks the job
-    # API); an employer's own page answers 200 for a dead job, so its row is counted and left.
+    # when that page is a job page on Greenhouse's own host, for which the prober asks the job
+    # API; an employer's own page answers 200 for a dead job, so its row is counted and left.
     asked_page = func.coalesce(func.nullif(verified_application_url(), ""), postings.c.url)
     cannot_ask = and_(
         companies.c.watched.is_(True),
         companies.c.provider.in_(tuple(URL_PROBE_BLIND_PROVIDERS)),
-        case((_on_hosts(GREENHOUSE_OWN_HOSTS, asked_page), 1), else_=0) == 0,
+        case((asked_page.regexp_match(GREENHOUSE_JOB_URL), 1), else_=0) == 0,
     )
     # ONE company-id set, never an `OR` of two joined predicates: the OR plans as
     # `ix_postings_status_posted_at (status=?)`, the walk of every open posting that
