@@ -3184,6 +3184,53 @@ def test_every_row_carries_the_gates_seniority_reading_the_badge_is_keyed_on(
     assert detail["review_reason"] == "seniority_judged_above_band"
 
 
+def test_moving_a_senior_job_to_next_up_and_back(live: Live, engine: Engine) -> None:
+    """T430 over the wire, on the judge's body reading (the title band is covered beside the other
+    standing readers). A second hold on the job is NOT withdrawn: only the two seniority readings
+    are the owner's to overrule here."""
+    with engine.begin() as conn:
+        _profile(conn)
+        senior, _ = _deliver(conn, "senior", body=JD_ELIGIBLE)
+        blocked, _ = _deliver(conn, "blocked", body=JD_ELIGIBLE, title="Platform Specialist")
+        _gate(conn, senior, JD_ELIGIBLE, "eligible", seniority_fit="no")
+        _gate(conn, blocked, JD_ELIGIBLE, "eligible", seniority_fit="no")
+    config = live.server.deps.ctx.settings.config_dir / "config.toml"
+    config.write_text("[gate]\nseniority_hold = true\n", encoding="utf-8")
+
+    def lanes() -> dict[int, tuple[str, str | None, bool]]:
+        page = call(live, "/api/queue", bearer=live.token).json()
+        listed = {
+            row["posting_id"]: (lane, row["review_reason"], row["marked_not_senior"])
+            for lane in ("rows", "review")
+            for row in page[lane]
+        }
+        for posting_id, (_lane, reason, marked) in listed.items():
+            pane = call(live, f"/api/queue/{posting_id}", bearer=live.token).json()["row"]
+            assert (pane["review_reason"], pane["marked_not_senior"]) == (reason, marked)
+        return listed
+
+    held = {
+        senior: ("review", "seniority_judged_above_band", False),
+        blocked: ("review", "role_unconfirmed", False),
+    }
+    assert lanes() == held
+    for posting_id in (senior, blocked):
+        path = f"/api/queue/{posting_id}/not-senior"
+        assert call(live, path, method="POST", bearer=live.token).json() == {
+            "outcome": "not_senior"
+        }
+    assert lanes() == {
+        senior: ("rows", None, True),
+        blocked: ("review", "role_unconfirmed", True),
+    }
+    for posting_id in (senior, blocked):
+        path = f"/api/queue/{posting_id}/senior"
+        assert call(live, path, method="POST", bearer=live.token).json() == {"outcome": "senior"}
+    assert lanes() == held
+    missing = call(live, "/api/queue/999999/not-senior", method="POST", bearer=live.token)
+    assert missing.status == 404
+
+
 def test_a_form_hard_stop_reaches_the_page_with_the_question_it_quotes(
     live: Live, engine: Engine
 ) -> None:

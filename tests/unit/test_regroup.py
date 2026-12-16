@@ -24,8 +24,10 @@ from boardwatch.store.queue_state import (
     manual_job_ids,
     mark_job_disputed,
     mark_job_manual,
+    mark_job_not_senior,
     mark_job_reported,
     mark_job_skipped,
+    not_senior_job_ids,
     reported_job_ids,
     set_job_followup,
     skipped_job_ids,
@@ -535,6 +537,10 @@ def _mark_manual(conn: Connection, job_id: int) -> None:
     mark_job_manual(conn, job_id=job_id, at=NOW)
 
 
+def _mark_not_senior(conn: Connection, job_id: int) -> None:
+    mark_job_not_senior(conn, job_id=job_id, at=NOW)
+
+
 def _mark_followup(conn: Connection, job_id: int) -> None:
     set_job_followup(conn, job_id=job_id, on=NOW.date())
 
@@ -544,6 +550,7 @@ QUEUE_ACTIONS = [
     pytest.param(_mark_report, reported_job_ids, id="report"),
     pytest.param(_mark_manual, manual_job_ids, id="manual"),
     pytest.param(_mark_followup, followup_job_dates, id="followup"),
+    pytest.param(_mark_not_senior, not_senior_job_ids, id="not-senior"),
 ]
 
 

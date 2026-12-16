@@ -11,6 +11,8 @@ lead, so it changes no lane and no state. It shares this file only because it sh
 mechanism. See the follow-up functions at the bottom. A **dispute** is the fourth, and excludes
 nothing either: the owner's disagreement with an `ineligible` verdict, kept for the audit. A
 **manual** lead is the fifth, and an exclusion like skip and report: "I will apply to this by hand".
+A **not-senior** mark is the sixth, and excludes nothing: the owner read a lead held as above their
+level and says it is not.
 
 Skip deliberately does NOT live in `applications`. Two independent reasons, and either one
 alone would be enough:
@@ -221,6 +223,47 @@ def manual_job_ids(conn: Connection) -> dict[int, str]:
             continue
         manual[int(suffix)] = "" if row.value is None else str(row.value)
     return manual
+
+
+# ------------------------------------------------------------------------------------ not senior
+#
+# The sixth key: "this is not above my level". The title band and the judge's body reading each hold
+# a lead they read as senior, and either can be wrong about one posting. It moves the lead by
+# withdrawing those two readings for this job alone (`delivery_queries._queue_row`), so every other
+# hold still applies and the page, the folders and the run agree without a second rule. It writes no
+# verdict and no disposition. `queue.not_senior.<job_id>` -> the ISO-8601 instant it was said.
+
+NOT_SENIOR_KEY_PREFIX = "queue.not_senior."
+
+
+def _not_senior_key(job_id: int) -> str:
+    return f"{NOT_SENIOR_KEY_PREFIX}{job_id}"
+
+
+def mark_job_not_senior(conn: Connection, *, job_id: int, at: datetime) -> None:
+    """Record that a job is not above the owner's level. Idempotent: a repeat re-stamps `at`."""
+    set_state(conn, _not_senior_key(job_id), at.isoformat())
+
+
+def unmark_job_not_senior(conn: Connection, *, job_id: int) -> None:
+    """Withdraw that statement. A job never marked is a no-op, not an error."""
+    conn.execute(delete(app_state).where(app_state.c.key == _not_senior_key(job_id)))
+
+
+def not_senior_job_ids(conn: Connection) -> dict[int, str]:
+    """job_id -> the ISO-8601 instant the owner said it is not senior. ONE statement."""
+    rows = conn.execute(
+        select(app_state.c.key, app_state.c.value).where(
+            app_state.c.key.like(f"{NOT_SENIOR_KEY_PREFIX}%")
+        )
+    ).all()
+    marked: dict[int, str] = {}
+    for row in rows:
+        suffix = str(row.key)[len(NOT_SENIOR_KEY_PREFIX) :]
+        if not suffix.isdecimal():
+            continue
+        marked[int(suffix)] = "" if row.value is None else str(row.value)
+    return marked
 
 
 # ------------------------------------------------------------------------------------- follow-up

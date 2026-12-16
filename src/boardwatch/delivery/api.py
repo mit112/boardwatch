@@ -694,6 +694,9 @@ def _row_json(
         # The gate's separate seniority reading, as the boolean the row's badge is keyed on.
         # `classify` has read it since D-504; the wire never carried it, so the badge was dead.
         "judge_seniority_above_band": row.judge_seniority_fit == "no",
+        # T430. The owner said this job is not above their level, which is why neither seniority
+        # reading holds it. The page offers the way back from here.
+        "marked_not_senior": row.marked_not_senior,
         # T91. The QUOTED question from the Greenhouse application form that holds this lead, so
         # the `form_question_hard_stop` chip can show the requirement itself rather than only
         # naming it. It is routed to the badge's tooltip exactly as `off_target_reason` is on a

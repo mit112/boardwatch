@@ -86,7 +86,12 @@ from boardwatch.store.queries import (
     jobapps_employer_url,
     latest_revision_at,
 )
-from boardwatch.store.queue_state import manual_job_ids, reported_job_ids, skipped_job_ids
+from boardwatch.store.queue_state import (
+    manual_job_ids,
+    not_senior_job_ids,
+    reported_job_ids,
+    skipped_job_ids,
+)
 from boardwatch.store.run_funnel_queries import TAILORED_KIND, Provenance, lead_provenance
 from boardwatch.store.tables import (
     application_events,
@@ -225,6 +230,10 @@ class QueueRow:
     #: consumers cannot each derive their own answer and disagree about one lead. Four of them did
     #: exactly that by omission — they took `classify`'s old `False` default — until T109.
     seniority_above_band: bool = False
+    #: T430. The owner said this job is NOT above their level, so neither seniority reading above is
+    #: carried: both read as if nothing had been found. Carried itself so the page can offer the
+    #: way back.
+    marked_not_senior: bool = False
     #: T119. Whether this lead's job holds a LIVE `built` disposition, carries no application, and
     #: this posting was `revised` after that build decision — i.e. the JD moved under the résumé
     #: that was tailored for it.
@@ -569,6 +578,7 @@ def _queue_row(
     judge_seniority_fit: str = "unclear",
     form_question_hit: str | None = None,
     role_taxonomy: RoleTaxonomy | None,
+    marked_not_senior: bool,
     band: TitleBandReader | None = None,
     revised_since_build: bool = False,
     target_countries: tuple[str, ...] = (),
@@ -601,7 +611,7 @@ def _queue_row(
         role=taxonomy_role_verdict(str(row.title), role_taxonomy)[0],
         requirement_flags=requirement_flags,
         judge_verdict=judge_verdict,
-        judge_seniority_fit=judge_seniority_fit,
+        judge_seniority_fit="unclear" if marked_not_senior else judge_seniority_fit,
         form_question_hit=form_question_hit,
         provider_employment_type=_provider_employment_type(row.provider_employment_type),
         # `None` means the caller resolved no reader and the gate is therefore inert for this
@@ -609,9 +619,10 @@ def _queue_row(
         # one; `title_band_reader` itself is what makes an unset target band inert.
         seniority_above_band=(
             False
-            if band is None
+            if band is None or marked_not_senior
             else band.above_band(str(row.title), (str(row.provider), str(row.slug)))
         ),
+        marked_not_senior=marked_not_senior,
         revised_since_build=revised_since_build,
         target_countries=target_countries,
         employment_type_preference=employment_type_preference,
@@ -1499,6 +1510,7 @@ def delivered_unapplied(
     # the ranker — never a silent default.
     role_taxonomy = load_role_taxonomy(settings.config_dir)
     target_countries = _target_countries(conn)
+    not_senior = not_senior_job_ids(conn)
     now = utcnow()
     # T119. Bounded by the same winner list as every read above it, and read here rather than
     # per row: the ledger and the version history are two more tables, and a per-row derivation
@@ -1520,6 +1532,7 @@ def delivered_unapplied(
             judge_seniority_fit=seniority.get(int(row.posting_id), "unclear"),
             form_question_hit=form_questions.get(int(row.posting_id)),
             role_taxonomy=role_taxonomy,
+            marked_not_senior=int(row.job_id) in not_senior,
             band=band,
             revised_since_build=int(row.posting_id) in revised,
             target_countries=target_countries,
@@ -2034,6 +2047,7 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
             band=_title_band(conn, settings),
             # T184b, for the same reason: the pane and the list must read one role verdict.
             role_taxonomy=load_role_taxonomy(settings.config_dir),
+            marked_not_senior=int(row.job_id) in not_senior_job_ids(conn),
             revised_since_build=posting_id in revised,
             target_countries=_target_countries(conn),
             # F8, the same read `delivered_unapplied` does: `facts` is bound above, above the
