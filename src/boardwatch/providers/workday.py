@@ -379,6 +379,20 @@ def _detail_evidence(detail: dict[str, Any] | None) -> dict[str, Any] | None:
     return None
 
 
+def _is_untitled(listed: dict[str, Any], detail: dict[str, Any] | None) -> bool:
+    """The employer posted this job with no title (T436): neither the listing nor a detail that
+    did land, body and all, names one. No retry can read a title that is not there, so the row is
+    skipped, not failed: as an error it kept Amcor and Copart `partial` on every scan, and a
+    partial board closes nothing. It stays in the listed inventory."""
+    info = (detail or {}).get("jobPostingInfo")
+    return (
+        isinstance(info, dict)
+        and bool(_body_text(info))
+        and not str(info.get("title") or "").strip()
+        and not str(listed.get("title") or "").strip()
+    )
+
+
 def _pending_outcome(
     rec: PendingDetail,
     disposition: PendingDisposition,
@@ -1388,7 +1402,10 @@ class WorkdayProvider:
                 first_failure = first_failure or errors[-1]
                 _record(pid, row, "failed", "failed", exc.status_code, failed=True)
                 continue
-            detail = _detail_evidence(_payload(detail_res.content))
+            payload_read = _payload(detail_res.content)
+            if _is_untitled(row, payload_read):
+                continue
+            detail = _detail_evidence(payload_read)
             if detail is None:
                 detail_failures += 1
                 errors.append(f"posting {pid} detail: malformed payload")
@@ -1610,7 +1627,11 @@ class WorkdayProvider:
                 if disposition == "failed":
                     errors.append(f"posting {rec.provider_posting_id} detail: {exc}")
                 continue
-            detail = _detail_evidence(_payload(detail_res.content))
+            payload_read = _payload(detail_res.content)
+            if _is_untitled(effective_listing, payload_read):
+                outcomes[rec.provider_posting_id] = _pending_outcome(rec, "dropped")
+                continue
+            detail = _detail_evidence(payload_read)
             if detail is None:
                 outcomes[rec.provider_posting_id] = _pending_outcome(
                     rec, "failed", listing=fail_listing, kind="failed",

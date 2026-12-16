@@ -96,6 +96,8 @@ All notable changes to this project are documented here. The format follows
   404 on its own page for every job of such an employer, so the liveness check withheld all of them, every night. It now
   asks the page Ashby embeds on the careers site, and links the lead to that page. Emptied Ashby boards can close their old
   postings again.
+- **A Workday job posted with no title no longer stops its whole board from closing old jobs (T436).** Such a job counted as a
+  failed read on every scan, so the board was never complete. Amcor and Copart, with about 1,500 open jobs, were the two it held.
 - **Closed jobs on boards that can no longer close them stop taking places on the shortlist (T419).** A board that has gone,
   or that is too large to read whole, never closed its old jobs, so the same dead ones were checked and withheld every night.
   Two "gone" answers on different nights now close such a job, as they already did for a job found through a search.
