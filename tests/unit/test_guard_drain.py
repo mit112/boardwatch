@@ -673,7 +673,7 @@ def test_a_guarded_greenhouse_posting_on_greenhouses_own_host_is_drained_by_two_
         ("https://evilgreenhouse.io/acme/jobs/1", False),
         ("https://job-boards.evilgreenhouse.io/acme/jobs/1", False),
         ("https://boards.greenhouse.io.example.test/acme/jobs/1", False),
-        ("https://job-boards.greenhouse.io@example.test/acme/jobs/1", False),
+        ("https://job-boards.greenhouse.io@example.com/acme/jobs/1", False),
         ("https://example.test/https://boards.greenhouse.io/acme/jobs/1", False),
         ("https://careers.acme.test/jobs?gh_jid=1", False),
         ("https://job-boards.eu.greenhouse.io/acme/jobs/1", False),
