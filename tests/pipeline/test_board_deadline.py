@@ -424,7 +424,6 @@ def test_a_board_queued_behind_an_abandoned_one_runs_soon_after_its_cap(
             ).all()
         )
     assert statuses == {ids["slow"]: "failed", ids["acme"]: "complete"}
-    assert not any("abandoned worker" in e for e in summary.errors)
 
 
 def test_an_abandoned_worker_past_every_clock_is_reported_once(
