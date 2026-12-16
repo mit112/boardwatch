@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppliedRow } from "../api/types";
@@ -173,6 +173,8 @@ async function renderApplied(rows: AppliedRow[]): Promise<void> {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  // The pace chart is in the closed "Numbers" panel, which mounts it only when opened.
+  fireEvent.click(screen.getByRole("button", { name: "Numbers" }));
 }
 
 beforeEach(() => {

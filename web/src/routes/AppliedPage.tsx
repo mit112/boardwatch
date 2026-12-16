@@ -1,6 +1,6 @@
 import { applicationSite } from "../lib/applicationSite";
 import { INTERVIEW_STAGES } from "../lib/interviewStages";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   clearJobFollowUp,
@@ -14,6 +14,7 @@ import {
 import type { AppliedCounts, AppliedRow } from "../api/types";
 import { ApplicationHistory } from "../components/ApplicationHistory";
 import { ApplicationPace } from "../components/ApplicationPace";
+import { Drilldown } from "../components/Drilldown";
 import { ApplyReadiness } from "../components/ApplyReadiness";
 import { LeadAging } from "../components/LeadAging";
 import { OutcomesPanel } from "../components/OutcomesPanel";
@@ -27,13 +28,13 @@ import type { ToastRequest } from "../hooks/useToasts";
 import {
   EM_DASH,
   formatDateWithYear,
-  formatTimestampWithYear,
   isFollowUpDue,
   isSafeHttpUrl,
   pathFromFileUri,
 } from "../lib/format";
+import { groupApplied } from "../lib/appliedGroups";
 import { matchesAppliedQuery, sortAppliedRows } from "../lib/sort";
-import type { AppliedSortKey, AppliedSortState } from "../lib/sort";
+import type { AppliedSortState } from "../lib/sort";
 
 /*
  * The applied history: the third page, and the only read-only one.
@@ -64,10 +65,19 @@ type AppliedFacet = "due" | "quiet";
 /** The date every row is read by. `submitted_at` is when the application was MADE; `created_at`
  *  only stands in where the first is absent, which is an attempt that never reached `applied`. */
 function appliedLabel(row: AppliedRow): string {
+  // A bare "interested" was never applied: no date is invented for it.
+  if (row.status === "interested") return EM_DASH;
   const stamp = row.submitted_at ?? row.created_at ?? null;
   // WITH the year: this list spans years and is sorted by this column, so a label without one
   // prints the same text for two applications twelve months apart.
-  return formatTimestampWithYear(stamp);
+  return formatDateWithYear(stamp);
+}
+
+/** The status in the words the record holds, except a bare `interested`, which says it is not an
+ *  application yet. */
+function statusWords(status: string): string {
+  if (status === "interested") return "Interested \u2014 not applied yet";
+  return status === "" ? status : status.charAt(0).toUpperCase() + status.slice(1);
 }
 
 /** A text field off the wire, or an em dash. `== null` and never `=== null`: an older server omits
@@ -106,47 +116,6 @@ function TitleCell({ row }: { row: AppliedRow }) {
   );
 }
 
-function SortHeader({
-  label,
-  sortKey,
-  sort,
-  onSort,
-  align = "left",
-}: {
-  label: string;
-  sortKey: AppliedSortKey;
-  sort: AppliedSortState;
-  onSort: (key: AppliedSortKey) => void;
-  align?: "left" | "right";
-}) {
-  const active = sort.key === sortKey;
-  return (
-    <th
-      scope="col"
-      aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
-      className={`px-3 py-2 font-normal ${align === "right" ? "text-right" : "text-left"}`}
-    >
-      <button
-        type="button"
-        onClick={() => {
-          onSort(sortKey);
-        }}
-        title={`Sort by ${label}`}
-        className={`inline-flex min-h-11 min-w-11 items-center gap-1 rounded-sm px-1 label-micro transition-colors duration-[120ms] ease-snap ${
-          active ? "text-fg" : "text-fg-3 hover:text-fg-2"
-        }`}
-      >
-        {label}
-        {/* Always drawn, dimmed when the column is not the one sorting — the queue's header does
-            the same, so an unsorted column still advertises that it can be sorted. */}
-        <span aria-hidden="true" className={active ? "" : "opacity-50"}>
-          {active ? (sort.direction === "asc" ? "↑" : "↓") : "↕"}
-        </span>
-      </button>
-    </th>
-  );
-}
-
 /**
  * The posting's standing, in WORDS. A closed posting carries "closed" plus the date it went down,
  * never a colour and never a colour plus an icon (SC 1.4.1) — the reader has to be able to tell a
@@ -158,10 +127,7 @@ function SortHeader({
  */
 function PostingStanding({ row }: { row: AppliedRow }) {
   const status = row.posting_status ?? null;
-  if (status == null) {
-    // The server could not say. No badge is the honest render, exactly as it is on a queue row.
-    return <span className="text-sm text-fg-3">{EM_DASH}</span>;
-  }
+  /* `null` is the server not knowing, and `open` is the common case: neither sets a row apart. */
   if (status === "closed") {
     const when = row.closed_at ?? null;
     return (
@@ -180,7 +146,7 @@ function PostingStanding({ row }: { row: AppliedRow }) {
       />
     );
   }
-  return <span className="text-sm text-fg-2">open</span>;
+  return null;
 }
 
 /** Whole days since an ISO timestamp, on this machine's clock. */
@@ -223,7 +189,6 @@ function StatusCell({
 }) {
   const named = `${text(row.company)} — ${text(row.title)}`;
   const known = (SETTABLE_STATUSES as readonly string[]).includes(row.status);
-  const quietDays = row.quiet === true ? daysSince(row.last_activity_at) : null;
   // Read once, when the row first renders: a date field whose default moved under the user's
   // hand at midnight would be worse than one a day stale.
   const [today] = useState(() => localDay(Date.now()));
@@ -308,24 +273,14 @@ function StatusCell({
           </select>
         </label>
       )}
-      {row.quiet === true ? (
-        <Badge
-          label={
-            quietDays == null
-              ? "No update recorded"
-              : `No update recorded · ${String(quietDays)} d`
-          }
-          reason="Still marked applied, with nothing logged on it — no status change, no note — for three weeks or more. That is the absence of a record, not evidence that the employer has not replied; a note or a status change clears it."
-        />
-      ) : null}
     </span>
   );
 }
 
-/** One filter cell on the band: a real `<button>` with `aria-pressed`, in the app's active idiom
- *  (fill, inset accent bar, brighter text — never colour alone, SC 1.4.1). The accessible name
- *  starts with the visible label and value, so Label in Name holds (SC 2.5.3). */
-function FacetCell({
+/** One filter on the toolbar: a real `<button>` with `aria-pressed`, in the app's active idiom
+ *  (fill, inset bar, brighter text — never colour alone, SC 1.4.1). The accessible name starts
+ *  with the visible label and value, so Label in Name holds (SC 2.5.3). */
+function FacetChip({
   label,
   value,
   pressed,
@@ -339,45 +294,34 @@ function FacetCell({
   onToggle: () => void;
 }) {
   return (
-    <div className="px-1 py-1">
-      <dt className="sr-only">{label}</dt>
-      <dd>
-        <button
-          type="button"
-          aria-pressed={pressed}
-          aria-label={`${label} ${value.toLocaleString()} — ${
-            pressed ? "showing only these, activate to clear" : "show only these"
-          }`}
-          title={title}
-          onClick={onToggle}
-          className={`inline-flex min-h-11 items-center gap-2 rounded-sm px-3 text-left text-sm font-medium transition-colors duration-[120ms] ease-snap ${
-            pressed
-              ? "bg-surface-3 text-fg shadow-[inset_0_-2px_0_0_var(--color-accent)]"
-              : "bg-surface text-accent hover:bg-surface-2"
-          }`}
-        >
-          <span aria-hidden="true" className="first-letter:uppercase">{label}</span>
-          <span className="font-semibold tabular-nums">{value.toLocaleString()}</span>
-        </button>
-      </dd>
-    </div>
+    <button
+      type="button"
+      aria-pressed={pressed}
+      aria-label={`${label} ${value.toLocaleString()} — ${
+        pressed ? "showing only these, activate to clear" : "show only these"
+      }`}
+      title={title}
+      onClick={onToggle}
+      className={`inline-flex min-h-9 items-center gap-2 rounded-sm border px-3 text-sm transition-colors duration-[120ms] ease-snap ${
+        pressed
+          ? "border-fg bg-surface-3 font-semibold text-fg"
+          : "border-control text-fg-2 hover:bg-surface-2"
+      }`}
+    >
+      <span aria-hidden="true" className="first-letter:uppercase">
+        {label}
+      </span>
+      <span aria-hidden="true" className="tabular-nums">
+        {value.toLocaleString()}
+      </span>
+    </button>
   );
 }
 
-/** The counts band. Every member of the server's status catalog, zeros included, so a 0 here is a
- *  measurement rather than a bucket the reader has to guess was absent. */
-function CountsBand({
-  counts,
-  showing,
-  facet,
-  onToggle,
-}: {
-  counts: AppliedCounts;
-  showing: number;
-  facet: AppliedFacet | null;
-  onToggle: (facet: AppliedFacet) => void;
-}) {
-  /* `?? {}` and `?? 0`: a server older than a field omits it, and the band must draw the cells it
+/** Every member of the server's status catalog, zeros included, so a 0 here is a measurement
+ *  rather than a bucket the reader has to guess was absent. */
+function CountsCells({ counts }: { counts: AppliedCounts }) {
+  /* `?? {}` and `?? 0`: a server older than a field omits it, and the block must draw the cells it
      CAN fill rather than blanking the page over the one it cannot. */
   const byStatus = counts.by_status ?? {};
   const cells: [string, string, string | undefined][] = [
@@ -407,71 +351,17 @@ function CountsBand({
         ]),
   ];
   return (
-    <section aria-label="Applied history status" className="flex flex-col">
-      <dl className="flex flex-wrap items-center gap-x-2 gap-y-1 border-y border-divider">
-        {/*
-          * The one cell on this band that is a FILTER, so it is a real `<button>`: role, keyboard
-          * operation and the app's focus ring come for free, and `aria-pressed` carries the on/off
-          * state that no visual treatment conveys to a screen reader. The pressed treatment is the
-          * app's own active idiom — a fill plus an inset accent bar plus brighter text, three
-          * channels and never colour alone (SC 1.4.1).
-          *
-          * The accessible name STARTS with the label and the value, so Label in Name holds
-          * (SC 2.5.3), and then names the action.
-          *
-          * Drawn only when the server sent the figure. `== null` and never `=== null`: a server
-          * older than the field omits it, and the honest render for a count nobody took is no cell
-          * — not a zero, which would claim a measurement, and not a crash.
-          */}
-        {counts.follow_up_due == null ? null : (
-          <FacetCell
-            label="follow-up due"
-            value={counts.follow_up_due}
-            pressed={facet === "due"}
-            title="Applications whose pinned follow-up date has arrived — today or earlier, on this machine's calendar. Counted once per job, however many attempts it holds. Click to show only these."
-            onToggle={() => {
-              onToggle("due");
-            }}
-          />
-        )}
-        {counts.quiet == null ? null : (
-          <FacetCell
-            label="no update recorded"
-            value={counts.quiet}
-            pressed={facet === "quiet"}
-            title="Still marked applied, with nothing logged — no status change, no note — for three weeks or more. That is the absence of a record, not evidence the employer has not replied. Click to show only these."
-            onToggle={() => {
-              onToggle("quiet");
-            }}
-          />
-        )}
-        {/* The only cell that answers "did my search match anything", so it is announced: a count
-            that changes silently is a change a screen-reader reader never learns about (SC 4.1.3). */}
-        <div
-          role="status"
-          className="ml-auto flex items-center px-4 py-3 text-sm text-fg-2 tabular-nums"
-        >
-          Showing {showing.toLocaleString()} of {(counts.total ?? 0).toLocaleString()}
-        </div>
+    <section aria-label="Application counts">
+      <dl className="flex flex-wrap gap-x-6 gap-y-3">
+        {cells.map(([label, value, note]) => (
+          <div key={label} className="flex min-w-24 flex-col gap-1">
+            <dt className="text-xs text-fg-3">{label}</dt>
+            <dd className="text-lg text-fg tabular-nums" {...(note ? { title: note } : {})}>
+              {value}
+            </dd>
+          </div>
+        ))}
       </dl>
-      <details className="mt-2 text-sm text-fg-2">
-        <summary className="min-h-11 cursor-pointer rounded-sm px-3 py-3 font-medium hover:bg-surface-2">
-          Application counts by status
-        </summary>
-        <dl className="flex flex-wrap gap-x-2 gap-y-1 bg-surface">
-          {cells.map(([label, value, note]) => (
-            <div key={label} className="flex min-w-24 flex-col gap-1 px-3 py-2">
-              <dt className="label-micro text-fg-3">{label}</dt>
-              <dd
-                className="font-display text-lg text-fg-2 tabular-nums"
-                {...(note ? { title: note } : {})}
-              >
-                {value}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </details>
     </section>
   );
 }
@@ -540,7 +430,6 @@ function FollowUpCell({
   const named = `${text(row.company)} — ${text(row.title)}`;
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <FollowUpBadge followUp={row.follow_up} />
       {/* No visible label per row — the column header names the field and 60 repeated "Follow up
           on" labels would be noise — so the accessible name carries the company and the title,
           which is what tells a screen-reader reader WHICH row this input belongs to. */}
@@ -572,6 +461,211 @@ function FollowUpCell({
   );
 }
 
+/** The facts that set a row apart, or nothing: a pinned follow-up (which outranks "no update
+ *  recorded", which the group heading already says) and a posting taken down. */
+function RowFacts({ row }: { row: AppliedRow }) {
+  const quietDays = row.quiet === true ? daysSince(row.last_activity_at) : null;
+  return (
+    <>
+      {row.follow_up != null ? (
+        <FollowUpBadge followUp={row.follow_up} />
+      ) : row.quiet === true ? (
+        <Badge
+          label={
+            quietDays == null ? "No update recorded" : `No update recorded · ${String(quietDays)} d`
+          }
+          reason="Still marked applied, with nothing logged on it — no status change, no note — for three weeks or more. That is the absence of a record, not evidence that the employer has not replied; a note or a status change clears it."
+        />
+      ) : null}
+      <PostingStanding row={row} />
+    </>
+  );
+}
+
+/** One application as a single button: the whole row opens its record. */
+function ApplicationItem({
+  row,
+  selected,
+  onSelect,
+}: {
+  row: AppliedRow;
+  selected: boolean;
+  onSelect: (id: number) => void;
+}) {
+  const date = appliedLabel(row);
+  return (
+    <li>
+      <button
+        type="button"
+        aria-current={selected ? "true" : undefined}
+        onClick={() => {
+          onSelect(row.application_id);
+        }}
+        className={`grid min-h-16 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-l-4 px-6 py-3 text-left transition-colors duration-[120ms] ease-snap hover:bg-surface-2 ${
+          selected ? "border-fg bg-surface-3" : "border-transparent"
+        }`}
+      >
+        <span className="truncate text-base font-semibold text-fg">{text(row.title)}</span>
+        <span className="text-xs whitespace-nowrap text-fg-3 tabular-nums">
+          {date === EM_DASH ? "" : date}
+        </span>
+        <span className="truncate text-sm text-fg-2">
+          <span>{text(row.company)}</span> · <span>{statusWords(row.status)}</span>
+        </span>
+        <span className="flex items-center justify-end gap-2 empty:hidden">
+          <RowFacts row={row} />
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** The opened application: everything that can be changed or read about it. */
+function RecordPanel({
+  row,
+  busy,
+  historyOpen,
+  headingRef,
+  onToggleHistory,
+  onStatus,
+  onFollowUp,
+  onClearFollowUp,
+  onUnmark,
+  onOpenPdf,
+  onHistoryError,
+  onNoted,
+}: {
+  row: AppliedRow;
+  busy: boolean;
+  historyOpen: boolean;
+  headingRef: React.RefObject<HTMLHeadingElement | null>;
+  onToggleHistory: (id: number) => void;
+  onStatus: (row: AppliedRow, next: string, when: StatusWhen) => Promise<boolean>;
+  onFollowUp: (row: AppliedRow, date: string) => void;
+  onClearFollowUp: (row: AppliedRow) => void;
+  onUnmark: (row: AppliedRow) => void;
+  onOpenPdf: (postingId: number) => void;
+  onHistoryError: (message: string) => void;
+  onNoted: () => void;
+}) {
+  /* The absolute path behind the delivered PDF, which is what both the macOS and the Windows
+     upload dialog accept pasted. `pathFromFileUri` guards `== null`, so a server that never
+     learned to send `pdf_uri` costs the tooltip and nothing else. */
+  const pdfPath = pathFromFileUri(row.pdf_uri ?? null);
+  const postingId = row.posting_id ?? null;
+  const named = `${text(row.company)} — ${text(row.title)}`;
+  const historyId = `history-${String(row.application_id)}`;
+  return (
+    <section
+      aria-label="Application record"
+      className="flex min-w-0 flex-col gap-6 rounded-md border border-frame bg-surface p-6"
+    >
+      <div>
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          className="text-lg font-semibold text-fg focus:outline-none"
+        >
+          <TitleCell row={row} />
+        </h2>
+        <p className="mt-1 text-sm text-fg-2">
+          {text(row.company)} · {text(row.location)}
+        </p>
+      </div>
+      <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">
+        <div>
+          <dt className="text-xs text-fg-3">Applied</dt>
+          <dd className="text-fg-2">{appliedLabel(row)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-fg-3">Recorded by</dt>
+          <dd className="text-fg-2">{text(row.source)}</dd>
+        </div>
+      </dl>
+      <StatusCell row={row} busy={busy} onChange={onStatus} />
+      <FollowUpCell row={row} onCommit={onFollowUp} onClear={onClearFollowUp} />
+      {/* T386. Only where a record exists: an absent one is not "nothing sent", and the History
+          panel says which applications have none. */}
+      {row.sent == null ? null : (
+        <p className="max-w-[75ch] text-sm text-fg-2">{sentLine(row.sent)}</p>
+      )}
+      <span className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={historyOpen}
+          aria-controls={historyOpen ? historyId : undefined}
+          aria-label={`History of ${named}`}
+          title="The application's ledger — every status it has held, and its notes — and a box to add a note."
+          onClick={() => {
+            onToggleHistory(row.application_id);
+          }}
+          className="inline-flex min-h-11 items-center rounded-sm border border-control px-3 text-sm text-fg-2 transition-colors duration-150 ease-in-out hover:border-fg-2 hover:text-fg"
+        >
+          History
+        </button>
+        {/* Offered exactly when `GET /api/pdf/<posting_id>` would serve it: the server probes the
+            canonical artifact, and there is no posting id to ask with on a row the queue never
+            delivered. */}
+        {row.pdf_available === true && postingId != null ? (
+          <RowAction
+            label="Open PDF"
+            title={
+              pdfPath == null
+                ? "Opens inline, in a new tab."
+                : `Opens inline, in a new tab · ${pdfPath}`
+            }
+            busy={false}
+            onClick={() => {
+              onOpenPdf(postingId);
+            }}
+          />
+        ) : null}
+        {postingId == null ? (
+          /* No posting id, so neither control has one to act on. Said in words rather than left
+             as two missing buttons the reader cannot account for. */
+          <span className="text-xs text-fg-3">
+            never delivered — no résumé, nothing to undo here
+          </span>
+        ) : row.can_unmark === true ? (
+          <RowAction
+            label="Undo this record"
+            title="Takes back a record made by mistake. The status becomes ‘withdrawn’ — exactly what choosing Withdrawn in the status menu does — the history keeps ‘applied, then withdrawn’, nothing is deleted, and the job returns to your list. Undoable from the toast."
+            busy={busy}
+            onClick={() => {
+              onUnmark(row);
+            }}
+          />
+        ) : (
+          /* The write is per JOB — it withdraws the job's LATEST attempt — so on any other attempt
+             the control would act on a row the reader did not click. The server's own answer
+             decides (`can_unmark`), and `=== true` withholds it for a server that never learned to
+             send the field. */
+          <span className="max-w-[75ch] text-xs text-fg-3">
+            no undo here — only a job&apos;s latest attempt, still recorded as submitted, can be
+            taken back
+          </span>
+        )}
+      </span>
+      {historyOpen ? (
+        <div id={historyId} className="flex flex-col gap-3">
+          <SentRecord
+            applicationId={row.application_id}
+            revision={row.last_activity_at ?? null}
+            onError={onHistoryError}
+          />
+          <ApplicationHistory
+            applicationId={row.application_id}
+            revision={row.last_activity_at ?? null}
+            named={named}
+            onNoted={onNoted}
+            onError={onHistoryError}
+          />
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function AppliedPage({ push }: { push: (request: ToastRequest) => void }) {
   const [rows, setRows] = useState<AppliedRow[] | null>(null);
   const [counts, setCounts] = useState<AppliedCounts | null>(null);
@@ -586,8 +680,13 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
   /* The band's facet. Not stored in the URL or `sessionStorage`: the queue's facets are, and this
      page has no deep-link contract to keep — one piece of state, cleared by a reload. */
   const [facet, setFacet] = useState<AppliedFacet | null>(null);
-  /* The applications whose history panel is open. */
-  const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
+  /* The application whose record is open on the right, and those whose ledger is open inside it. */
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const recordHeading = useRef<HTMLHeadingElement>(null);
+  /* Set by a pick, so focus follows the reader into the record and not on a mere refetch. */
+  const focusRecord = useRef(false);
+  const [historyOpen, setHistoryOpen] = useState<ReadonlySet<number>>(new Set());
+  const [quietOpen, setQuietOpen] = useState(false);
 
   const load = useCallback(
     () =>
@@ -622,20 +721,16 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
       window.clearTimeout(timer);
     };
   }, [load, attempt]);
+  useEffect(() => {
+    if (focusRecord.current && selectedId !== null) {
+      recordHeading.current?.focus();
+      focusRecord.current = false;
+    }
+  }, [selectedId]);
   const retry = useCallback(() => {
     setError(null);
     setSlow(false);
     setAttempt((current) => current + 1);
-  }, []);
-
-  const onSort = useCallback((key: AppliedSortKey) => {
-    setSort((current) =>
-      current.key === key
-        ? { key, direction: current.direction === "asc" ? "desc" : "asc" }
-        : // A new column starts descending on the date and ascending on the two text columns,
-          // which is "most recent first" and "A first" — the reading each one is wanted in.
-          { key, direction: key === "date" ? "desc" : "asc" },
-    );
   }, []);
 
   const mark = useCallback(
@@ -871,7 +966,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
   );
 
   const toggleHistory = useCallback((applicationId: number) => {
-    setOpen((current) => {
+    setHistoryOpen((current) => {
       const next = new Set(current);
       if (next.has(applicationId)) next.delete(applicationId);
       else next.add(applicationId);
@@ -945,243 +1040,217 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
     );
   }
 
-  return (
-    <div className="flex flex-col gap-4">
-      <header>
-        <h1 className="page-title">Applied</h1>
-        <p className="mt-1 text-sm text-fg-2">Track the applications you’ve recorded and follow up when they’re due.</p>
-      </header>
-      <CountsBand
-        counts={counts}
-        showing={visible.length}
-        facet={facet}
-        onToggle={(next) => {
-          setFacet((current) => (current === next ? null : next));
-        }}
+  const facetActive = facet !== null || query.trim() !== "";
+  const groups = groupApplied(visible);
+  const selected = rows.find((row) => row.application_id === selectedId) ?? null;
+  const select = (id: number) => {
+    focusRecord.current = true;
+    setSelectedId(id);
+  };
+  const openPdf_ = (postingId: number) => {
+    void openPdf(postingId).catch((caught: unknown) => {
+      push({
+        message: caught instanceof Error ? caught.message : "Could not open the PDF.",
+        tone: "error",
+      });
+    });
+  };
+  const onNoted = () => {
+    void load();
+  };
+  const groupList = (key: "needs" | "waiting" | "quiet" | "ended") =>
+    groups[key].map((row) => (
+      <ApplicationItem
+        key={row.application_id}
+        row={row}
+        selected={row.application_id === selectedId}
+        onSelect={select}
       />
+    ));
+  const heading = "px-6 pt-6 pb-2 text-sm font-semibold text-fg";
+  const count = "font-normal text-fg-3 tabular-nums";
+  /* Quiet is closed until asked for, and opens by itself while a search or a filter is narrowing
+     the list: a search that hides its own matches is a broken search. */
+  const quietExpanded = quietOpen || facetActive;
+  const sortValue = `${sort.key}:${sort.direction}`;
 
-      <label className="flex w-full max-w-md flex-col gap-1.5">
-        <span className="label-micro text-fg-3">Filter company, title, location</span>
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-          }}
-          placeholder="e.g. acme, backend, austin"
-          className="min-h-11 rounded-sm border border-control bg-surface px-3 text-sm text-fg placeholder:text-fg-3 transition-colors duration-150 ease-in-out hover:border-fg-2 focus:border-fg-2"
-        />
-      </label>
+  return (
+    <div className="flex flex-col gap-6">
+      <h1 className="page-title">Applied</h1>
 
-      {/* A real `<table>` with real `<th scope="col">`: a duplicated absolutely-positioned header
-          row would break the row/column association a screen reader navigates by. The header is
-          NOT sticky: `overflow-x-auto` makes the wrapper the sticky container, and the app
-          header's offset then pushed the column header down over the first application at every
-          scroll position. Borders are rationed to the divider between rows and the line under the
-          header (`ux-table-scannable`) — padding does the rest of the separating. */}
-      <div className="ledger overflow-x-auto" role="region" aria-label="Application history" tabIndex={0}>
-        <table className="w-full text-sm">
-          <caption className="sr-only">
-            Every application boardwatch has recorded, newest first.
-          </caption>
-          <thead>
-            <tr className="bg-surface-2 label-micro text-fg-3 [&>*]:border-b [&>*]:border-divider">
-              <SortHeader
-                label="applied"
-                sortKey="date"
-                sort={sort}
-                onSort={onSort}
-                align="right"
-              />
-              <SortHeader label="company" sortKey="company" sort={sort} onSort={onSort} />
-              <th scope="col" className="px-3 py-2 text-left font-normal">
-                title
-              </th>
-              <th scope="col" className="px-3 py-2 text-left font-normal">
-                location
-              </th>
-              <th scope="col" className="px-3 py-2 text-left font-normal">
-                status
-              </th>
-              <SortHeader
-                label="posting"
-                sortKey="posting_status"
-                sort={sort}
-                onSort={onSort}
-              />
-              <th scope="col" className="px-3 py-2 text-left font-normal">
-                source
-              </th>
-              <SortHeader label="follow up" sortKey="follow_up" sort={sort} onSort={onSort} />
-              <th scope="col" className="px-3 py-2 text-right font-normal">
-                actions
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-divider">
-            {visible.map((row) => {
-              /* The absolute path behind the delivered PDF, which is what both the macOS and the
-                 Windows upload dialog accept pasted. `pathFromFileUri` guards `== null`, so a
-                 server that never learned to send `pdf_uri` costs the tooltip and nothing else. */
-              const pdfPath = pathFromFileUri(row.pdf_uri ?? null);
-              const postingId = row.posting_id ?? null;
-              const inFlight = busy.has(row.application_id);
-              const named = `${text(row.company)} — ${text(row.title)}`;
-              const historyOpen = open.has(row.application_id);
-              const historyId = `history-${String(row.application_id)}`;
-              return (
-                <Fragment key={row.application_id}>
-                  <tr className="hover:bg-surface-2">
-                    <td className="px-3 py-1.5 text-right whitespace-nowrap text-fg tabular-nums">
-                      {appliedLabel(row)}
-                    </td>
-                    <td className="px-3 py-1.5 text-fg">{text(row.company)}</td>
-                    <td className="px-3 py-1.5 text-fg-2">
-                      <TitleCell row={row} />
-                      {/* T386. Only where a record exists: an absent one is not "nothing sent",
-                          and the History panel says which applications have none. */}
-                      {row.sent == null ? null : (
-                        <span className="block text-xs text-fg-3">{sentLine(row.sent)}</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-1.5 text-fg-3">{text(row.location)}</td>
-                    <td className="px-3 py-1.5">
-                      <StatusCell row={row} busy={inFlight} onChange={onStatus} />
-                    </td>
-                    <td className="px-3 py-1.5">
-                      <PostingStanding row={row} />
-                    </td>
-                    <td className="px-3 py-1.5 text-fg-3">{text(row.source)}</td>
-                    <td className="px-3 py-1.5">
-                      <FollowUpCell row={row} onCommit={writeFollowUp} onClear={onClearFollowUp} />
-                    </td>
-                    <td className="px-3 py-1.5">
-                      <span className="flex flex-wrap items-center justify-end gap-2">
-                        <button
-                          type="button"
-                          aria-expanded={historyOpen}
-                          aria-controls={historyId}
-                          aria-label={`History of ${named}`}
-                          title="The application's ledger — every status it has held, and its notes — and a box to add a note."
-                          onClick={() => {
-                            toggleHistory(row.application_id);
-                          }}
-                          className="inline-flex min-h-11 items-center rounded-sm border border-control px-3 text-sm text-fg-2 transition-colors duration-150 ease-in-out hover:border-fg-2 hover:text-fg"
-                        >
-                          History
-                        </button>
-                        {/* Offered exactly when `GET /api/pdf/<posting_id>` would serve it: the
-                            server probes the canonical artifact, and there is no posting id to ask
-                            with on a row the queue never delivered. */}
-                        {row.pdf_available === true && postingId != null ? (
-                          <RowAction
-                            label="Open PDF"
-                            title={
-                              pdfPath == null
-                                ? "Opens inline, in a new tab."
-                                : `Opens inline, in a new tab · ${pdfPath}`
-                            }
-                            busy={false}
-                            onClick={() => {
-                              void openPdf(postingId).catch((caught: unknown) => {
-                                push({
-                                  message:
-                                    caught instanceof Error
-                                      ? caught.message
-                                      : "Could not open the PDF.",
-                                  tone: "error",
-                                });
-                              });
-                            }}
-                          />
-                        ) : null}
-                        {postingId == null ? (
-                          /* No posting id, so neither control has one to act on. Said in words
-                             rather than left as two missing buttons the reader cannot account for. */
-                          <span className="text-xs text-fg-3">
-                            never delivered — no résumé, nothing to undo here
-                          </span>
-                        ) : row.can_unmark === true ? (
-                          <RowAction
-                            label="Undo this record"
-                            title="Takes back a record made by mistake. The status becomes ‘withdrawn’ — exactly what choosing Withdrawn in the status menu does — the history keeps ‘applied, then withdrawn’, nothing is deleted, and the job returns to your list. Undoable from the toast."
-                            busy={inFlight}
-                            onClick={() => {
-                              onUnmark(row);
-                            }}
-                          />
-                        ) : (
-                          /* The write is per JOB — it withdraws the job's LATEST attempt — so on any
-                             other attempt the control would act on a row the reader did not click.
-                             The server's own answer decides (`can_unmark`), and `=== true` withholds
-                             it for a server that never learned to send the field. The RULE is stated
-                             rather than which half of it this row failed: the page cannot tell an
-                             earlier attempt from a latest one that no longer reads as submitted, and
-                             guessing between them would put words on the row the payload cannot
-                             support. */
-                          <span className="text-xs text-fg-3">
-                            no undo here — only a job&apos;s latest attempt, still recorded as
-                            submitted, can be taken back
-                          </span>
-                        )}
-                      </span>
-                    </td>
-                  </tr>
-                  {historyOpen ? (
-                    <tr id={historyId} className="bg-surface-2">
-                      <td colSpan={9}>
-                        <div className="px-3 pt-3">
-                          <SentRecord
-                            applicationId={row.application_id}
-                            revision={row.last_activity_at ?? null}
-                            onError={onHistoryError}
-                          />
-                        </div>
-                        <ApplicationHistory
-                          applicationId={row.application_id}
-                          revision={row.last_activity_at ?? null}
-                          named={named}
-                          onNoted={() => {
-                            void load();
-                          }}
-                          onError={onHistoryError}
-                        />
-                      </td>
-                    </tr>
-                  ) : null}
-                </Fragment>
-              );
-            })}
+      <div className="grid items-start gap-6 min-[1400px]:grid-cols-[minmax(0,56rem)_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-6">
+          <section
+            aria-label="Applied history status"
+            className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border border-frame bg-surface p-6"
+          >
+            <input
+              type="search"
+              aria-label="Search company, title or place"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+              }}
+              placeholder="Search company, title or place"
+              className="min-h-11 w-full rounded-sm border border-control bg-surface px-3 text-sm text-fg placeholder:text-fg-3 transition-colors duration-150 ease-in-out hover:border-fg-2 focus:border-fg-2"
+            />
+            <div className="flex flex-wrap gap-2">
+              {/* Drawn only when the server sent the figure. `== null` and never `=== null`: a
+                  server older than the field omits it, and the honest render for a count nobody
+                  took is no cell — not a zero, which would claim a measurement. */}
+              {counts.follow_up_due == null ? null : (
+                <FacetChip
+                  label="follow-up due"
+                  value={counts.follow_up_due}
+                  pressed={facet === "due"}
+                  title="Applications whose pinned follow-up date has arrived — today or earlier, on this machine's calendar. Counted once per job, however many attempts it holds. Click to show only these."
+                  onToggle={() => {
+                    setFacet((current) => (current === "due" ? null : "due"));
+                  }}
+                />
+              )}
+              {counts.quiet == null ? null : (
+                <FacetChip
+                  label="no update recorded"
+                  value={counts.quiet}
+                  pressed={facet === "quiet"}
+                  title="Still marked applied, with nothing logged — no status change, no note — for three weeks or more. That is the absence of a record, not evidence the employer has not replied. Click to show only these."
+                  onToggle={() => {
+                    setFacet((current) => (current === "quiet" ? null : "quiet"));
+                  }}
+                />
+              )}
+            </div>
+            <label className="flex items-center gap-2 text-sm text-fg-2">
+              Sort
+              <select
+                value={sortValue}
+                onChange={(event) => {
+                  const [key, direction] = event.target.value.split(":") as [
+                    AppliedSortState["key"],
+                    AppliedSortState["direction"],
+                  ];
+                  setSort({ key, direction });
+                }}
+                className="min-h-9 rounded-sm border border-control bg-surface px-2 text-sm text-fg"
+              >
+                <option value="date:desc">Newest first</option>
+                <option value="date:asc">Oldest first</option>
+                <option value="company:asc">Company A to Z</option>
+                <option value="follow_up:asc">Follow-up soonest</option>
+                <option value="posting_status:asc">Posting status</option>
+              </select>
+            </label>
+            {/* The only cell that answers "did my search match anything", so it is announced: a
+                count that changes silently is a change a screen-reader reader never learns about
+                (SC 4.1.3). */}
+            <div role="status" className="ml-auto text-sm text-fg-2 tabular-nums">
+              Showing {visible.length.toLocaleString()} of {(counts.total ?? 0).toLocaleString()}
+            </div>
+          </section>
+
+          {groups.needs.length === 0 ? null : (
+            <section
+              aria-label="Needs you now"
+              className="rounded-md border-2 border-frame bg-surface-2 pb-3"
+            >
+              <h2 className={heading}>
+                Needs you now <span className={count}>{groups.needs.length.toLocaleString()}</span>
+              </h2>
+              <ul>{groupList("needs")}</ul>
+            </section>
+          )}
+
+          <section
+            aria-label="Application history"
+            className="rounded-md border border-frame bg-surface pb-3"
+          >
             {visible.length > 0 ? null : (
-              <tr>
-                <td colSpan={9} className="mx-auto px-4 py-10 text-center text-sm text-fg-2">
-                  {/* The lever that would bring rows back, named for the filter that hid them.
-                      The search box is tested first because it is the one the reader typed into;
-                      with no text in it and rows on the wire, the facet is the only thing left
-                      that can have emptied the list. */}
-                  {rows.length === 0
-                    ? (
-                      <>
-                        Nothing applied yet — mark a lead applied from the queue, or run{" "}
-                        <code className="font-mono text-[0.8125rem]">
-                          boardwatch track add &lt;posting_id&gt;
-                        </code>
-                        .
-                      </>
-                    )
-                    : query.trim() !== ""
-                      ? "No application matches that search. Clear the text box to see them all."
-                      : facet === "quiet"
-                        ? "No application has gone three weeks without an update. Take the no update recorded cell again to see them all."
-                        : "No application's follow-up date has arrived. Take the follow-up due cell again to see them all."}
-                </td>
-              </tr>
+              <p className="px-6 py-10 text-center text-sm text-fg-2">
+                {/* The lever that would bring rows back, named for the filter that hid them. The
+                    search box is tested first because it is the one the reader typed into; with
+                    no text in it and rows on the wire, the facet is the only thing left that can
+                    have emptied the list. */}
+                {rows.length === 0 ? (
+                  <>
+                    Nothing applied yet — mark a lead applied from the queue, or run{" "}
+                    <code className="font-mono text-[0.8125rem]">
+                      boardwatch track add &lt;posting_id&gt;
+                    </code>
+                    .
+                  </>
+                ) : query.trim() !== "" ? (
+                  "No application matches that search. Clear the text box to see them all."
+                ) : facet === "quiet" ? (
+                  "No application has gone three weeks without an update. Take the no update recorded cell again to see them all."
+                ) : (
+                  "No application's follow-up date has arrived. Take the follow-up due cell again to see them all."
+                )}
+              </p>
             )}
-          </tbody>
-        </table>
+            {groups.waiting.length === 0 ? null : (
+              <>
+                <h2 className={heading}>
+                  Waiting <span className={count}>{groups.waiting.length.toLocaleString()}</span>
+                </h2>
+                <ul>{groupList("waiting")}</ul>
+              </>
+            )}
+            {groups.quiet.length === 0 ? null : (
+              <>
+                <h2 className={heading}>
+                  <button
+                    type="button"
+                    aria-expanded={quietExpanded}
+                    onClick={() => {
+                      setQuietOpen((current) => !current);
+                    }}
+                    className="inline-flex min-h-9 items-center gap-3 rounded-sm font-semibold"
+                  >
+                    Quiet <span className={count}>{groups.quiet.length.toLocaleString()}</span>
+                    <span aria-hidden="true" className="text-xs font-normal text-fg-3">
+                      {quietExpanded ? "Hide" : "Show"}
+                    </span>
+                  </button>
+                </h2>
+                {quietExpanded ? <ul>{groupList("quiet")}</ul> : null}
+              </>
+            )}
+            {groups.ended.length === 0 ? null : (
+              <>
+                <h2 className={heading}>
+                  Ended <span className={count}>{groups.ended.length.toLocaleString()}</span>
+                </h2>
+                <ul>{groupList("ended")}</ul>
+              </>
+            )}
+          </section>
+        </div>
+
+        {selected === null ? (
+          <p className="rounded-md border border-frame bg-surface p-6 text-sm text-fg-3">
+            Pick an application to see its record.
+          </p>
+        ) : (
+          <RecordPanel
+            row={selected}
+            busy={busy.has(selected.application_id)}
+            historyOpen={historyOpen.has(selected.application_id)}
+            headingRef={recordHeading}
+            onToggleHistory={toggleHistory}
+            onStatus={onStatus}
+            onFollowUp={writeFollowUp}
+            onClearFollowUp={onClearFollowUp}
+            onUnmark={onUnmark}
+            onOpenPdf={openPdf_}
+            onHistoryError={onHistoryError}
+            onNoted={onNoted}
+          />
+        )}
       </div>
-      <section aria-labelledby="application-analysis" className="mt-4 flex flex-col gap-4">
-        <h2 id="application-analysis" className="text-xl text-fg">Application analysis</h2>
+
+      <Drilldown title="Numbers" label="Numbers">
+        <CountsCells counts={counts} />
         <ApplicationPace rows={rows} />
         <ApplyReadiness rows={rows} />
         <OutcomesPanel refresh={rows} />
@@ -1189,7 +1258,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
         <Withdrawals refresh={rows} />
         <PostingLifetime />
         <JdChanges refresh={rows} />
-      </section>
+      </Drilldown>
     </div>
   );
 }

@@ -85,10 +85,16 @@ function requirement(overrides: Partial<RequirementView>): RequirementView {
   };
 }
 
+/** The job rows: each is one button, and the whole row opens the reason on the right. */
 function bodyRows(): HTMLElement[] {
-  return within(screen.getByRole("table"))
-    .getAllByRole("row")
-    .filter((row) => within(row).queryAllByRole("columnheader").length === 0);
+  return within(screen.getByRole("region", { name: "Filtered-out job list" })).getAllByRole(
+    "listitem",
+  );
+}
+
+/** Opens the first row's record, which fetches the evidence and holds every action. */
+function openFirst(): void {
+  fireEvent.click(within(bodyRows()[0] as HTMLElement).getByRole("button"));
 }
 
 async function settle(): Promise<void> {
@@ -106,6 +112,13 @@ async function renderRejected(rows: RejectedRow[]): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  // Opening a row fetches its evidence; a test about something else gets an empty one.
+  vi.mocked(getDetail).mockResolvedValue({
+    row: queueRow(),
+    jd_body: null,
+    requirements: [],
+    board_target: null,
+  });
   window.history.replaceState(null, "", "/#/rejected");
 });
 
@@ -143,7 +156,7 @@ describe("the filtered-out page", () => {
       board_target: null,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Why filtered out: Globex — Backend Engineer" }));
+    openFirst();
     await settle();
 
     expect(vi.mocked(getDetail)).toHaveBeenCalledWith(row.posting_id);
@@ -163,13 +176,18 @@ describe("the filtered-out page", () => {
     vi.mocked(disputeRejection).mockResolvedValue({ outcome: "disputed" });
     vi.mocked(getRejected).mockResolvedValue(response([{ ...row, disputed: true }]));
 
-    fireEvent.click(screen.getByLabelText("More actions: Globex — Backend Engineer"));
-    fireEvent.click(screen.getByRole("button", { name: "Flag as wrongly filtered: Globex — Backend Engineer" }));
+    openFirst();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "This is wrong: Globex — Backend Engineer" }));
     await settle();
 
     expect(vi.mocked(disputeRejection)).toHaveBeenCalledWith(row.posting_id);
     expect(screen.getByText(/^Flagged the call on Globex/)).toBeTruthy();
-    expect(within(screen.getByRole("table")).getByText("flagged as wrong")).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Filtered-out job list" })).getByText(
+        "flagged as wrong",
+      ),
+    ).toBeTruthy();
 
     vi.mocked(undisputeRejection).mockResolvedValue({ outcome: "undisputed" });
     fireEvent.click(
@@ -185,6 +203,8 @@ describe("the filtered-out page", () => {
     vi.mocked(markApplied).mockResolvedValue({ outcome: "created", job_id: row.job_id });
     vi.mocked(unapply).mockResolvedValue({ outcome: "transitioned", job_id: row.job_id });
 
+    openFirst();
+    await settle();
     fireEvent.click(screen.getByLabelText("More actions: Globex — Backend Engineer"));
     fireEvent.click(
       screen.getByRole("button", { name: "Record application anyway: Globex — Backend Engineer" }),
@@ -195,5 +215,37 @@ describe("the filtered-out page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await settle();
     expect(vi.mocked(unapply)).toHaveBeenCalledWith(row.posting_id);
+  });
+});
+
+describe("the calm filtered-out list", () => {
+  it("shows the employer's quoted reason in serif once a row is picked, and says when there is no quote", async () => {
+    const row = rejectedRow({ company: "Globex", title: "Backend Engineer" });
+    await renderRejected([row]);
+    vi.mocked(getDetail).mockResolvedValue({
+      row: queueRow({ posting_id: row.posting_id }),
+      jd_body: null,
+      requirements: [
+        requirement({ quote: "must be authorized to work in the United States" }),
+        requirement({ rule: "degree:bachelors", requirement: "degree", quote: null }),
+      ],
+      board_target: null,
+    });
+    openFirst();
+    await settle();
+    const quote = screen.getByText("“must be authorized to work in the United States”");
+    expect(quote.tagName).toBe("BLOCKQUOTE");
+    expect(quote.className).toContain("font-serif");
+    expect(screen.getByText("No quoted text was recorded for this reason.")).toBeTruthy();
+  });
+
+  it("states on a row only what sets it apart, and nothing for the usual case", async () => {
+    await renderRejected([
+      rejectedRow({ company: "Globex", judge_verdict: "eligible" }),
+      rejectedRow({ company: "Initech", judge_verdict: "ineligible" }),
+    ]);
+    const [first, second] = bodyRows();
+    expect(within(first as HTMLElement).getByText("Review found no blocker")).toBeTruthy();
+    expect(within(second as HTMLElement).queryByText(/review|reviewed/i)).toBeNull();
   });
 });

@@ -28,12 +28,26 @@ beforeEach(() => {
   vi.mocked(getRunTrends).mockResolvedValue({ stage_names: [], runs: [] });
 });
 
+/**
+ * Every drill-down is a closed question that mounts its panels only when opened, so a test about
+ * what is inside one opens them all first. Waits for the funnel, which is what makes the funnel's
+ * questions appear.
+ */
+async function showFunnel(): Promise<void> {
+  await screen.findByRole("button", { name: "What happened to the jobs, step by step?" });
+  const questions = screen.getByRole("region", { name: "Questions" });
+  for (const button of within(questions).getAllByRole("button")) {
+    if (button.getAttribute("aria-expanded") === "false") fireEvent.click(button);
+  }
+  await screen.findByRole("heading", { name: "Run funnel" });
+}
+
 async function renderRuns(funnel: RunFunnel, runs: RunSummary[] = [runSummary()]): Promise<void> {
   vi.mocked(getRuns).mockResolvedValue({ runs });
   vi.mocked(getFunnel).mockResolvedValue(funnel);
   render(<RunsPage />);
   // The funnel section only exists once both requests have settled.
-  await screen.findByRole("heading", { name: "Run funnel" });
+  await showFunnel();
 }
 
 function gateBand(): HTMLElement {
@@ -171,7 +185,7 @@ describe("a run that has no stored funnel", () => {
     );
     render(<RunsPage />);
 
-    await screen.findByRole("heading", { name: "Run funnel" });
+    await showFunnel();
     screen.getByText(/Showing run 528 — the newest run with a stored funnel\. Run 529 is listed but has none\./);
     // The picker still lists the run it skipped: nothing was hidden.
     expect(screen.getByRole("option", { name: /^529 ·/ })).toBeTruthy();
@@ -186,7 +200,7 @@ describe("a run that has no stored funnel", () => {
       id === 529 ? Promise.reject(notFound(529)) : Promise.resolve(runFunnel({ run_id: id })),
     );
     render(<RunsPage />);
-    await screen.findByRole("heading", { name: "Run funnel" });
+    await showFunnel();
 
     // The reader chooses the run with no funnel on purpose.
     fireEvent.change(screen.getByRole("combobox", { name: "Run" }), { target: { value: "529" } });
@@ -199,7 +213,7 @@ describe("a run that has no stored funnel", () => {
     expect(screen.getByRole("region", { name: "Run summary" })).toBeTruthy();
 
     fireEvent.click(within(notice).getByRole("button", { name: "Show the newest run that has one" }));
-    await screen.findByRole("heading", { name: "Run funnel" });
+    await showFunnel();
   });
 
   it("skips a funnel file it cannot draw, instead of throwing, and says which run it skipped", async () => {
@@ -214,7 +228,7 @@ describe("a run that has no stored funnel", () => {
     );
     render(<RunsPage />);
 
-    await screen.findByRole("heading", { name: "Run funnel" });
+    await showFunnel();
     screen.getByText(/Showing run 528 — the newest run with a stored funnel\. Run 529 is listed but has none\./);
     expect(screen.queryByText(/could not be drawn/)).toBeNull();
   });
@@ -228,7 +242,7 @@ describe("a run that has no stored funnel", () => {
       Promise.resolve(id === 529 ? thin : runFunnel({ run_id: id })),
     );
     render(<RunsPage />);
-    await screen.findByRole("heading", { name: "Run funnel" });
+    await showFunnel();
 
     fireEvent.change(screen.getByRole("combobox", { name: "Run" }), { target: { value: "529" } });
     const notice = await screen.findByRole("alert");
@@ -247,7 +261,7 @@ describe("a run that has no stored funnel", () => {
     within(notice).getByText(/This run['’]s details could not be loaded just now\./);
     expect(notice.textContent).not.toMatch(/503|api\/runs/);
     fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
-    await screen.findByRole("heading", { name: "Run funnel" });
+    await showFunnel();
   });
 
   it("does not walk the whole table when no run has a funnel", async () => {
@@ -276,7 +290,7 @@ describe("a run list that cannot be loaded", () => {
     within(notice).getByText("The run list could not be loaded.");
     expect(notice.textContent).not.toMatch(/503|api\/runs/);
     fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
-    await screen.findByRole("heading", { name: "Run funnel" });
+    await showFunnel();
   });
 
   it("says no runs are recorded, rather than loading forever, when the table is empty", async () => {
@@ -298,4 +312,66 @@ it("leaves the head cell out of a run with none", async () => {
   expect(
     within(screen.getByRole("region", { name: "Run summary" })).queryByText("Head-scanned boards"),
   ).toBeNull();
+});
+
+describe("the calm page", () => {
+  async function renderClosed(funnel: RunFunnel, runs: RunSummary[]): Promise<void> {
+    vi.mocked(getRuns).mockResolvedValue({ runs });
+    vi.mocked(getFunnel).mockResolvedValue(funnel);
+    render(<RunsPage />);
+    await screen.findByRole("button", { name: "What happened to the jobs, step by step?" });
+  }
+
+  it("opens on a verdict that is not plain Worked when boards failed, and on a to-do that opens the evidence", async () => {
+    await renderClosed(runFunnel(), [runSummary({ boards_failed: 3 })]);
+    const verdict = screen.getByRole("region", { name: "Verdict" });
+    expect(within(verdict).getByRole("heading", { name: "Worked, with gaps" })).toBeTruthy();
+    expect(within(verdict).getByText(/3 of 124 boards failed/)).toBeTruthy();
+    // Every drill-down is closed and mounts nothing.
+    expect(screen.queryByRole("region", { name: "Final eligibility gate" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Run funnel" })).toBeNull();
+
+    fireEvent.click(within(verdict).getByRole("button", { name: "Check the boards that failed." }));
+    expect(screen.getByRole("region", { name: "Boards" })).toBeTruthy();
+  });
+
+  it("says Nothing to do when a run worked", async () => {
+    await renderClosed(
+      runFunnel({ scan: { ...runFunnel().scan, boards_failed: 0 } }),
+      [runSummary({ boards_failed: 0, finished: new Date().toISOString() })],
+    );
+    const verdict = screen.getByRole("region", { name: "Verdict" });
+    expect(within(verdict).getByRole("heading", { name: "Worked" })).toBeTruthy();
+    expect(within(verdict).getByText("Nothing to do.")).toBeTruthy();
+  });
+
+  it("reads a run with no stored funnel as Unknown", async () => {
+    vi.mocked(getRuns).mockResolvedValue({ runs: [runSummary({ id: 9 })] });
+    vi.mocked(getFunnel).mockRejectedValue(notFound(9));
+    render(<RunsPage />);
+    await screen.findByText("No funnel is stored for run 9.");
+    expect(
+      within(screen.getByRole("region", { name: "Verdict" })).getByRole("heading", { name: "Unknown" }),
+    ).toBeTruthy();
+  });
+
+  it("prints an unrecorded count as not recorded, never as 0", async () => {
+    await renderClosed(runFunnel(), [runSummary({ boards_partial: null, new_count: null })]);
+    fireEvent.click(screen.getByRole("button", { name: "What did this run count?" }));
+    const summary = screen.getByRole("region", { name: "Run summary" });
+    expect(valueFor(summary, "Partial boards")).toBe("not recorded");
+    expect(valueFor(summary, "New postings")).toBe("not recorded");
+  });
+
+  it("selects a run from the strip of nights", async () => {
+    vi.mocked(getRuns).mockResolvedValue({ runs: [runSummary({ id: 7 }), runSummary({ id: 6 })] });
+    vi.mocked(getFunnel).mockImplementation((id: number) => Promise.resolve(runFunnel({ run_id: id })));
+    render(<RunsPage />);
+    await screen.findByRole("button", { name: "What happened to the jobs, step by step?" });
+    const nights = screen.getByRole("region", { name: "Last nights" });
+    const buttons = within(nights).getAllByRole("button");
+    expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(buttons[1] as HTMLElement);
+    expect(vi.mocked(getFunnel)).toHaveBeenLastCalledWith(6);
+  });
 });

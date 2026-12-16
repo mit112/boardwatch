@@ -87,6 +87,8 @@ describe("an application with no update", () => {
     render(<App />);
     await settle();
 
+    // Quiet is its own group, closed until asked for.
+    fireEvent.click(screen.getByRole("button", { name: /^Quiet/ }));
     screen.getByText(/^No update recorded · 25 d/);
     // The absence of a log entry is all the page knows. It does not say anyone failed to reply.
     expect(document.body.textContent).not.toMatch(/no reply|not replied|unanswered|ghost/i);

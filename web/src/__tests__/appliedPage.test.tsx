@@ -56,25 +56,43 @@ import {
 } from "../api/client";
 import { App } from "../App";
 
-/** The application rows of the applied table: `role="row"` also matches its header row. */
+/** The application rows: list items of the two lists (the "Needs you now" frame and the rest),
+ *  in page order. */
 function dataRows(): HTMLElement[] {
-  return within(screen.getByRole("table"))
-    .getAllByRole("row")
-    .filter((row) => within(row).queryAllByRole("columnheader").length === 0);
+  return Array.from(
+    document.querySelectorAll<HTMLElement>(
+      'section[aria-label="Needs you now"] li, section[aria-label="Application history"] li',
+    ),
+  );
 }
 
-/** The value beside a `<dt>` in the counts band, which is how every cell on it is built. */
+/** The value beside a `<dt>` in the counts, which is how every cell on them is built. They sit in
+ *  the closed "Numbers" panel, so it is opened first. */
 function bandValue(label: string): string {
-  const band = screen.getByRole("region", { name: "Applied history status" });
+  if (screen.queryByRole("region", { name: "Application counts" }) === null) {
+    fireEvent.click(screen.getByRole("button", { name: "Numbers" }));
+  }
+  const band = screen.getByRole("region", { name: "Application counts" });
   return within(band).getByText(label).nextElementSibling?.textContent ?? "";
 }
 
-async function renderApplied(response: AppliedHistoryResponse): Promise<void> {
+/** A row is one button; it opens the record on the right, where every control lives. */
+function openRow(index = 0): void {
+  fireEvent.click(within(dataRows()[index] as HTMLElement).getByRole("button"));
+}
+
+/** Draws the page. With exactly one application its record is opened, unless a test is about the
+ *  list at rest; with several, a test opens the one it is about with `openRow`. */
+async function renderApplied(
+  response: AppliedHistoryResponse,
+  options: { open?: boolean } = {},
+): Promise<void> {
   vi.mocked(getApplied).mockResolvedValue(response);
   render(<App />);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
+  if (options.open !== false && response.rows.length === 1) openRow();
 }
 
 beforeEach(() => {
@@ -115,7 +133,7 @@ describe("the applied route", () => {
     await renderApplied(appliedResponse([appliedRow({ company: "Acme Corp" })]));
 
     // The page, reached from the hash alone: no click, so this is the bookmark/reload path.
-    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Application history" })).toBeTruthy();
     expect(screen.getByText("Acme Corp")).toBeTruthy();
     // The third tab is pressed and the other two are still there — the route was ADDED.
     expect(screen.getByRole("button", { name: "Applied" }).getAttribute("aria-current")).toBe(
@@ -187,8 +205,7 @@ describe("the counts band", () => {
       ]),
     );
 
-    const cells = within(dataRows()[0] as HTMLElement).getAllByRole("cell");
-    expect((cells[0] as HTMLElement).textContent ?? "").toMatch(/2025/);
+    expect((dataRows()[0] as HTMLElement).textContent ?? "").toMatch(/2025/);
     const closed = screen.getByText(/^closed /).textContent ?? "";
     expect(closed).toMatch(/2026/);
     // No clock on a date. Written as "not a time" rather than as an exact string so the
@@ -296,7 +313,8 @@ describe("the row's controls", () => {
     );
 
     expect(screen.queryByRole("link", { name: "Backend Engineer" })).toBeNull();
-    expect(screen.getByText("Backend Engineer")).toBeTruthy();
+    // The title is in the list row and, once the row is open, in the record's heading.
+    expect(screen.getByRole("heading", { name: "Backend Engineer" })).toBeTruthy();
   });
 
   it("offers the unmark only on the attempt the write would act on", async () => {
@@ -314,7 +332,11 @@ describe("the row's controls", () => {
       ]),
     );
 
+    // Needs-you rows come first, so the interviewing attempt is row 0. One record opens at a time.
+    openRow(0);
     expect(screen.getAllByRole("button", { name: "Undo this record" })).toHaveLength(1);
+    openRow(1);
+    expect(screen.queryByRole("button", { name: "Undo this record" })).toBeNull();
     expect(screen.getByText(/only a job's latest attempt/)).toBeTruthy();
   });
 
@@ -454,7 +476,9 @@ describe("the follow-up column", () => {
       ]),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "follow up" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort" }), {
+      target: { value: "follow_up:asc" },
+    });
 
     // Absence is not the soonest date: an undated application sorts last in BOTH directions.
     expect(
@@ -524,7 +548,10 @@ describe("a server older than this bundle", () => {
     expect(dataRows()).toHaveLength(1);
     expect(screen.getByText("Acme Corp")).toBeTruthy();
     // What it could not be told reads as absent, never as a zero and never as "open".
-    expect(within(dataRows()[0] as HTMLElement).getAllByText("—").length).toBeGreaterThan(0);
+    // The list row says nothing for what it was not told; the opened record says "—" for it.
+    expect(
+      within(screen.getByRole("region", { name: "Application record" })).getAllByText("—").length,
+    ).toBeGreaterThan(0);
   });
 });
 
@@ -558,11 +585,11 @@ describe("search and sort", () => {
     // Newest first, which is the order the payload arrives in and the default sort.
     expect(dataRows().map((row) => row.textContent?.includes("Zenith"))).toEqual([true, false]);
 
-    fireEvent.click(screen.getByRole("button", { name: "company" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort" }), {
+      target: { value: "company:asc" },
+    });
 
     expect(dataRows().map((row) => row.textContent?.includes("Acme Corp"))).toEqual([true, false]);
-    const header = screen.getByRole("columnheader", { name: /company/ });
-    expect(header.getAttribute("aria-sort")).toBe("ascending");
   });
 });
 
@@ -754,6 +781,9 @@ describe("the application lifecycle", () => {
       ]),
     );
 
+    // Quiet is its own group and closed until asked for.
+    expect(screen.queryByText(/^No update recorded ·/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Quiet/ }));
     expect(screen.getByText("No update recorded · 25 d")).toBeTruthy();
     expect(screen.getAllByText(/^No update recorded ·/)).toHaveLength(1);
 
@@ -1028,12 +1058,86 @@ describe("what was sent (T386)", () => {
     });
     const imported = appliedRow({ application_id: 2, job_id: 2, company: "Initech", sent: null });
     await renderApplied(appliedResponse([recorded, imported]));
-    const [first, second] = dataRows();
+    // The sent line is part of the opened record, so each row is opened in turn.
+    openRow(0);
     expect(
-      within(first as HTMLElement).getByText(
-        "Sent: résumé fedcba98, persona backend, JD version 812",
-      ),
+      screen.getByText("Sent: résumé fedcba98, persona backend, JD version 812"),
     ).toBeTruthy();
-    expect(within(second as HTMLElement).queryByText(/^Sent:/)).toBeNull();
+    openRow(1);
+    expect(screen.queryByText(/^Sent:/)).toBeNull();
+  });
+});
+
+describe("the calm list", () => {
+  it("shows four groups in their own frames, Quiet closed, and never calls quiet rejected", async () => {
+    await renderApplied(
+      appliedResponse([
+        appliedRow({ company: "Globex", status: "interviewing" }),
+        appliedRow({ company: "Acme Corp" }),
+        appliedRow({ company: "Initech", quiet: true }),
+        appliedRow({ company: "Hooli", status: "withdrawn" }),
+      ]),
+    );
+
+    // Needs you now has its own frame; the other groups share one.
+    expect(within(screen.getByRole("region", { name: "Needs you now" })).getByText("Globex")).toBeTruthy();
+    const rest = screen.getByRole("region", { name: "Application history" });
+    expect(within(rest).getByText("Acme Corp")).toBeTruthy();
+    expect(within(rest).getByText("Hooli")).toBeTruthy();
+    // Quiet is closed: its row is not in the page until the heading is opened.
+    expect(within(rest).queryByText("Initech")).toBeNull();
+    fireEvent.click(within(rest).getByRole("button", { name: /^Quiet/ }));
+    expect(within(rest).getByText("Initech")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/rejected by|no reply/i);
+  });
+
+  it("words the status with a capital, and reads a bare interest as not applied yet", async () => {
+    await renderApplied(
+      appliedResponse([
+        appliedRow({ company: "Acme Corp", status: "interviewing" }),
+        appliedRow({ company: "Globex", status: "interested" }),
+      ]),
+    );
+    expect(screen.getByText("Interviewing")).toBeTruthy();
+    // No application date is invented for it.
+    expect(screen.getByText("Interested — not applied yet")).toBeTruthy();
+  });
+
+  it("says nothing on a row for an open posting or an empty follow-up", async () => {
+    await renderApplied(appliedResponse([appliedRow({ company: "Acme Corp" })]), { open: false });
+    const row = dataRows()[0] as HTMLElement;
+    expect(row.textContent).not.toMatch(/open|—/);
+  });
+
+  it("mounts the numbers only when they are opened", async () => {
+    await renderApplied(appliedResponse([appliedRow()]));
+    expect(screen.queryByRole("region", { name: /Application pace/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Application counts" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Numbers" }));
+    expect(screen.getByRole("region", { name: "Application counts" })).toBeTruthy();
+  });
+
+  it("keeps the typed date when the move regroups the row", async () => {
+    // Applied -> interviewing moves the row from Waiting to Needs you now; the record is a panel
+    // beside the list, so its typed day survives the move and a refusal.
+    const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    await renderApplied(appliedResponse([row]));
+    vi.mocked(setApplicationStatus).mockRejectedValue(new Error("refused"));
+    const day = screen.getByLabelText<HTMLInputElement>(
+      "Dated: the next status change for Acme Corp — Backend Engineer",
+    );
+    fireEvent.change(day, { target: { value: "2026-09-11" } });
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Status of Acme Corp — Backend Engineer" }),
+      { target: { value: "interviewing" } },
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(
+      screen.getByLabelText<HTMLInputElement>(
+        "Dated: the next status change for Acme Corp — Backend Engineer",
+      ).value,
+    ).toBe("2026-09-11");
   });
 });
