@@ -607,6 +607,36 @@ def test_a_retry_answering_an_error_payload_never_heals(
     ]
 
 
+def test_a_pending_job_with_no_title_is_dropped_and_its_board_can_close(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T436: the retry reads the body and finds no title on either side. That is the employer's
+    posting, not a failed read, so the record goes, nothing is stored, and the board is complete:
+    a job it no longer lists collects its miss. The stored record was Amcor's and Copart's."""
+    company_id = _company(engine)
+    t0 = datetime(2026, 12, 10, 10)
+    _pin_clock(monkeypatch, _Clock(t0))
+    untitled = {"externalPath": "/job/_JR99", "bulletFields": ["JR99"], "postedOn": OLD}
+    _seed_pending(
+        engine, company_id, "JR99", first_seen=t0 - timedelta(days=2),
+        last_tried=t0 - timedelta(days=1), listing=untitled,
+    )
+    _seed_open(engine, company_id, "JR1", t0 - timedelta(days=3))
+    _seed_open(engine, company_id, "JR2", t0 - timedelta(days=3))
+    host = _Host()
+    host.rows = [_row("JR1"), untitled]
+    host.detail_payloads = {
+        "JR99": {"jobPostingInfo": {"title": "", "jobDescription": "<p>Pack boxes.</p>"}}
+    }
+    _scan(engine, _settings(tmp_path), host)
+    with engine.connect() as conn:
+        assert conn.execute(select(tables.board_scans.c.status)).scalars().all() == ["complete"]
+    assert _pending(engine) == []
+    assert _posting(engine, company_id, "JR99") is None
+    assert _posting(engine, company_id, "JR2").consecutive_missing == 1
+    assert _posting(engine, company_id, "JR1").consecutive_missing == 0
+
+
 @pytest.mark.parametrize(
     "detail_payload",
     [

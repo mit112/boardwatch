@@ -197,6 +197,38 @@ def test_a_row_with_no_title_is_partial_not_an_exception(tmp_path: Path) -> None
     assert len(snapshot.listed_ids) == 4
 
 
+@pytest.mark.parametrize(
+    ("listed_title", "info", "status"),
+    [
+        (None, {"title": "", "jobDescription": "<p>Pack boxes.</p>"}, "complete"),
+        (None, {"jobDescription": "<p>Pack boxes.</p>"}, "complete"),
+        # the detail did not land: a title or a body may still be read tomorrow
+        (None, {"title": "", "jobDescription": ""}, "partial"),
+        ("Packer", {"title": "", "jobDescription": "<p>Pack boxes.</p>"}, "partial"),
+    ],
+    ids=["blank-title", "no-title-key", "no-body", "listing-has-the-title"],
+)
+@respx.mock
+def test_a_job_posted_with_no_title_anywhere_does_not_keep_its_board_partial(
+    tmp_path: Path, listed_title: str | None, info: dict[str, str], status: str
+) -> None:
+    """T436: Amcor and Copart list jobs with no title, and every scan of them was `partial`."""
+    payload = _fx("list_normal.json")
+    untitled = {"externalPath": "/job/_JR1000009", "bulletFields": ["JR1000009"]}
+    if listed_title is not None:
+        untitled["title"] = listed_title
+    payload["jobPostings"].append(untitled)
+    respx.post(LIST_URL).mock(return_value=httpx.Response(200, json=payload))
+    _mock_all_details()
+    respx.get(_detail_url("/job/_JR1000009")).mock(
+        return_value=httpx.Response(200, json={"jobPostingInfo": info})
+    )
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
+    assert snapshot.status == status
+    assert len(snapshot.postings) == 3
+    assert "JR1000009" in snapshot.listed_ids
+
+
 @respx.mock
 def test_every_request_body_pins_limit_20(tmp_path: Path) -> None:
     # limit=21 returns HTTP 400 live — this is a hard server cap, not a preference
