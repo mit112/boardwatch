@@ -4733,6 +4733,82 @@ def test_a_narrowed_target_band_holds_a_STANDING_lead_in_every_reader(
     )
 
 
+def test_a_job_the_owner_says_is_not_senior_leaves_the_hold_in_every_reader(
+    engine: Engine, root: Path, apps: Path
+) -> None:
+    """T430. The mark withdraws the seniority reading for that job alone: the page, the pane, the
+    folder, the review set, the apply count and the run's own lane split all move together, and
+    withdrawing the mark puts every one of them back."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from boardwatch.pipeline.runner import _lead_lanes  # noqa: PLC0415
+    from boardwatch.store.queue_state import (  # noqa: PLC0415
+        mark_job_not_senior,
+        unmark_job_not_senior,
+    )
+
+    titles = {"a": "Principal Software Engineer", "b": "Staff Software Engineer"}
+    with engine.begin() as conn:
+        # One job nothing delivered, so no posting id is also its own job id.
+        conn.execute(insert(jobs).values(created_at=NOW))
+        (one, one_job), (other, other_job) = (
+            _deliver(conn, apps, key, title=title) for key, title in titles.items()
+        )
+    _narrow_the_target_band(engine)
+
+    def run_lanes() -> dict[int, str]:
+        leads = [
+            SimpleNamespace(posting_id=one, title=titles["a"]),
+            SimpleNamespace(posting_id=other, title=titles["b"]),
+        ]
+        lanes = _lead_lanes(engine, load_settings(), leads)[0]  # type: ignore[arg-type]
+        return {posting_id: lane for posting_id, (lane, _version) in lanes.items()}
+
+    held = _read_standing(engine, root, apps, one, one_job)
+    assert (held.folder, held.review_reason) == (REVIEW_DIR, "seniority_above_band")
+    assert run_lanes() == {one: REVIEW_DIR, other: REVIEW_DIR}
+
+    with engine.begin() as conn:
+        mark_job_not_senior(conn, job_id=one_job, at=datetime(2026, 12, 15))
+    assert _read_standing(engine, root, apps, one, one_job) == _Standing(
+        band_bit=False, folder="", review_reason=None, detail_reason=None,
+        in_review_ids=False, in_apply_lane=True,
+    )
+    assert _read_standing(engine, root, apps, other, other_job).folder == REVIEW_DIR
+    assert run_lanes() == {one: "", other: REVIEW_DIR}
+
+    with engine.begin() as conn:
+        unmark_job_not_senior(conn, job_id=one_job)
+    assert _read_standing(engine, root, apps, one, one_job) == held
+    assert run_lanes() == {one: REVIEW_DIR, other: REVIEW_DIR}
+
+
+def test_the_run_drops_the_judges_senior_reading_for_a_job_marked_not_senior(
+    engine: Engine, apps: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T430, the run's other seniority input: the judge read both bodies as above the band."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from boardwatch.pipeline import runner  # noqa: PLC0415
+    from boardwatch.store.queue_state import mark_job_not_senior  # noqa: PLC0415
+
+    with engine.begin() as conn:
+        conn.execute(insert(jobs).values(created_at=NOW))
+        one, one_job = _deliver(conn, apps, "a")
+        other, _other_job = _deliver(conn, apps, "b")
+        mark_job_not_senior(conn, job_id=one_job, at=NOW)
+    settings = load_settings()
+    settings = settings.model_copy(
+        update={"gate": settings.gate.model_copy(update={"seniority_hold": True})}
+    )
+    monkeypatch.setattr(
+        runner, "current_gate_seniority", lambda *_a, **_k: {one: "no", other: "no"}
+    )
+    leads = [SimpleNamespace(posting_id=pid, title="Software Engineer") for pid in (one, other)]
+    lanes = runner._lead_lanes(engine, settings, leads)[0]  # type: ignore[arg-type]
+    assert {pid: lane for pid, (lane, _version) in lanes.items()} == {one: "", other: REVIEW_DIR}
+
+
 def test_a_current_judge_ineligible_HOLDS_a_standing_lead_in_every_reader(
     engine: Engine, root: Path, apps: Path
 ) -> None:

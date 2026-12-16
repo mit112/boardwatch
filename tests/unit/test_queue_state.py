@@ -31,12 +31,15 @@ from boardwatch.store.queue_state import (
     followup_job_dates,
     manual_job_ids,
     mark_job_manual,
+    mark_job_not_senior,
     mark_job_reported,
     mark_job_skipped,
+    not_senior_job_ids,
     reported_job_ids,
     set_job_followup,
     skipped_job_ids,
     unmark_job_manual,
+    unmark_job_not_senior,
     unmark_job_reported,
     unmark_job_skipped,
 )
@@ -317,6 +320,21 @@ def test_unmanual_removes_only_that_job_and_is_a_noop_when_absent(engine: Engine
     with engine.connect() as conn:
         assert manual_job_ids(conn) == {kept: NOW.isoformat()}
     _assert_fks_clean(engine)
+
+
+def test_a_not_senior_mark_round_trips_and_is_withdrawn_for_that_job_alone(engine: Engine) -> None:
+    with engine.begin() as conn:
+        kept, dropped, never = _job(conn), _job(conn), _job(conn)
+        mark_job_not_senior(conn, job_id=kept, at=NOW)
+        mark_job_not_senior(conn, job_id=dropped, at=NOW)
+        unmark_job_not_senior(conn, job_id=dropped)
+        unmark_job_not_senior(conn, job_id=never)
+    with engine.connect() as conn:
+        assert not_senior_job_ids(conn) == {kept: NOW.isoformat()}
+        # The literal, not the constant: the key is the contract.
+        keys = conn.execute(select(app_state.c.key)).scalars().all()
+        assert f"queue.not_senior.{kept}" in keys
+        assert skipped_job_ids(conn) == reported_job_ids(conn) == manual_job_ids(conn) == {}
 
 
 def test_manual_skip_and_report_are_independent_dimensions(engine: Engine) -> None:

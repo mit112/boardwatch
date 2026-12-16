@@ -230,7 +230,12 @@ from boardwatch.store.queries import (
     upsert_lane_company,
     watched_company_names,
 )
-from boardwatch.store.queue_state import manual_job_ids, reported_job_ids, skipped_job_ids
+from boardwatch.store.queue_state import (
+    manual_job_ids,
+    not_senior_job_ids,
+    reported_job_ids,
+    skipped_job_ids,
+)
 from boardwatch.store.regroup import (
     apply_merges,
     job_anchors,
@@ -2116,6 +2121,14 @@ def _lead_lanes(
             },
             now=utcnow(),
         )
+        # T430, read for the reason `revised` above is: the standing queue withdraws both seniority
+        # readings for these jobs, and this lane may never disagree with that one.
+        marked = not_senior_job_ids(conn)
+        not_senior = {
+            int(row.id)
+            for row in posting_rows
+            if row.job_id is not None and int(row.job_id) in marked
+        }
         locations_by_posting = {
             int(row.id): tuple(
                 str(loc) for loc in (row.locations_json or []) if str(loc).strip()
@@ -2166,15 +2179,15 @@ def _lead_lanes(
             verdict=verdicts.get(posting.posting_id),
             locations=locations_by_posting.get(posting.posting_id, ()),
             role=taxonomy_role_verdict(posting.title, role_taxonomy)[0],
-            seniority_above_band=band_reader.above_band(
-                posting.title, company_of.get(posting.posting_id)
-            ),
+            seniority_above_band=posting.posting_id not in not_senior
+            and band_reader.above_band(posting.title, company_of.get(posting.posting_id)),
             experience_unconfirmed=posting_flags.experience_unconfirmed,
             eligibility_unconfirmed=posting_flags.eligibility_unconfirmed,
             no_requirement_rows=posting_flags.no_requirement_rows,
             judge_verdict=gate_verdicts.get(posting.posting_id),
             judge_seniority_above_band=(
-                gate_seniority.get(posting.posting_id) == "no"
+                posting.posting_id not in not_senior
+                and gate_seniority.get(posting.posting_id) == "no"
             ),
             # A lead delivered for the FIRST time is not yet in the cache and IS tailored;
             # the sweep in this run's `finally` then finds its hard stop and `sync_queue`

@@ -142,11 +142,13 @@ from boardwatch.store.queue_state import (
     clear_job_followup,
     mark_job_disputed,
     mark_job_manual,
+    mark_job_not_senior,
     mark_job_reported,
     mark_job_skipped,
     set_job_followup,
     unmark_job_disputed,
     unmark_job_manual,
+    unmark_job_not_senior,
     unmark_job_reported,
     unmark_job_skipped,
 )
@@ -242,7 +244,7 @@ _BATCH_WRITES: dict[str, tuple[Callable[[Connection, int, datetime], None], str]
 _QUEUE_ACTION = re.compile(
     r"^/api/queue/(\d{1,18})/"
     r"(applied|unapplied|reapplied|skipped|unskip|reported|unreport|disputed|undispute|followup|unfollowup"
-    r"|manual|unmanual|reveal)$"
+    r"|manual|unmanual|not-senior|senior|reveal)$"
 )
 #: The applied history's follow-up write, keyed on a JOB rather than a posting. Disjoint from
 #: every `_QUEUE*` route above by prefix: an imported application has no posting the queue
@@ -837,6 +839,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if action in ("manual", "unmanual"):
             self._manual(posting_id, manual=action == "manual")
             return
+        if action in ("not-senior", "senior"):
+            self._not_senior(posting_id, marked=action == "not-senior")
+            return
         if action in ("followup", "unfollowup"):
             self._followup(posting_id, clearing=action == "unfollowup")
             return
@@ -1031,6 +1036,29 @@ class ReviewHandler(BaseHTTPRequestHandler):
             return
         self._reconcile()
         self._json(HTTPStatus.OK, {"outcome": "manual" if manual else "unmanual"})
+
+    def _not_senior(self, posting_id: int, *, marked: bool) -> None:
+        """Record — or withdraw — the owner's "this is not above my level" (T430). The lead leaves
+        the two seniority holds and lands wherever the rest of the gate puts it."""
+
+        def work(conn: Connection) -> MarkResult:
+            job_id = job_id_for_posting(conn, posting_id)
+            if job_id is None:
+                return MarkResult(MarkOutcome.NO_POSTING)
+            if marked:
+                mark_job_not_senior(conn, job_id=job_id, at=utcnow())
+            else:
+                unmark_job_not_senior(conn, job_id=job_id)
+            return MarkResult(MarkOutcome.TRANSITIONED, job_id=job_id)
+
+        result = self._write(work)
+        if result is None:
+            return
+        if result.outcome is MarkOutcome.NO_POSTING:
+            self._error(HTTPStatus.NOT_FOUND, "no such posting")
+            return
+        self._reconcile()
+        self._json(HTTPStatus.OK, {"outcome": "not_senior" if marked else "senior"})
 
     def _dispute(self, posting_id: int, *, dispute: bool) -> None:
         """Record — or withdraw — the owner's disagreement with a lead's rejection.
