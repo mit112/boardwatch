@@ -64,8 +64,10 @@ All notable changes to this project are documented here. The format follows
   "Front End Lead Full Time" is no longer read as a software job.
 - **Reading a posting's requirements is about six times faster (T421).** The engine now skips a rule on every line that
   cannot contain it, which it works out from the rule itself. Results are identical. Re-reading every open posting after a
-  rule change took about 50 minutes on a store of 700,000 and now takes about 32, measured on 717,623 postings on a busy
-  machine. About half of that is now work in the store, not reading the postings.
+  rule change took about 50 minutes on a store of 700,000.
+- **That re-reading now takes about 15 minutes and 0.6 GB of memory instead of 8 (T432).** Job texts are read a thousand at a time as they
+  are needed. All of them were loaded and sorted first. Results are identical. Measured on 717,623 postings; with T421 alone it took 32
+  minutes, on a busier machine.
 - **Reading the skill terms in a job description is about five times faster (T427).** A term is searched for only when the
   text holds a word that term cannot match without. Results are identical. The web app's first queue load after a
   restart did this for every listed job: about 10 of its 20 or more seconds on a list of 3,600.

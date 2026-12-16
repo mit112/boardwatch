@@ -28,6 +28,7 @@ from boardwatch.eligibility import final_gate
 from boardwatch.eligibility.catalog import RulesCatalog, load_rules
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.eligibility.oracle import OracleVerdict
+from boardwatch.eligibility.preflight import run_eligibility
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.queries import current_posting_versions, save_profile
@@ -380,12 +381,13 @@ def test_ranking_reads_only_the_bodies_its_title_cannot_decide(tmp_path: Path) -
             posting_ids[BODY_MARKED]
         ].posting_version_id
     settings = _settings(tmp_path)
+    # Judged first: the eligibility preflight reads the bodies of due postings itself.
+    run_eligibility(engine, settings)
     sweeps: list[str] = []
     reads_by_version: list[object] = []
 
     @event.listens_for(engine, "before_cursor_execute")
     def _record(_conn, _cursor, statement, parameters, _context, _many):  # type: ignore[no-untyped-def]
-        # The eligibility preflight reads the bodies of due postings under its own statements.
         if "pv_current.body_text" in statement:
             sweeps.append(statement)
         if "body_text" in statement and "WHERE posting_versions.id IN" in statement:

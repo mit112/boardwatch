@@ -1,6 +1,7 @@
 """The eligibility LANDING POINT: user controls, one set-oriented preflight, and the
 `show` audit render, exercised end to end without hand-writing any eligibility row."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -13,6 +14,7 @@ from typer.testing import CliRunner
 from boardwatch.cli.app import app
 from boardwatch.cli.context import build_context
 from boardwatch.core.clock import utcnow
+from boardwatch.eligibility import preflight
 from boardwatch.eligibility.audit import VerdictPresentation, load_audit
 from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.engine import engine_version
@@ -264,7 +266,7 @@ def test_support_resolves_from_the_frozen_snapshot(env: Path) -> None:
     assert supports and supports[0].evidence_quote == "bachelor"  # not the live "master"
 
 
-def _seed_many(data_dir: Path, count: int) -> None:
+def _seed_many(data_dir: Path, count: int, bodies: Sequence[str] = (PLAIN_BODY,)) -> None:
     engine = get_engine(data_dir)
     ensure_schema(engine)
     now = utcnow()
@@ -291,12 +293,12 @@ def _seed_many(data_dir: Path, count: int) -> None:
                         normalized_title="backend engineer", url="https://example.test/j",
                         locations_json=["Remote"], remote_policy="remote", first_seen_at=now,
                         last_seen_at=now, status="open", consecutive_missing=0,
-                        content_hash=f"h{i}", body_text=PLAIN_BODY, job_id=job_id,
+                        content_hash=f"h{i}", body_text=bodies[i % len(bodies)], job_id=job_id,
                     )
             )
             conn.execute(
                 insert(tables.posting_versions).values(
-                    posting_id=posting_id, content_hash=f"h{i}", body_text=PLAIN_BODY,
+                    posting_id=posting_id, content_hash=f"h{i}", body_text=bodies[i % len(bodies)],
                     captured_at=now, capture_reason="new",
                 )
             )
@@ -331,13 +333,49 @@ def test_selection_is_one_query_and_does_not_scale_with_corpus(
     # anti-join scans it exactly once regardless of corpus size. Counting is the only
     # check that discriminates, because an N+1 also "runs eligibility".
     #
-    # FOUR such reads: three since the lane-body precondition shipped (D-406), and the count is the
+    # FIVE such reads: three since the lane-body precondition shipped (D-406), and the count is the
     # point: the selection anti-join, the quarantine drain (bounded by the BUCKET), and the
     # body sweep (bounded by the versions the current detector has not judged yet, which is the
     # whole corpus once and nothing thereafter). None is per-posting, which is exactly what the
     # equality asserts — an N+1 in any of them shows up as 20 against 200.
     # The fourth finds the postings whose verdict read another country than their location names now.
-    assert small_scans == large_scans == 4
+    # The fifth reads the pending bodies, BODY_READ_SIZE postings at a time.
+    assert small_scans == large_scans == 5
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_bodies_are_read_in_batches_and_each_verdict_quotes_its_own_posting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int
+) -> None:
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(preflight, "BODY_READ_SIZE", 7)
+    years = range(1, 21)
+    _seed_many(tmp_path, 20, [f"{n} years of experience is required." for n in years])
+    app_ctx = build_context(tmp_path)
+    body_reads: list[int] = []
+
+    @event.listens_for(app_ctx.engine, "before_cursor_execute")
+    def _record(conn, cursor, statement, params, context, executemany):  # noqa: ANN001, ANN202
+        if "body_text" in statement and "WHERE posting_versions.id IN" in statement:
+            body_reads.append(len(params))
+
+    stats = run_eligibility(
+        app_ctx.engine, app_ctx.settings, Console(), workers=workers, parallel_threshold=1
+    )
+
+    assert stats.evaluated == 20
+    assert body_reads == [7, 7, 6]
+    inputs, evaluations = tables.eligibility_inputs.c, tables.eligibility_evaluations.c
+    requirements = tables.eligibility_requirements.c
+    with app_ctx.engine.connect() as conn:
+        quoted = conn.execute(
+            select(tables.posting_versions.c.body_text, requirements.requirement_text)
+            .join(tables.eligibility_inputs, inputs.posting_version_id == tables.posting_versions.c.id)
+            .join(tables.eligibility_evaluations, evaluations.input_id == inputs.id)
+            .join(tables.eligibility_requirements, requirements.evaluation_id == evaluations.id)
+        ).all()
+    assert len(quoted) == 20
+    assert all(text == f"At least {body.split()[0]} years of total experience" for body, text in quoted)
 
 
 def test_a_fact_change_re_evaluates_and_updates_the_verdict(env: Path) -> None:
