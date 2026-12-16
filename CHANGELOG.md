@@ -45,7 +45,7 @@ All notable changes to this project are documented here. The format follows
   interviews and offers, and the order Follow-up puts the due ones first. Ordering by whether the job is open, and the reverse of company and
   follow-up order, are gone. Filtered out shows the job text with the words that turned it away marked. Runs opens on one verdict and what to do:
   some boards fail on every run, so a number that is usual for that sort of run is called usual and asks for nothing, and a delivery that reads
-  no boards is no longer called unknown. Needs you draws about 360 page elements on a large store instead of 11,000.
+  no boards, or a scan that keeps no details, is no longer called unknown. The lines a run logs are notes: told, folded when there are many, never a fault. Needs you draws about 360 page elements on a large store instead of 11,000.
 - **Several jobs at once, and saved views, on the wide Jobs page (T437).** Shift or Cmd click, Shift with the arrows, or `x` picks jobs; the list's bar
   then skips them or moves them to Apply by hand in one write with one Undo. A job the server turned back returns to the list and is named.
   Undo leaves alone a job that was already skipped or moved before, on the old page too. Saved views stand in the rail and are saved from Filter. Views saved before still work.

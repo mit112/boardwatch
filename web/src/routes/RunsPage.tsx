@@ -27,7 +27,7 @@ import { SourceYield } from "../components/SourceYield";
 import { StoreHygiene } from "../components/StoreHygiene";
 import { useSettled } from "../hooks/useSettled";
 import { runRow } from "../lib/runRow";
-import { nightKind, runVerdict, usualFailed, type FunnelView, type TodoTarget, type VerdictKind } from "../lib/runVerdict";
+import { keepsDetails, nightKind, runVerdict, usualFailed, type FunnelView, type TodoTarget, type VerdictKind } from "../lib/runVerdict";
 
 function RunsNotice({
   title,
@@ -95,6 +95,8 @@ function isDrawable(funnel: unknown): funnel is RunFunnel {
 const FALLBACK_LOOKBACK = 12;
 /** Choosing a run asks the server for its details, so holding `j` must not ask for every one passed. */
 const SETTLE_MS = 120;
+/** A run with no more notes than this shows them without being asked. */
+const NOTES_AT_REST = 5;
 
 type FunnelState =
   | { kind: "loading" }
@@ -282,8 +284,6 @@ export function RunsPage() {
     />
   );
 
-  const showErrors = funnel !== null && (funnel.fatal != null || funnel.errors.length > 0);
-
   const overview: ReactNode =
     runsFailed ? (
       <RunsNotice
@@ -323,16 +323,25 @@ export function RunsPage() {
                of a fatal a reader can act on. Mono: an artifact string, not prose. */
             <p className="font-display text-sm break-words text-fg">{funnel.fatal}</p>
           ) : null}
-          {showErrors && funnel.errors.length > 0 ? (
-            <ul className="flex flex-col gap-1">
-              {funnel.errors.map((message, index) => (
-                // Keyed on position AND text: two identical errors are two errors.
-                <li key={`${String(index)}:${message}`} className="text-sm text-fg-2">
-                  {message}
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          {funnel === null || funnel.errors.length === 0 ? null : (
+            /* Few are read at once; a nightly's hundred and more wait until they are asked for. */
+            <details open={funnel.errors.length <= NOTES_AT_REST} key={funnel.run_id} className="group text-sm text-fg-2">
+              <summary className="flex min-h-8 w-fit cursor-pointer items-center gap-2 rounded-sm hover:text-fg">
+                <span aria-hidden="true" className="text-fg-3 group-open:rotate-90">
+                  ›
+                </span>
+                {`${funnel.errors.length.toLocaleString()} ${funnel.errors.length === 1 ? "note" : "notes"} from the run`}
+              </summary>
+              <ul className="flex flex-col gap-1 pt-2">
+                {funnel.errors.map((message, index) => (
+                  // Keyed on position AND text: two identical notes are two notes.
+                  <li key={`${String(index)}:${message}`} className="break-words">
+                    {message}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {funnelView === "loading" ? null : (
             <div className="flex flex-col gap-1 border-t border-divider pt-4">
               <h3 className="text-xs text-fg-3">What to do</h3>
@@ -362,7 +371,7 @@ export function RunsPage() {
             </div>
           )}
         </section>
-        {state.kind === "absent" ? (
+        {state.kind === "absent" && selected !== null && !keepsDetails(selected) ? null : state.kind === "absent" ? (
           <RunsNotice
             title={`No details are stored for run ${String(runId)}.`}
             body="The run is listed, but its breakdown is not on disk, so it cannot be shown. Nothing about your jobs depends on it."
