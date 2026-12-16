@@ -56,11 +56,13 @@ catalogued disqualifier detected" (D-P2-18), never as a clean bill of health.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from functools import cache
 
 from boardwatch.eligibility.catalog import PatternSpec, RulesCatalog
+from boardwatch.eligibility.literals import ODD_CASE, may_match, never_matches, required_literals
 
 # The (?<!\.[A-Za-z]\.) guard stops a split inside a dotted abbreviation: for "U.S. citizens"
 # the three characters before the boundary are ".S." so no split happens, while "AWS.
@@ -1172,7 +1174,11 @@ def _is_bare_sublabel(text: str, line_start: int) -> bool:
     return _LABEL_BINDS.search(line) is None
 
 
-def governing_headings(text: str, units: list[tuple[int, str]]) -> list[int | None]:
+def governing_headings(
+    text: str,
+    units: list[tuple[int, str]],
+    line_headings: dict[int, tuple[bool, str | None]] | None = None,
+) -> list[int | None]:
     """For each unit, the index of the heading unit that governs it, or None.
 
     A heading unit is itself ungoverned, and a later heading ENDS the earlier one's reach
@@ -1187,7 +1193,10 @@ def governing_headings(text: str, units: list[tuple[int, str]]) -> list[int | No
     A plain line that reads as a section of its own (`_SECTION_BREAK`) ends it too, without
     becoming a heading, so it can never govern what follows.
     """
-    line_headings: dict[int, tuple[bool, str | None]] = {}
+    # Keyed on a line's start and read from the line alone, so `detect` shares one memo across
+    # the scopes it splits the same text into.
+    if line_headings is None:
+        line_headings = {}
     governing: list[int | None] = []
     current: int | None = None
     current_key = prev_line = -1
@@ -1725,14 +1734,20 @@ def _heading_reading(
     return _heading_text(head_unit)
 
 
+def _view_text(head: str, unit: str) -> str:
+    """A governed unit read as its inline twin: heading reading, then the bullet's body."""
+    return f"{head} {unit[_item_start(unit):]}"
+
+
 def _views(
     units: list[tuple[int, str]],
     governing: list[int | None],
     pattern: PatternSpec,
     readings: dict[int, str | None],
     bar_hedges: tuple[re.Pattern[str], ...] = (),
+    indices: Iterable[int] | None = None,
 ) -> Iterator[tuple[int, str, Callable[[int], int], int | None, tuple[int, int] | None]]:
-    """(unit index, text, offset map, join, muted range) for every unit.
+    """(unit index, text, offset map, join, muted range) for every unit, or for `indices` only.
 
     A PREFERRED pattern also reads each governed unit as its inline twin, heading then bullet,
     so "Nice to have:\n- 5 years of experience." carries the same `preferred` row as its
@@ -1747,7 +1762,8 @@ def _views(
     cannot supply a preferred-pattern view (R2:110-121) -- and the pattern regex still
     runs exactly once, over the view, in `detect`.
     """
-    for index, (offset, unit) in enumerate(units):
+    for index in range(len(units)) if indices is None else indices:
+        offset, unit = units[index]
         yield index, unit, _shifted(offset), None, None
         heading = governing[index]
         if heading is None or pattern.requiredness != "preferred":
@@ -1766,7 +1782,56 @@ def _views(
         def at(p: int, h: int = head_offset, o: int = offset + lead, j: int = join) -> int:
             return h + p if p < j else o + p - j
 
-        yield index, f"{head} {unit[lead:]}", at, join, muted
+        yield index, _view_text(head, unit), at, join, muted
+
+
+@dataclass(frozen=True)
+class _Hay:
+    """Lower-cased texts (one scope's units, or its heading views) joined for substring search.
+
+    `ids[k]` is the unit index text `k` belongs to. A text that holds a character
+    `re.IGNORECASE` folds onto ASCII is None and is never filtered out.
+    """
+
+    texts: list[str | None]
+    ids: list[int]
+    joined: str | None  # None when any text is unfilterable: fall back to testing each one
+    starts: list[int]
+
+    @staticmethod
+    def of(texts: list[str], ids: list[int]) -> _Hay:
+        lows = [None if ODD_CASE.search(t) else t.lower() for t in texts]
+        if None in lows:
+            return _Hay(lows, ids, None, [])
+        starts = [0]
+        for low in lows[:-1]:
+            starts.append(starts[-1] + len(low or "") + 1)
+        return _Hay(lows, ids, "\0".join(low or "" for low in lows), starts)
+
+    def may_match(self, sets: tuple[tuple[str, ...], ...]) -> set[int]:
+        """Unit indices whose text can match a pattern with these necessary literals.
+
+        With a joined text, only the first set is searched for (occurrences, not texts), then
+        each hit is checked against every set. A literal found across a join can only keep a
+        text, never drop one.
+        """
+        if self.joined is None:
+            return {
+                self.ids[k]
+                for k, low in enumerate(self.texts)
+                if low is None or may_match(low, sets)
+            }
+        hits: set[int] = set()
+        for literal in sets[0]:
+            at = self.joined.find(literal)
+            while at >= 0:
+                hits.add(bisect_right(self.starts, at) - 1)
+                at = self.joined.find(literal, at + 1)
+        return {
+            self.ids[k]
+            for k in hits
+            if (low := self.texts[k]) is not None and may_match(low, sets)
+        }
 
 
 def detect(
@@ -1798,6 +1863,13 @@ def detect(
     context_by_scope: dict[
         str, tuple[list[int | None], list[str | None], dict[int, str | None]]
     ] = {}
+    # Per scope, the lower-cased units and heading views a pattern's necessary literals are
+    # searched in, so a unit no match can start in never reaches `finditer`.
+    unit_hays: dict[str, _Hay] = {}
+    view_hays: dict[str, _Hay] = {}
+    # One classification per physical line across every scope, never per scope.
+    line_headings: dict[int, tuple[bool, str | None]] = {}
+    line_kinds: dict[int, str | None] = {}
     for family in catalog.families:
         if family.id not in enabled_families:
             continue
@@ -1807,12 +1879,15 @@ def detect(
             carries = pattern.hedged_as is not None and twins[pattern.hedged_as].carrier
             if (units := units_by_scope.get(pattern.scope)) is None:
                 units = units_by_scope[pattern.scope] = split_units(body_text, pattern.scope)
+            if pattern.scope not in unit_hays:
+                unit_hays[pattern.scope] = _Hay.of(
+                    [unit for _, unit in units], list(range(len(units)))
+                )
             if pattern.scope not in context_by_scope:
-                governing = governing_headings(body_text, units)
-                # C4: one line-classification memo per scope, shared by every heading
-                # built below -- a flattened line with thousands of inline headings
-                # classifies its single physical line once, not once per heading.
-                line_kinds: dict[int, str | None] = {}
+                governing = governing_headings(body_text, units, line_headings)
+                # C4: one line-classification memo (`line_kinds`), shared by every heading
+                # built below and by both scopes -- a flattened line with thousands of inline
+                # headings classifies its single physical line once, not once per heading.
                 readings = {
                     heading: _heading_reading(body_text, units, heading, line_kinds)
                     for heading in set(governing)
@@ -1837,8 +1912,28 @@ def detect(
                 (),
             )
             own: dict[tuple[int, frozenset[tuple[str, str]]], list[tuple[int, int]]] = {}
+            if never_matches(pattern.regex):
+                continue
+            indices: list[int] | None = None
+            if literals := required_literals(pattern.regex):
+                found_in = unit_hays[pattern.scope].may_match(literals)
+                if pattern.requiredness == "preferred":
+                    # A heading view is its own text: a match may cross the join.
+                    if pattern.scope not in view_hays:
+                        heads = [
+                            (i, head) for i, g in enumerate(governing)
+                            if g is not None and (head := readings.get(g)) is not None
+                        ]
+                        view_hays[pattern.scope] = _Hay.of(
+                            [_view_text(head, units[i][1]) for i, head in heads],
+                            [i for i, _head in heads],
+                        )
+                    found_in |= view_hays[pattern.scope].may_match(literals)
+                if not found_in:
+                    continue
+                indices = sorted(found_in)
             for index, unit, at, join, muted in _views(
-                units, governing, pattern, readings, bar_hedges
+                units, governing, pattern, readings, bar_hedges, indices
             ):
                 for match in pattern.regex.finditer(unit):
                     lo, hi = match.start(), match.end()
