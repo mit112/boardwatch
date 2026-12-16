@@ -166,12 +166,10 @@ def required_literals(regex: re.Pattern[str]) -> tuple[LiteralSet, ...]:
         return ()
 
 
-@cache
 def never_matches(regex: re.Pattern[str]) -> bool:
-    """True for `(?!)`, one FAILURE opcode, which the catalog gives a carrier (no regex of its
-    own): it fails at every position."""
-    tokens = _p.parse(regex.pattern, regex.flags)
-    return len(tokens) == 1 and tokens[0][0] is _c.FAILURE
+    """True for `(?!)`, which the catalog gives a carrier (no regex of its own): it fails at every
+    position. Read off the text, because the parser spells it differently before Python 3.13."""
+    return regex.pattern == "(?!)"
 
 
 def may_match(low: str, sets: tuple[LiteralSet, ...]) -> bool:
