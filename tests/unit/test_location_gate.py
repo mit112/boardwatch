@@ -547,6 +547,12 @@ class TestLabelledLocationStrings:
             "London & San Francisco", "San Francisco, Palo Alto, Los Angeles, Toronto",
             "Mexico, MO", "Athens, GA", "Peru, IN", "Vienna, VA", "Cambridge, MA",
             "New York, Toronto, Canada", "US, Canada", "Omaha", "Las Vegas", "Fort Worth",
+            # A list with one US place, its separators all commas, whatever foreign place ends it.
+            "Austin, TX, London, UK", "New York, London, UK", "Austin, TX, Toronto, ON, CA",
+            "Austin, TX, Canada", "MX-BCN-MEXICALI-238, Desarrollo Industrial, Austin, TX",
+            # US places whose first word is a country.
+            "02495 - Bermuda Dunes Dialysis", "Jamaica, Queens", "Jamaica Plain-MA",
+            "123 Main St, Jamaica Plain 02130", "New Palestine", "Cuba City",
         ],
     )
     def test_a_us_job_is_kept(self, loc: str) -> None:

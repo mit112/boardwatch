@@ -38,6 +38,7 @@ import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
+from itertools import pairwise
 from typing import Literal
 
 from boardwatch.rank.location_data import (
@@ -221,6 +222,28 @@ def _named(pattern: re.Pattern[str], to_iso3: dict[str, frozenset[str]], low: st
     return {code for match in pattern.finditer(low) for code in to_iso3[match.group(0)]}
 
 
+def _earlier_place(segment: str, packs: tuple[_CompiledPack, ...]) -> str | None:
+    """The pack country a comma list names before its foreign last place, if any.
+
+    "Austin, TX, London, UK", "New York, London, UK" and "Austin, TX, Canada" are lists of offices,
+    and one home place is enough. "Toronto, ON, CA" and "Madrid, MD, Spain" are one place: the code
+    in the middle is no evidence of its own, so it counts only after a city the pack knows.
+    """
+    parts = segment.split(",")
+    before = ",".join(parts[:-2])
+    for pack in packs:
+        if _strong_signal(pack, before, _fold(before)):
+            return pack.iso3
+        if pack.cities is not None and any(
+            code.strip().casefold() in pack.subdivision_codes
+            and code.strip().isupper()
+            and pack.cities.search(_fold(city))
+            for city, code in pairwise(parts)
+        ):
+            return pack.iso3
+    return None
+
+
 def _explicit_country(segment: str) -> frozenset[str]:
     """The country a segment states outright, where a code beside it would say otherwise.
 
@@ -243,23 +266,44 @@ def _explicit_country(segment: str) -> frozenset[str]:
     return _NOWHERE if iso3 is None else frozenset({iso3})
 
 
+def _city_country(segment: str) -> frozenset[str]:
+    """A two-letter suffix read as a country, when a city before it is catalogued in that country
+    ("Bangalore, IN", "Toronto, ON, CA") or no US state has the code ("San Jose, CR").
+
+    "Bangalore, IN" read as Indiana until T424, because nothing corroborated the code (D-251). A
+    city catalogued in the code's own country does."""
+    *places, suffix = (part.strip() for part in segment.split(","))
+    if not places or len(suffix) != 2:
+        return _NOWHERE
+    if (_fold(places[-1]), suffix) in FOREIGN_CITY_CODES:
+        return frozenset({FOREIGN_CITY_CODES[_fold(places[-1]), suffix]})
+    for place in places:
+        for iso3 in _CITY_TO_ISO3.get(_fold(place), _NOWHERE):
+            if ISO3166_ALPHA2.get(iso3) == suffix:
+                return frozenset({iso3})
+    # "St. John's, NL" is Newfoundland, so the Netherlands needs its city.
+    if suffix == "NL" or suffix not in COUNTRY_PREFIXES:
+        return _NOWHERE
+    return frozenset({COUNTRY_PREFIXES[suffix]})
+
+
 def _resolve_segment(segment: str, packs: tuple[_CompiledPack, ...]) -> frozenset[str]:
     low = _fold(segment)
     if not low or low in POLICY_ONLY:
         return _NOWHERE
     if low in AMBIGUOUS_REGIONS:  # "Americas" / "Worldwide" — includes the US, undecidable
         return _NOWHERE
-    explicit = _explicit_country(segment.strip())
+    explicit = _explicit_country(segment.strip()) or _city_country(segment)
     if explicit:
-        return explicit
+        earlier = _earlier_place(segment, packs)
+        return explicit if earlier is None else frozenset({earlier})
     # A pack's STRONG signals (country marker, bare country token, subdivision code or name)
     # are checked BEFORE any foreign token, so a US town that shares a foreign name — "Vienna,
     # VA", "Athens, GA", "Lebanon, NH", "Mexico, MO" — is kept, not silently dropped. This
     # ordering is the whole defense against a false drop of a pack country's posting in hard
     # mode; the reviewer found the reverse order deleting real US postings. The remaining
-    # collision is a foreign city carrying a token that is ALSO a subdivision code ("Bangalore,
-    # IN"): it resolves to the pack's country (kept) — a fail-open leak, never a drop. A bare
-    # "Bangalore, India" still resolves IND via the country name below.
+    # collision is a foreign place no catalog knows beside a token that is ALSO a subdivision code
+    # ("Karnataka, IN"): it resolves to the pack's country (kept) — a fail-open leak, never a drop.
     #
     # A bare "US"/"U.S." is among the strong signals so it wins within a segment that also names
     # a foreign place ("US, Canada", "Remote - US, Canada", "US, EMEA") — the posting is offered
@@ -302,25 +346,6 @@ def _resolve_segment(segment: str, packs: tuple[_CompiledPack, ...]) -> frozense
     return _NOWHERE
 
 
-def _city_country(segment: str) -> str | None:
-    """A two-letter suffix read as a country, when a city before it is catalogued in that country
-    ("Bangalore, IN", "Toronto, ON, CA") or no US state has the code ("San Jose, CR").
-
-    "Bangalore, IN" read as Indiana until T424, because nothing corroborated the code (D-251). A
-    city catalogued in the code's own country does."""
-    *places, suffix = (part.strip() for part in segment.split(","))
-    if not places or len(suffix) != 2:
-        return None
-    if (_fold(places[-1]), suffix) in FOREIGN_CITY_CODES:
-        return FOREIGN_CITY_CODES[_fold(places[-1]), suffix]
-    for place in places:
-        for iso3 in _CITY_TO_ISO3.get(_fold(place), _NOWHERE):
-            if ISO3166_ALPHA2.get(iso3) == suffix:
-                return iso3
-    # "St. John's, NL" is Newfoundland, so the Netherlands needs its city.
-    return None if suffix == "NL" else COUNTRY_PREFIXES.get(suffix)
-
-
 def resolve_countries(
     locations: Sequence[str], packs: Sequence[CountryPack] = BUNDLED_PACKS
 ) -> frozenset[str]:
@@ -337,9 +362,6 @@ def resolve_countries(
     for location in locations:
         for segment in _SEGMENT_SPLIT.split(location):
             if segment.strip().casefold() in POLICY_ONLY:
-                continue
-            if country := _city_country(segment):
-                found.add(country)
                 continue
             found |= _resolve_segment(segment, compiled)
     return frozenset(found)

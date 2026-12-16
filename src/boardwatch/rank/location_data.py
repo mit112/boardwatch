@@ -757,7 +757,8 @@ USA_PACK = CountryPack(
     # The place names after it hold a foreign token ("New London", "Panama City Beach").
     bare_tokens=frozenset({
         "us", "u.s.", "u.s", "new london", "new england", "south jordan", "west jordan",
-        "panama city beach", "south lyon", "new berlin", "new ulm",
+        "panama city beach", "south lyon", "new berlin", "new ulm", "jamaica plain",
+        "jamaica, queens", "bermuda dunes", "new palestine", "cuba city",
     }),
     subdivision_names=US_STATE_NAMES,
     subdivision_codes=US_STATE_ABBREVS,
