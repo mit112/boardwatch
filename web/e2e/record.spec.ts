@@ -93,7 +93,7 @@ test("recording from the workspace holds the pending heading, then confirms, and
   // A row that stayed, first: a list that has not loaded yet has no rows at all.
   await expect(applyGrid(page).getByText("Data Engineer", { exact: true })).toBeVisible();
   await expect(applyGrid(page).getByText("Backend Engineer", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Applied" }).click();
+  await page.getByRole("link", { name: "Applied" }).click();
   await expect(
     page.getByRole("region", { name: "Application history" }).getByText("Backend Engineer", { exact: true }),
   ).toBeVisible();
