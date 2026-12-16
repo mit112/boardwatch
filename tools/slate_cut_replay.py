@@ -22,7 +22,9 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
+from boardwatch.rank.role_gate import RoleVerdict
 from boardwatch.rank.slate_order import cut_group
 
 PREFIX = "slate-cut-"
@@ -30,8 +32,9 @@ PREFIX = "slate-cut-"
 
 def _group(row: dict[str, object]) -> int:
     decision, fit = row.get("decision"), row.get("seniority_fit")
+    role = cast("RoleVerdict | None", row.get("role"))  # absent before T425
     return cut_group(
-        decision if isinstance(decision, str) else None, fit if isinstance(fit, str) else None
+        decision if isinstance(decision, str) else None, fit if isinstance(fit, str) else None, role
     )
 
 
