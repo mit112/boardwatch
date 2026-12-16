@@ -55,7 +55,7 @@ def digested_modules() -> tuple[str, ...]:
     all stay byte-identical. The deterministic anti-join would then return the old verdict
     forever, which is the exact failure D-P2-22 exists to prevent.
     """
-    return ("catalog.py", "detect.py", "resolve.py", "engine.py")
+    return ("catalog.py", "detect.py", "literals.py", "resolve.py", "engine.py")
 
 
 def source_of(filename: str) -> str:

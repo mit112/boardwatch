@@ -30,6 +30,12 @@ All notable changes to this project are documented here. The format follows
   postings asked and 90% or more answer gone, the run's soft alerts name the host, the counts and what struck them, so
   the change can be checked before the second strike. Nothing is held back (D-754).
 
+### Changed
+
+- **Reading a posting's requirements is about six times faster (T421).** The engine now skips a rule on every line that
+  cannot contain it, which it works out from the rule itself. Results are identical. Re-reading every open posting after a
+  rule change took about 50 minutes on a store of 700,000; expect well under a quarter of that.
+
 ### Fixed
 
 - **The software role gate reads many more titles (T423).** ".NET Developer", "Salesforce Developer", "DevSecOps
