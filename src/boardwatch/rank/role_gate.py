@@ -144,6 +144,28 @@ _DENY_DISCIPLINE: tuple[str, ...] = tuple([
     r"\b(fab|wafer|lithograph\w*|etch|module|equipment|yield|packaging)\s+"
     r"(engineer|technician|operator)\b",
     r"\btechnology\s+development\s+engineer\b(?!.*\bsoftware\b)",
+    # T423: other trades that a software word in the title used to clear. "HVAC Mobile Engineer",
+    # "CNC Programmer", "CMM Programmer", "Manufacturing Automation Engineer", "Power Systems
+    # Automation Engineer", "Product Development Engineer (... Packaging Hot Runner)".
+    r"\bhvac\b(?!.*\bsoftware\b)",
+    r"\b(?:cnc|cmm|plc)\b.{0,20}\bprogrammer\b",
+    r"\b(?:manufacturing|power\s+systems?|industrial|factory|equipment|process)\s+automation\s+"
+    r"engineer\b",
+    r"\bproduct\s+development\s+engineer\b.*\bpackaging\b",
+    # T423: building, road and construction engineering. "Building Automation Engineer" is controls
+    # software and keeps its reading. `traffic` and `bridge` also name network and blockchain
+    # products ("Traffic Infrastructure Engineer"), so they count only beside the noun. A bare
+    # "Project Engineer" is the construction role (203 open rows), spared beside a software word.
+    r"\b(?:mechanical|electrical|civil|structural|chemical|environmental|petroleum)\s+"
+    r"(?:\w+\s+)?design\s+engineer\b(?!.*\b(?:software|firmware|embedded)\b)",
+    r"\b(?:roadway|highway|drainage)\b.{0,30}\b(?:engineers?|designers?)\b(?!.*\bsoftware\b)",
+    r"(?<!\bnetwork\s)(?<!chain\s)\b(?:traffic|bridge)\s+(?:design\s+)?(?:engineers?|designers?)\b"
+    r"(?!.*\bsoftware\b)",
+    r"\b(?:building\s+(?!automation\b)|low\s+voltage\s+)(?:\w+\s+)?(?:engineer|technician)\b"
+    r"(?!.*\bsoftware\b)",
+    r"\boperating\s+engineer\b",
+    r"^(?!.*\b(?:software|systems?|automation|autonomy|cyber\w*|cloud|network|data|it|ai|ml|"
+    r"firmware|infrastructure|embedded|mobile|platform|api|linux|robotics)\b).*\bproject\s+engineer\b",
 ])
 
 # Manual trades, operations, logistics, facilities.
@@ -169,6 +191,11 @@ _DENY_TRADE: tuple[str, ...] = tuple([
     r"\bmaterial handler\b|\bpicker\b|\bpacker\b",
     r"\bsecurity\s+(guard|officer)\b",
     r"\bcustodial\b|\bgroundskeep\w*\b",
+    # T423: trade and logistics heads found by labelling every open title. `_NOENG` spares "Data
+    # Warehouse Engineer", "Device Driver Developer" and "Data Collection Engineer".
+    r"\b(?:foreman|fabricator|carpenter|laborer|canvasser|houseperson|dispatcher|cdl)\b",
+    _NOENG + r"\b(?:driver|warehouse|detailer|courier|key\s+(?:holder|carrier)|"
+    r"store\s+(?:pro|professional)|data\s+(?:collector|contributor|collection))\b",
 ])
 
 # Clinical, life sciences, care. None of these nouns appear in software titles.
@@ -181,6 +208,18 @@ _DENY_CLINICAL: tuple[str, ...] = tuple([
     r"\bclinical\s+(specialist|coordinator|research|trial|liaison|educator)\b",
     r"\b(biolog|chemist|geolog|toxicolog|microbiolog|pathol)\w*\b",
     r"\blab(oratory)?\s+(technician|assistant|manager)\b",
+    # T423. `technologist` counts only beside its discipline: "Distinguished Technologist -
+    # Principal Architect, Platform Security" is software.
+    r"\b(?:mri|ct|pet|mammograph\w*|ultrasound|surgical|x-?ray|nuclear\s+medicine|radiation|"
+    r"cardiovascular|vascular|polysomnograph\w*|echocardio\w*)\s+(?:technologist|tech)\b",
+    r"\b(?:histotechnician|cytotechnician|histolog\w*|cytotechnolog\w*|dietiti\w*|dietician|"
+    r"nutrition\s+care|transporter|nursing\s+(?:assistant|aide)|advanced\s+practice\s+provider|"
+    r"chaplain)\b",
+    _NOSW + r"\b(?:(?:clinical|medical)\s+laboratory\s+scientist|lab(?:oratory)?\s+scientist|"
+    r"endocrinologist|dermatologist|nephrologist|cardiologist|neurologist|oncologist|"
+    r"anesthesiologist|gastroenterologist|pediatrician|obstetrician|gynecologist|hematologist|"
+    r"ophthalmologist|psychiatrist|psychologist|counselor|counsellor|navigator|"
+    r"community\s+health\s+worker|home\s+health\s+aide|dietary\s+aide)\b",
 ])
 
 # Food, retail, hospitality, front desk.
@@ -205,6 +244,22 @@ _DENY_SERVICE: tuple[str, ...] = tuple([
     # and stays clear, while the two-word store form is what retail HR writes.
     r"\bfront[\s-]?end\s+(?:lead\s+trainee|coach|checkout|cashier|clerk)\b|"
     r"\bfront[\s-]end\s+team\s+lead(?:er)?\b|\btrainee,\s+front[\s-]?end\b",
+    # T423: store, kitchen and hotel heads. The largest are the merchandisers and demonstrators
+    # (9,400 open rows) and "Delivery Expert", which the judge read as eligible entry-level jobs.
+    _NOENG + r"\b(?:merchandis\w*|demonstrat\w*|stocker|stocking|cart\s+associate|loader|attendant|"
+    r"porter|steward|usher|doorperson|doorman|broista|barista|(?:food|shift)\s+runner|"
+    r"(?:dough|kitchen)\s+master|pizza|cast\s+member|cake\s+decorator|personal\s+trainer|"
+    r"(?:deli|bakery|meat)\s+(?:clerk|associate|cutter)|front\s+desk|teller|delivery\s+expert|"
+    r"retail\s+(?:associate|reset|data|representative|rep|specialist|supervisor|key\s+holder|"
+    r"clerk)|"
+    r"cleaning\s+(?:associate|specialist|crew|cleaner)|bracelet|bather|"
+    r"(?:hotel|guest|recreation)\b.{0,25}\bexpert)\b",
+    # A bare `server` waits tables; with any of these words it is a machine or a product.
+    r"^(?!.*\b(?:software|developer|engineer|engineering|architect|platform|infrastructure|devops|"
+    r"sre|backend|front\s*end|full\s*stack|machine\s+learning|ml|ad\s+server|server[\s-]?side|"
+    r"web\s+server|sql|hive|linux|windows|unix|admin\w*|ops|process|programming|product\w*|"
+    r"planning|"
+    r"websphere|java)\b).*\bserver\b",
 ])
 
 # Business, GTM, people, finance, legal, education, creative — HARD half: the head noun
@@ -432,6 +487,21 @@ _DENY_FAMILIES_SOFT: tuple[str, ...] = tuple([
     # reading is a software-engineer role, so `out_of_field` is correct for a SWE target either
     # way).
     _NOENG + r"\b(?:analyst|specialist|administrator|advisor|adviser)\b",
+    # T423: office, sales, media and supervision heads. `_NOSW` where the noun also sits beside a
+    # bare software word ("DevOps Supervisor"); `_NOENG` elsewhere, so "Data Entry Clerk" is denied.
+    # `agent`, `associate` and `designer` alone are not evidence ("AI Agent Engineer", "Technology
+    # Associate", "Web Designer/Developer").
+    _NOSW + r"\b(?:supervisor|producer|designer)\b",
+    _NOENG + r"\b(?:clerk|scheduler|superintendent|inspector|salesperson|sales\s+person|secretary|"
+    r"adjuster|appraiser|brand\s+ambassador|surveillance|scrum\s+master|waiter|waitress|busser|"
+    r"reporter|photojournalist|proofreader|photographer|meteorologist|linguist|csr|mailroom|"
+    r"mail\s+sorter|office\s+services?|agent\s+trainee|maintenance\s+worker|worker,\s*maintenance|"
+    r"(?:insurance|licensed|sales|travel|booking)\s+agent|"
+    r"(?:service|production|inventory|temporary|client|facilities)\s+associate|"
+    r"(?:legal|litigation)\s+(?:assistant|associate|aide)|activities\s+assistant|"
+    r"(?:copy|content|grant|bid|proposal|creative)\s+writer|"
+    r"field\s+(?:marketing|service)\s+representative|"
+    r"account\s+(?:supervisor|representative|coordinator))\b",
 ])
 
 # Positive SWE signal on the title. Bare `reliability` is deliberately absent: it made a
@@ -448,6 +518,65 @@ _DENY_FAMILIES_SOFT: tuple[str, ...] = tuple([
 # it and `deep learning` stand down before `hardware` / `electrical` ("AI Systems Engineer - Data
 # Center Electrical"). Bare `deployed engineer` is anchored-guarded against field-service words
 # ("Deployed Engineer - Oil & Gas Field Service", "Customer Deployed Engineer").
+#
+# T423 (2026-12-15): every distinct open US title was labelled (189,467 titles), and 18% of the
+# software postings with no senior word in the title read `uncertain`, because the list below knew
+# only a few technologies next to the noun. `_TECH` is the missing vocabulary: a platform, language
+# or tool that names a software job when a developer or engineer noun follows within a few words
+# (".NET Developer", "Salesforce Developer", "DevSecOps Engineer", "Artificial Intelligence
+# Engineer", "Java ATG Developer"). `sap`, `oracle` and `dynamics` need `developer`: their
+# "engineer" titles are often infrastructure or functional consulting.
+# Architects, people managers, leads and scientists are deliberately not here: they stay
+# `uncertain`, so a senior title does not enter an entry-level queue on a word this gate added.
+_TECH = (
+    r"(?<![\w.])(?:(?:asp|vb)?\.net|dot\s?net|c#|c\s+sharp|java\s?script|typescript|j2ee|java|"
+    r"python|golang|rust|scala|kotlin|swift|flutter|ruby|php|perl|cobol|mainframe|node(?:\.?js)?|"
+    r"react(?:\.?js)?|react[\s-]+native|angular(?:\.?js)?|drupal|wordpress|magento|salesforce|"
+    r"servicenow|share\s?point|power\s+(?:platform|bi|apps)|informatica|tableau|apigee|"
+    r"mulesoft|pega|appian|peoplesoft|hadoop|spark|etl|sql|database|snowflake|databricks|kafka|splunk|linux|"
+    r"kubernetes|middleware|business\s+intelligence|devsecops|dev\s+ops|ml\s?ops|ai\s?ops|"
+    r"artificial\s+intelligence|gen(?:erative)?\s?ai|agentic|reinforcement\s+learning|"
+    r"computer\s+vision|llm|runtime|algorithms?|embedded|firmware|autonomy|blockchain|ui|ux|game(?!\s+night)|"
+    r"gameplay)(?!\w)"
+)
+# What turns one of those words back into another trade.
+_NOTTECH = (
+    r"^(?!.*\b(?:hardware|electrical|mechanical|power\s+systems|rtl|asic|soc|silicon|fpga|analog|"
+    r"data\s?cent(?:er|re)|sales|solutions?|support|field|instruction\w*|e-?learning|curriculum|"
+    r"training|marketing|recruit\w*|construction|architects?|managers?|director|lead)\b).*?"
+)
+_MORE_SWE_SIGNALS: tuple[str, ...] = tuple([
+    _NOTTECH + _TECH + r".{0,25}?\b(?:engineer|developer|programmer)s?\b",
+    r"\b(?:sap|oracle|dynamics|netsuite)\b.{0,25}?\bdevelopers?\b",
+    # "Cloud Operations Engineer", "Cloud Systems Engineer"; "AI Product Engineer", "Machine
+    # Learning Operations Engineer"; "Data Integration Engineer", "Analytics Engineer";
+    # "Cybersecurity Systems Engineer", "Identity & Access Management Engineer".
+    _NOTTECH + r"\b(?:cloud|ai|ml|machine\s+learning|data\s+(?:science|integration|platform|"
+    r"pipeline|visualization|warehouse|infrastructure|operations|migration|analytics)|analytics|"
+    r"cyber\s?security|identity|iam|threat|vulnerability)\s+(?:[\w&/+-]+\s+){0,3}?engineer\b",
+    # The noun first: "Engineer II, Software", "Engineer - Software", "Associate Engineer, Java".
+    _NOTTECH + r"\bengineer\b(?:\s+(?:i{1,3}|iv|\d))?\s*[,(/–-]?\s*(?:\w+\s+)?"
+    r"(?:software|java|python|android|ios|kotlin|flutter|aws|azure|google\s+cloud)\b",
+    r"\bfounding\s+(?:(?:product|ai|ml|platform|systems)\s+)?engineer\b",
+    # QA unless the title marks a physical product.
+    r"^(?!.*\b(?:manufactur\w*|food|pharma\w*|gmp|construction|hardware|mechatronic\w*|supplier|"
+    r"materials?|medical|device|nuclear|civil|commissioning|qc|field|aerospace|aircraft|"
+    r"production)\b)"
+    r".*?\b(?:qa|quality\s+assurance)\s+(?:test\s+)?engineer\b",
+    # A bare `developer` is a software job unless the title names something else that is developed:
+    # the words found in the labelled titles, and their plain relatives.
+    r"^(?!.*\b(?:business|land|real\s+estate|property|properties|curriculum|courses?|coursework|"
+    r"content|training|talent|leadership|markets?|sales|franchise|recipe|menu|community|economic|"
+    r"workforce|program|project|product|partner\w*|instruction\w*|assessment|exam|test|item|job|"
+    r"e-?learning|learning|relations|advocate|advocacy|evangelist|experience|marketing|manager|"
+    r"director|housing|wind|solar|energy|site|people|organi[sz]ation\w*|client|account|territory|"
+    r"footwear|textile|apparel|soft\s?goods|colou?r|formulation|materials?|manuals?|category|"
+    r"resource|hardware|support|educator|education|engagement|documentation|packaging|"
+    r"courseware|lessons?|textbook|video|nx|cosmetics?|fragrance|flavou?r|beverage|drug|"
+    r"residential|commercial|urban|mine|minerals?|policy|grants?|funding|suppliers?|vendor|channel|"
+    r"careers?|youth)\b)"
+    r".*?\bdevelopers?\b",
+])
 _TITLE_SWE_SIGNAL = (
     r"\bsoftware\s+(engineer|engineering|developer|development|architect)\w*\b|"
     r"\b(software|application|apps?|systems?|product)\s+development\s+engineer\b|"
@@ -486,7 +615,10 @@ _TITLE_SWE_WEAK_SIGNAL = r"\btest\s+automation\b"
 _TITLE_SWE_RESCUE = (
     r"\bsoftware\b.{0,40}\b(engineer|developer|development|architect)\w*\b|"
     r"\b(sde|swe|sdet)\b|"
-    r"\b(full[\s-]?stack|fullstack|back[\s-]?end|backend)\b|"
+    r"\b(full[\s-]?stack|fullstack|backend)\b|"
+    # `back end` written as two words is also a store's stockroom and a pharmacy's filling area
+    # ("Full Time - Back End Clerk - Day", "Pharmacy Technician Back End"): 180 open rows (T423).
+    r"^(?!.*\b(?:clerk|pharmacy|dept|department|store|grocery)\b).*?\bback[\s-]end\b|"
     # `front end` is the ONE surface token with a non-software sense -- a store checkout
     # area -- so it alone needs a head noun. Bare, it rescued five retail rows
     # ("... Assistant Manager Front End"), and a rescue is unconditional, so that single
@@ -519,7 +651,8 @@ _TITLE_SWE_RESCUE = (
     # `manager` directly, and "Assistant Manager Front End Development Program" matches
     # `development`. Every real title they would have saved carries `engineer`,
     # `developer` or `lead` as well, so dropping them costs nothing measurable.
-    r"\b(ios|android|mobile)\s+(engineer|developer)\b|"
+    # "HVAC Mobile Engineer" (77 open rows) is a field trade (T423).
+    r"^(?!.*\bhvac\b).*?\b(ios|android|mobile)\s+(engineer|developer)\b|"
     r"\bweb\s+develop\w*\b|\bapplication\s+develop\w*\b|"
     r"\b(devops|sre|site\s+reliability)\b"
 )
@@ -527,6 +660,9 @@ _TITLE_SWE_RESCUE = (
 # Compiled once at import: the gate runs per posting over a full rank.
 _RESCUE = re.compile(_TITLE_SWE_RESCUE, re.IGNORECASE)
 _SIGNAL = re.compile(_TITLE_SWE_SIGNAL, re.IGNORECASE)
+# Every one of these needs one of three nouns, so a title without it never runs them.
+_MORE_SIGNAL_NOUN = re.compile(r"engineer|developer|programmer", re.IGNORECASE)
+_MORE_SIGNAL = re.compile("|".join(_MORE_SWE_SIGNALS), re.IGNORECASE)
 _WEAK_SIGNAL = re.compile(_TITLE_SWE_WEAK_SIGNAL, re.IGNORECASE)
 _DENY_HARD = tuple(
     re.compile(pattern, re.IGNORECASE)
@@ -576,6 +712,8 @@ def role_verdict(title: str) -> tuple[RoleVerdict, str]:
                 f'(matched "{exec_rank.group(0)}")',
             )
     signal = _SIGNAL.search(title)
+    if signal is None and _MORE_SIGNAL_NOUN.search(title):
+        signal = _MORE_SIGNAL.search(title)
     if signal is None:
         # Soft denies apply only to titles with no software signal at all.
         for pattern in _DENY_SOFT:

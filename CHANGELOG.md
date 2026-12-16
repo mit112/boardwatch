@@ -32,6 +32,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The software role gate reads many more titles (T423).** ".NET Developer", "Salesforce Developer", "DevSecOps
+  Engineer", "Artificial Intelligence Engineer", "Junior Developer", "Engineer, Software", "Founding Engineer" and
+  similar titles were not recognised, so their leads were held in review and never offered. "Delivery Expert", "Retail
+  Merchandiser", "Room Attendant" and many other plainly non-software jobs passed as unknown and took delivery slots; they
+  are now hidden as not software, with the matched word as the reason. "HVAC Mobile Engineer", "CNC Programmer" and
+  "Back End Clerk" no longer count as software.
 - **A lead whose title boardwatch cannot read as your field no longer takes a delivery slot from one it can (T425).**
   With the seniority hold on, a run gives its slots to leads the judge called eligible and in band. The judge does not
   read the field, so on daytime runs about half the slots went to jobs such as "Delivery Expert", which were then held in
