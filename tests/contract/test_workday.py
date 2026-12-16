@@ -1627,13 +1627,13 @@ def test_an_office_code_takes_the_details_country() -> None:
 
 @pytest.mark.parametrize(
     "additional",
-    [["Silicon Valley"], ["ACM P24"], ["Bucharest, Romania", "Silicon Valley"]],
+    [["Innovation Park"], ["ACM P24"], ["Bucharest, Romania", "Innovation Park"]],
 )
 def test_an_unresolvable_additional_location_keeps_the_posting_unknown(
     additional: list[str],
 ) -> None:
     # The borrowed country speaks for the PRIMARY only. An additional site the classifier cannot
-    # name may be a US one ("Silicon Valley"), and a confirmed `non_us` would drop a real US job in
+    # name may be a US one ("Innovation Park"), and a confirmed `non_us` would drop a real US job in
     # hard mode — the worst direction. So the country is not borrowed and the posting stays
     # `unknown`, kept fail-open exactly as before T250.
     locations = _country_parse(_country_detail("ACM IV", "Romania", additional))
