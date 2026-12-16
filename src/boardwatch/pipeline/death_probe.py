@@ -187,6 +187,7 @@ from boardwatch.core.settings import Settings
 from boardwatch.lanes.linkedin import LANE_PROVIDER as LINKEDIN_PROVIDER
 from boardwatch.pipeline.liveness import LivenessProber, asked_url
 from boardwatch.pipeline.progress import StageProgress
+from boardwatch.providers.greenhouse import HOSTED_JOB_URL as GREENHOUSE_JOB_URL
 from boardwatch.reports.run_funnel import DeathProbeCost, DeathProbeReport
 from boardwatch.scan.apply import CLOSE_AFTER_MISSES
 from boardwatch.store.application_destinations import verified_application_url
@@ -549,8 +550,11 @@ GUARD_DRAIN_RESERVE_DIVISOR = 10
 # `<board>?error=true` then 200), so a URL probe can never strike a row whose page is not on
 # Greenhouse's own host, and an `alive` answer would only spend a probe. Ashby left this set on
 # 2026-12-15: its embedded job page, which the prober asks, answers 404 for a job not posted. A
-# guarded Greenhouse board is counted and reported, never asked: its listing is empty, which the
-# listing half reads as `listing_unknown`. Lever was never here. Its dead URL answers 404 (the
+# guarded Greenhouse row is asked only when the page it is asked about is a job page on
+# Greenhouse's own host (`GREENHOUSE_JOB_URL`), for which the prober asks the job API (T417); any
+# other, an embedded application page there included, is counted and reported, never asked: its
+# listing is empty, which the listing half reads as `listing_unknown`. Lever was never here. Its
+# dead URL answers 404 (the
 # liveness probe found a genuinely dead open Lever posting by URL, METRICS P6 item 6), and a
 # guarded Lever board is exactly the case the listing half cannot answer.
 URL_PROBE_BLIND_PROVIDERS: frozenset[str] = frozenset({"greenhouse"})
@@ -680,7 +684,8 @@ def sweep_unwatched_deaths(
 
     T334 (D-705) adds a second URL population: the open postings of WATCHED boards the guard has
     refused for `GUARD_DRAIN_NIGHTS` consecutive pipeline nights (`guarded_for_the_drain`),
-    except on a provider in `URL_PROBE_BLIND_PROVIDERS`, whose rows are counted and left open.
+    except a row of a provider in `URL_PROBE_BLIND_PROVIDERS` whose asked page is not a job page
+    its job API answers for, which is counted and left open.
     They share the URL budget and the same two-strike rule; `due`, `attempted`, `gone`,
     `closed_by_url` and the rest keep covering the whole URL path, and the `guard_*` fields are
     the part of them that came from this population. Up to `budget // 10` is reserved for them
@@ -734,7 +739,15 @@ def sweep_unwatched_deaths(
     with engine.connect() as probe_conn:
         guarded = guarded_for_the_drain(probe_conn, run_id)
     guarded_ids = [g.company_id for g in guarded]
-    judgeable_ids = [g.company_id for g in guarded if g.provider not in URL_PROBE_BLIND_PROVIDERS]
+    # T417: the page `asked_url` names, as SQL. A guarded row of a blind provider is asked only
+    # when that page is a job page on Greenhouse's own host, for which the prober asks the job
+    # API; an employer's own page answers 200 for a dead job, so its row is counted and left.
+    asked_page = func.coalesce(func.nullif(verified_application_url(), ""), postings.c.url)
+    cannot_ask = and_(
+        companies.c.watched.is_(True),
+        companies.c.provider.in_(tuple(URL_PROBE_BLIND_PROVIDERS)),
+        case((asked_page.regexp_match(GREENHOUSE_JOB_URL), 1), else_=0) == 0,
+    )
     # ONE company-id set, never an `OR` of two joined predicates: the OR plans as
     # `ix_postings_status_posted_at (status=?)`, the walk of every open posting that
     # `unreachable_by_the_scanner` exists to avoid, while an `IN` over this union keeps
@@ -742,12 +755,13 @@ def sweep_unwatched_deaths(
     # company set; the second is the handed-over boards, which are watched.
     url_companies = union(
         select(companies.c.id).where(companies.c.watched.is_(False), on_url_path),
-        select(companies.c.id).where(companies.c.id.in_(judgeable_ids)),
+        select(companies.c.id).where(companies.c.id.in_(guarded_ids)),
     )
     url_due = and_(
         postings.c.status == "open",
         postings.c.company_id.in_(url_companies),
         _past_ttl(cutoff),
+        ~cannot_ask,
     )
     # A candidate row of a WATCHED company is, by construction of `url_companies`, a handed-over
     # one. Selected with each row so the loop can attribute without a second query.
@@ -896,7 +910,7 @@ def sweep_unwatched_deaths(
             .limit(budget // STRUCK_RESERVE_DIVISOR)
         ).all()
         # T334 (D-705): the handed-over rows no standing lead holds, round-robin by last ask.
-        # `company_id IN` the judgeable boards restates what `url_due` and `guard_row` already
+        # `company_id IN` the guarded boards restates what `url_due` and `guard_row` already
         # say; it gives the planner a direct company seek instead of the union.
         guard_reserved = conn.execute(
             select(*row_columns)
@@ -906,7 +920,7 @@ def sweep_unwatched_deaths(
                     url_due,
                     guard_row,
                     has_url,
-                    postings.c.company_id.in_(judgeable_ids),
+                    postings.c.company_id.in_(guarded_ids),
                     ~has_a_standing_lead,
                     ~on_last_host,
                     postings.c.id.notin_(
@@ -940,15 +954,7 @@ def sweep_unwatched_deaths(
             guard_open = conn.execute(
                 select(
                     func.count().label("open_rows"),
-                    func.coalesce(
-                        func.sum(
-                            case(
-                                (companies.c.provider.in_(tuple(URL_PROBE_BLIND_PROVIDERS)), 1),
-                                else_=0,
-                            )
-                        ),
-                        0,
-                    ).label("blind"),
+                    func.coalesce(func.sum(case((cannot_ask, 1), else_=0)), 0).label("blind"),
                 )
                 .select_from(board)
                 .where(postings.c.status == "open", postings.c.company_id.in_(guarded_ids))

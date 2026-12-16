@@ -813,8 +813,10 @@ GREENHOUSE_API = "https://boards-api.greenhouse.io/v1/boards/affirm/jobs/8201469
         (200, b"<html>a wall</html>", ("unknown", "refetch_error")),
         (404, b"<html>a CDN page</html>", ("unknown", "refetch_error")),
         (429, b"{}", ("unknown", "refetch_error")),
+        (403, b"{}", ("unknown", "refetch_error")),
+        (503, b"{}", ("unknown", "refetch_error")),
     ],
-    ids=["closed", "open", "other-job", "wall", "cdn-404", "throttled"],
+    ids=["closed", "open", "other-job", "wall", "cdn-404", "throttled", "forbidden", "down"],
 )
 @pytest.mark.parametrize("host", ["job-boards.greenhouse.io", "boards.greenhouse.io"])
 @respx.mock
@@ -831,6 +833,20 @@ def test_a_hosted_greenhouse_page_is_asked_through_the_job_resource(
 
     assert not page.called
     assert (result.verdict, result.signal) == want
+
+
+@respx.mock
+def test_a_greenhouse_not_found_reached_through_a_redirect_is_not_a_death(tmp_path: Path) -> None:
+    """T417: the one answer that closes is the job resource's own 404 for the URL asked."""
+    other = "https://boards-api.greenhouse.io/v1/boards/affirm/jobs/1"
+    respx.get(GREENHOUSE_API).mock(return_value=httpx.Response(302, headers={"Location": other}))
+    respx.get(other).mock(
+        return_value=httpx.Response(404, content=b'{"status":404,"error":"Job not found"}')
+    )
+
+    result = build_prober(_settings(tmp_path))(42, GREENHOUSE_PAGE)
+
+    assert (result.verdict, result.signal) == ("unknown", "refetch_gone_after_redirect")
 
 
 @pytest.mark.parametrize(

@@ -110,6 +110,10 @@ All notable changes to this project are documented here. The format follows
   postings again.
 - **A Workday job posted with no title no longer stops its whole board from closing old jobs (T436).** Such a job counted as a
   failed read on every scan, so the board was never complete. Amcor and Copart, with about 1,500 open jobs, were the two it held.
+- **Closed jobs on emptied Greenhouse boards can now be closed (T417).** After 14 empty nights a board's open jobs are checked one
+  by one, but Greenhouse jobs were skipped because a page on an employer's own site answers 200 for a closed job. A job whose
+  page is on Greenhouse's own host is now checked through Greenhouse's job record and closes on two "not found" answers on
+  different nights. A job on an employer's own site is still left open, and so is any job whose answer is unclear.
 - **Closed jobs on boards that can no longer close them stop taking places on the shortlist (T419).** A board that has gone,
   or that is too large to read whole, never closed its old jobs, so the same dead ones were checked and withheld every night.
   Two "gone" answers on different nights now close such a job, as they already did for a job found through a search.
