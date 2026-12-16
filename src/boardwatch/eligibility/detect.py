@@ -803,6 +803,29 @@ _PREF_WORD = re.compile(
     r"(?:(?<![\w-])|(?<=__))(?:preferred|desired|desirable|bonus|nice[\s-]to[\s-]haves?|recommended)(?![\w-])",
     re.IGNORECASE,
 )
+# T428: `Ideally, you'll also have:`, the one sentence-shaped heading read as a preference. Closed
+# on the whole line: `Ideally 3 years of ...` and `Ideally located in ...` are content.
+_IDEALLY_HEADING = re.compile(
+    r"ideally,?\s+you(?:['’](?:ll|d)|\s+will|\s+would)?\s+(?:also\s+)?(?:have|bring)"
+    r"(?:\s+\(preferred\s+qualifications\))?",
+    re.IGNORECASE,
+)
+_IDEALLY = re.compile(r"ideally", re.IGNORECASE)
+# `You'll go above and beyond our minimum requirements if you...`: the list under it is extra. It
+# holds no hedge word a family reads, so `_heading_reading` gives it as `Preferred:`.
+_BEYOND_HEADING = re.compile(
+    r"you\s*(?:['’]ll|will)\s+go\s+above\s+and\s+beyond\s+our\s+minimum\s+"
+    r"(?:requirements|qualifications)\s+if\s+you(?:\s+(?:have|possess)(?:\s+an?)?)?\s*(?:\.{2,3}|…)?",
+    re.IGNORECASE,
+)
+# `Preferred Education, Experience, & Skills`: a comma list of the closed section nouns. The header
+# test never reads a line with a comma, so both the preference and the binding form are read here:
+# without the binding one, `Required Knowledge, Skills, and Abilities` would not end a preference.
+_COMMA_HEADING = re.compile(
+    rf"(?:(?P<preference>preferred|desired|desirable)|required|minimum|basic)\s+{_HEDGE_HEADING_NOUN}"
+    rf"(?:\s*,\s*{_HEDGE_HEADING_NOUN})+(?:\s*,?\s*(?:&|and)\s*{_HEDGE_HEADING_NOUN})?",
+    re.IGNORECASE,
+)
 # The whole-word `recommended` an accepted preference heading may carry, for the mixed
 # veto's tie-break and the postpositive/aligned forms below. The boundary admits the
 # word right after a `**`/`__` delimiter too: an underscore is a word char, so a plain
@@ -1008,6 +1031,10 @@ def _classify_heading_line(line: str) -> str | None:
     # must win over the leading-label fallback that used to resurrect it (the colon hole).
     if _BARE_SUBLABEL.match(inner) is not None and _LABEL_BINDS.search(inner) is None:
         return "sublabel"
+    if _IDEALLY_HEADING.fullmatch(inner) or _BEYOND_HEADING.fullmatch(inner):
+        return "preference"
+    if (listed := _COMMA_HEADING.fullmatch(inner)) is not None:
+        return "preference" if listed["preference"] else "terminator"
     # MIXED before preference, in either order: a heading that names both a preference
     # and an explicit mandatory category grants nothing. `Requirements` alone is no
     # mandatory word, so `Bonus / Requirements` (H58) still hedges below. A negated
@@ -1727,9 +1754,13 @@ def _heading_reading(
     if kind == "terminator":
         return None
     if kind == "preference":
-        m = _PREF_WORD.search(text, head_offset, line_end)
+        m = _PREF_WORD.search(text, head_offset, line_end) or _IDEALLY.search(
+            text, head_offset, line_end
+        )
         if m is not None:
             return _RECOMMENDED_WORD.sub("Preferred", text[head_offset : m.end()] + ":")
+        if _BEYOND_HEADING.search(text, head_offset, line_end) is not None:
+            return "Preferred:"
         return _RECOMMENDED_WORD.sub("Preferred", _heading_text(text[head_offset:line_end]))
     return _heading_text(head_unit)
 

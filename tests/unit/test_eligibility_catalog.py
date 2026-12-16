@@ -117,7 +117,8 @@ def test_the_bundled_catalog_loads(tmp_path: Path) -> None:
         "contract_not_fte", "internship", "student_status",
     ]
     # E6: 26 -> 27, `don’t` with the typographic apostrophe (U+2019).
-    assert len(catalog.negation_cues) == 27
+    # T422: 27 -> 28, `aren’t` with the same apostrophe.
+    assert len(catalog.negation_cues) == 28
     # 2026-09-04: 57 -> 59. `total_months_minimum` and `scoped_months_minimum`: every pattern
     # above them requires `years?`, so a bar stated in months wrote no row at all.
     # 2026-09-05: 59 -> 60. `labeled_years_minimum`: every pattern above it reads left to right
@@ -134,7 +135,8 @@ def test_the_bundled_catalog_loads(tmp_path: Path) -> None:
     # D-651: 69 -> 71. `bachelor_in_field_listed`, the bare list-item degree bar whose marker is its
     # heading, and `bachelor_in_field_listed_preferred`, the carrier its hedge writes.
     # Two authorization forms, five clearance fields, seven degree forms and two date forms.
-    assert sum(len(f.patterns) for f in catalog.families) == 87
+    # T422: 87 -> 89, `master_in_field_listed_or_above` and its preferred carrier.
+    assert sum(len(f.patterns) for f in catalog.families) == 89
 
 
 def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> None:
@@ -172,13 +174,15 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # T200: +2, the two domain range twins, which carry their siblings' suppressors.
         # T221: +2, the two degree-length patterns' hedge lists.
         # D-651: +1, `bachelor_in_field_listed`'s hedge list.
-        "suppressed_by_unit": 33,
+        # T422: +1, the degree `or above` twin's hedge list.
+        "suppressed_by_unit": 34,
         # 2026-09-22 (T157): +13 sentence, one per experience pattern carrying
         # `company_side_years`. That anchor reaches only a subject BEFORE the bar;
         # `company_tenure_after_bar` is its narrow after-span complement.
         # T200: +2, the domain range twins.
         # D-651: +1, `bachelor_in_field_listed`'s alternative and who-may-apply stand-downs.
-        "suppressed_by_sentence": 31,
+        # T422: +1, the same twin's who-may-apply stand-downs.
+        "suppressed_by_sentence": 32,
         # T201: one per experience pattern carrying `company_tenure_after_bar`, the same set. A
         # credit or substitution rule whose subject is the bar ("One year of experience will be
         # credited ...") is matched at the span's end, which a sentence scope cannot express.
@@ -210,7 +214,9 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         #
         # 2026-09-05: +1, `labeled_years_minimum` implies `total_years_minimum`, so it carries
         # that value's degree-disjunction abstain rather than deciding where its twin abstains.
-        "abstain_by": 0,
+        # T422 and T426: the enrolment pattern's `one of the following` list, and the citizenship
+        # bar after "Many of our positions require ... clearance", both hedged a line before the bar.
+        "abstain_by": 2,
         # The SAME regex as two of those nine, at a different SCOPE, on the six
         # scoped/domain minimum patterns. The owner ruled that the `or` in
         # "a Bachelor's OR N years of X experience" clears the bar it joins, and the word
@@ -222,13 +228,15 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # T200: +2, the domain range twins.
         # E6: +1, `graduation_window_required`. "..., or graduated within the last 24 months"
         # opens the window for recent graduates in its own sentence only.
-        "abstain_by_sentence": 26,
+        # T422: +1, the degree twin. T426: +2, the citizenship bar and the visa-sponsorship one.
+        "abstain_by_sentence": 29,
         # T104/D-531: ALL ELEVEN document-scoped escapes moved here, so `abstain_by` above is
         # now ZERO -- the field stays in the loader for an override, but no bundled pattern
         # uses it. The pair must move together: an `abstain_by` that climbs off 0 means a new
         # pattern took the UNBOUNDED reach that finding 4 exists to remove.
         # D-651: +1, `bachelor_in_field_listed` carries the degree equivalence escape.
-        "abstain_by_adjacent": 16,
+        # T422: +1, the degree twin. T426: +1, `scoped_range_years_minimum`.
+        "abstain_by_adjacent": 18,
         "jurisdiction_map": 3,
         "consumes_cues": 4,
     }
@@ -236,7 +244,8 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
     # split-brain note: they ride on the pattern, not a module global).
     # 2026-09-04: 3 -> 4. `(no|not) (less|fewer) than` is a comparative FLOOR, and the bare
     # cue inside it used to delete the bar it introduces.
-    assert all(len(p.cue_idioms) == 4 for p in patterns)
+    # T422: 4 -> 5, `not eligible for sponsorship/we will not sponsor`, one refusal stated twice.
+    assert all(len(p.cue_idioms) == 5 for p in patterns)
 
 
 def test_an_override_wins_and_is_labelled(tmp_path: Path) -> None:

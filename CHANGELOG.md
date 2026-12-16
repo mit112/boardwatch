@@ -32,6 +32,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Requirements are read more exactly (T422, T426, T428).** Newly read: clearances, enrolment and graduation windows, contract
+  lengths, refusals to sponsor and "5 or more years" in wordings that were missed. No longer a rejection: a company's own
+  history ("with over 40 years of experience"), years that belong to an associate or high-school path beside a bachelor's
+  path with none, sponsorship for an export licence, "some positions require citizenship", another level's years
+  ("Senior Software Engineer: 5+ years"), and a list under a heading such
+  as "Ideally, you'll also have:" or "Preferred Education, Experience, & Skills".
 - **Reading a posting's requirements is about six times faster (T421).** The engine now skips a rule on every line that
   cannot contain it, which it works out from the rule itself. Results are identical. Re-reading every open posting after a
   rule change took about 50 minutes on a store of 700,000; expect well under a quarter of that.
