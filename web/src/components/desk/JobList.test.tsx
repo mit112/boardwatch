@@ -318,11 +318,11 @@ describe("JobList content", () => {
 
   it("heads each group with its count, and none when unnamed", () => {
     const groups: JobGroup[] = [
-      { label: "New since the last run", count: 2, start: 0 },
+      { label: "New from the last run", count: 2, start: 0 },
       { label: "Earlier, best first", count: 3, start: 2 },
     ];
     const { unmount } = render(<Harness rows={make(5)} groups={groups} spies={spies()} />);
-    expect(screen.getByRole("group", { name: "New since the last run, 2" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "New from the last run, 2" })).toBeTruthy();
     const earlier = screen.getByRole("group", { name: "Earlier, best first, 3" });
     expect(within(earlier).getAllByRole("option")).toHaveLength(3);
     unmount();

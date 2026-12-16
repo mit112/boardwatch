@@ -18,7 +18,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 function blockerOf(row: QueueRow): string | null {
   // Each is 24 characters or fewer: a blocker names itself, it does not explain itself.
-  if (row.status === "closed") return "Posting closed";
+  if (row.status === "closed") return "Job closed";
   if (row.verdict === "ineligible") return "Requirement not met";
   if (row.judge_verdict === "ineligible") return "Review found a blocker";
   return null;

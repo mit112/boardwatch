@@ -228,6 +228,7 @@ export interface QueueFilters {
   /** The lists, after the filters, the facets, the sort and the fold. */
   filtered: QueueRow[];
   filteredReview: QueueRow[];
+  filteredManual: QueueRow[];
   sortedApply: QueueRow[];
   sortedReview: QueueRow[];
   similarApply: ReturnType<typeof similarGroups>;
@@ -761,6 +762,7 @@ export function useQueueFilters({
     emptyHint,
     filtered,
     filteredReview,
+    filteredManual,
     sortedApply,
     sortedReview,
     similarApply,

@@ -119,7 +119,7 @@ describe("groupsOf", () => {
     const rows = [fresh(4), fresh(5), fresh(5), fresh(3), fresh(5)];
     const v = view(queueResponse(rows), "next");
     expect(groupsOf(v, 5)).toEqual([
-      { label: "New since the last run", count: 3, start: 0 },
+      { label: "New from the last run", count: 3, start: 0 },
       { label: "Earlier, best first", count: 2, start: 3 },
     ]);
     const ordered = rowsForGroups(v, 5);
@@ -130,7 +130,7 @@ describe("groupsOf", () => {
   it("omits an empty group", () => {
     const v = view(queueResponse([fresh(1), fresh(1)]), "next");
     expect(groupsOf(v, 2).map((g) => g.label)).toEqual(["Earlier, best first"]);
-    expect(groupsOf(v, 1).map((g) => g.label)).toEqual(["New since the last run"]);
+    expect(groupsOf(v, 1).map((g) => g.label)).toEqual(["New from the last run"]);
   });
 
   it("returns one unnamed group for every other list, and without a newest run", () => {

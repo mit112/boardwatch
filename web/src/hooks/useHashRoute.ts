@@ -64,7 +64,7 @@ export function useHashRoute(): [
   Route,
   (next: Route) => void,
   RouteParams,
-  (patch: Partial<RouteParams>) => void,
+  (patch: Partial<RouteParams>, replace?: boolean) => void,
 ] {
   const [state, setState] = useState(parse);
   /*
@@ -110,11 +110,18 @@ export function useHashRoute(): [
     setState({ route: next, params });
   }, []);
 
-  /** Patches ONE key without clobbering the other: opening a lead must not drop the run filter. */
-  const setParams = useCallback((patch: Partial<RouteParams>) => {
+  /** Patches ONE key without clobbering the other: opening a lead must not drop the run filter.
+   *  `replace` is for walking a list, where one history entry a job would bury the way back. */
+  const setParams = useCallback((patch: Partial<RouteParams>, replace = false) => {
     const { route } = latest.current;
     const params = { ...latest.current.params, ...patch };
-    window.location.hash = href(route, params);
+    if (replace) {
+      window.history.replaceState(window.history.state, "", href(route, params));
+      // `replaceState` fires no event, and every other reader of the route listens for one.
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    } else {
+      window.location.hash = href(route, params);
+    }
     setState({ route, params });
   }, []);
 

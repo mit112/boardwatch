@@ -182,7 +182,12 @@ export function useRecordActions({
     setData((current) =>
       current === null
         ? current
-        : { ...current, rows: current.rows.map(patch), review: current.review.map(patch) },
+        : {
+            ...current,
+            rows: current.rows.map(patch),
+            review: current.review.map(patch),
+            ...(current.manual === undefined ? {} : { manual: current.manual.map(patch) }),
+          },
     );
     setDetail((current) =>
       current === null || current.row.posting_id !== postingId

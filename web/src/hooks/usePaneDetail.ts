@@ -52,6 +52,10 @@ export interface PaneDetail {
   shownError: string | null;
   detailLoading: boolean;
   answers: Answers | null;
+  /** Why the saved answers could not be read, or `null`. */
+  answersError: string | null;
+  /** Ask for the open job's detail again after it failed. */
+  retryDetail: () => void;
   leadKnown: boolean;
   focusFollowUp: (row: QueueRow) => void;
   sideBySide: boolean;
@@ -81,6 +85,12 @@ export function usePaneDetail({
   const [detail, setDetail] = useState<QueueDetail | null>(null);
   const [detailError, setDetailError] = useState<{ id: number; message: string } | null>(null);
   const [answers, setAnswers] = useState<Answers | null>(null);
+  const [answersError, setAnswersError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retryDetail = useCallback(() => {
+    setDetailError(null);
+    setAttempt((current) => current + 1);
+  }, []);
 
   /* Whether the `lead` in the URL is a posting this queue actually holds. `false` while the queue
      is still loading, when every id is unknown. */
@@ -108,14 +118,18 @@ export function usePaneDetail({
     return () => {
       live = false;
     };
-  }, [selected, leadKnown]);
+  }, [selected, leadKnown, attempt]);
 
   useEffect(() => {
     if (selected === null || answers !== null) return;
     void getAnswers()
-      .then(setAnswers)
-      .catch(() => {
-        /* The panel shows its own loading line; a missing answers.yaml is not a page failure. */
+      .then((response) => {
+        setAnswersError(null);
+        setAnswers(response);
+      })
+      .catch((caught: unknown) => {
+        /* Not a page failure, but never an endless "Loading" either. */
+        setAnswersError(errorMessage(caught, "Your saved answers could not be read."));
       });
   }, [selected, answers]);
 
@@ -215,6 +229,8 @@ export function usePaneDetail({
     shownError,
     detailLoading,
     answers,
+    answersError,
+    retryDetail,
     leadKnown,
     focusFollowUp,
     sideBySide,

@@ -51,7 +51,7 @@ export function jobViews(queue: QueueResponse): JobView[] {
   }));
 }
 
-export const NEW_GROUP = "New since the last run";
+export const NEW_GROUP = "New from the last run";
 export const EARLIER_GROUP = "Earlier, best first";
 
 const isNew = (row: QueueRow, newestRun: number | null): boolean =>

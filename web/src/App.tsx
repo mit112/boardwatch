@@ -10,7 +10,9 @@ import { StaleViewerBanner } from "./components/StaleViewerBanner";
 import { Toaster } from "./components/Toaster";
 import { useHashRoute, type Route } from "./hooks/useHashRoute";
 import { useToasts } from "./hooks/useToasts";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { AppliedPage } from "./routes/AppliedPage";
+import { DeskPage } from "./routes/DeskPage";
 import { NeedsYouPage } from "./routes/NeedsYouPage";
 import { QueuePage } from "./routes/QueuePage";
 import { RejectedPage } from "./routes/RejectedPage";
@@ -100,6 +102,8 @@ export function App() {
   if (params.run !== null) queueQuery.set("run", String(params.run));
   if (params.lead !== null) queueQuery.set("lead", String(params.lead));
   const queueHref = queueQuery.size === 0 ? "#/queue" : `#/queue?${queueQuery.toString()}`;
+  /* Wide enough for the list, the job and its panels side by side; below it, the one-column page. */
+  const wide = useMediaQuery("(min-width: 1400px)");
   const { toasts, push, dismiss, hold, release } = useToasts();
   /*
    * True only while the queue's detail pane is the full-screen SHEET it becomes below `lg`. The
@@ -184,7 +188,11 @@ export function App() {
           resetKeys={[route]}
         >
           {route === "queue" ? (
-            <QueuePage push={push} onSheet={setSheet} />
+            wide ? (
+              <DeskPage push={push} />
+            ) : (
+              <QueuePage push={push} onSheet={setSheet} />
+            )
           ) : route === "applied" ? (
             <AppliedPage push={push} />
           ) : route === "rejected" ? (
