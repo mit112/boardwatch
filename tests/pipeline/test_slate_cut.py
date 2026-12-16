@@ -12,11 +12,13 @@ import json
 from pathlib import Path
 
 import pytest
+from sqlalchemy import update
 
 from boardwatch.core.settings import load_settings
 from boardwatch.delivery.review_gate import REVIEW_DIR
 from boardwatch.pipeline import runner
 from boardwatch.pipeline import slate_cut as sc
+from boardwatch.store import tables
 from boardwatch.store.db import get_engine
 from tests.pipeline.test_gate_stage import (
     _arm_gate_with_depth,
@@ -332,6 +334,39 @@ def test_with_the_hold_off_the_cut_keeps_the_rankers_order(
     summary, order = _in_band_world(env, tmp_path / "apps", monkeypatch, hold=False)
     assert summary.fatal is None, summary.fatal  # type: ignore[attr-defined]
     assert [lead.posting_id for lead in summary.tailored] == order[:2]  # type: ignore[attr-defined]
+
+
+@_needs_an_executable_fake
+def test_a_lead_whose_title_the_role_gate_cannot_read_takes_no_slot_from_an_in_field_one(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T425. Five survivors, two slots, all `eligible`. The lead with the unread title ranks last and
+    is the only one read in band; the lane split would file it in review, so the two slots go to the
+    ranker's first two in-field leads, whose level is `unclear`."""
+    _ready(env)
+    ids = [_seed(env, slug=f"acme-role-{n}") for n in range(5)]
+    with get_engine(env).begin() as conn:
+        conn.execute(
+            update(tables.postings).where(tables.postings.c.id == ids[0])
+            .values(title="Product Engineer", normalized_title="product engineer")
+        )
+    _arm_gate_with_depth(env, depth=5)
+    config = load_settings(data_dir=env).config_dir / "config.toml"
+    config.write_text(config.read_text() + "seniority_hold = true\n", encoding="utf-8")
+    _entry_band(env)
+    monkeypatch.setenv("GATE_FAKE_MODE", "ok")
+    monkeypatch.setenv("GATE_FAKE_SENIORITY", "unclear")
+    monkeypatch.setenv("GATE_FAKE_SENIORITY_YES_LAST", "1")
+    summary = _depth_pipeline(env, tmp_path / "apps", top_n=2)
+    assert summary.fatal is None, summary.fatal
+
+    rows = _file(tmp_path / "apps")["survivors"]
+    order = _gate_row_order(env)
+    assert order[-1] == ids[0]
+    assert [(r["role"], r["seniority_fit"]) for r in rows] == (  # type: ignore[index]
+        [("in_field", "unclear")] * 4 + [("uncertain", "yes")]
+    )
+    assert [lead.posting_id for lead in summary.tailored] == order[:2]
 
 
 @_needs_an_executable_fake
