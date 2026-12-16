@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Icon } from "./components/Icon";
 import { effectiveTheme, setTheme } from "./lib/theme";
@@ -8,36 +8,60 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PipelineHealthStrip } from "./components/PipelineHealthStrip";
 import { StaleViewerBanner } from "./components/StaleViewerBanner";
 import { Toaster } from "./components/Toaster";
-import { useHashRoute } from "./hooks/useHashRoute";
+import { useHashRoute, type Route } from "./hooks/useHashRoute";
 import { useToasts } from "./hooks/useToasts";
+import { useMediaQuery } from "./hooks/useMediaQuery";
 import { AppliedPage } from "./routes/AppliedPage";
+import { DeskPage } from "./routes/DeskPage";
 import { NeedsYouPage } from "./routes/NeedsYouPage";
 import { QueuePage } from "./routes/QueuePage";
 import { RejectedPage } from "./routes/RejectedPage";
 import { RunsPage } from "./routes/RunsPage";
 
-function NavTab({
-  label,
-  active,
-  onClick,
+/*
+ * Real links, not buttons: each is the address of its view, so it can be opened in a new tab or
+ * copied. `useHashRoute` reads the fragment, and `api/token.ts` reads any fragment that does not
+ * start with "/" as a bearer token, so every href here starts with "#/" and never with a bare word.
+ */
+const TITLES: Record<Route, string> = {
+  queue: "Jobs",
+  applied: "Applied",
+  rejected: "Filtered out",
+  runs: "Runs",
+  needs: "Needs you",
+};
+
+function NavLink({
+  route,
+  current,
+  href,
+  go,
 }: {
-  label: string;
-  active: boolean;
-  onClick: () => void;
+  route: Route;
+  current: Route;
+  href: string;
+  go: (route: Route) => void;
 }) {
+  const active = route === current;
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <a
+      href={href}
+      onClick={(event) => {
+        // A plain click routes at once, as the buttons did (the hash event lands a turn later);
+        // a modified click or a middle click is left to the browser, so "open in new tab" works.
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        go(route);
+      }}
       aria-current={active ? "page" : undefined}
-      className={`min-h-11 rounded-sm px-2.5 text-sm sm:px-3 transition-colors duration-[120ms] ease-snap ${
+      className={`inline-flex min-h-8 items-center rounded-sm px-3 text-sm whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg ${
         active
-          ? "bg-surface-2 font-semibold text-fg shadow-[inset_0_-2px_0_0_var(--color-primary)]"
-          : "font-medium text-fg-2 hover:bg-surface-2 hover:text-fg"
+          ? "bg-surface-3 font-medium text-fg"
+          : "text-fg-2 hover:bg-surface-2 hover:text-fg"
       }`}
     >
-      {label}
-    </button>
+      {TITLES[route]}
+    </a>
   );
 }
 
@@ -60,7 +84,7 @@ function ThemeToggle() {
         setTheme(next);
         setDark(next === "dark");
       }}
-      className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-sm text-fg-2 transition-colors duration-150 ease-in-out hover:bg-surface-2 hover:text-fg"
+      className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-sm text-fg-2 transition-colors duration-150 ease-in-out hover:bg-surface-2 hover:text-fg"
     >
       <Icon name={dark ? "sun" : "moon"} size={18} />
     </button>
@@ -68,7 +92,18 @@ function ThemeToggle() {
 }
 
 export function App() {
-  const [route, setRoute] = useHashRoute();
+  const [route, setRoute, params] = useHashRoute();
+  useEffect(() => {
+    document.title = `${TITLES[route]} · boardwatch`;
+  }, [route]);
+  // The queue link carries the remembered run and lead, as `setRoute` did: a bare `#/queue` would
+  // drop the open job on the way back from Runs.
+  const queueQuery = new URLSearchParams();
+  if (params.run !== null) queueQuery.set("run", String(params.run));
+  if (params.lead !== null) queueQuery.set("lead", String(params.lead));
+  const queueHref = queueQuery.size === 0 ? "#/queue" : `#/queue?${queueQuery.toString()}`;
+  /* Wide enough for the list, the job and its panels side by side; below it, the one-column page. */
+  const wide = useMediaQuery("(min-width: 1400px)");
   const { toasts, push, dismiss, hold, release } = useToasts();
   /*
    * True only while the queue's detail pane is the full-screen SHEET it becomes below `lg`. The
@@ -101,35 +136,22 @@ export function App() {
       >
         Skip to content
       </button>
-      <header inert={sheet} className="z-30 border-b border-divider bg-surface roomy:sticky roomy:top-0">
-        <div className="mx-auto grid max-w-[100rem] grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 px-4 py-2 sm:px-6 roomy:grid-cols-[auto_1fr_auto] roomy:py-3">
-          <span className="col-start-1 row-start-1 flex items-center gap-2 text-base font-bold text-fg">
-            <span aria-hidden="true" className="size-2.5 rounded-full bg-primary" />
-            boardwatch
-          </span>
-          <nav aria-label="Views" className="col-span-2 row-start-2 flex flex-wrap items-center gap-x-1 roomy:col-span-1 roomy:col-start-2 roomy:row-start-1">
-            <NavTab
-              label="Jobs"
-              active={route === "queue"}
-              onClick={() => {
-                setRoute("queue");
-              }}
-            />
-            <NavTab label="Needs you" active={route === "needs"} onClick={() => setRoute("needs")} />
-            <NavTab label="Applied" active={route === "applied"} onClick={() => setRoute("applied")} />
-            <NavTab label="Filtered out" active={route === "rejected"} onClick={() => setRoute("rejected")} />
-            <NavTab
-              label="Runs"
-              active={route === "runs"}
-              onClick={() => {
-                setRoute("runs");
-              }}
-            />
+      <header inert={sheet} className="z-30 box-border h-12 border-b border-frame bg-surface roomy:sticky roomy:top-0">
+        <div className="flex h-full items-center gap-4 px-4 sm:px-6">
+          <span className="text-sm font-semibold text-fg">boardwatch</span>
+          <nav aria-label="Views" className="flex items-center gap-1">
+            <NavLink route="queue" current={route} href={queueHref} go={setRoute} />
+            <NavLink route="applied" current={route} href="#/applied" go={setRoute} />
+            <NavLink route="rejected" current={route} href="#/rejected" go={setRoute} />
+            <NavLink route="runs" current={route} href="#/runs" go={setRoute} />
+            {/* Kept as a tab: whether it has anything in it is not known here without a request of its own. */}
+            <NavLink route="needs" current={route} href="#/needs" go={setRoute} />
           </nav>
-          {/* Dev-only by construction: `FIXTURE_MODE` is always false in a production build, so
-              the `import.meta.env.DEV` literal folds this badge — and its mention of the fixture
-              directory — out of the shipped bundle rather than leaving it as unreachable text. */}
-          <span className="col-start-2 row-start-1 flex items-center gap-2 roomy:col-start-3">
+          <span className="ml-auto flex min-w-0 items-center gap-3">
+            <PipelineHealthStrip />
+            {/* Dev-only by construction: `FIXTURE_MODE` is always false in a production build, so
+                the `import.meta.env.DEV` literal folds this badge — and its mention of the fixture
+                directory — out of the shipped bundle rather than leaving it as unreachable text. */}
             {import.meta.env.DEV && FIXTURE_MODE ? (
               <span
                 className="rounded-sm bg-surface-2 px-2 py-1 text-xs text-fg-2"
@@ -143,14 +165,16 @@ export function App() {
         </div>
       </header>
 
-      {/* Under the header and inert with it while the sheet is up: it is page-level advice, and
-          covered by the sheet like everything else the reader cannot reach there. */}
+      {/* Inert with the header while the sheet is up: page-level advice the sheet covers. */}
       <div inert={sheet}>
-        <PipelineHealthStrip />
         <StaleViewerBanner />
       </div>
 
-      <main id="view" tabIndex={-1} className="mx-auto max-w-[100rem] px-4 py-6 sm:px-6 sm:py-8">
+      <main
+        id="view"
+        tabIndex={-1}
+        className={route === "queue" ? "" : "mx-auto max-w-[100rem] px-4 py-6 sm:px-6 sm:py-8"}
+      >
         {/*
           * Wraps the route SWITCH, not the header — so a view that fails to draw leaves the nav
           * above it working, and the reader's way out is the tab they already know. `resetKeys`
@@ -159,12 +183,16 @@ export function App() {
           */}
         <ErrorBoundary
           title="This view could not be drawn."
-          hint="The tabs above still work, so the other view is one click away. Drawing this one again is worth a try — it reloads from the server either way, and nothing in the queue was changed by the failure."
+          hint="The links above still work, so the other view is one click away. Drawing this one again is worth a try — it reloads from the server either way, and nothing in the queue was changed by the failure."
           action="Draw this view again"
           resetKeys={[route]}
         >
           {route === "queue" ? (
-            <QueuePage push={push} onSheet={setSheet} />
+            wide ? (
+              <DeskPage push={push} />
+            ) : (
+              <QueuePage push={push} onSheet={setSheet} />
+            )
           ) : route === "applied" ? (
             <AppliedPage push={push} />
           ) : route === "rejected" ? (

@@ -41,7 +41,7 @@ export function Withdrawals({ refresh }: { refresh?: unknown }) {
 
   return (
     <section aria-label="Withdrawals" className="rounded-md bg-surface p-4">
-      <h2 className="text-base text-fg">Withdrawals</h2>
+      <h2 className="text-sm text-fg">Withdrawals</h2>
       <p className="mt-1 text-sm text-fg-2">
         {rows.length} withdrawn across {companies}{" "}
         {companies === 1 ? "company" : "companies"}: {after} pulled back after

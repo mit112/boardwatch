@@ -162,7 +162,7 @@ export function JdChanges({ refresh }: { refresh?: unknown }) {
 
   return (
     <section id={JD_CHANGES_ID} tabIndex={-1} aria-label="JD changes" className="rounded-md bg-surface p-4">
-      <h2 className="text-base text-fg">JD changed after building or applying</h2>
+      <h2 className="text-sm text-fg">JD changed after building or applying</h2>
 
       <h3 className="mt-3 text-sm text-fg">Changed after the résumé was built</h3>
       <p className="mt-1 text-sm text-fg-2">

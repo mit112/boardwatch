@@ -53,7 +53,7 @@ export function PostingLifetime() {
 
   return (
     <section aria-label="Posting lifetime" className="rounded-md bg-surface p-4">
-      <h2 className="text-base text-fg">Posting lifetime</h2>
+      <h2 className="text-sm text-fg">Posting lifetime</h2>
       <p className="mt-1 text-sm text-fg-2">
         {formatCount(data.closed.count)} closed postings: median life {days(data.closed.median_days)}
         , 90th percentile {days(data.closed.p90_days)}. Median time from first seen to applied{" "}

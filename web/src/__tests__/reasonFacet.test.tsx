@@ -74,8 +74,8 @@ describe("the reason facet", () => {
       "button",
     );
     expect(chips.map((chip) => chip.getAttribute("aria-label"))).toEqual([
-      "not evaluated 3 — show only these",
-      "role unconfirmed 2 — show only these",
+      "Not evaluated yet 3 — show only these",
+      "Not sure it is your kind of job 2 — show only these",
     ]);
   });
 
@@ -83,7 +83,7 @@ describe("the reason facet", () => {
     render(<App />);
     await screen.findByRole("grid", { name: "No check held these back" });
 
-    fireEvent.click(screen.getByRole("button", { name: /^not evaluated 3 —/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Not evaluated yet 3 —/ }));
 
     // Selecting a reason shows the list it filters, or the page would look empty.
     expect(reviewTitles()).toEqual(["UNEVAL-A", "UNEVAL-B", "UNEVAL-C"]);
@@ -95,7 +95,7 @@ describe("the reason facet", () => {
     render(<App />);
     await screen.findByRole("grid", { name: "No check held these back" });
 
-    fireEvent.click(screen.getByRole("button", { name: /^not evaluated 3 —/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Not evaluated yet 3 —/ }));
     fireEvent.click(screen.getByRole("button", { name: /^eligible 2 —/i }));
 
     // Both filters, intersected: the uncertain unevaluated lead is gone, the role ones never were.
@@ -106,23 +106,23 @@ describe("the reason facet", () => {
     render(<App />);
     await screen.findByRole("grid", { name: "No check held these back" });
 
-    fireEvent.click(screen.getByRole("button", { name: /^not evaluated 3 —/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Not evaluated yet 3 —/ }));
 
     // Computed before the facet, exactly like the verdict cells: `role unconfirmed` must not have
     // dropped to zero just because the list it counts is currently filtered away.
-    expect(screen.getByRole("button", { name: /^role unconfirmed 2 —/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Not sure it is your kind of job 2 —/ })).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: /^not evaluated 3 —/ }).getAttribute("aria-pressed"),
+      screen.getByRole("button", { name: /^Not evaluated yet 3 —/ }).getAttribute("aria-pressed"),
     ).toBe("true");
   });
 
   it("clears on a second click, showing every held job again", async () => {
     render(<App />);
     await screen.findByRole("grid", { name: "No check held these back" });
-    fireEvent.click(screen.getByRole("button", { name: /^not evaluated 3 —/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Not evaluated yet 3 —/ }));
     expect(reviewTitles()).toHaveLength(3);
 
-    fireEvent.click(screen.getByRole("button", { name: /^not evaluated 3 — showing only these/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Not evaluated yet 3 — showing only these/ }));
 
     expect(reviewTitles()).toHaveLength(5);
   });

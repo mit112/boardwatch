@@ -233,6 +233,11 @@ export interface QueueRow {
    */
   judge_seniority_above_band?: boolean;
   /**
+   * T430. The owner said this job is not above their level, so neither seniority reading holds it.
+   * Optional because a viewer older than the field omits it, and then nothing was said.
+   */
+  marked_not_senior?: boolean;
+  /**
    * The QUOTED question from the Greenhouse application form that holds this lead, or `null`.
    *
    * Optional on the wire for exactly the reason `judge_seniority_above_band` above is: `boardwatch
@@ -672,6 +677,8 @@ export type MarkOutcome =
   | "unreported"
   | "manual"
   | "unmanual"
+  | "not_senior"
+  | "senior"
   | "follow_up_set"
   | "follow_up_cleared";
 

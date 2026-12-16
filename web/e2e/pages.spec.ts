@@ -55,7 +55,7 @@ test("the two seeded applications show with their dates", async ({ page, viewer 
   await page.goto(viewer.url);
   // The queue first: what happens to a click during the first load is not this test's subject.
   await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Applied" }).click();
+  await page.getByRole("link", { name: "Applied" }).click();
 
   const today = byCompany.get("Acme h1");
   const earlier = byCompany.get("Acme h2");
@@ -86,7 +86,7 @@ test("a status move, a note and a follow-up survive a reload and match the API",
 
   await page.goto(viewer.url);
   await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Applied" }).click();
+  await page.getByRole("link", { name: "Applied" }).click();
   const row = appliedRow(page, "Acme h1");
   await expect(row.getByText("Data Engineer", { exact: true })).toBeVisible();
 
@@ -189,7 +189,7 @@ test("the newest run has no funnel, so the page falls back and says the thin one
   viewer,
 }) => {
   await page.goto(viewer.url);
-  await page.getByRole("button", { name: "Runs" }).click();
+  await page.getByRole("link", { name: "Runs" }).click();
 
   await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
   // Run 2 is newest and has no funnel artifact; run 1's file is thin on purpose.
@@ -334,7 +334,7 @@ test("a full funnel draws every stage, and an unmeasured stage never reads as ze
   });
 
   await page.goto(viewer.url);
-  await page.getByRole("button", { name: "Runs" }).click();
+  await page.getByRole("link", { name: "Runs" }).click();
 
   await expect(
     page.getByText(
@@ -444,7 +444,7 @@ test("a 401 mid-session shows the documented message and forgets the token", asy
       body: JSON.stringify({ error: "unauthorized" }),
     });
   });
-  await page.getByRole("button", { name: "Applied" }).click();
+  await page.getByRole("link", { name: "Applied" }).click();
 
   await expect(
     page.getByRole("heading", { name: "Your applied history could not be loaded." }),
@@ -472,26 +472,26 @@ test("every page reached through the navigation logs no console error and throws
   await page.goto(viewer.url);
   await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Needs you" }).click();
+  await page.getByRole("link", { name: "Needs you" }).click();
   await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
   await expect(page.getByText("Loading items to review…")).toBeHidden();
 
-  await page.getByRole("button", { name: "Applied" }).click();
+  await page.getByRole("link", { name: "Applied" }).click();
   await expect(page.getByText("Acme h1", { exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Filtered out" }).click();
+  await page.getByRole("link", { name: "Filtered out" }).click();
   await expect(
     page.getByText("No delivered job has been filtered out right now."),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Runs" }).click();
+  await page.getByRole("link", { name: "Runs" }).click();
   await expect(
     page
       .getByRole("alert")
       .getByRole("heading", { name: "The funnel for run 1 can't be drawn." }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Jobs" }).click();
+  await page.getByRole("link", { name: "Jobs" }).click();
   await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
 
   // The one documented 404: the newest run has no funnel artifact stored.

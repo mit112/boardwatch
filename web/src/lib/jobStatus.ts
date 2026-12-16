@@ -22,10 +22,10 @@ import { isSafeHttpUrl } from "./format";
  */
 
 /** `ok` is only ever "a check came back clear". `quiet` is "nothing was said", never "all clear". */
-export type Tone = "ok" | "warn" | "bad" | "quiet";
+export type Tone = "ok" | "unknown" | "bad" | "quiet";
 
 /** Words for a tone's glyph. A mark is never carried by colour alone (SC 1.4.1). */
-export const TONE_GLYPH: Record<Tone, string> = { ok: "✓", warn: "?", bad: "✕", quiet: "–" };
+export const TONE_GLYPH: Record<Tone, string> = { ok: "", unknown: "–", bad: "✕", quiet: "–" };
 
 export interface Mark {
   label: string;
@@ -49,73 +49,71 @@ export const REASON_PLAIN: Record<ReviewReason, { next: string; detail: string }
   eligibility_unconfirmed: {
     next: "Check work authorization or clearance",
     detail:
-      "A work-authorization or clearance rule could not decide this either way. That is not a finding that you are ineligible — read what the posting says before spending time on it.",
+      "A work-authorization or clearance rule could not decide. That does not mean you are ineligible. Read the job text.",
   },
   experience_requirement: {
     next: "Check the experience requirement",
     detail:
-      "The posting states an experience requirement that your profile does not confirm you meet. It may well be satisfied — the rules cannot tell — so read the line below.",
+      "The job asks for experience your profile does not confirm. You may meet it; the rules cannot tell.",
   },
   form_question_hard_stop: {
-    next: "Application form has a hard-stop question",
+    next: "Form has a hard-stop question",
     detail:
-      "The employer's application form asks a citizenship or export-control question that the job description never mentions. Read the quoted question before you apply.",
+      "The application form asks a citizenship or export-control question the job text never mentions. Read it before you apply.",
   },
   ineligible_verdict: {
     next: "Rules found a blocker",
-    detail: "The rules engine found a blocker. The quoted evidence shows what it read.",
+    detail: "The rules found a blocker. The quote shows what they read.",
   },
   judged_ineligible_verdict: {
     next: "Independent review found a blocker",
     detail:
-      "An independent read of the job description found a blocker, while the rules engine did not. Read the quoted evidence and decide.",
+      "An independent read found a blocker that the rules did not. Read the quote and decide.",
   },
   no_requirements_found: {
-    next: "No requirements extracted — read the posting",
+    next: "No requirements found. Read the job",
     detail:
-      "No requirements could be extracted from this description, so nothing was checked. That says nothing about the job itself — read the posting.",
+      "No requirements could be read from this text, so nothing was checked. That says nothing about the job.",
   },
   non_us_location: {
     next: "Location is outside the US",
-    detail: "The location check confirmed a location outside the US.",
+    detail: "The location is outside the US.",
   },
   provider_employment_type: {
     next: "May not be full-time",
     detail:
-      "The job board's own employment-type field says this is not a full-time role, though the description says nothing that could be quoted. Check the posting.",
+      "The job board lists this as not full-time; the job text does not say. Check it.",
   },
   revised_since_build: {
-    next: "Posting changed after your résumé was built",
+    next: "Job changed after your résumé was built",
     detail:
-      "The employer revised this posting after the résumé was prepared for it. Read the current description and check the résumé still fits.",
+      "The employer changed this job after your résumé was made. Read it and check the résumé still fits.",
   },
   role_gate_unmeasured: {
-    next: "Role not checked — no role list set up",
-    detail:
-      "No role list is configured, so the role check could not read this title. That is not a judgement about the role.",
+    next: "Role not checked: no role list set up",
+    detail: "No role list is set up, so the title was not read. That is not a judgement about the role.",
   },
   role_unconfirmed: {
-    next: "Check that the role is software",
+    next: "Not sure it is your kind of job",
     detail:
-      "The role check would not positively call this title software. That is an abstain, not a veto — the job may be exactly what you want.",
+      "The role check would not call this title the kind of job you asked for. It is not a veto; the job may suit you.",
   },
   role_vetoed: {
-    next: "Role check flagged the title",
-    detail: "The role check flagged this title. The detail below says which words it matched.",
+    next: "Not the kind of job you asked for",
+    detail: "The role check ruled this title out. The detail below says which words matched.",
   },
   seniority_above_band: {
     next: "Title may be above your target level",
-    detail: "The title reads as more senior than the level you are targeting.",
+    detail: "The title reads as more senior than your target level.",
   },
   seniority_judged_above_band: {
     next: "Description reads senior",
     detail:
-      "The title looks entry-level, but an independent read of the description describes a more senior role. Read it before applying.",
+      "The title looks entry-level, but the description reads as a more senior role. Read it before applying.",
   },
   unevaluated: {
     next: "Not evaluated yet",
-    detail:
-      "Nothing has evaluated this job yet, so no requirement has been checked. A later run may fix that on its own.",
+    detail: "Nothing has checked this job yet. A later run may.",
   },
 };
 
@@ -126,13 +124,13 @@ export const REASON_PLAIN: Record<ReviewReason, { next: string; detail: string }
 export function requirementsMark(verdict: Verdict | null | undefined): Mark {
   switch (verdict) {
     case "eligible":
-      return { label: "Rules found no blocker", tone: "ok" };
+      return { label: "No blocker found", tone: "ok" };
     case "uncertain":
-      return { label: "Some requirements aren’t confirmed", tone: "warn" };
+      return { label: "Some requirements not confirmed", tone: "unknown" };
     case "ineligible":
       return { label: "Rules found a blocker", tone: "bad" };
     default:
-      return { label: "Requirements not assessed yet", tone: "quiet" };
+      return { label: "Requirements not checked yet", tone: "quiet" };
   }
 }
 
@@ -140,9 +138,9 @@ export function requirementsMark(verdict: Verdict | null | undefined): Mark {
 export function reviewMark(verdict: Verdict | null | undefined): Mark {
   switch (verdict) {
     case "eligible":
-      return { label: "Independent review found no blocker", tone: "ok" };
+      return { label: "Independent review: no blocker found", tone: "ok" };
     case "uncertain":
-      return { label: "Independent review is unsure", tone: "warn" };
+      return { label: "Independent review is unsure", tone: "unknown" };
     case "ineligible":
       return { label: "Independent review found a blocker", tone: "bad" };
     default:
@@ -157,18 +155,18 @@ export function availabilityMark(status: QueueRow["status"] | null | undefined):
     case "open":
       return { label: "Listed as open", tone: "quiet" };
     case "closed":
-      return { label: "Posting is closed", tone: "bad" };
+      return { label: "Job is closed", tone: "bad" };
     case "unverifiable":
-      return { label: "Posting availability hasn’t been verified", tone: "warn" };
+      return { label: "Not checked if still open", tone: "unknown" };
     default:
-      return { label: "Availability unknown", tone: "quiet" };
+      return { label: "Not known if open", tone: "quiet" };
   }
 }
 
 export function materialsMark(pdfAvailable: boolean | null | undefined): Mark {
   return pdfAvailable === true
-    ? { label: "Résumé ready", tone: "ok" }
-    : { label: "No résumé built for this job", tone: "warn" };
+    ? { label: "Ready", tone: "ok" }
+    : { label: "No résumé built", tone: "unknown" };
 }
 
 /**
@@ -191,7 +189,7 @@ function disagreementMark(row: Pick<QueueRow, "verdict" | "judge_verdict">): Mar
   const gate = reviewMark(row.judge_verdict).label;
   return {
     label: `${rules}; ${gate.charAt(0).toLowerCase()}${gate.slice(1)}`,
-    tone: row.verdict === "ineligible" || row.judge_verdict === "ineligible" ? "bad" : "warn",
+    tone: row.verdict === "ineligible" || row.judge_verdict === "ineligible" ? "bad" : "unknown",
     coversDisagreement: true,
   };
 }
@@ -205,7 +203,7 @@ function disagreementMark(row: Pick<QueueRow, "verdict" | "judge_verdict">): Mar
  * is a row with nothing to flag, and the detail pane still shows every reading.
  */
 export function rowNote(row: QueueRow): Mark | null {
-  if (row.status === "closed") return { label: "Posting is closed", tone: "bad" };
+  if (row.status === "closed") return { label: "Job is closed", tone: "bad" };
   if (row.review_reason != null && row.review_reason in REASON_PLAIN) {
     return {
       label: REASON_PLAIN[row.review_reason].next,
@@ -215,13 +213,13 @@ export function rowNote(row: QueueRow): Mark | null {
         row.review_reason === "role_vetoed" ||
         row.review_reason === "non_us_location"
           ? "bad"
-          : "warn",
+          : "unknown",
     };
   }
   /* The body-seniority reading on an apply-lane job, where nothing else carries it while the hold
      that would act on it is off. A recorded reading nobody can see is a monitoring failure. */
   if (row.judge_seniority_above_band === true) {
-    return { label: REASON_PLAIN.seniority_judged_above_band.next, tone: "warn" };
+    return { label: REASON_PLAIN.seniority_judged_above_band.next, tone: "unknown" };
   }
   const differ = disagreementMark(row);
   if (differ !== null) return differ;
@@ -354,15 +352,15 @@ export function whatToCheck(detail: QueueDetail): CheckItem[] {
     items.push({
       key: "closed",
       tone: "bad",
-      headline: "The employer has taken this posting down",
-      body: "It is no longer open on the board, so there is nothing to apply to.",
+      headline: "The employer took this job down",
+      body: "It is no longer open, so there is nothing to apply to.",
     });
   }
 
   if (row.review_reason != null && row.review_reason in REASON_PLAIN) {
     items.push({
       key: `reason:${row.review_reason}`,
-      tone: rowNote(row)?.tone ?? "warn",
+      tone: rowNote(row)?.tone ?? "unknown",
       headline: REASON_PLAIN[row.review_reason].next,
       body:
         row.review_reason === "role_vetoed" && row.off_target_reason != null
@@ -380,20 +378,20 @@ export function whatToCheck(detail: QueueDetail): CheckItem[] {
   if (row.judge_seniority_above_band === true && row.review_reason !== "seniority_judged_above_band") {
     items.push({
       key: "seniority-body",
-      tone: "warn",
+      tone: "unknown",
       headline: REASON_PLAIN.seniority_judged_above_band.next,
-      body: `${REASON_PLAIN.seniority_judged_above_band.detail} The hold that would act on this is off, so the job is not held for review.`,
+      body: `${REASON_PLAIN.seniority_judged_above_band.detail} The hold for this is off, so the job is not held.`,
     });
   }
 
   for (const item of classified.unconfirmed) {
     items.push({
       key: `unconfirmed:${item.rule ?? ""}:${item.requirement}`,
-      tone: "warn",
+      tone: "unknown",
       headline: `Check: ${item.requirement}`,
       body:
         item.rationale ??
-        "The rules could not confirm this either way, so it is neither met nor unmet.",
+        "The rules could not tell if this is met.",
       quote: item.quote,
     });
   }
@@ -408,43 +406,43 @@ export function whatToCheck(detail: QueueDetail): CheckItem[] {
   ) {
     items.push({
       key: "rules-unsure",
-      tone: "warn",
+      tone: "unknown",
       headline: requirementsMark("uncertain").label,
-      body: "The rules could not settle every requirement, and no single requirement is listed for it. Read the description before applying.",
+      body: "The rules could not settle every requirement. Read the job text before applying.",
     });
   }
 
   if (reviewsDiffer(row)) {
     items.push({
       key: "differ",
-      tone: "warn",
+      tone: "unknown",
       headline: "The rules and the independent review read this differently",
       body: `${requirementsMark(row.verdict).label}; ${reviewMark(row.judge_verdict).label.toLowerCase()}. Both readings are under “Why this status?”.`,
     });
   } else if (row.judge_verdict === "uncertain" && row.review_reason == null) {
     items.push({
       key: "judge-unsure",
-      tone: "warn",
+      tone: "unknown",
       headline: reviewMark("uncertain").label,
-      body: "It read the description and could not decide. Read the description before applying.",
+      body: "It read the job text and could not decide. Read it before applying.",
     });
   }
 
   if (row.status === "unverifiable") {
     items.push({
       key: "unverifiable",
-      tone: "warn",
+      tone: "unknown",
       headline: availabilityMark("unverifiable").label,
-      body: "Nothing scans this company’s board, so there is no way to tell whether the posting is still open. Open the application to find out.",
+      body: "Nothing watches this company’s board. Open the application to see if it is still open.",
     });
   }
 
   if (row.thin_jd) {
     items.push({
       key: "thin",
-      tone: "warn",
+      tone: "unknown",
       headline: "The description is very short",
-      body: "Résumé keyword coverage could not be worked out from it. Read the posting itself.",
+      body: "Résumé keywords could not be checked against it. Read the job text.",
     });
   }
 
@@ -464,7 +462,7 @@ export function nothingFlaggedSentence(row: QueueRow, requirementsSeen: number):
     return `Nothing flagged: the rules found no blocker ${gate}`.trim() + ".";
   }
   if (requirementsSeen === 0) {
-    return "Nothing flagged — but no requirements were extracted from this posting, so nothing was actually checked. Read the description.";
+    return "Nothing flagged, but no requirements were found, so nothing was checked. Read the job text.";
   }
   return "Nothing flagged.";
 }

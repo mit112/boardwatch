@@ -265,7 +265,7 @@ export function GapsPanel() {
   return (
     <section aria-label="Skill gaps" className="rounded-md bg-surface p-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <h3 className="text-base text-fg">Skill gaps</h3>
+        <h3 className="text-sm text-fg">Skill gaps</h3>
         <label className="flex items-center gap-2 text-sm text-fg-2">
           Window
           <select

@@ -61,7 +61,7 @@ const SHARED_MATCH_MEDIA: typeof window.matchMedia = window.matchMedia.bind(wind
 
 function installMatchMedia(matches: boolean): void {
   window.matchMedia = vi.fn((media: string) => ({
-    matches,
+    matches: matches && media !== "(min-width: 1400px)",
     media,
     onchange: null,
     addEventListener: () => undefined,
