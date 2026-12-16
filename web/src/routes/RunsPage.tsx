@@ -204,7 +204,7 @@ function GateBand({ funnel }: { funnel: RunFunnel }) {
         {cells.map(([label, value, emphasis]) => (
           <div key={label} className="flex min-w-32 flex-col gap-1 px-4 py-3">
             <dt className="label-micro text-fg-3">{label}</dt>
-            <dd className={`text-lg tabular-nums ${emphasis ? "text-fg" : "text-fg-2"}`}>
+            <dd className={`text-base tabular-nums ${emphasis ? "text-fg" : "text-fg-2"}`}>
               {value}
             </dd>
           </div>
@@ -245,7 +245,7 @@ function CoverageBand({ funnel }: { funnel: RunFunnel }) {
       {cells.map(([label, value]) => (
         <div key={label} className="flex min-w-32 flex-col gap-1 px-4 py-3">
           <span className="label-micro text-fg-3">{label}</span>
-          <span className="text-lg text-fg-2 tabular-nums">{value}</span>
+          <span className="text-base text-fg-2 tabular-nums">{value}</span>
         </div>
       ))}
       <div className="flex flex-1 flex-col gap-1 px-4 py-3">
@@ -448,7 +448,7 @@ function RunsNotice({
 }) {
   return (
     <section role="alert" className="max-w-2xl rounded-md bg-surface-2 p-5">
-      <h2 className="text-base text-fg">{title}</h2>
+      <h2 className="text-sm text-fg">{title}</h2>
       <p className="mt-1 text-sm text-fg-2">{body}</p>
       {actions.length === 0 ? null : (
         <div className="mt-4 flex flex-wrap gap-2">
@@ -675,7 +675,7 @@ export function RunsPage() {
               ).map(([label, value, emphasis]) => (
                 <div key={label} className="flex min-w-28 flex-col gap-1 px-4 py-2">
                   <dt className="label-micro text-fg-3">{label}</dt>
-                  <dd className={`text-lg tabular-nums ${emphasis ? "text-fg" : "text-fg-2"}`}>
+                  <dd className={`text-base tabular-nums ${emphasis ? "text-fg" : "text-fg-2"}`}>
                     {value}
                   </dd>
                 </div>
@@ -786,7 +786,7 @@ export function RunsPage() {
 
           <section aria-label="Run funnel">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h2 className="text-xl text-fg">Run funnel</h2>
+              <h2 className="text-lg text-fg">Run funnel</h2>
               <p className="text-sm text-fg-2">
                 Artifact v{funnel.artifact_version} · {funnel.reconciles ? "Counts reconcile" : "Counts do not reconcile"}
               </p>
@@ -806,7 +806,7 @@ export function RunsPage() {
             </ol>
           </section>
 
-          <h2 className="mt-2 text-xl text-fg">Run diagnostics</h2>
+          <h2 className="mt-2 text-lg text-fg">Run diagnostics</h2>
           <GateBand funnel={funnel} />
           <CoverageBand funnel={funnel} />
           <LanesAccordion funnel={funnel} />
@@ -822,16 +822,16 @@ export function RunsPage() {
         </>
       )}
       <section aria-labelledby="run-trends" className="mt-4 flex flex-col gap-4">
-        <h2 id="run-trends" className="text-xl text-fg">Across runs</h2>
+        <h2 id="run-trends" className="text-lg text-fg">Across runs</h2>
         <RunTrends />
         <BuildEconomics />
       </section>
       <section aria-labelledby="your-leads" className="mt-4 flex flex-col gap-4">
-        <h2 id="your-leads" className="text-xl text-fg">Your leads</h2>
+        <h2 id="your-leads" className="text-lg text-fg">Your leads</h2>
         <GapsPanel />
       </section>
       <section aria-labelledby="monitoring" className="mt-4 flex flex-col gap-4">
-        <h2 id="monitoring" className="text-xl text-fg">Sources and monitoring</h2>
+        <h2 id="monitoring" className="text-lg text-fg">Sources and monitoring</h2>
         <BoardHealth />
         <CompanyHiring />
         <CompanionHistory />

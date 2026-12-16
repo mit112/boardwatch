@@ -34,7 +34,7 @@ describe("the independent review's reading on a row", () => {
     // The load-bearing shape and the reason the field exists: the rules engine cleared this job
     // and the review did not. 42 of 390 judged jobs on the measured lane are exactly this.
     row({ verdict: "eligible", judge_verdict: "uncertain" });
-    screen.getByText("Rules found no blocker; independent review is unsure");
+    screen.getByText("No blocker found; independent review is unsure");
     // It did not replace the rules' reading with the review's, nor the reverse.
     expect(screen.queryByText("Independent review found no blocker")).toBeNull();
   });

@@ -71,7 +71,7 @@ export function OutcomesPanel({ refresh }: { refresh?: unknown }) {
   }
   if (data === null) return null;
 
-  const heading = <h3 className="text-base text-fg">Outcomes: does the score predict answers?</h3>;
+  const heading = <h3 className="text-sm text-fg">Outcomes: does the score predict answers?</h3>;
   if (data.applications === 0) {
     return (
       <section aria-label="Outcomes" className="rounded-md bg-surface p-4">

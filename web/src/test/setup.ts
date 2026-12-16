@@ -13,7 +13,8 @@ import { afterEach } from "vitest";
  */
 function stubMediaQueryList(query: string): MediaQueryList {
   return {
-    matches: true,
+    // The desk (`DeskPage`, from 1400 px) has its own tests, which answer this one for themselves.
+    matches: query !== "(min-width: 1400px)",
     media: query,
     onchange: null,
     addEventListener: () => undefined,

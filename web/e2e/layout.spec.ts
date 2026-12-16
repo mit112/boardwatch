@@ -57,7 +57,7 @@ test("no page scrolls sideways at phone, zoomed and desktop widths", async ({ pa
     await gotoQueue(page, viewer);
     for (const { tab, heading } of tabs) {
       if (tab !== "Jobs") {
-        await page.getByRole("button", { name: tab, exact: true }).click();
+        await page.getByRole("link", { name: tab, exact: true }).click();
         await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
       }
       const widths = await page.evaluate(() => ({

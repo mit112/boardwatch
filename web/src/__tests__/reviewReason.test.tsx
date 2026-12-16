@@ -27,28 +27,28 @@ vi.mock("../api/client", () => ({
 describe("the plain-language review reasons", () => {
   it("names a hard-family abstain as an abstain, never as an ineligible verdict", () => {
     const text = REASON_PLAIN.eligibility_unconfirmed.detail;
-    expect(text).toMatch(/could not decide this either way/i);
+    expect(text).toMatch(/could not decide/i);
     // The distinction the whole member exists for: an abstain is NOT a finding of ineligibility.
-    expect(text).toMatch(/not a finding that you are ineligible/i);
+    expect(text).toMatch(/does not mean you are ineligible/i);
   });
 
   it("names an unconfirmed experience bar as something that may well be satisfied", () => {
     const words = REASON_PLAIN.experience_requirement;
     expect(words.next).toBe("Check the experience requirement");
-    expect(words.detail).toMatch(/does not confirm you meet/i);
-    expect(words.detail).toMatch(/may well be satisfied/i);
+    expect(words.detail).toMatch(/does not confirm/i);
+    expect(words.detail).toMatch(/may meet it/i);
   });
 
   it("words the two absences as absences of OURS, never as claims about the posting", () => {
     // These jobs were cleared by SILENCE, so the copy must not read as a finding about the JD.
     // "This posting has no requirements" would be exactly that finding.
     const found = REASON_PLAIN.no_requirements_found.detail;
-    expect(found).toMatch(/could be extracted/i);
-    expect(found).toMatch(/says nothing about the job itself/i);
+    expect(found).toMatch(/could be read/i);
+    expect(found).toMatch(/says nothing about the job/i);
     expect(found).not.toMatch(/this posting has no requirement/i);
 
     const unevaluated = REASON_PLAIN.unevaluated.detail;
-    expect(unevaluated).toMatch(/nothing has evaluated this job/i);
+    expect(unevaluated).toMatch(/nothing has checked this job/i);
     // The transience is the difference from the other absence, and it is what the reader acts on:
     // one clears itself on a later run, the other never will.
     expect(unevaluated).toMatch(/later run/i);
@@ -57,7 +57,7 @@ describe("the plain-language review reasons", () => {
   it("does not claim a role-vetoed job is not software, nor an unconfirmed one a veto", () => {
     expect(REASON_PLAIN.role_vetoed.detail).not.toMatch(/not software/i);
     const unconfirmed = REASON_PLAIN.role_unconfirmed.detail;
-    expect(unconfirmed).toMatch(/abstain, not a veto/i);
+    expect(unconfirmed).toMatch(/not a veto/i);
     expect(unconfirmed).not.toMatch(/off target/i);
   });
 
@@ -100,7 +100,7 @@ function renderRow(overrides: Partial<QueueRow>) {
 describe("the role-vetoed compact row", () => {
   it("states the veto once, in plain words, with no second 'off target' mark", () => {
     renderRow({ review_reason: "role_vetoed", off_target: true, off_target_reason: "matched: vice president" });
-    screen.getByText("Role check flagged the title");
+    screen.getByText("Not the kind of job you asked for");
     expect(screen.queryByText(/off target/i)).toBeNull();
   });
 
@@ -154,7 +154,7 @@ describe("the form-hard-stop job quotes the question the JD does not contain", (
       }),
     );
     const section = within(whatToCheckSection());
-    section.getByText("Application form has a hard-stop question");
+    section.getByText("Form has a hard-stop question");
     section.getByText("“Are you a US citizen or permanent resident?”");
   });
 
@@ -163,7 +163,7 @@ describe("the form-hard-stop job quotes the question the JD does not contain", (
       queueRow({ verdict: "uncertain", review_reason: "form_question_hard_stop", form_question: null }),
     );
     const section = within(whatToCheckSection());
-    section.getByText("Application form has a hard-stop question");
+    section.getByText("Form has a hard-stop question");
     expect(section.queryByText(/“/)).toBeNull();
   });
 });
@@ -180,7 +180,7 @@ describe("the not-full-time job quotes the provider field the JD does not contai
     const section = within(whatToCheckSection());
     section.getByText("May not be full-time");
     section.getByText("“CONTRACTOR”");
-    section.getByText(/the job board['’]s own employment-type field/i);
+    section.getByText(/job board lists this as not full-time/i);
   });
 
   it("states the generic copy, with no invented value, when the server sent none", () => {

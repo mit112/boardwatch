@@ -31,39 +31,39 @@
  * THE VALUES BELOW ARE THE LIGHT THEME, which is the default. The dark theme is the second block
  * in `@layer base`, applied by the system preference or by an explicit `data-theme`.
  *
- * Contrast is verified by computation (WCAG 2.2 AA), never by eye — against the WORST surface a
- * token is ever painted on, not against `bg`. Checking a foreground against the page and then
- * rendering it on an elevated surface is checking a guard in a different scope from the one it
- * runs in. Ratios recorded beside each token are that worst case, over bg / surface / surface-2 /
- * surface-3, and are recomputed whenever any surface or text colour moves. Light, then dark:
+ * Contrast is verified by computation (WCAG 2.2 AA), never by eye, against the WORST surface a
+ * token is ever painted on, not against `bg`: `__tests__/contrastTokens.test.tsx` reads this file
+ * and recomputes every text/surface pair the app uses, light and dark.
  *
- *   fg 11.01 / 11.81 · fg-2 6.38 / 7.29 · fg-3 4.54 / 5.11 · accent 5.98 / 7.54
- *   ok 5.98 / 7.54 · warn 5.21 / 7.55 · bad 5.67 / 6.38 · control 3.47 / 3.09 (non-text, 3:1)
- *   on-primary on primary 7.73 / 7.92
- *
- * Warmth comes from the HUE of the surfaces and the ink, never from a lowered ratio.
+ * Ink is the accent: no blue, amber or green wash anywhere. Green (`ok`) is for one requirement
+ * confirmed met; red (`bad`) is for a confirmed blocker or a failure; the highlighter (`mark`) is
+ * for evidence marks only; `unknown` is neutral ink, never amber.
  */
 @theme {
   --color-*: initial;
   --color-transparent: transparent;
   --color-current: currentColor;
 
-  --color-bg: #f6f1e6; /* warm ivory page */
-  --color-surface: #fcfaf4; /* the working surface: lists, the detail workspace */
-  --color-surface-2: #efe8d8; /* panels and controls that sit on a surface */
-  --color-surface-3: #e6dcc7; /* hover and the open row: the strongest fill a token lands on */
-  --color-fg: #1b2a22; /* deep ink */
-  --color-fg-2: #3f4f46;
-  --color-fg-3: #566559;
-  --color-control: #68776c; /* a control's edge: clears 3:1 on every surface. Never lighten. */
-  --color-accent: #1d5a3c; /* forest: links, the selection mark, focus rings */
-  --color-primary: #1d5a3c; /* forest FILL: the one primary action per view */
-  --color-primary-strong: #154530;
-  --color-on-primary: #fbf9f2;
-  --color-ok: #1d5a3c; /* confirmed satisfied. Always beside a word and a glyph. */
-  --color-warn: #7d4e00; /* not confirmed: something to check */
-  --color-bad: #9a2a1c; /* confirmed unmet or closed */
-  --color-divider: #e0d6c0; /* decorative ONLY, never carries meaning */
+  --color-bg: #f1f1ed; /* the page ground: panels sit on it */
+  --color-surface: #ffffff; /* a panel: list, job, checks, kit */
+  --color-surface-2: #f1f1ed; /* a control or hover wash on a panel (the ground's own tone) */
+  --color-surface-3: #e9e9e6; /* the deep surface: selected row, chips, the strongest fill */
+  --color-fg: #111111; /* ink */
+  --color-fg-2: #3d3d3d;
+  --color-fg-3: #595959;
+  --color-control: #7c7c78; /* a control's edge: clears 3:1 on every surface. Never lighten. */
+  --color-accent: #111111; /* ink is the accent: links, the selection mark, focus rings */
+  --color-primary: #111111; /* ink FILL: the one primary action per view */
+  --color-primary-strong: #3d3d3d;
+  --color-on-primary: #ffffff;
+  --color-ok: #14532d; /* ONE requirement confirmed met. Never a status wash. */
+  --color-warn: #3d3d3d; /* interim alias of neutral ink; deleted with its last user (UI-22) */
+  --color-unknown: #3d3d3d; /* not known: neutral ink, never amber */
+  --color-bad: #9b1c1c; /* a confirmed blocker or a failure */
+  --color-mark: #e9f745; /* the highlighter: evidence marks only; carry meaning with the edge */
+  --color-on-mark: #111111; /* the employer's words inside the highlighter, both themes */
+  --color-divider: #d4d4cf; /* rules between items: decorative ONLY, never carries meaning */
+  --color-frame: #bdbdb8; /* a panel's or section's outer border: the heavier second line weight */
 
   /*
    * A radius LANGUAGE, three steps, and the bare `rounded` utility is deliberately gone: a corner
@@ -71,14 +71,27 @@
    * detail workspace) rather than defaulted.
    */
   --radius-*: initial;
-  --radius-sm: 0.5rem;
-  --radius-md: 0.75rem;
-  --radius-lg: 1rem;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
   --radius-full: 9999px;
 
-  /* Depth is a soft, offset, blurred shadow in the page's own ink: never a hard block, never a
-     coloured halo. `--shadow-ink` is themed below so the same token works on both grounds. */
-  --shadow-card: 0 1px 2px var(--shadow-ink), 0 14px 32px -22px var(--shadow-ink);
+  /* No shadows. The default scale is cleared (`shadow-lg` must not ship); `shadow-card` is the
+     one 1 px panel edge, so a panel keeps its border where it used to keep its lift. */
+  --shadow-*: initial;
+  --shadow-card: 0 0 0 1px var(--color-frame);
+
+  /* Type: exactly four sizes, xs 12 / sm 14 / base 17 / lg 20 px. The default scale is cleared, so
+     no fifth size exists. Body and interface text are `sm`; `base` is the employer's words. */
+  --text-*: initial;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1.0625rem;
+  --text-base--line-height: 1.5;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.3;
 
   /* Motion: three curves, no springs. Everything is 120-250ms and conveys state. */
   --ease-*: initial;
@@ -90,10 +103,9 @@
   --default-transition-duration: 150ms;
 
   /*
-   * The sticky app header's height, in ONE place. 4.3125rem = a 44px (`min-h-11`) control + `py-3`
-   * top and bottom + the 1px bottom border; it is measured, never guessed.
+   * The sticky app header's height, in ONE place: one 48 px bar, its bottom border included.
    */
-  --spacing-header: 4.3125rem;
+  --spacing-header: 3rem;
 
   /*
    * ONE sans voice. A task tool does not need a display face: headings, job facts, labels and
@@ -106,11 +118,12 @@
     ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
   --font-display: var(--font-sans);
+  /* The employer's words (the job text) are set in a serif; everything the app says is sans. */
+  --font-serif: Charter, "Iowan Old Style", Georgia, serif;
 }
 
 @layer base {
   :root {
-    --shadow-ink: rgb(54 42 18 / 0.16);
     color-scheme: light;
   }
 
@@ -122,45 +135,51 @@
    * attribute are two selectors with no way to share one rule block in plain CSS.
    */
   :root[data-theme="dark"] {
-    --color-bg: #14130f;
-    --color-surface: #1b1a15;
-    --color-surface-2: #24231c;
-    --color-surface-3: #2f2d24;
-    --color-fg: #f2ede0;
-    --color-fg-2: #c3bcaa;
-    --color-fg-3: #a49d8a;
-    --color-control: #7d7767;
-    --color-accent: #86cfa3;
-    --color-primary: #6dbd8b;
-    --color-primary-strong: #86cfa3;
-    --color-on-primary: #0e1a12;
-    --color-ok: #86cfa3;
-    --color-warn: #e7b95c;
-    --color-bad: #f09a8c;
-    --color-divider: #2c2a21;
-    --shadow-ink: rgb(0 0 0 / 0.55);
+    --color-bg: #0f0f0f;
+    --color-surface: #1d1d1d;
+    --color-surface-2: #0f0f0f;
+    --color-surface-3: #2d2d2d;
+    --color-fg: #ececec;
+    --color-fg-2: #c6c6c6;
+    --color-fg-3: #a6a6a6;
+    --color-control: #8a8a8a;
+    --color-accent: #ececec;
+    --color-primary: #ececec;
+    --color-primary-strong: #c6c6c6;
+    --color-on-primary: #121212;
+    --color-ok: #8fd6a3;
+    --color-warn: #c6c6c6;
+    --color-unknown: #c6c6c6;
+    --color-bad: #f2a49c;
+    --color-mark: #ffe27a;
+    --color-on-mark: #111111;
+    --color-divider: #383838;
+    --color-frame: #5a5a5a;
     color-scheme: dark;
   }
 
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --color-bg: #14130f;
-      --color-surface: #1b1a15;
-      --color-surface-2: #24231c;
-      --color-surface-3: #2f2d24;
-      --color-fg: #f2ede0;
-      --color-fg-2: #c3bcaa;
-      --color-fg-3: #a49d8a;
-      --color-control: #7d7767;
-      --color-accent: #86cfa3;
-      --color-primary: #6dbd8b;
-      --color-primary-strong: #86cfa3;
-      --color-on-primary: #0e1a12;
-      --color-ok: #86cfa3;
-      --color-warn: #e7b95c;
-      --color-bad: #f09a8c;
-      --color-divider: #2c2a21;
-      --shadow-ink: rgb(0 0 0 / 0.55);
+      --color-bg: #0f0f0f;
+      --color-surface: #1d1d1d;
+      --color-surface-2: #0f0f0f;
+      --color-surface-3: #2d2d2d;
+      --color-fg: #ececec;
+      --color-fg-2: #c6c6c6;
+      --color-fg-3: #a6a6a6;
+      --color-control: #8a8a8a;
+      --color-accent: #ececec;
+      --color-primary: #ececec;
+      --color-primary-strong: #c6c6c6;
+      --color-on-primary: #121212;
+      --color-ok: #8fd6a3;
+      --color-warn: #c6c6c6;
+      --color-unknown: #c6c6c6;
+      --color-bad: #f2a49c;
+      --color-mark: #ffe27a;
+      --color-on-mark: #111111;
+      --color-divider: #383838;
+      --color-frame: #5a5a5a;
       color-scheme: dark;
     }
   }
@@ -174,7 +193,7 @@
     background-color: var(--color-bg);
     color: var(--color-fg);
     font-family: var(--font-sans);
-    font-size: 0.9375rem;
+    font-size: 0.875rem;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -242,7 +261,7 @@
   }
 
   .ledger {
-    border: 1px solid var(--color-divider);
+    border: 1px solid var(--color-frame);
     border-radius: var(--radius-md);
     background: var(--color-surface);
   }

@@ -99,8 +99,8 @@ describe("render containment", () => {
     expect(await screen.findByText("This view could not be drawn.")).toBeTruthy();
     // The header sits outside the boundary, so the other view stays one click away — which is the
     // only way out this card offers the reader.
-    expect(screen.getByRole("button", { name: "Jobs" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Runs" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Jobs" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Runs" })).toBeTruthy();
   });
 
   it("keeps the queue when the detail pane throws", async () => {

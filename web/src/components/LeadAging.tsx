@@ -47,7 +47,7 @@ export function LeadAging() {
 
   return (
     <section aria-label="Lead aging" className="rounded-md bg-surface p-4">
-      <h2 className="text-base text-fg">Lead aging</h2>
+      <h2 className="text-sm text-fg">Lead aging</h2>
       <p className="mt-1 text-sm text-fg-2">
         {data.leads.toLocaleString()} delivered leads, each counted once from its first delivery;{" "}
         {data.still_waiting.toLocaleString()} have no outcome yet.

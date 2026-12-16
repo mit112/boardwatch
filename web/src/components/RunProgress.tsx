@@ -104,7 +104,7 @@ export function RunProgress() {
   if (view.kind === "unreadable") {
     return (
       <section aria-label="Run in progress" className="rounded-md bg-surface p-4">
-        <h2 className="text-base text-fg">Run in progress</h2>
+        <h2 className="text-sm text-fg">Run in progress</h2>
         <p className="mt-1 text-sm text-fg-2">
           The live run status could not be read, so whether a run is going is unknown. {view.reason}
         </p>
@@ -122,7 +122,7 @@ export function RunProgress() {
         className="flex flex-col gap-3 rounded-md border border-warn bg-surface p-4"
       >
         <div>
-          <h2 className="text-base text-fg">
+          <h2 className="text-sm text-fg">
             <span className="text-warn">Stopped:</span> {runName(status)} did not finish
           </h2>
           <p className="mt-1 text-sm text-fg-2">
@@ -142,7 +142,7 @@ export function RunProgress() {
   return (
     <section aria-label="Run in progress" className="flex flex-col gap-3 rounded-md bg-surface p-4">
       <div>
-        <h2 className="text-base text-fg">Run in progress</h2>
+        <h2 className="text-sm text-fg">Run in progress</h2>
         <p className="mt-1 text-sm text-fg-2">
           {runName(status)} started {started}
           {elapsed === null ? "" : ` · ${formatSpan(elapsed)} so far`}. Times left are each stage's

@@ -267,6 +267,12 @@ export const getRejected = (): Promise<RejectedResponse> =>
   request<RejectedResponse>("/api/rejected");
 
 /** Record — or withdraw — the owner's disagreement with a lead's rejection. Moves nothing. */
+/** "This is not above my level" (T430), and its undo. Answered by an older server with a 404. */
+export const markNotSenior = (postingId: number): Promise<SkipResponse> =>
+  request<SkipResponse>(`/api/queue/${String(postingId)}/not-senior`, "POST");
+export const unmarkNotSenior = (postingId: number): Promise<SkipResponse> =>
+  request<SkipResponse>(`/api/queue/${String(postingId)}/senior`, "POST");
+
 export const disputeRejection = (postingId: number): Promise<DisputeResponse> =>
   request<DisputeResponse>(`/api/queue/${String(postingId)}/disputed`, "POST");
 

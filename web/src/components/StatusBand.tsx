@@ -101,7 +101,7 @@ function Metric({
           `eligible` are the two figures the owner opens the page to read; the rest of the row is
           context for them, and a band where every cell shouts equally has no headline at all. */}
       <span
-        className={`font-display tabular-nums ${emphasis ? "text-4xl leading-none" : "text-xl leading-none"} ${active || emphasis ? "text-fg" : "text-fg-2"}`}
+        className={`font-display tabular-nums ${emphasis ? "text-lg leading-none" : "text-lg leading-none"} ${active || emphasis ? "text-fg" : "text-fg-2"}`}
         {...(note ? { title: note } : {})}
       >
         {value}
