@@ -38,7 +38,10 @@ runs:
       shell: bash
       run: |
         set -euxo pipefail
-        sudo apt-get update
+        # The runner image lists third-party repositories this step never uses, and one answering an
+        # error (packages.microsoft.com 403, 2026-12-15) fails the whole update. The install below is
+        # what decides: it fails when the Ubuntu lists themselves did not arrive.
+        sudo apt-get update || echo "::warning::apt-get update was incomplete"
         sudo apt-get install -y --no-install-recommends poppler-utils
         # musl, NOT gnu: the gnu build is dynamically linked and libgraphite2.so.3 is absent from
         # the runner image, so it installs cleanly and then fails to start.
