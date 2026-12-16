@@ -1085,7 +1085,8 @@ STILL_NOT_READ_AS_SOFTWARE = [
     "AI Accelerator RTL Design Engineer", "Embedded Hardware Engineer", "Salesforce Architect",
     "Cloud Architect", "Engineering Manager", "AI Solutions Engineer", "Cloud Sales Engineer",
     "Quality Assurance Engineer - Pharmaceutical Manufacturing", "UX Designer",
-    "Data Analytics Training Developer",
+    "Data Analytics Training Developer", "NX Developer", "Packaging Developer",
+    "Courseware Developer", "Game Night Staff: Event Engineer (Part-Time/Seasonal)",
 ]
 
 # Software titles near a new deny word. A veto hides the job, so `in_field` or `uncertain` passes.
@@ -1094,6 +1095,8 @@ SOFTWARE_BESIDE_A_DENY_WORD = [
     "Software Project Engineer", "Server Engineer", "SQL Server Developer",
     "Data Warehouse Engineer", "Driver Development Engineer", "Back End Engineer",
     "Senior Back-End Developer", "Backend Team Leader", "AI Agent Engineer",
+    "Project Engineer, Platform", "Blockchain Bridge Engineer", "Network Traffic Engineer",
+    "Sr. Electrical Design Engineer (Linux, Firmware, Embedded, C++)",
 ]
 
 

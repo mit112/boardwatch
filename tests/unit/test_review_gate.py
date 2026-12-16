@@ -98,7 +98,7 @@ def test_eligible_still_faces_the_location_and_role_gates() -> None:
     # positive veto. That is the reason ALL FIVE items this gate moves on the live queue read
     # `role=uncertain` — R1's population is the unconfirmed, not the vetoed.
     assert classify(
-        verdict="eligible", locations=["Austin, TX"], title="Field Auto Adjuster"
+        verdict="eligible", locations=["Austin, TX"], title="Operations Associate"
     ) == LaneDecision(REVIEW_DIR, "role_unconfirmed")
     # ...and a confirmed US software role is still promoted, so the gate narrows rather than vetoes.
     assert lane(verdict="eligible", locations=["Austin, TX"], title="Software Engineer") == ""
@@ -805,7 +805,7 @@ def test_a_judge_eligible_is_powerless_against_the_location_and_role_gates() -> 
         no_requirement_rows=True, judge_verdict="eligible",
     ) == LaneDecision(REVIEW_DIR, "non_us_location")
     assert classify(
-        verdict="uncertain", locations=["Austin, TX"], title="Field Auto Adjuster",
+        verdict="uncertain", locations=["Austin, TX"], title="Operations Associate",
         no_requirement_rows=True, judge_verdict="eligible",
     ) == LaneDecision(REVIEW_DIR, "role_unconfirmed")
 

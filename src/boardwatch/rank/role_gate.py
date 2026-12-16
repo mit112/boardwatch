@@ -157,14 +157,15 @@ _DENY_DISCIPLINE: tuple[str, ...] = tuple([
     # products ("Traffic Infrastructure Engineer"), so they count only beside the noun. A bare
     # "Project Engineer" is the construction role (203 open rows), spared beside a software word.
     r"\b(?:mechanical|electrical|civil|structural|chemical|environmental|petroleum)\s+"
-    r"(?:\w+\s+)?design\s+engineer\b(?!.*\bsoftware\b)",
+    r"(?:\w+\s+)?design\s+engineer\b(?!.*\b(?:software|firmware|embedded)\b)",
     r"\b(?:roadway|highway|drainage)\b.{0,30}\b(?:engineers?|designers?)\b(?!.*\bsoftware\b)",
-    r"\b(?:traffic|bridge)\s+(?:design\s+)?(?:engineers?|designers?)\b(?!.*\bsoftware\b)",
+    r"(?<!\bnetwork\s)(?<!chain\s)\b(?:traffic|bridge)\s+(?:design\s+)?(?:engineers?|designers?)\b"
+    r"(?!.*\bsoftware\b)",
     r"\b(?:building\s+(?!automation\b)|low\s+voltage\s+)(?:\w+\s+)?(?:engineer|technician)\b"
     r"(?!.*\bsoftware\b)",
     r"\boperating\s+engineer\b",
     r"^(?!.*\b(?:software|systems?|automation|autonomy|cyber\w*|cloud|network|data|it|ai|ml|"
-    r"firmware|infrastructure)\b).*\bproject\s+engineer\b",
+    r"firmware|infrastructure|embedded|mobile|platform|api|linux|robotics)\b).*\bproject\s+engineer\b",
 ])
 
 # Manual trades, operations, logistics, facilities.
@@ -535,7 +536,7 @@ _TECH = (
     r"mulesoft|pega|appian|peoplesoft|hadoop|spark|etl|sql|database|snowflake|databricks|kafka|splunk|linux|"
     r"kubernetes|middleware|business\s+intelligence|devsecops|dev\s+ops|ml\s?ops|ai\s?ops|"
     r"artificial\s+intelligence|gen(?:erative)?\s?ai|agentic|reinforcement\s+learning|"
-    r"computer\s+vision|llm|runtime|algorithms?|embedded|firmware|autonomy|blockchain|ui|ux|game|"
+    r"computer\s+vision|llm|runtime|algorithms?|embedded|firmware|autonomy|blockchain|ui|ux|game(?!\s+night)|"
     r"gameplay)(?!\w)"
 )
 # What turns one of those words back into another trade.
@@ -562,15 +563,18 @@ _MORE_SWE_SIGNALS: tuple[str, ...] = tuple([
     r"materials?|medical|device|nuclear|civil|commissioning|qc|field|aerospace|aircraft|"
     r"production)\b)"
     r".*?\b(?:qa|quality\s+assurance)\s+(?:test\s+)?engineer\b",
-    # A bare `developer` is a software job unless the word before it names what is developed. The
-    # list is every such word found in the labelled titles.
+    # A bare `developer` is a software job unless the title names something else that is developed:
+    # the words found in the labelled titles, and their plain relatives.
     r"^(?!.*\b(?:business|land|real\s+estate|property|properties|curriculum|courses?|coursework|"
     r"content|training|talent|leadership|markets?|sales|franchise|recipe|menu|community|economic|"
     r"workforce|program|project|product|partner\w*|instruction\w*|assessment|exam|test|item|job|"
     r"e-?learning|learning|relations|advocate|advocacy|evangelist|experience|marketing|manager|"
     r"director|housing|wind|solar|energy|site|people|organi[sz]ation\w*|client|account|territory|"
     r"footwear|textile|apparel|soft\s?goods|colou?r|formulation|materials?|manuals?|category|"
-    r"resource|hardware|support|educator|education|engagement|documentation)\b)"
+    r"resource|hardware|support|educator|education|engagement|documentation|packaging|"
+    r"courseware|lessons?|textbook|video|nx|cosmetics?|fragrance|flavou?r|beverage|drug|"
+    r"residential|commercial|urban|mine|minerals?|policy|grants?|funding|suppliers?|vendor|channel|"
+    r"careers?|youth)\b)"
     r".*?\bdevelopers?\b",
 ])
 _TITLE_SWE_SIGNAL = (
