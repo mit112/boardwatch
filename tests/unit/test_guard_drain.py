@@ -20,10 +20,12 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
+from boardwatch.core.clock import utcnow
 from boardwatch.core.models import BoardSnapshot, RawPosting
 from boardwatch.pipeline.death_probe import (
     GUARD_DRAIN_NIGHTS,
@@ -34,6 +36,7 @@ from boardwatch.pipeline.death_probe import (
 )
 from boardwatch.scan.apply import apply_board
 from boardwatch.store import tables
+from boardwatch.store.application_destinations import record_application_destination
 from boardwatch.store.ledger_queries import record_disposition
 from boardwatch.store.queries import insert_run
 from tests.unit.test_death_probe import (
@@ -621,6 +624,112 @@ def test_a_guarded_board_the_url_probe_cannot_judge_is_counted_and_never_asked(
     assert report.guard_boards == 2
     assert (report.guard_rows, report.guard_rows_unjudgeable) == (2, 4)
     assert all(_row(engine, row) == ("open", 0, None) for row in blind_rows)
+
+
+GH_HOSTED = "https://job-boards.greenhouse.io/acme/jobs/{n}"
+
+
+def _asked_urls() -> tuple[list[tuple[int, str]], Any]:
+    asked: list[tuple[int, str]] = []
+
+    def prober(posting_id: int, url: str):  # type: ignore[no-untyped-def]
+        asked.append((posting_id, url))
+        return _gone(posting_id, url)
+
+    return asked, prober
+
+
+def test_a_guarded_greenhouse_posting_on_greenhouses_own_host_is_drained_by_two_strikes(
+    tmp_path: Path,
+) -> None:
+    """T417: the job API answers for a Greenhouse-hosted page, so that row is judged like
+    Ashby's. An employer-site posting on the same board is never asked, struck or closed."""
+    engine = _store(tmp_path)
+    board = _company(engine, slug="emptied", watched=True, source="lane", provider="greenhouse")
+    hosted = _posting(engine, board, pid="h-1", url=GH_HOSTED.format(n=1))
+    own_site = _posting(engine, board, pid="e-1", url="https://careers.acme.test/jobs?gh_jid=2")
+    tonight = _history(engine, [board], "g" * NIGHTS)
+    asked, prober = _asked_urls()
+
+    first = _sweep(engine, prober, tonight)
+    assert first.closed == 0 and _row(engine, hosted) == ("open", 1, None)
+    _age_the_probe(engine)
+    tonight = _scan(engine, board, TONIGHT + timedelta(days=1), flag=True)
+    second = _sweep(engine, prober, tonight)
+
+    assert second.closed == 1 and second.guard_closed == 1
+    assert _row(engine, hosted)[:2] == ("closed", 2)
+    assert {pid for pid, _ in asked} == {hosted}
+    assert _row(engine, own_site) == ("open", 0, None)
+    assert (second.guard_rows, second.guard_rows_unjudgeable) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("url", "asked"),
+    [
+        ("https://job-boards.greenhouse.io/acme/jobs/1", True),
+        ("https://boards.greenhouse.io/acme/jobs/1", True),
+        ("HTTPS://Job-Boards.GREENHOUSE.io/acme/jobs/1", True),
+        ("https://evilgreenhouse.io/acme/jobs/1", False),
+        ("https://job-boards.evilgreenhouse.io/acme/jobs/1", False),
+        ("https://boards.greenhouse.io.example.test/acme/jobs/1", False),
+        ("https://job-boards.greenhouse.io@example.test/acme/jobs/1", False),
+        ("https://example.test/https://boards.greenhouse.io/acme/jobs/1", False),
+        ("https://careers.acme.test/jobs?gh_jid=1", False),
+        ("https://job-boards.eu.greenhouse.io/acme/jobs/1", False),
+        ("not a url", False),
+        ("", False),
+    ],
+)
+def test_only_greenhouses_own_host_is_asked_by_exact_host_match(
+    tmp_path: Path, url: str, asked: bool
+) -> None:
+    engine = _store(tmp_path)
+    board = _company(engine, slug="emptied", watched=True, source="lane", provider="greenhouse")
+    row = _posting(engine, board, pid="x-1", url=url)
+    tonight = _history(engine, [board], "g" * NIGHTS)
+    seen, prober = _asked_urls()
+
+    report = _sweep(engine, prober, tonight)
+
+    assert (row in {pid for pid, _ in seen}) is asked
+    assert report.guard_rows_unjudgeable == (0 if asked else 1)
+
+
+def test_a_greenhouse_row_whose_recorded_destination_is_an_employer_page_is_not_asked(
+    tmp_path: Path,
+) -> None:
+    """The prober asks the recorded destination before the posting's own URL, so that is the
+    page whose host decides."""
+    engine = _store(tmp_path)
+    board = _company(engine, slug="emptied", watched=True, source="lane", provider="greenhouse")
+    row = _posting(engine, board, pid="d-1", url=GH_HOSTED.format(n=1))
+    with engine.begin() as conn:
+        record_application_destination(
+            conn, posting_id=row, url="https://careers.acme.test/jobs/1",
+            source_url=GH_HOSTED.format(n=1), evidence_ref="test", verified_at=utcnow(),
+        )
+    tonight = _history(engine, [board], "g" * NIGHTS)
+    seen, prober = _asked_urls()
+
+    report = _sweep(engine, prober, tonight)
+
+    assert seen == [] and report.guard_rows_unjudgeable == 1
+    assert _row(engine, row) == ("open", 0, None)
+
+
+def test_the_hosted_rule_touches_no_other_provider(tmp_path: Path) -> None:
+    """An Ashby or Lever row on an employer's page is asked exactly as before."""
+    engine = _store(tmp_path)
+    ashby = _company(engine, slug="emptied", watched=True, source="lane", provider="ashby")
+    own_page = _posting(engine, ashby, pid="a-1", url="https://careers.acme.test/jobs/1")
+    lever, lever_rows = _lever_board(engine, rows=1)
+    tonight = _history(engine, [ashby, lever], "g" * NIGHTS)
+    seen, prober = _asked_urls()
+
+    _sweep(engine, prober, tonight)
+
+    assert {pid for pid, _ in seen} == {own_page, *lever_rows}
 
 
 # --- the budget -----------------------------------------------------------------------------
