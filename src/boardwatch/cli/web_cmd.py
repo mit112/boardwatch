@@ -32,6 +32,7 @@ from boardwatch.cli.run_cmd import DEFAULT_OUT_ROOT
 from boardwatch.core.settings import Settings, load_settings
 from boardwatch.delivery.api import ApiContext, resolve_owner_name
 from boardwatch.delivery.queue import DEFAULT_QUEUE_ROOT
+from boardwatch.delivery.queue_memo import keep_queue_warm
 from boardwatch.delivery.server import (
     BundleMissingError,
     NonLoopbackBindError,
@@ -115,6 +116,9 @@ def web(
     # restart. The page reads the database, not the folders, and a web action that meets the
     # prime's lock is answered `contended` exactly as during a nightly run's sync.
     threading.Thread(target=prime_queue, args=(api_ctx,), name="prime-queue", daemon=True).start()
+    threading.Thread(
+        target=keep_queue_warm, args=(server.queue_memo,), name="warm-queue", daemon=True
+    ).start()
     console.print("boardwatch review — open this URL:", markup=False)
     # `markup=False` because the URL carries the token, and a token is arbitrary URL-safe text
     # Rich must never read as a style tag. `soft_wrap=True` because Rich hard-wraps a "word"
