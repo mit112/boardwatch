@@ -38,12 +38,12 @@ it("draws one sparkline per measure with the latest value in text", async () => 
     runs: [point(1), point(2), point(3, { seconds: 1260, new_count: 4321 })],
   });
 
-  for (const label of ["run length", "scan", "tailor", "new postings", "newly eligible", "résumés built"]) {
+  for (const label of ["Run length", "Scan", "Tailor", "New jobs", "Newly eligible", "Résumés built"]) {
     expect(within(strip).getByText(label)).toBeDefined();
   }
   // The latest value is printed, not only drawn.
-  expect(within(strip).getByRole("img", { name: /new postings, last 3 runs, latest 4,321/ })).toBeDefined();
-  expect(within(strip).getByRole("img", { name: /run length, last 3 runs, latest 21 min/ })).toBeDefined();
+  expect(within(strip).getByRole("img", { name: /New jobs, last 3 runs, latest 4,321/ })).toBeDefined();
+  expect(within(strip).getByRole("img", { name: /Run length, last 3 runs, latest 21 min/ })).toBeDefined();
 });
 
 it("names the slow run and the stage that made it slow", async () => {
@@ -87,11 +87,11 @@ it("shows a run that was not measured as a gap and counts it, never as zero", as
   });
 
   // The newest run's own value is missing: an em dash, not 0.
-  const built = within(strip).getByRole("img", { name: /résumés built, last 4 runs, latest —/ });
+  const built = within(strip).getByRole("img", { name: /Résumés built, last 4 runs, latest —/ });
   expect(built.closest("li")?.textContent).toContain("2 not measured");
   expect(built.closest("li")?.textContent).not.toMatch(/\b0\b/);
   // Run 2 has no stage times at all, and the stage's median ignores it.
-  expect(within(strip).getByRole("img", { name: /^scan, last 4 runs, latest 10 min/ })).toBeDefined();
+  expect(within(strip).getByRole("img", { name: /^Scan, last 4 runs, latest 10 min/ })).toBeDefined();
 });
 
 it("breaks the line at a gap instead of joining across it", () => {

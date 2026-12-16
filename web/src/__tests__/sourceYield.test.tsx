@@ -62,7 +62,7 @@ it("sums the snapshot per source and keeps the all-time counts beside it", () =>
   ]);
 });
 
-it("reads unknown all-time counts as dashes, never zeros", async () => {
+it("reads unknown all-time counts as Not measured, never zeros", async () => {
   vi.mocked(getSourceYield).mockRejectedValue(new Error("503"));
   render(<SourceYield boards={BOARDS} />);
   const row = screen.getByRole("row", { name: /^ashby/ });
@@ -70,9 +70,9 @@ it("reads unknown all-time counts as dashes, never zeros", async () => {
   expect([...row.querySelectorAll("td")].map((c) => c.textContent)).toEqual([
     "15",
     "3",
-    "—",
-    "—",
-    "—",
+    "Not measured",
+    "Not measured",
+    "Not measured",
   ]);
 });
 
@@ -82,7 +82,7 @@ it("draws the applied ÷ built rate from the server's counts", async () => {
   });
   render(<SourceYield boards={BOARDS} />);
   const table = screen.getByRole("region", {
-    name: "Discovery yield per source",
+    name: "Sources",
   });
   expect(await within(table).findByText("25%")).toBeDefined();
 });

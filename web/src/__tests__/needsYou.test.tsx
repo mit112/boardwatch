@@ -70,7 +70,7 @@ it("the page lists the groups with what to do, and keeps held leads when compani
   expect(group.hasAttribute("open")).toBe(false);
   fireEvent.click(summary);
   expect(group.hasAttribute("open")).toBe(true);
-  expect(within(group).getByRole("link", { name: /^Abroad Role/ })).toBeDefined();
+  expect(await within(group).findByRole("link", { name: /^Abroad Role/ })).toBeDefined();
   expect(summary.closest("summary")?.textContent).toContain("1");
   expect(screen.getByRole("alert").textContent).toMatch(/companion status/);
 });
@@ -79,5 +79,21 @@ it("says nothing is waiting when the lists are empty", async () => {
   vi.mocked(getQueue).mockResolvedValue(queueResponse([]));
   vi.mocked(getCompanions).mockResolvedValue({ companions: [] });
   render(<NeedsYouPage />);
-  expect(await screen.findByText("No lead or companion is waiting on you.")).toBeDefined();
+  expect(await screen.findByText("Nothing is waiting on you.")).toBeDefined();
+});
+
+it("draws no job until a group is opened, then 50 at a time", async () => {
+  const held = Array.from({ length: 60 }, (_, i) =>
+    queueRow({ review_reason: "non_us_location", title: `Abroad Role ${String(i + 1)}` }),
+  );
+  vi.mocked(getQueue).mockResolvedValue(queueResponse([], held));
+  vi.mocked(getCompanions).mockResolvedValue({ companions: [] });
+  render(<NeedsYouPage />);
+  const group = await screen.findByLabelText("Location is outside the US");
+  expect(screen.queryAllByRole("link")).toHaveLength(0);
+  fireEvent.click(within(group).getByText("Location is outside the US"));
+  await within(group).findAllByRole("link");
+  expect(within(group).getAllByRole("link")).toHaveLength(50);
+  fireEvent.click(within(group).getByRole("button", { name: "Next" }));
+  expect(within(group).getAllByRole("link")).toHaveLength(10);
 });

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppliedHistoryResponse } from "../api/types";
@@ -46,6 +46,7 @@ import {
   addApplicationNote,
   clearJobFollowUp,
   getApplicationEvents,
+  getApplicationSent,
   getApplied,
   getQueue,
   markApplied,
@@ -56,25 +57,51 @@ import {
 } from "../api/client";
 import { App } from "../App";
 
-/** The application rows of the applied table: `role="row"` also matches its header row. */
+/** The rows of the list on screen, in order. */
 function dataRows(): HTMLElement[] {
-  return within(screen.getByRole("table"))
-    .getAllByRole("row")
-    .filter((row) => within(row).queryAllByRole("columnheader").length === 0);
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
 }
 
-/** The value beside a `<dt>` in the counts band, which is how every cell on it is built. */
+/** The row of the list on screen that names this company. */
+function rowOf(company: string): HTMLElement {
+  const found = dataRows().find((row) => (row.textContent ?? "").includes(company));
+  if (found === undefined) throw new Error(`no row for ${company}`);
+  return found;
+}
+
+/** Moves in time so the per-row reads (the sent record, the history) have been asked for. */
+async function settle(ms = 150): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+/** Takes a list in the rail. The rail's buttons carry the count after the name. */
+function openList(name: string): void {
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+}
+
+/** The value beside a `<dt>` in the counts, which is how every cell on them is built. They sit in
+ *  "Numbers", so that is taken first. */
 function bandValue(label: string): string {
-  const band = screen.getByRole("region", { name: "Applied history status" });
+  if (screen.queryByRole("region", { name: "Application counts" }) === null) openList("Numbers");
+  const band = screen.getByRole("region", { name: "Application counts" });
   return within(band).getByText(label).nextElementSibling?.textContent ?? "";
 }
 
+/** A row is selected by a click, and the record beside the list follows. */
+async function openRow(index = 0): Promise<void> {
+  fireEvent.click(dataRows()[index] as HTMLElement);
+  await settle();
+}
+
+/** Draws the page: the first application is selected on arrival, and its side panels are asked
+ *  for once the selection has settled. */
 async function renderApplied(response: AppliedHistoryResponse): Promise<void> {
   vi.mocked(getApplied).mockResolvedValue(response);
   render(<App />);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(0);
-  });
+  await settle(0);
+  await settle();
 }
 
 beforeEach(() => {
@@ -82,6 +109,8 @@ beforeEach(() => {
   window.sessionStorage.clear();
   // The route is the URL, so the page under test is reached the way a bookmark reaches it.
   window.history.replaceState(null, "", "/#/applied");
+  // The history is always on screen for the selected application, so every test has a ledger.
+  vi.mocked(getApplicationEvents).mockResolvedValue({ events: [] });
   vi.mocked(getQueue).mockResolvedValue({
     rows: [],
     review: [],
@@ -115,8 +144,8 @@ describe("the applied route", () => {
     await renderApplied(appliedResponse([appliedRow({ company: "Acme Corp" })]));
 
     // The page, reached from the hash alone: no click, so this is the bookmark/reload path.
-    expect(screen.getByRole("table")).toBeTruthy();
-    expect(screen.getByText("Acme Corp")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Waiting" })).toBeTruthy();
+    expect(within(screen.getByRole("listbox")).getByText(/^Acme Corp/)).toBeTruthy();
     // The third tab is pressed and the other two are still there — the route was ADDED.
     expect(screen.getByRole("link", { name: "Applied" }).getAttribute("aria-current")).toBe(
       "page",
@@ -161,7 +190,7 @@ describe("the counts band", () => {
     expect(bandValue("applications")).toBe("3");
     // Applied AND since closed. The withdrawn row is on an open posting, so it is not in here
     // either way; the point is that the cell is its own figure and not folded into the total.
-    expect(bandValue("posting closed")).toBe("1");
+    expect(bandValue("job closed")).toBe("1");
     expect(bandValue("applied")).toBe("2");
     expect(bandValue("withdrawn")).toBe("1");
     // A measured zero, printed. The catalog arrives whole, so "0 offers" is a reading rather
@@ -187,9 +216,8 @@ describe("the counts band", () => {
       ]),
     );
 
-    const cells = within(dataRows()[0] as HTMLElement).getAllByRole("cell");
-    expect((cells[0] as HTMLElement).textContent ?? "").toMatch(/2025/);
-    const closed = screen.getByText(/^closed /).textContent ?? "";
+    expect((dataRows()[0] as HTMLElement).textContent ?? "").toMatch(/2025/);
+    const closed = screen.getByText(/^Closed /).textContent ?? "";
     expect(closed).toMatch(/2026/);
     // No clock on a date. Written as "not a time" rather than as an exact string so the
     // assertion holds under whatever locale the reader's machine prints.
@@ -205,7 +233,7 @@ describe("the counts band", () => {
 
     // SC 1.4.1: the reader has to be able to tell a dead requisition from a live one in a
     // screenshot and read aloud, so the marker is TEXT carrying the date, never a colour.
-    expect(screen.getByText(/^closed /)).toBeTruthy();
+    expect(screen.getByText(/^Closed /)).toBeTruthy();
   });
 });
 
@@ -263,7 +291,7 @@ describe("the row's controls", () => {
 
     expect(screen.queryByRole("button", { name: "Undo this record" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open PDF" })).toBeNull();
-    expect(screen.getByText(/never delivered/)).toBeTruthy();
+    expect(screen.getByText(/^Never delivered/)).toBeTruthy();
   });
 });
 
@@ -296,7 +324,8 @@ describe("the row's controls", () => {
     );
 
     expect(screen.queryByRole("link", { name: "Backend Engineer" })).toBeNull();
-    expect(screen.getByText("Backend Engineer")).toBeTruthy();
+    // The title is in the list row and, once the row is open, in the record's heading.
+    expect(screen.getByRole("heading", { name: "Backend Engineer" })).toBeTruthy();
   });
 
   it("offers the unmark only on the attempt the write would act on", async () => {
@@ -314,8 +343,12 @@ describe("the row's controls", () => {
       ]),
     );
 
+    // The interviewing attempt is in Needs you now, which is open on arrival.
     expect(screen.getAllByRole("button", { name: "Undo this record" })).toHaveLength(1);
-    expect(screen.getByText(/only a job's latest attempt/)).toBeTruthy();
+    openList("Waiting");
+    await settle();
+    expect(screen.queryByRole("button", { name: "Undo this record" })).toBeNull();
+    expect(screen.getByText("Only the latest attempt can be undone.")).toBeTruthy();
   });
 
 /*
@@ -331,7 +364,7 @@ const PAST = "2000-01-01";
 const FUTURE = "2999-12-31";
 
 describe("the follow-up column", () => {
-  it("marks a date that has arrived as due, in words, and one that has not as pinned", async () => {
+  it("marks a date that has arrived as due, in words, and says nothing of one that has not", async () => {
     await renderApplied(
       appliedResponse([
         appliedRow({ company: "Acme Corp", follow_up: PAST }),
@@ -339,11 +372,11 @@ describe("the follow-up column", () => {
       ]),
     );
 
-    // The SAME wording the queue row uses, through the same component: DUE is carried by the word
-    // "due" and by the strong treatment, never by colour alone (SC 1.4.1).
-    expect(screen.getByText(`follow-up due ${PAST}`)).toBeTruthy();
-    expect(screen.getByText(`follow-up ${FUTURE}`)).toBeTruthy();
-    expect(screen.queryByText(`follow-up due ${FUTURE}`)).toBeNull();
+    // DUE is carried by the word, in Needs you now, never by colour alone (SC 1.4.1). A date that
+    // has not arrived is not a fact that sets its row apart.
+    expect(within(rowOf("Acme Corp")).getByText("Follow-up due")).toBeTruthy();
+    openList("Waiting");
+    expect(within(rowOf("Globex")).queryByText(/follow-up/i)).toBeNull();
   });
 
   it("writes keyed on the JOB, which every applied row has, and offers an undo", async () => {
@@ -358,7 +391,7 @@ describe("the follow-up column", () => {
       follow_up: null,
     });
 
-    const input = screen.getByLabelText("Follow up on Acme Corp — Backend Engineer");
+    const input = screen.getByLabelText("Date: follow up on Acme Corp — Backend Engineer");
     fireEvent.change(input, { target: { value: FUTURE } });
     fireEvent.blur(input);
     await act(async () => {
@@ -414,7 +447,7 @@ describe("the follow-up column", () => {
       follow_up: FUTURE,
     });
 
-    const input = screen.getByLabelText("Follow up on Acme Corp — Backend Engineer");
+    const input = screen.getByLabelText("Date: follow up on Acme Corp — Backend Engineer");
     fireEvent.change(input, { target: { value: FUTURE } });
     fireEvent.blur(input);
     await act(async () => {
@@ -425,7 +458,7 @@ describe("the follow-up column", () => {
     expect(screen.queryByRole("button", { name: /^Undo this record/ })).toBeNull();
   });
 
-  it("filters the table to the due rows from the band, and back", async () => {
+  it("puts a due follow-up in Needs you now and leaves the rest in Waiting", async () => {
     await renderApplied(
       appliedResponse([
         appliedRow({ company: "Acme Corp", follow_up: PAST }),
@@ -433,16 +466,13 @@ describe("the follow-up column", () => {
         appliedRow({ company: "Zenith", follow_up: null }),
       ]),
     );
-    expect(dataRows()).toHaveLength(3);
-
-    const cell = screen.getByRole("button", { name: /^follow-up due 1/ });
-    fireEvent.click(cell);
-
     expect(dataRows()).toHaveLength(1);
-    expect(screen.getByText("Acme Corp")).toBeTruthy();
-    // Toggles, like the queue's facet: a second activation clears it.
-    fireEvent.click(screen.getByRole("button", { name: /^follow-up due 1/ }));
-    expect(dataRows()).toHaveLength(3);
+    expect(rowOf("Acme Corp")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Waiting/ }).textContent).toContain("2");
+
+    openList("Waiting");
+    expect(dataRows()).toHaveLength(2);
+    expect(dataRows().some((row) => (row.textContent ?? "").includes("Acme Corp"))).toBe(false);
   });
 
   it("sorts by follow-up date with the undated rows last", async () => {
@@ -450,11 +480,13 @@ describe("the follow-up column", () => {
       appliedResponse([
         appliedRow({ company: "Zenith", follow_up: null }),
         appliedRow({ company: "Globex", follow_up: FUTURE }),
-        appliedRow({ company: "Acme Corp", follow_up: PAST }),
+        appliedRow({ company: "Acme Corp", follow_up: "2998-01-01" }),
       ]),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "follow up" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Order" }), {
+      target: { value: "follow_up:asc" },
+    });
 
     // Absence is not the soonest date: an undated application sorts last in BOTH directions.
     expect(
@@ -475,7 +507,6 @@ describe("a server older than this bundle", () => {
     await renderApplied(appliedResponse([row]));
 
     expect(dataRows()).toHaveLength(1);
-    expect(screen.getByText("Acme Corp")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open PDF" })).toBeTruthy();
   });
 
@@ -488,7 +519,7 @@ describe("a server older than this bundle", () => {
 
     expect(dataRows()).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Undo this record" })).toBeNull();
-    expect(screen.getByText(/only a job's latest attempt/)).toBeTruthy();
+    expect(screen.getByText("Only the latest attempt can be undone.")).toBeTruthy();
   });
 
   it("draws the row and the band with no follow-up on the wire at all", async () => {
@@ -506,9 +537,7 @@ describe("a server older than this bundle", () => {
     });
 
     expect(dataRows()).toHaveLength(1);
-    expect(screen.getByText("Acme Corp")).toBeTruthy();
-    expect(screen.queryByText(/^follow-up/)).toBeNull();
-    expect(screen.queryByRole("button", { name: /^follow-up due/ })).toBeNull();
+    expect(screen.queryByText(/follow-up due/i)).toBeNull();
   });
 
   it("draws every other cell when the dates and the posting status are absent", async () => {
@@ -522,9 +551,11 @@ describe("a server older than this bundle", () => {
     await renderApplied(appliedResponse([row]));
 
     expect(dataRows()).toHaveLength(1);
-    expect(screen.getByText("Acme Corp")).toBeTruthy();
     // What it could not be told reads as absent, never as a zero and never as "open".
-    expect(within(dataRows()[0] as HTMLElement).getAllByText("—").length).toBeGreaterThan(0);
+    // The list row says nothing for what it was not told; the opened record says so.
+    const record = within(screen.getByRole("region", { name: "Application record" }));
+    expect(record.getAllByText("Not known").length).toBeGreaterThan(2);
+    expect(record.queryByText("Open")).toBeNull();
   });
 });
 
@@ -541,11 +572,9 @@ describe("search and sort", () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "globex" } });
 
     expect(dataRows()).toHaveLength(1);
-    expect(screen.getByText("Globex")).toBeTruthy();
-    // Scoped to the band: the toaster is a `role="status"` region too, and asserting on "the"
-    // status region would be a query that breaks the first time a toast is up.
-    const band = screen.getByRole("region", { name: "Applied history status" });
-    expect(within(band).getByRole("status").textContent).toContain("Showing 1 of 2");
+    expect(rowOf("Globex")).toBeTruthy();
+    // Said to a screen reader too: the count of the list on screen.
+    expect(screen.getByText("1 in this list")).toBeTruthy();
   });
 
   it("sorts by company when its header is taken, without touching the date order first", async () => {
@@ -558,11 +587,11 @@ describe("search and sort", () => {
     // Newest first, which is the order the payload arrives in and the default sort.
     expect(dataRows().map((row) => row.textContent?.includes("Zenith"))).toEqual([true, false]);
 
-    fireEvent.click(screen.getByRole("button", { name: "company" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Order" }), {
+      target: { value: "company:asc" },
+    });
 
     expect(dataRows().map((row) => row.textContent?.includes("Acme Corp"))).toEqual([true, false]);
-    const header = screen.getByRole("columnheader", { name: /company/ });
-    expect(header.getAttribute("aria-sort")).toBe("ascending");
   });
 });
 
@@ -573,7 +602,7 @@ describe("the empty state", () => {
     const cell = screen.getByText(/Nothing applied yet/);
     // The command is shown as a command, not wrapped in literal backticks.
     expect(cell.textContent).toBe(
-      "Nothing applied yet — mark a lead applied from the queue, or run boardwatch track add <posting_id>.",
+      "Nothing applied yet — mark a job applied from the queue, or run boardwatch track add <posting_id>.",
     );
     expect(within(cell).getByText("boardwatch track add <posting_id>").tagName).toBe("CODE");
   });
@@ -586,17 +615,12 @@ describe("the empty state", () => {
     // The lever that would bring rows back is the text box. The other sentence would point the
     // reader at the queue for a list that is not in fact empty.
     expect(screen.getByText(/No application matches that search/)).toBeTruthy();
+    expect(screen.getByText(/Clear the search to bring the rows back/)).toBeTruthy();
     expect(screen.queryByText(/Nothing applied yet/)).toBeNull();
   });
 });
 
 describe("the application lifecycle", () => {
-  async function settle(): Promise<void> {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-  }
-
   it("moves a status through the application route and undoes it with a real write", async () => {
     const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
     await renderApplied(appliedResponse([row]));
@@ -643,8 +667,12 @@ describe("the application lifecycle", () => {
       status: "interviewing",
       from_status: "applied",
     });
+    // The server answers with the move made, as it does: the application follows it to its list.
+    vi.mocked(getApplied).mockResolvedValue(
+      appliedResponse([{ ...row, status: "interviewing" }]),
+    );
     const named = "Acme Corp — Backend Engineer";
-    fireEvent.change(screen.getByLabelText(`Dated: the next status change for ${named}`), {
+    fireEvent.change(screen.getByLabelText(`Date: the next status change for ${named}`), {
       target: { value: "2026-11-30" },
     });
     fireEvent.change(
@@ -663,7 +691,7 @@ describe("the application lifecycle", () => {
     );
     // Both reset after the move, so the next one is not dated Nov 30 by accident.
     expect(
-      screen.getByLabelText<HTMLInputElement>(`Dated: the next status change for ${named}`).value,
+      screen.getByLabelText<HTMLInputElement>(`Date: the next status change for ${named}`).value,
     ).not.toBe("2026-11-30");
   });
 
@@ -674,7 +702,7 @@ describe("the application lifecycle", () => {
       new Error("2026-11-02 is before this application's last recorded change (2026-11-20)"),
     );
     const named = "Acme Corp — Backend Engineer";
-    const field = screen.getByLabelText<HTMLInputElement>(`Dated: the next status change for ${named}`);
+    const field = screen.getByLabelText<HTMLInputElement>(`Date: the next status change for ${named}`);
     fireEvent.change(field, { target: { value: "2026-11-02" } });
     fireEvent.change(screen.getByRole("combobox", { name: `Status of ${named}` }), {
       target: { value: "rejected" },
@@ -741,7 +769,7 @@ describe("the application lifecycle", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
-  it("words a quiet application with its days and filters to it from the band", async () => {
+  it("words a quiet application with its days, in its own list", async () => {
     vi.setSystemTime(new Date("2026-10-01T12:00:00Z"));
     await renderApplied(
       appliedResponse([
@@ -754,14 +782,11 @@ describe("the application lifecycle", () => {
       ]),
     );
 
-    expect(screen.getByText("No update recorded · 25 d")).toBeTruthy();
-    expect(screen.getAllByText(/^No update recorded ·/)).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", { name: /^no update recorded 1/ }));
+    // Waiting is open on arrival and says nothing about quiet.
+    expect(screen.queryByText("25 days")).toBeNull();
+    openList("Quiet");
+    expect(within(rowOf("Acme Corp")).getByText("25 days")).toBeTruthy();
     expect(dataRows()).toHaveLength(1);
-    expect(screen.getByText("Acme Corp")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /^no update recorded 1/ }));
-    expect(dataRows()).toHaveLength(2);
   });
 
   it("states the response rate as a count over its denominator", async () => {
@@ -779,7 +804,6 @@ describe("the application lifecycle", () => {
 
   it("opens the ledger, adds a note, and reloads both the ledger and the page", async () => {
     const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
-    await renderApplied(appliedResponse([row]));
     vi.mocked(getApplicationEvents).mockResolvedValue({
       events: [
         {
@@ -804,13 +828,12 @@ describe("the application lifecycle", () => {
       ],
     });
     vi.mocked(addApplicationNote).mockResolvedValue({ outcome: "noted", event_id: 3 });
+    await renderApplied(appliedResponse([row]));
 
-    const toggle = screen.getByRole("button", { name: "History of Acme Corp — Backend Engineer" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
+    // No toggle: the history is on screen for the selected application.
+    expect(screen.queryByRole("button", { name: /^History of/ })).toBeNull();
     await settle();
 
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(vi.mocked(getApplicationEvents)).toHaveBeenCalledWith(row.application_id);
     const ledger = screen.getByRole("list", { name: "History of Acme Corp — Backend Engineer" });
     expect(within(ledger).getByText("recorded as applied")).toBeTruthy();
@@ -840,8 +863,7 @@ describe("the application lifecycle", () => {
     const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
     await renderApplied(appliedResponse([row]));
     vi.mocked(getApplicationEvents).mockResolvedValue({ events: [] });
-    fireEvent.click(screen.getByRole("button", { name: "History of Acme Corp — Backend Engineer" }));
-    await settle();
+    await settle(150);
 
     const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save note" });
     expect(save.disabled).toBe(false);
@@ -859,8 +881,7 @@ describe("the application lifecycle", () => {
     await renderApplied(appliedResponse([row]));
     vi.mocked(getApplicationEvents).mockResolvedValue({ events: [] });
     vi.mocked(addApplicationNote).mockRejectedValue(new Error("the store is busy; try again"));
-    fireEvent.click(screen.getByRole("button", { name: "History of Acme Corp — Backend Engineer" }));
-    await settle();
+    await settle(150);
 
     const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Add a note/ });
     fireEvent.change(box, { target: { value: "called" } });
@@ -880,8 +901,8 @@ describe("the application lifecycle", () => {
       counts: withoutFields(response.counts, ["quiet", "submitted", "responded"]),
     });
 
-    expect(screen.getByText("Acme Corp")).toBeTruthy();
-    expect(screen.queryByText(/^No update recorded/)).toBeNull();
+    expect(rowOf("Acme Corp")).toBeTruthy();
+    expect(screen.queryByText(/No update recorded/)).toBeNull();
     expect(screen.queryByText("responses")).toBeNull();
   });
 
@@ -923,8 +944,7 @@ describe("the application lifecycle", () => {
         land = resolve;
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "History of Acme Corp — Backend Engineer" }));
-    await settle();
+    await settle(150);
 
     const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Add a note/ });
     fireEvent.change(box, { target: { value: "called" } });
@@ -950,8 +970,7 @@ describe("the application lifecycle", () => {
       status: "interviewing",
       from_status: "applied",
     });
-    fireEvent.click(screen.getByRole("button", { name: "History of Acme Corp — Backend Engineer" }));
-    await settle();
+    await settle(150);
     expect(vi.mocked(getApplicationEvents)).toHaveBeenCalledTimes(1);
 
     // The refetch after the move carries the ledger's new newest event.
@@ -975,7 +994,6 @@ describe("the application lifecycle", () => {
       title: "Backend Engineer",
       last_activity_at: "2026-09-10T15:30:00+00:00",
     });
-    await renderApplied(appliedResponse([row]));
     const event = (id: number, to: string) => ({
       id,
       event_type: "status_change",
@@ -998,7 +1016,8 @@ describe("the application lifecycle", () => {
       status: "interviewing",
       from_status: "applied",
     });
-    fireEvent.click(screen.getByRole("button", { name: "History of Acme Corp — Backend Engineer" }));
+    // The opening read is asked for once the selection has settled, and stays unanswered.
+    await renderApplied(appliedResponse([row]));
     vi.mocked(getApplied).mockResolvedValue(
       appliedResponse([
         { ...row, status: "interviewing", last_activity_at: "2026-10-01T12:00:00+00:00" },
@@ -1019,7 +1038,7 @@ describe("the application lifecycle", () => {
 });
 
 describe("what was sent (T386)", () => {
-  it("names the recorded résumé on its row, and says nothing on a row with no record", async () => {
+  it("names the recorded résumé beside the record, and says so briefly when there is none", async () => {
     const recorded = appliedRow({
       application_id: 1,
       job_id: 1,
@@ -1028,12 +1047,331 @@ describe("what was sent (T386)", () => {
     });
     const imported = appliedRow({ application_id: 2, job_id: 2, company: "Initech", sent: null });
     await renderApplied(appliedResponse([recorded, imported]));
-    const [first, second] = dataRows();
+    const panel = within(screen.getByRole("region", { name: "What was sent" }));
+    expect(panel.getByText("Sent: résumé fedcba98, persona backend, JD version 812")).toBeTruthy();
+    await openRow(1);
+    expect(screen.queryByText(/^Sent:/)).toBeNull();
+    expect(screen.getByText("No record of what was sent.")).toBeTruthy();
+  });
+});
+
+describe("the lists", () => {
+  it("opens on Needs you now, keeps Quiet apart, and never calls quiet rejected", async () => {
+    await renderApplied(
+      appliedResponse([
+        appliedRow({ company: "Globex", status: "interviewing" }),
+        appliedRow({ company: "Acme Corp" }),
+        appliedRow({ company: "Initech", quiet: true }),
+        appliedRow({ company: "Hooli", status: "withdrawn" }),
+      ]),
+    );
+
+    // The four lists, with the counts the rows hold.
+    for (const name of ["Needs you now", "Waiting", "Quiet", "Ended"]) {
+      expect(screen.getByRole("button", { name: new RegExp(`^${name}`) }).textContent).toContain("1");
+    }
+    expect(screen.getByRole("button", { name: /^Needs you now/ }).getAttribute("aria-current")).toBe(
+      "true",
+    );
+    expect(within(screen.getByRole("region", { name: "Needs you now" })).getByText(/^Globex/)).toBeTruthy();
+    expect(dataRows()).toHaveLength(1);
+
+    openList("Quiet");
+    const quiet = screen.getByRole("region", { name: "Quiet" });
+    expect(within(quiet).getByText(/^Initech/)).toBeTruthy();
+    // The absence of a record is all that is known: no word for a reply or a rejection.
+    expect(quiet.textContent).not.toMatch(/rejected|no reply|unanswered/i);
+    openList("Ended");
+    expect(within(rowOf("Hooli")).getByText("Withdrawn")).toBeTruthy();
+  });
+
+  it("opens on Waiting when nothing needs you, and on the first list with rows otherwise", async () => {
+    await renderApplied(appliedResponse([appliedRow({ company: "Hooli", status: "rejected" })]));
+    expect(screen.getByRole("button", { name: /^Ended/ }).getAttribute("aria-current")).toBe("true");
+    expect(within(rowOf("Hooli")).getByText("Rejected by employer")).toBeTruthy();
+  });
+
+  it("words the status, and reads a bare interest as not applied yet, with no date", async () => {
+    await renderApplied(
+      appliedResponse([
+        appliedRow({ company: "Acme Corp", status: "interviewing" }),
+        appliedRow({ company: "Globex", status: "interested" }),
+      ]),
+    );
+    expect(within(rowOf("Acme Corp")).getByText("Interviewing")).toBeTruthy();
+    openList("Waiting");
+    const bare = rowOf("Globex");
+    expect(within(bare).getByText("Not applied yet")).toBeTruthy();
+    // No date is invented for it.
+    expect(bare.textContent).not.toMatch(/\d{4}|Sep/);
+  });
+
+  it("says nothing on a row for an open job or an empty follow-up", async () => {
+    await renderApplied(appliedResponse([appliedRow({ company: "Acme Corp" })]));
+    const row = dataRows()[0] as HTMLElement;
+    expect(row.textContent).not.toMatch(/open|—|follow/i);
+  });
+
+  it("shows Closed only while fewer than a third of the list would", async () => {
+    const closed = { posting_status: "closed", closed_at: "2026-09-12T09:00:00+00:00" } as const;
+    await renderApplied(
+      appliedResponse([
+        appliedRow({ company: "Acme Corp", ...closed }),
+        appliedRow({ company: "Globex" }),
+        appliedRow({ company: "Hooli" }),
+        appliedRow({ company: "Initech" }),
+      ]),
+    );
+    expect(within(rowOf("Acme Corp")).getByText("Closed")).toBeTruthy();
+    cleanup();
+    await renderApplied(
+      appliedResponse([
+        appliedRow({ company: "Acme Corp", ...closed }),
+        appliedRow({ company: "Globex", ...closed }),
+        appliedRow({ company: "Hooli" }),
+      ]),
+    );
+    expect(screen.queryByText("Closed")).toBeNull();
+  });
+
+  it("mounts the numbers only while Numbers is chosen", async () => {
+    await renderApplied(appliedResponse([appliedRow()]));
+    expect(screen.queryByRole("region", { name: "Sent in the last 30 days" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Application counts" })).toBeNull();
+    openList("Numbers");
+    expect(screen.getByRole("region", { name: "Application counts" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Sent in the last 30 days" })).toBeTruthy();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    // Back to a list: the numbers leave again.
+    openList("Waiting");
+    expect(screen.queryByRole("region", { name: "Sent in the last 30 days" })).toBeNull();
+  });
+
+  it("keeps the typed date when the move regroups the application", async () => {
+    // Applied -> interviewing moves it from Waiting to Needs you now; the page follows it there,
+    // so the typed day survives the move and a refusal.
+    const row = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    await renderApplied(appliedResponse([row]));
+    vi.mocked(setApplicationStatus).mockRejectedValue(new Error("refused"));
+    const day = screen.getByLabelText<HTMLInputElement>(
+      "Date: the next status change for Acme Corp — Backend Engineer",
+    );
+    fireEvent.change(day, { target: { value: "2026-09-11" } });
+    fireEvent.change(
+      screen.getByRole("combobox", { name: "Status of Acme Corp — Backend Engineer" }),
+      { target: { value: "interviewing" } },
+    );
+    await settle(0);
     expect(
-      within(first as HTMLElement).getByText(
-        "Sent: résumé fedcba98, persona backend, JD version 812",
-      ),
+      screen.getByLabelText<HTMLInputElement>(
+        "Date: the next status change for Acme Corp — Backend Engineer",
+      ).value,
+    ).toBe("2026-09-11");
+    // Refused: the application is back in Waiting, still selected.
+    expect(screen.getByRole("button", { name: /^Waiting/ }).getAttribute("aria-current")).toBe("true");
+    expect(dataRows()).toHaveLength(1);
+  });
+
+  it("stays on the application when clearing its due follow-up moves it to another list", async () => {
+    const due = appliedRow({ company: "Acme Corp", title: "Backend Engineer", follow_up: PAST });
+    const other = appliedRow({ company: "Globex", title: "Other Role", follow_up: PAST });
+    await renderApplied(appliedResponse([due, other]));
+    vi.mocked(clearJobFollowUp).mockResolvedValue({ outcome: "follow_up_cleared", follow_up: null });
+    vi.mocked(getApplied).mockResolvedValue(appliedResponse([{ ...due, follow_up: null }, other]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear follow-up for Acme Corp — Backend Engineer" }));
+    await settle();
+
+    // Needs you now still holds Globex, and the page did not fall onto it.
+    expect(screen.getByRole("listbox", { name: "Waiting" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Application record" })).getByRole("heading", { name: "Backend Engineer" }),
     ).toBeTruthy();
-    expect(within(second as HTMLElement).queryByText(/^Sent:/)).toBeNull();
+  });
+
+  it("follows an application to its new list, and keeps it selected and focused", async () => {
+    const first = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    const second = appliedRow({ company: "Globex", title: "Data Analyst" });
+    await renderApplied(appliedResponse([first, second]));
+    vi.mocked(setApplicationStatus).mockResolvedValue({
+      outcome: "transitioned",
+      status: "rejected",
+      from_status: "applied",
+    });
+    vi.mocked(getApplied).mockResolvedValue(
+      appliedResponse([{ ...first, status: "rejected" }, second]),
+    );
+    const select = screen.getByRole("combobox", { name: "Status of Acme Corp — Backend Engineer" });
+    select.focus();
+    fireEvent.change(select, { target: { value: "rejected" } });
+    await settle(0);
+
+    expect(screen.getByRole("button", { name: /^Ended/ }).getAttribute("aria-current")).toBe("true");
+    expect(within(rowOf("Acme Corp")).getByText("Rejected by employer")).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Application record" })).getByRole("heading", {
+        name: "Backend Engineer",
+      }),
+    ).toBeTruthy();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+});
+
+describe("JD changes", () => {
+  it("switches to Numbers, then scrolls to the JD changes and focuses them", async () => {
+    vi.mocked(getApplicationSent).mockResolvedValue({
+      sent: {
+        pdf_sha256: "ab".repeat(32),
+        pdf_missing_reason: null,
+        persona: "backend",
+        posting_version_id: 3,
+        queue_folder: "_applied/acme",
+      },
+      posting_id: 41,
+      copy: "match",
+      current: "same",
+      jd_changed: true,
+    });
+    const scroll = vi.fn();
+    window.HTMLElement.prototype.scrollIntoView = scroll;
+    await renderApplied(
+      appliedResponse([
+        appliedRow({
+          sent: { pdf_sha256: "ab".repeat(32), persona: "backend", posting_version_id: 3 },
+        }),
+      ]),
+    );
+    expect(document.getElementById("jd-changes")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "See what changed in JD changes" }));
+    await settle(0);
+
+    // The target is the element with the id the link names; it holds the "Job text changes" panel.
+    const section = document.getElementById("jd-changes");
+    expect(section?.querySelector("section")?.getAttribute("aria-label")).toBe("Job text changes");
+    expect(screen.getByRole("button", { name: /^Numbers/ }).getAttribute("aria-current")).toBe("true");
+    expect(scroll).toHaveBeenCalled();
+    expect(document.activeElement).toBe(section);
+  });
+});
+
+describe("selection", () => {
+  it("selects the first application on arrival and writes nothing", async () => {
+    const rows = [
+      appliedRow({ company: "Acme Corp", title: "Backend Engineer" }),
+      appliedRow({ company: "Globex", title: "Data Analyst" }),
+    ];
+    await renderApplied(appliedResponse(rows));
+
+    const [first] = dataRows();
+    expect(first?.getAttribute("aria-selected")).toBe("true");
+    expect(
+      within(screen.getByRole("region", { name: "Application record" })).getByRole("heading", {
+        name: "Backend Engineer",
+      }),
+    ).toBeTruthy();
+    for (const write of [
+      setApplicationStatus,
+      addApplicationNote,
+      setJobFollowUp,
+      clearJobFollowUp,
+      unapply,
+      reapply,
+      markApplied,
+    ]) {
+      expect(vi.mocked(write)).not.toHaveBeenCalled();
+    }
+    // Reading the history for the selected application is not a write.
+    expect(vi.mocked(getApplicationEvents)).toHaveBeenCalledWith(rows[0]?.application_id);
+  });
+
+  it("moves with j, and the record follows", async () => {
+    await renderApplied(
+      appliedResponse([
+        appliedRow({ company: "Acme Corp", title: "Backend Engineer" }),
+        appliedRow({ company: "Globex", title: "Data Analyst" }),
+      ]),
+    );
+    const [first, second] = dataRows();
+    (first as HTMLElement).focus();
+    fireEvent.keyDown(first as HTMLElement, { key: "j" });
+    await settle();
+
+    expect(second?.getAttribute("aria-selected")).toBe("true");
+    const record = within(screen.getByRole("region", { name: "Application record" }));
+    expect(record.getByRole("heading", { name: "Data Analyst" })).toBeTruthy();
+    expect(record.queryByRole("heading", { name: "Backend Engineer" })).toBeNull();
+    // The side panels follow too.
+    expect(vi.mocked(getApplicationEvents)).toHaveBeenLastCalledWith(
+      (second as HTMLElement).dataset["rowId"] === undefined
+        ? -1
+        : Number((second as HTMLElement).dataset["rowId"]),
+    );
+    expect(document.activeElement).toBe(second);
+  });
+
+  it("draws at most 50 rows of a list of 60", async () => {
+    await renderApplied(
+      appliedResponse(Array.from({ length: 60 }, (_, at) => appliedRow({ company: `Firm ${String(at)}` }))),
+    );
+    expect(dataRows()).toHaveLength(50);
+    expect(screen.getByRole("button", { name: /^Waiting/ }).textContent).toContain("60");
+  });
+
+  it("offers the other list when a search finds nothing on screen but matches there", async () => {
+    await renderApplied(
+      appliedResponse([
+        appliedRow({ company: "Globex", status: "interviewing" }),
+        appliedRow({ company: "Acme Corp" }),
+        appliedRow({ company: "Acme Labs" }),
+      ]),
+    );
+    // Needs you now is open and holds only Globex.
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "acme" } });
+
+    expect(dataRows()).toHaveLength(0);
+    expect(screen.getByText("2 matches in Waiting")).toBeTruthy();
+    screen.getByRole("button", { name: "Go to Waiting" }).focus();
+    fireEvent.click(screen.getByRole("button", { name: "Go to Waiting" }));
+    // The button left with the empty list; the first match holds the focus.
+    expect(document.activeElement).toBe(dataRows()[0]);
+    expect(screen.getByRole("button", { name: /^Waiting/ }).getAttribute("aria-current")).toBe("true");
+    expect(dataRows()).toHaveLength(2);
+    // The search stays: it is what brought them here.
+    expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("acme");
+  });
+
+  it("does not show a late history answer for the application it has left", async () => {
+    const first = appliedRow({ company: "Acme Corp", title: "Backend Engineer" });
+    const second = appliedRow({ company: "Globex", title: "Data Analyst" });
+    const entry = (id: number, note: string) => ({
+      id,
+      event_type: "note",
+      from_status: null,
+      to_status: null,
+      occurred_at: "2026-09-20T15:30:00+00:00",
+      source: "web",
+      note,
+    });
+    let answerFirst: (value: { events: ReturnType<typeof entry>[] }) => void = () => undefined;
+    vi.mocked(getApplicationEvents).mockImplementation((id: number) =>
+      id === first.application_id
+        ? new Promise((resolve) => {
+            answerFirst = resolve;
+          })
+        : Promise.resolve({ events: [entry(2, "note on the second")] }),
+    );
+    await renderApplied(appliedResponse([first, second]));
+    const [top] = dataRows();
+    (top as HTMLElement).focus();
+    fireEvent.keyDown(top as HTMLElement, { key: "j" });
+    await settle();
+    expect(screen.getByText("note on the second")).toBeTruthy();
+
+    // The first application's read answers last.
+    answerFirst({ events: [entry(1, "note on the first")] });
+    await settle(0);
+    expect(screen.queryByText("note on the first")).toBeNull();
+    expect(screen.getByText("note on the second")).toBeTruthy();
   });
 });

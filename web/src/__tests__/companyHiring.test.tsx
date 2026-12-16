@@ -61,14 +61,14 @@ it("prints the window, the counts per company and the newest open eligible role"
   vi.mocked(getCompanyHiring).mockResolvedValue(DATA);
   render(<CompanyHiring />);
   const section = await loaded();
-  expect(section.textContent).toContain("Postings first seen in the last 56 days (8 weeks)");
-  expect(section.textContent).toContain("13 new across 2 companies, 5 eligible now");
+  expect(section.textContent).toContain("jobs first seen in the last 8 weeks");
+  expect(section.textContent).toContain("13 new jobs across 2 companies in the last 56 days, 5 eligible now");
   expect(within(section).getByRole("row", { name: /^Acme/ }).textContent).toBe(
     "Acmeashby1.250.5010421Role a63d",
   );
-  // No open eligible role: a dash, not an empty cell.
+  // No open eligible role: Not measured, not an empty cell.
   expect(within(section).getByRole("row", { name: /^Birch/ }).textContent).toBe(
-    "Birchgreenhouse0.380.133100—",
+    "Birchgreenhouse0.380.133100Not measured",
   );
 });
 
@@ -82,15 +82,15 @@ it("filters to watched companies, which can include one the overall list left ou
   expect(within(section).queryByRole("row", { name: /^Acme/ })).toBeNull();
 });
 
-it("says so when no watched company has a new posting", async () => {
+it("says so when no watched company has a new job", async () => {
   vi.mocked(getCompanyHiring).mockResolvedValue({ ...DATA, watched_rows: [] });
   render(<CompanyHiring />);
   const section = await loaded();
   fireEvent.click(within(section).getByRole("checkbox", { name: "Watched companies only" }));
-  expect(section.textContent).toContain("No watched company has a new posting in this window.");
+  expect(section.textContent).toContain("No watched company has a new job in this window.");
 });
 
-it("shows dashes, not zero, for eligible when there is no profile", async () => {
+it("shows Not measured, not zero, for eligible when there is no profile", async () => {
   vi.mocked(getCompanyHiring).mockResolvedValue({
     ...DATA,
     eligible_known: false,
@@ -105,7 +105,7 @@ it("shows dashes, not zero, for eligible when there is no profile", async () => 
   expect(section.textContent).toContain("eligible is not measured");
   expect(section.textContent).not.toContain("eligible now");
   expect(within(section).getByRole("row", { name: /^Acme/ }).textContent).toBe(
-    "Acmeashby1.25—10—21—",
+    "Acmeashby1.25Not measured10Not measured21Not measured",
   );
 });
 

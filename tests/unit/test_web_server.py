@@ -81,7 +81,7 @@ from boardwatch.store.applications import create_application
 from boardwatch.store.db import DB_FILENAME, ensure_schema, get_engine, schema_revision
 from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.queries import insert_run, save_eligibility, save_profile
-from boardwatch.store.queue_state import followup_job_dates, skipped_job_ids
+from boardwatch.store.queue_state import followup_job_dates, manual_job_ids, skipped_job_ids
 from boardwatch.store.tables import (
     app_state,
     application_events,
@@ -1404,7 +1404,7 @@ def test_a_batch_skip_reads_the_standing_set_before_it_takes_the_write_lock(
     )
 
     assert answer.status == 200, answer.body[:200]
-    assert answer.json() == {"skipped": [job_one, job_two], "failed": []}
+    assert answer.json() == {"skipped": [job_one, job_two], "failed": [], "already": []}
     assert lane_outcome == ["committed"], lane_outcome
     with engine.connect() as conn:
         assert set(skipped_job_ids(conn)) == {job_one, job_two}
@@ -1570,7 +1570,7 @@ def test_a_batch_skip_is_one_write_that_drains_what_it_can_and_names_what_it_cou
 
     assert answer.status == 200, answer.body[:200]
     # Request order is preserved in both lists, so a client can pair an id with its outcome.
-    assert answer.json() == {"skipped": [job_one, job_two], "failed": [999999]}
+    assert answer.json() == {"skipped": [job_one, job_two], "failed": [999999], "already": []}
     # The FOLDERS, not the response: the drain is the deliverable and the response is the claim.
     assert _queue_folders(ctx.queue_root) == []
     assert _queue_folders(ctx.queue_root / SKIPPED_DIR) == standing
@@ -1609,7 +1609,7 @@ def test_a_batch_unskip_returns_every_id_it_was_given_to_the_queue(
     )
 
     assert undone.status == 200, undone.body[:200]
-    assert undone.json() == {"skipped": [job_one, job_two], "failed": []}
+    assert undone.json() == {"skipped": [job_one, job_two], "failed": [], "already": []}
     assert _queue_folders(ctx.queue_root) == standing
     assert _queue_folders(ctx.queue_root / SKIPPED_DIR) == []
     page = call(live, "/api/queue", bearer=live.token).json()
@@ -1711,7 +1711,7 @@ def test_a_batch_manual_move_lists_the_leads_apart_and_one_call_undoes_it(
         body={"job_ids": [job_one, 999999, job_two]},
     )
     assert moved.status == 200, moved.body[:200]
-    assert moved.json() == {"manual": [job_one, job_two], "failed": [999999]}
+    assert moved.json() == {"manual": [job_one, job_two], "failed": [999999], "already": []}
     assert _queue_folders(ctx.queue_root) == []
     assert _queue_folders(ctx.queue_root / MANUAL_DIR) == standing
     page = call(live, "/api/queue", bearer=live.token).json()
@@ -1727,7 +1727,7 @@ def test_a_batch_manual_move_lists_the_leads_apart_and_one_call_undoes_it(
         bearer=live.token,
         body={"job_ids": [job_one, job_two]},
     )
-    assert undone.json() == {"manual": [job_one, job_two], "failed": []}
+    assert undone.json() == {"manual": [job_one, job_two], "failed": [], "already": []}
     assert _queue_folders(ctx.queue_root) == standing
     assert _queue_folders(ctx.queue_root / MANUAL_DIR) == []
     back = call(live, "/api/queue", bearer=live.token).json()
@@ -3184,6 +3184,47 @@ def test_every_row_carries_the_gates_seniority_reading_the_badge_is_keyed_on(
     assert detail["review_reason"] == "seniority_judged_above_band"
 
 
+def test_a_rows_years_asked_comes_from_the_real_evaluation(live: Live, engine: Engine) -> None:
+    """`years_asked` travels from the stored engine evaluation to the list and the detail row.
+
+    Built with `evaluate` + `write_evaluation`: a hand-written rationale would pass against any
+    parser that matched the same literal, not against the engine's current wording.
+    """
+    facts = Facts(
+        work_authorization=WorkAuthFact(
+            status="citizen", jurisdiction="us", needs_sponsorship=False
+        ),
+        total_years_experience=1,
+    )
+    policy = Policy()
+    with engine.begin() as conn:
+        bar, _ = _deliver(
+            conn,
+            "years",
+            body="At least 10 years of total experience required.",
+            facts=facts,
+            policy=policy,
+        )
+        plain, _ = _deliver(
+            conn,
+            "plain",
+            body="Applicants must be authorized to work in the United States.",
+            facts=facts,
+            policy=policy,
+        )
+
+    payload = call(live, "/api/queue", bearer=live.token).json()
+    listed = {
+        row["posting_id"]: row for lane in ("rows", "review") for row in payload[lane]
+    }
+    assert listed[bar]["years_asked"] == 10
+    assert listed[plain]["years_asked"] is None
+    # Detail serializes through `_row_json` too, so the field cannot exist on the list only.
+    detail = call(live, f"/api/queue/{bar}", bearer=live.token).json()["row"]
+    assert detail["years_asked"] == 10
+    assert call(live, f"/api/queue/{plain}", bearer=live.token).json()["row"]["years_asked"] is None
+
+
 def test_moving_a_senior_job_to_next_up_and_back(live: Live, engine: Engine) -> None:
     """T430 over the wire, on the judge's body reading (the title band is covered beside the other
     standing readers). A second hold on the job is NOT withdrawn: only the two seniority readings
@@ -3361,11 +3402,66 @@ def test_a_detail_carries_the_rule_that_fired_and_its_quoted_span(
             "disposition",
             "profile_field",
             "quote",
+            "quote_start",
             "rationale",
         }
         assert entry["disposition"] is not None
         if entry["quote"] is not None:
             assert entry["quote"] in JD_ELIGIBLE
+
+
+def test_a_quote_says_which_of_two_identical_phrases_it_is(live: Live, engine: Engine) -> None:
+    """The body says the same words twice; every quote must be found AT the place it names, and the
+    emoji in front makes a byte or UTF-16 offset wrong."""
+    body = "\U0001f44b " + JD_INELIGIBLE + " We build software. " + JD_INELIGIBLE
+    with engine.begin() as conn:
+        _profile(conn)
+        posting_id, _job = _deliver(conn, "one", body=body)
+        _judge(conn, posting_id, body)
+
+    payload = call(live, f"/api/queue/{posting_id}", bearer=live.token).json()
+    quoted = [entry for entry in payload["requirements"] if entry.get("quote")]
+    assert quoted, "no quoted requirement reached the payload"
+    for entry in quoted:
+        start = entry["quote_start"]
+        assert body[start : start + len(entry["quote"])] == entry["quote"]
+
+
+@pytest.mark.parametrize(
+    ("verb", "undo", "key", "held"),
+    [
+        ("skip", "unskip", "skipped", skipped_job_ids),
+        ("manual", "unmanual", "manual", manual_job_ids),
+    ],
+)
+def test_undoing_a_batch_leaves_an_earlier_decision_alone(
+    live: Live,
+    engine: Engine,
+    verb: str,
+    undo: str,
+    key: str,
+    held: Callable[[Connection], dict[int, str]],
+) -> None:
+    """One window decided job one. A stale second window sends both, and its undo sends back what
+    the answer says was changed: job one must stay decided."""
+    with engine.begin() as conn:
+        _, job_one = _deliver(conn, "one")
+        _, job_two = _deliver(conn, "two")
+
+    def post(route: str, ids: list[int]) -> dict[str, Any]:
+        answer = call(
+            live, f"/api/queue/{route}", method="POST", bearer=live.token,
+            body={"job_ids": ids},
+        )
+        assert answer.status == 200
+        return dict(answer.json())
+
+    assert post(verb, [job_one])[key] == [job_one]
+    both = post(verb, [job_one, job_two])
+    assert both == {key: [job_two], "failed": [], "already": [job_one]}
+    post(undo, both[key])
+    with engine.connect() as conn:
+        assert set(held(conn)) == {job_one}
 
 
 def test_a_detail_for_an_undelivered_posting_is_a_404(live: Live, engine: Engine) -> None:

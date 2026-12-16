@@ -75,17 +75,23 @@ function currentMark(current: NonNullable<SentCheck["current"]>): Mark | null {
 }
 
 const BUTTON =
-  "inline-flex min-h-11 items-center rounded-sm border border-control px-3 text-sm text-fg-2 transition-colors duration-150 ease-in-out hover:border-fg-2 hover:text-fg";
+  "inline-flex min-h-8 items-center rounded-sm border border-control px-3 text-sm text-fg-2 transition-colors duration-150 ease-in-out hover:border-fg-2 hover:text-fg";
 
 export function SentRecord({
   applicationId,
   revision,
   onError,
+  showLine = true,
+  onShowChanges,
 }: {
   applicationId: number;
   /** The row's `last_activity_at`: a status change can add a new record, so it re-reads. */
   revision: string | null;
   onError: (message: string) => void;
+  /** False where the page already shows the sent line beside this block. */
+  showLine?: boolean;
+  /** Where the JD changes are not on screen yet: the page brings them up, then scrolls to them. */
+  onShowChanges?: () => void;
 }) {
   const [check, setCheck] = useState<SentCheck | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -136,8 +142,11 @@ export function SentRecord({
   const current = check.current === null ? null : currentMark(check.current);
   const postingId = check.posting_id;
   return (
-    <section aria-label="What was sent" className="flex flex-col gap-1.5">
-      <p className="text-sm text-fg">{sentLine(sent)}</p>
+    <div
+      {...(showLine ? { role: "region", "aria-label": "What was sent" } : {})}
+      className="flex flex-col gap-1.5"
+    >
+      {showLine ? <p className="text-sm text-fg">{sentLine(sent)}</p> : null}
       {sent.pdf_sha256 === null ? null : (
         <p className="font-mono text-xs break-all text-fg-3">SHA-256 {sent.pdf_sha256}</p>
       )}
@@ -149,6 +158,10 @@ export function SentRecord({
           <button
             type="button"
             onClick={() => {
+              if (onShowChanges !== undefined) {
+                onShowChanges();
+                return;
+              }
               const section = document.getElementById(JD_CHANGES_ID);
               section?.scrollIntoView({ block: "start" });
               section?.focus({ preventScroll: true });
@@ -187,6 +200,6 @@ export function SentRecord({
           ) : null}
         </span>
       ) : null}
-    </section>
+    </div>
   );
 }

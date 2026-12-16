@@ -10,6 +10,7 @@ export of closed tracked postings needs.
 from __future__ import annotations
 
 import json
+import re
 from typing import NamedTuple
 
 from sqlalchemy import Connection, and_, func, or_, select, text
@@ -142,7 +143,7 @@ EXPERIENCE_FAMILY = "experience_years:"
 
 
 class RequirementFlags(NamedTuple):
-    """Three booleans summarising one posting's current requirement rows.
+    """Three booleans plus a years bar summarising one posting's current requirement rows.
 
     A summary, not the rows: the lane decision needs to know only whether a requirement of each
     kind EXISTS, and carrying the rows would invite a second, differently filtered opinion
@@ -167,19 +168,50 @@ class RequirementFlags(NamedTuple):
     #: here — a `met` row and a `preferred` row both mean the catalog read the JD and reached a
     #: disposition, which is the whole of the question — so a row of ANY shape clears it.
     no_requirement_rows: bool = False
+    #: The LARGEST whole number of years asked by a REQUIRED `experience_years` row whose
+    #: disposition is `unmet`, or None when there is none. A `preferred`, `met` or `unknown` row
+    #: never sets it (an unknown bar may be waived), and neither does a row stated in MONTHS.
+    years_asked: int | None = None
 
 
 #: The all-False summary, as ONE immutable value. Callers use it as the default for a posting with
 #: no current evaluation, and as an argument default — which `RequirementFlags()` cannot be, since a
 #: call in a default is flagged even when the type is immutable.
 #:
-#: All three fields are claims about an evaluation, so the all-False value asserts NONE of them:
+#: Every field is a claim about an evaluation, so the all-False/None value asserts NONE of them:
 #: not "this posting has requirement rows", but "nothing is known about its requirements". That is
 #: exactly right for a posting with no current evaluation, which is the case it defaults for — and
 #: it is why the lane routes that case on the `None` verdict arriving from the same read rather
 #: than on `no_requirement_rows`, which would make an absence indistinguishable from a measured
 #: False.
 NO_REQUIREMENT_FLAGS = RequirementFlags()
+
+#: The whole-string years-bar forms read from a row: the two UNMET rationale wordings
+#: `resolve._resolve_experience_years` writes (`1 < 10`, `1 total < 6 scoped to a skill`), and the
+#: `total_years_minimum` requirement_text template (`At least 10 years of total experience`).
+#: Anchored, so a fractional bar, a months wording or anything unrecognised gives None, never a
+#: guess.
+_YEARS_BAR = re.compile(
+    r"^(?:-?\d+ (?:total )?< (?P<rationale>\d+)(?: scoped to a skill)?"
+    r"|At least (?P<text>\d+) years of total experience)$"
+)
+
+
+def _years_asked(requirement_text: str | None, rationale: str | None) -> int | None:
+    """The whole years bar from one `unmet` required `experience_years` row, or None.
+
+    Rows stated in months are excluded FIRST: `resolve._bar` converts a whole-month bar into the
+    same `N` the years patterns write (`48 months` stored as `1 < 4`), so the rationale alone
+    cannot tell the unit apart; the stored requirement_text names it (`months`).
+    """
+    text = requirement_text or ""
+    if "month" in text.casefold():
+        return None
+    match = _YEARS_BAR.match(rationale or "") or _YEARS_BAR.match(text)
+    if match is None:
+        return None
+    bar = match.group("rationale") or match.group("text")
+    return int(bar) if bar is not None else None
 
 
 def current_requirement_flags(
@@ -204,7 +236,7 @@ def current_requirement_flags(
         return {}
     evals = current_evaluations_chunked(conn, posting_version_ids, profile_hash, rules_hash)
     version_by_eval = {eval_id: vid for vid, (eval_id, _) in evals.items()}
-    flags: dict[int, list[bool]] = {}
+    flags: dict[int, tuple[bool, bool, int | None]] = {}
     # Evaluations that produced at least one row, so the zero-row set is the rest of the
     # evaluations THIS read already found. Derived from the same rows as the two flags rather
     # than from a second `NOT EXISTS` query, which would be a differently scoped opinion about
@@ -217,6 +249,8 @@ def current_requirement_flags(
                 eligibility_requirements.c.rule_id,
                 eligibility_requirements.c.disposition,
                 eligibility_requirements.c.requiredness,
+                eligibility_requirements.c.requirement_text,
+                eligibility_requirements.c.rationale,
             ).where(eligibility_requirements.c.evaluation_id.in_(chunk))
         ).all()
         for row in rows:
@@ -247,16 +281,28 @@ def current_requirement_flags(
             # default while costing a dict entry each.
             if not (experience or eligibility):
                 continue
-            seen = flags.setdefault(int(row.evaluation_id), [False, False])
-            seen[0] |= experience
-            seen[1] |= eligibility
+            eval_id = int(row.evaluation_id)
+            was_experience, was_eligibility, years_asked = flags.get(eval_id, (False, False, None))
+            if experience and disposition == "unmet":
+                bar = _years_asked(row.requirement_text, row.rationale)
+                if bar is not None and (years_asked is None or bar > years_asked):
+                    years_asked = bar
+            flags[eval_id] = (
+                was_experience or experience,
+                was_eligibility or eligibility,
+                years_asked,
+            )
     version_to_posting = _posting_by_version(conn, posting_version_ids)
     out: dict[int, RequirementFlags] = {}
-    for eval_id, (experience, eligibility) in flags.items():
+    for eval_id, (experience, eligibility, years_asked) in flags.items():
         vid = version_by_eval[eval_id]
         posting_id = version_to_posting.get(vid)
         if posting_id is not None:
-            out[posting_id] = RequirementFlags(experience, eligibility)
+            out[posting_id] = RequirementFlags(
+                experience_unconfirmed=experience,
+                eligibility_unconfirmed=eligibility,
+                years_asked=years_asked,
+            )
     # A zero-row evaluation sets no flag above, so it would otherwise be absent -- and absent
     # means "nothing is known about its requirements", which is the one thing that IS known here:
     # the catalog read the body and matched nothing. A posting whose rows are all decided stays

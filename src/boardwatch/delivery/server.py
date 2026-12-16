@@ -140,12 +140,14 @@ from boardwatch.store.lead_aging_queries import lead_aging, source_yield
 from boardwatch.store.posting_lifetime_queries import posting_lifetime
 from boardwatch.store.queue_state import (
     clear_job_followup,
+    manual_job_ids,
     mark_job_disputed,
     mark_job_manual,
     mark_job_not_senior,
     mark_job_reported,
     mark_job_skipped,
     set_job_followup,
+    skipped_job_ids,
     unmark_job_disputed,
     unmark_job_manual,
     unmark_job_not_senior,
@@ -240,6 +242,13 @@ _BATCH_WRITES: dict[str, tuple[Callable[[Connection, int, datetime], None], str]
     "unskip": (lambda conn, job_id, _at: unmark_job_skipped(conn, job_id=job_id), "skipped"),
     "manual": (lambda conn, job_id, at: mark_job_manual(conn, job_id=job_id, at=at), "manual"),
     "unmanual": (lambda conn, job_id, _at: unmark_job_manual(conn, job_id=job_id), "manual"),
+}
+#: What each batch verb's state is now, and whether the verb sets it or clears it.
+_BATCH_STATE: dict[str, tuple[Callable[[Connection], dict[int, str]], bool]] = {
+    "skip": (skipped_job_ids, True),
+    "unskip": (skipped_job_ids, False),
+    "manual": (manual_job_ids, True),
+    "unmanual": (manual_job_ids, False),
 }
 _QUEUE_ACTION = re.compile(
     r"^/api/queue/(\d{1,18})/"
@@ -931,27 +940,36 @@ class ReviewHandler(BaseHTTPRequestHandler):
         )["standing"]
 
         write, key = _BATCH_WRITES[verb]
+        held, setting = _BATCH_STATE[verb]
 
-        def work(conn: Connection) -> tuple[list[int], list[int]]:
+        def work(conn: Connection) -> tuple[list[int], list[int], list[int]]:
             done: list[int] = []
             unknown: list[int] = []
+            already: list[int] = []
             at = utcnow()
+            before = held(conn)
             for job_id in job_ids:
                 if job_id not in standing:
                     unknown.append(job_id)
                     continue
+                if (job_id in before) is setting:
+                    already.append(job_id)
+                    continue
                 write(conn, job_id, at)
                 done.append(job_id)
-            return done, unknown
+            return done, unknown, already
 
         result = self._write(work)
         if result is None:
             return
         self._reconcile()
         # `skipped` (or `manual`) for both directions, exactly as the request path names both `skip`
-        # and `unskip`: the key means "the ids this call acted on", so one client shape covers both
-        # and the undo needs no second parser.
-        self._json(HTTPStatus.OK, {key: result[0], "failed": result[1]})
+        # and `unskip`: the key means "the ids this call CHANGED", so one client shape covers both
+        # and the undo needs no second parser. An id that was already so is named apart: an undo
+        # that took it back would reverse a decision made earlier, perhaps in another window.
+        self._json(
+            HTTPStatus.OK, {key: result[0], "failed": result[1], "already": result[2]}
+        )
 
     def _batch_ids(self) -> list[int] | None:
         """`{"job_ids": [...]}` as a de-duplicated list of ints in request order, or None once

@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 
 import { getCompanyHiring } from "../api/client";
 import type { CompanyHiring as CompanyHiringData } from "../api/types";
-import { EM_DASH, formatAge, formatCount } from "../lib/format";
+import { formatAge, formatCount } from "../lib/format";
+import { Panel } from "./desk/DeskFrame";
+import { type Col, DataTable, Explain, Lead, NOT_MEASURED } from "./PanelParts";
 
 /*
  * T308: who posts steadily, and how much of it is eligible. Rows are sorted by eligible per week.
@@ -16,9 +18,44 @@ import { EM_DASH, formatAge, formatCount } from "../lib/format";
 
 function perWeek(value: number | null): string {
   return value == null
-    ? EM_DASH
+    ? NOT_MEASURED
     : value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+
+type Row = CompanyHiringData["rows"][number];
+
+const COLS: Col<Row>[] = [
+  {
+    head: "Company",
+    row: true,
+    cell: (r) => (
+      <>
+        {r.company}
+        <span className="pl-2 text-xs text-fg-3">{r.provider}</span>
+      </>
+    ),
+  },
+  { head: "New / wk", num: true, same: (r) => r.new_per_week, cell: (r) => perWeek(r.new_per_week) },
+  { head: "Eligible / wk", num: true, same: (r) => r.eligible_per_week, cell: (r) => perWeek(r.eligible_per_week) },
+  { head: "New", num: true, same: (r) => r.new, cell: (r) => formatCount(r.new) },
+  { head: "Eligible", num: true, same: (r) => r.eligible, cell: (r) => (r.eligible == null ? NOT_MEASURED : formatCount(r.eligible)) },
+  { head: "Applied", num: true, same: (r) => r.applied, cell: (r) => formatCount(r.applied) },
+  { head: "Withdrawn", num: true, same: (r) => r.withdrawn, cell: (r) => formatCount(r.withdrawn) },
+  {
+    head: "Newest open eligible role",
+    cell: (r) =>
+      r.newest_open_eligible === null ? (
+        NOT_MEASURED
+      ) : (
+        <>
+          {r.newest_open_eligible.title}
+          <span className="pl-2 text-xs text-fg-3">
+            {formatAge(Math.floor(r.newest_open_eligible.age_days))}
+          </span>
+        </>
+      ),
+  },
+];
 
 export function CompanyHiring() {
   const [data, setData] = useState<CompanyHiringData | null>(null);
@@ -42,22 +79,16 @@ export function CompanyHiring() {
 
   if (failed) {
     return (
-      <section
-        aria-label="Company hiring"
-        className="rounded-md bg-surface p-4 text-sm text-fg-2"
-      >
-        Company hiring could not be loaded.
-      </section>
+      <Panel title="Company hiring">
+        <Lead>Company hiring could not be loaded.</Lead>
+      </Panel>
     );
   }
   if (data === null) {
     return (
-      <section
-        aria-label="Company hiring"
-        className="rounded-md bg-surface p-4 text-sm text-fg-2"
-      >
-        Loading company hiring. The first load after a run can take a minute.
-      </section>
+      <Panel title="Company hiring">
+        <Lead>Loading company hiring. The first load after a run can take a minute.</Lead>
+      </Panel>
     );
   }
 
@@ -65,87 +96,60 @@ export function CompanyHiring() {
   const rows = watchedOnly ? data.watched_rows : data.rows;
 
   return (
-    <section aria-label="Company hiring" className="rounded-md bg-surface p-4">
-      <h2 className="text-sm text-fg">Company hiring</h2>
-      <p className="mt-1 text-sm text-fg-2">
-        Postings first seen in the last {formatCount(data.window_days)} days ({formatCount(weeks)}{" "}
-        weeks): {formatCount(data.new)} new across {formatCount(data.companies)} companies
-        {data.eligible === null ? "" : `, ${formatCount(data.eligible)} eligible now`}. Sorted by
-        eligible per week, then new per week. Eligible is the current deterministic verdict;
-        abstains are neither eligible nor ineligible and are not counted as either. Applied and
-        withdrawn are jobs, all time; a job whose only application was withdrawn counts under
-        withdrawn, not applied.
-      </p>
+    <Panel
+      title="Company hiring"
+      end={
+        <label className="flex min-h-8 items-center gap-2 text-sm text-fg-2">
+          <input
+            type="checkbox"
+            checked={watchedOnly}
+            onChange={(event) => {
+              setWatchedOnly(event.target.checked);
+            }}
+          />
+          Watched companies only
+        </label>
+      }
+    >
+      <Lead>
+        {formatCount(data.new)} new jobs across {formatCount(data.companies)} companies in the last{" "}
+        {formatCount(data.window_days)} days
+        {data.eligible === null ? "" : `, ${formatCount(data.eligible)} eligible now`}.
+      </Lead>
       {data.eligible_known ? null : (
-        <p className="mt-1 text-sm text-fg">
-          There is no profile, so no posting has a verdict: eligible is not measured.
+        <p className="text-sm text-fg">
+          There is no profile, so no job has a verdict: eligible is not measured.
         </p>
       )}
-      <label className="mt-1 flex min-h-11 items-center gap-2 text-sm text-fg-2">
-        <input
-          type="checkbox"
-          checked={watchedOnly}
-          onChange={(event) => {
-            setWatchedOnly(event.target.checked);
-          }}
-        />
-        Watched companies only
-      </label>
       {rows.length === 0 ? (
-        <p className="mt-2 text-sm text-fg-2">
+        <Lead>
           {watchedOnly
-            ? "No watched company has a new posting in this window."
-            : "No company has a new posting in this window."}
-        </p>
+            ? "No watched company has a new job in this window."
+            : "No company has a new job in this window."}
+        </Lead>
       ) : (
-        <div className="mt-2 overflow-x-auto">
-          <table className="text-sm">
-            <caption className="label-micro pb-1 text-left text-fg-3">
-              Top {formatCount(rows.length)} {watchedOnly ? "watched " : ""}companies
-            </caption>
-            <thead className="text-fg-3">
-              <tr>
-                <th className="pr-5 text-left font-normal">Company</th>
-                <th className="pr-5 text-right font-normal">New / wk</th>
-                <th className="pr-5 text-right font-normal">Eligible / wk</th>
-                <th className="pr-5 text-right font-normal">New</th>
-                <th className="pr-5 text-right font-normal">Eligible</th>
-                <th className="pr-5 text-right font-normal">Applied</th>
-                <th className="pr-5 text-right font-normal">Withdrawn</th>
-                <th className="text-left font-normal">Newest open eligible role</th>
-              </tr>
-            </thead>
-            <tbody className="text-fg">
-              {rows.map((r) => (
-                <tr key={r.company_id}>
-                  <th scope="row" className="pr-5 text-left font-normal">
-                    {r.company}
-                    <span className="pl-2 text-xs text-fg-3">{r.provider}</span>
-                  </th>
-                  <td className="pr-5 text-right tabular-nums">{perWeek(r.new_per_week)}</td>
-                  <td className="pr-5 text-right tabular-nums">{perWeek(r.eligible_per_week)}</td>
-                  <td className="pr-5 text-right tabular-nums">{formatCount(r.new)}</td>
-                  <td className="pr-5 text-right tabular-nums">{formatCount(r.eligible)}</td>
-                  <td className="pr-5 text-right tabular-nums">{formatCount(r.applied)}</td>
-                  <td className="pr-5 text-right tabular-nums">{formatCount(r.withdrawn)}</td>
-                  <td className="text-left">
-                    {r.newest_open_eligible === null ? (
-                      EM_DASH
-                    ) : (
-                      <>
-                        {r.newest_open_eligible.title}
-                        <span className="pl-2 text-xs text-fg-3">
-                          {formatAge(Math.floor(r.newest_open_eligible.age_days))}
-                        </span>
-                      </>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          label={`Top ${formatCount(rows.length)} ${watchedOnly ? "watched " : ""}companies`}
+          rows={rows}
+          cols={COLS}
+          rowKey={(r) => r.company_id}
+        />
       )}
-    </section>
+      <Explain>
+        <p>
+          New is jobs first seen in the last {formatCount(weeks)} weeks. Rows are sorted by eligible
+          per week, then new per week.
+        </p>
+        <p>
+          Eligible is the job&apos;s current rule verdict, so it counts a job that arrived in the
+          window and is eligible today. Jobs the rules could not decide are neither eligible nor
+          ineligible and are not counted as either.
+        </p>
+        <p>
+          Applied and withdrawn are jobs, all time; a job whose only application was withdrawn
+          counts under withdrawn, not applied.
+        </p>
+      </Explain>
+    </Panel>
   );
 }

@@ -33,8 +33,26 @@ async function getJson<T>(page: Page, viewer: Viewer, path: string): Promise<T> 
   return (await response.json()) as T;
 }
 
+/** The row of the list on screen that names this company. */
 function appliedRow(page: Page, company: string): Locator {
-  return page.getByRole("row").filter({ hasText: company });
+  return page.getByRole("option").filter({ hasText: company });
+}
+
+/** The record beside the list. */
+function appliedRecord(page: Page): Locator {
+  return page.getByRole("region", { name: "Application record" });
+}
+
+/** The short date a list row carries: no year in this year. */
+function rowDay(iso: string): string {
+  const when = new Date(iso);
+  const thisYear = when.getUTCFullYear() === new Date().getFullYear();
+  return when.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(thisYear ? {} : { year: "numeric" }),
+    timeZone: "UTC",
+  });
 }
 
 /** The day a stored instant reads as, with its year — an independent formatting of the API's stamp. */
@@ -61,13 +79,19 @@ test("the two seeded applications show with their dates", async ({ page, viewer 
   const earlier = byCompany.get("Acme h2");
   if (today === undefined || earlier === undefined) throw new Error("seeded rows missing from API");
 
+  // The newest application is selected on arrival, and its record says when, with the year.
   const todayRow = appliedRow(page, "Acme h1");
   await expect(todayRow.getByText("Data Engineer", { exact: true })).toBeVisible();
-  await expect(todayRow).toContainText(dayLabel(today.submitted_at));
+  await expect(todayRow).toContainText(rowDay(today.submitted_at));
+  await expect(todayRow).toHaveAttribute("aria-selected", "true");
+  await expect(appliedRecord(page)).toContainText(dayLabel(today.submitted_at));
 
   const earlierRow = appliedRow(page, "Acme h2");
   await expect(earlierRow.getByText("Data Engineer", { exact: true })).toBeVisible();
-  await expect(earlierRow).toContainText(dayLabel(earlier.submitted_at));
+  await expect(earlierRow).toContainText(rowDay(earlier.submitted_at));
+  await earlierRow.click();
+  await expect(earlierRow).toHaveAttribute("aria-selected", "true");
+  await expect(appliedRecord(page)).toContainText(dayLabel(earlier.submitted_at));
 
   // One recorded today, one three days ago — the dates differ by exactly that much.
   const threeDaysAgo = new Date(Date.now() - 3 * 86_400_000).toISOString();
@@ -96,7 +120,7 @@ test("a status move, a note and a follow-up survive a reload and match the API",
       r.url() === `${viewer.origin}/api/applications/${String(target.application_id)}/status` &&
       r.request().method() === "POST",
   );
-  await row
+  await page
     .getByRole("combobox", { name: `Status of ${named}` })
     .selectOption("interviewing");
   expect((await statusSaved).status()).toBe(200);
@@ -107,14 +131,11 @@ test("a status move, a note and a follow-up survive a reload and match the API",
   );
   await page.reload();
   await expect(
-    appliedRow(page, "Acme h1").getByRole("combobox", { name: `Status of ${named}` }),
+    appliedRecord(page).getByRole("combobox", { name: `Status of ${named}` }),
   ).toHaveValue("interviewing");
 
   // Add a note in the history; it is in the ledger over the API and after a reload.
   const note = "Recruiter screen booked for Tuesday";
-  await appliedRow(page, "Acme h1")
-    .getByRole("button", { name: `History of ${named}` })
-    .click();
   const noteBox = page.getByRole("textbox", { name: `Add a note to ${named}` });
   await noteBox.fill(note);
   const noteSaved = page.waitForResponse(
@@ -134,9 +155,6 @@ test("a status move, a note and a follow-up survive a reload and match the API",
   expect(events.events.map((event) => event.note)).toContain(note);
 
   await page.reload();
-  await appliedRow(page, "Acme h1")
-    .getByRole("button", { name: `History of ${named}` })
-    .click();
   await expect(page.getByText(note, { exact: true })).toBeVisible();
 
   // Pin a follow-up thirty days out, then clear it; each survives a reload and matches the API.
@@ -144,7 +162,7 @@ test("a status move, a note and a follow-up survive a reload and match the API",
   inThirtyDays.setUTCDate(inThirtyDays.getUTCDate() + 30);
   const followUpDay = inThirtyDays.toISOString().slice(0, 10);
 
-  const followUpInput = appliedRow(page, "Acme h1").getByLabel(`Follow up on ${named}`);
+  const followUpInput = appliedRecord(page).getByLabel(`Date: follow up on ${named}`, { exact: true });
   const followUpSaved = page.waitForResponse(
     (r) =>
       r.url() === `${viewer.origin}/api/applied/${String(target.job_id)}/followup` &&
@@ -159,8 +177,7 @@ test("a status move, a note and a follow-up survive a reload and match the API",
     followUpDay,
   );
   await page.reload();
-  await expect(appliedRow(page, "Acme h1").getByText(`follow-up ${followUpDay}`, { exact: true })).toBeVisible();
-  await expect(appliedRow(page, "Acme h1").getByLabel(`Follow up on ${named}`)).toHaveValue(
+  await expect(appliedRecord(page).getByLabel(`Date: follow up on ${named}`, { exact: true })).toHaveValue(
     followUpDay,
   );
 
@@ -169,7 +186,7 @@ test("a status move, a note and a follow-up survive a reload and match the API",
       r.url() === `${viewer.origin}/api/applied/${String(target.job_id)}/unfollowup` &&
       r.request().method() === "POST",
   );
-  await appliedRow(page, "Acme h1")
+  await appliedRecord(page)
     .getByRole("button", { name: `Clear follow-up for ${named}` })
     .click();
   expect((await followUpCleared).status()).toBe(200);
@@ -178,11 +195,15 @@ test("a status move, a note and a follow-up survive a reload and match the API",
   expect(applied.rows.find((r) => r.application_id === target.application_id)?.follow_up).toBeNull();
 
   await page.reload();
-  await expect(appliedRow(page, "Acme h1").getByLabel(`Follow up on ${named}`)).toHaveValue("");
-  await expect(
-    appliedRow(page, "Acme h1").getByText(`follow-up ${followUpDay}`, { exact: true }),
-  ).toHaveCount(0);
+  await expect(appliedRecord(page).getByLabel(`Date: follow up on ${named}`, { exact: true })).toHaveValue("");
 });
+
+/** Runs' views: a list at the side on a wide window, a menu above the list on a narrow one. */
+async function openRunView(page: Page, name: string): Promise<void> {
+  const rail = page.getByRole("navigation", { name: "Run views" });
+  if (await rail.count()) await rail.getByRole("button", { name }).click();
+  else await page.getByRole("combobox", { name: "Run views" }).selectOption({ label: name });
+}
 
 test("the newest run has no funnel, so the page falls back and says the thin one cannot be drawn", async ({
   page,
@@ -195,14 +216,18 @@ test("the newest run has no funnel, so the page falls back and says the thin one
   // Run 2 is newest and has no funnel artifact; run 1's file is thin on purpose.
   const alert = page.getByRole("alert");
   await expect(
-    alert.getByRole("heading", { name: "The funnel for run 1 can't be drawn." }),
+    alert.getByRole("heading", { name: "The details for run 1 can't be drawn." }),
   ).toBeVisible();
   await expect(alert).toContainText("missing parts this page needs");
 
-  // Not blank: the picker and the run's own summary are still there.
-  await expect(page.getByRole("combobox", { name: "Run" })).toBeVisible();
+  // Not blank: the list of runs and the run's own summary are still there, and the run is said
+  // to be not known rather than clean.
+  await expect(page.getByRole("listbox", { name: "Runs" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Run summary" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Run funnel" })).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Verdict" }).getByRole("heading", { name: "Not known" }),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "Steps" })).toHaveCount(0);
 });
 
 // Hand-written, shaped like a stored funnel artifact. Run 1's own file is thin, so the route
@@ -337,34 +362,36 @@ test("a full funnel draws every stage, and an unmeasured stage never reads as ze
   await page.getByRole("link", { name: "Runs" }).click();
 
   await expect(
-    page.getByText(
-      "Showing run 1 — the newest run with a stored funnel. Run 2 is listed but has none.",
-    ),
+    page.getByText("Showing run 1, the newest with details. Run 2 has none."),
   ).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Run funnel" })).toBeVisible();
+  await openRunView(page, "Steps");
+  await expect(page.getByRole("region", { name: "Steps" })).toBeVisible();
 
-  await expect(page.getByRole("heading", { name: "scan", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scan", exact: true })).toBeVisible();
   await expect(page.getByText("19,844 entered → 19,617 advanced")).toBeVisible();
   await expect(page.getByText("604.1 s")).toBeVisible();
-  await expect(page.getByText("board_failed")).toBeVisible();
+  await expect(page.getByText("Board failed", { exact: true })).toBeVisible();
 
-  await expect(page.getByRole("heading", { name: "eligibility", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Eligibility", exact: true })).toBeVisible();
   await expect(page.getByText("19,461 entered → 3,771 advanced")).toBeVisible();
   await expect(page.getByText("1,204")).toBeVisible();
 
-  const gate = page.getByRole("region", { name: "Final eligibility gate" });
+  // The review is on the Overview, beside the verdict.
+  await openRunView(page, "Overview");
+  const gate = page.getByRole("region", { name: "Final review" });
   await expect(gate).toContainText("812");
   await expect(gate).toContainText("466");
   await expect(gate).toContainText("291");
   await expect(gate).toContainText("55");
-  await expect(gate).toContainText("2 batches failed open");
+  await expect(gate).toContainText("2 batches were not reviewed");
 
+  await openRunView(page, "Steps");
   const delivery = page
     .getByRole("listitem")
     .filter({ hasText: "queue projection did not report" });
-  await expect(page.getByRole("heading", { name: "delivery", exact: true })).toBeVisible();
-  await expect(delivery).toContainText("not instrumented");
-  await expect(delivery).toContainText("not the same as measuring zero");
+  await expect(page.getByRole("heading", { name: "Delivery", exact: true })).toBeVisible();
+  await expect(delivery).toContainText("Not measured");
+  await expect(delivery).toContainText("not the same as zero");
   await expect(delivery).not.toContainText("0 entered");
 });
 
@@ -477,7 +504,7 @@ test("every page reached through the navigation logs no console error and throws
   await expect(page.getByText("Loading items to review…")).toBeHidden();
 
   await page.getByRole("link", { name: "Applied" }).click();
-  await expect(page.getByText("Acme h1", { exact: true })).toBeVisible();
+  await expect(appliedRow(page, "Acme h1")).toBeVisible();
 
   await page.getByRole("link", { name: "Filtered out" }).click();
   await expect(
@@ -488,7 +515,7 @@ test("every page reached through the navigation logs no console error and throws
   await expect(
     page
       .getByRole("alert")
-      .getByRole("heading", { name: "The funnel for run 1 can't be drawn." }),
+      .getByRole("heading", { name: "The details for run 1 can't be drawn." }),
   ).toBeVisible();
 
   await page.getByRole("link", { name: "Jobs" }).click();

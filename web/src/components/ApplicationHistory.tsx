@@ -110,7 +110,7 @@ export function ApplicationHistory({
   };
 
   return (
-    <div className="flex flex-col gap-3 px-3 py-3">
+    <div className="flex flex-col gap-3">
       {failed !== null ? (
         <p role="alert" className="text-sm text-fg">
           {failed}
@@ -165,7 +165,7 @@ export function ApplicationHistory({
               save();
             }
           }}
-          className="min-h-11 rounded-sm border border-control bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-3"
+          className="min-h-8 rounded-sm border border-control bg-surface px-3 py-2 text-sm text-fg placeholder:text-fg-3"
         />
         {hint === null ? null : (
           <p id={hintId} className="text-sm text-fg">
@@ -177,7 +177,7 @@ export function ApplicationHistory({
             type="submit"
             disabled={saving}
             aria-busy={saving}
-            className="inline-flex min-h-11 items-center rounded-sm border border-control px-3 text-sm text-fg-2 transition-colors duration-150 ease-in-out hover:border-fg-2 hover:text-fg disabled:text-fg-3"
+            className="inline-flex min-h-8 items-center rounded-sm border border-control px-3 text-sm text-fg-2 transition-colors duration-150 ease-in-out hover:border-fg-2 hover:text-fg disabled:text-fg-3"
           >
             Save note
           </button>

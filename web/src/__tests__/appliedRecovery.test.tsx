@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { appliedResponse, appliedRow } from "../test/rows";
@@ -51,7 +51,7 @@ describe("a slow read", () => {
     vi.mocked(getApplied).mockResolvedValue(appliedResponse([appliedRow({ company: "Acme Corp" })]));
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await settle();
-    expect(screen.getByText("Acme Corp")).toBeTruthy();
+    expect(within(screen.getByRole("listbox")).getByText(/^Acme Corp/)).toBeTruthy();
   });
 });
 
@@ -68,12 +68,12 @@ describe("a failed read", () => {
     vi.mocked(getApplied).mockResolvedValue(appliedResponse([appliedRow({ company: "Acme Corp" })]));
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await settle();
-    expect(screen.getByText("Acme Corp")).toBeTruthy();
+    expect(within(screen.getByRole("listbox")).getByText(/^Acme Corp/)).toBeTruthy();
   });
 });
 
 describe("an application with no update", () => {
-  it("is described as having no update RECORDED, never as unanswered by the employer", async () => {
+  it("is worded as the absence of a record, never as unanswered by the employer", async () => {
     vi.mocked(getApplied).mockResolvedValue(
       appliedResponse([
         appliedRow({
@@ -87,10 +87,12 @@ describe("an application with no update", () => {
     render(<App />);
     await settle();
 
-    screen.getByText(/^No update recorded · 25 d/);
+    // Waiting is empty, so the page opened on Quiet: its own list, never rejected.
+    expect(screen.getByRole("button", { name: /^Quiet/ }).getAttribute("aria-current")).toBe("true");
+    screen.getByText("25 days");
     // The absence of a log entry is all the page knows. It does not say anyone failed to reply.
     expect(document.body.textContent).not.toMatch(/no reply|not replied|unanswered|ghost/i);
-    const badge = screen.getByText(/^No update recorded · 25 d/);
-    expect(badge.getAttribute("title")).toMatch(/absence of a record, not evidence/);
+    expect(screen.getByText(/^Nothing recorded on these for three weeks or more/)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Quiet" }).textContent).not.toMatch(/rejected/i);
   });
 });

@@ -2,52 +2,41 @@ import { useEffect, useState } from "react";
 
 import { getCompanions } from "../api/client";
 import type { Companion } from "../api/types";
+import { Panel } from "./desk/DeskFrame";
+import { type Col, DataTable, Lead, NOT_MEASURED, Part } from "./PanelParts";
 
 /*
- * T295: each companion that keeps a nightly history (`docs/companions.md`) gets a table here —
+ * T295: each companion that keeps a nightly history (`docs/companions.md`) gets a table here:
  * its current state and summary, then one row per night and one column per count label. The
- * page prints what the companion reports and computes nothing, so a missing count is a dash,
- * never a zero.
+ * page prints what the companion reports and computes nothing, so a missing count says Not
+ * measured, never a zero.
  */
+
+type Night = NonNullable<Companion["history"]>[number];
 
 function Table({ companion }: { companion: Companion }) {
   const history = companion.history ?? [];
-  const columns = [...new Set(history.flatMap((h) => Object.keys(h.counts)))];
+  const labels = [...new Set(history.flatMap((h) => Object.keys(h.counts)))];
+  const cols: Col<Night>[] = [
+    { head: "Night", row: true, cell: (h) => h.label },
+    ...labels.map(
+      (c): Col<Night> => ({
+        head: c,
+        num: true,
+        same: (h) => (c in h.counts ? h.counts[c] : null),
+        cell: (h) => (c in h.counts ? String(h.counts[c]) : NOT_MEASURED),
+      }),
+    ),
+  ];
   return (
-    <section aria-label={`${companion.name} history`} className="mt-6">
-      <h3 className="text-sm text-fg">{companion.name}</h3>
-      <p className="text-sm text-fg-2">
-        {companion.state}: {companion.summary}
-      </p>
-      <div className="mt-2 overflow-x-auto">
-        <table className="text-sm">
-          <thead className="text-fg-3">
-            <tr>
-              <th className="pr-5 text-left font-normal">Night</th>
-              {columns.map((c) => (
-                <th key={c} className="pr-5 text-right font-normal">
-                  {c}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="text-fg">
-            {history.map((h) => (
-              <tr key={h.label}>
-                <th scope="row" className="pr-5 text-left font-normal">
-                  {h.label}
-                </th>
-                {columns.map((c) => (
-                  <td key={c} className="pr-5 text-right tabular-nums">
-                    {c in h.counts ? String(h.counts[c]) : "—"}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <Part title={companion.name}>
+      <section aria-label={`${companion.name} history`} className="flex flex-col gap-4">
+        <Lead>
+          {companion.state}: {companion.summary}
+        </Lead>
+        <DataTable label={`${companion.name} by night`} rows={history} cols={cols} rowKey={(h) => h.label} />
+      </section>
+    </Part>
   );
 }
 
@@ -70,11 +59,10 @@ export function CompanionHistory() {
   const withHistory = companions.filter((c) => (c.history ?? []).length > 0);
   if (withHistory.length === 0) return null;
   return (
-    <div>
-      <h2 className="text-base font-semibold text-fg">Companion nights</h2>
+    <Panel title="Companion nights">
       {withHistory.map((c) => (
         <Table key={c.name} companion={c} />
       ))}
-    </div>
+    </Panel>
   );
 }

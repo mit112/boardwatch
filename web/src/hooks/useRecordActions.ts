@@ -654,11 +654,13 @@ export function useRecordActions({
           refused.length === 0
             ? `${spec.done} ${String(wrote.length)}`
             : `${spec.done} ${String(wrote.length)}, ${String(refused.length)} failed`;
+        // Before the early return: when another window had moved every one of them already, this call
+        // wrote none, and they are in the other list all the same.
+        if (moving) void collapsedDone.then(refetch);
         if (wrote.length === 0) {
           push({ message, tone: "error" });
           return;
         }
-        if (moving) void collapsedDone.then(refetch);
         push({
           message,
           // The undo covers the ids the server WROTE and no others: offering to un-skip an id it

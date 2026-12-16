@@ -3,14 +3,17 @@ import type { RowFact } from "../components/desk/contracts";
 import { todayIso } from "./format";
 
 /*
- * The ONE thing that sets a row apart, or nothing. In this order: a confirmed blocker, an
- * application at the same employer, a follow-up, a missing résumé.
+ * The ONE thing that sets a row apart, or nothing. In this order: a confirmed blocker, the years
+ * the job asks for, an application at the same employer, a follow-up, a missing résumé.
  *
  * "Reads senior" is never produced: in the senior list it is true of every row, so it sets none
- * apart. The years a job asks for are in its checks.
+ * apart.
  *
  * A fact whose text (digits ignored) would show on more than a third of the rows given is dropped
- * for all of them: a fact true of most of the list tells the reader nothing about one job.
+ * for all of them: a fact true of most of the list tells the reader nothing about one job. The
+ * years fact counts WITH its digits, because the number is what tells rows apart: "Asks 5+ years"
+ * on more than a third of the rows is dropped for those rows, while "Asks 8+ years" on a tenth is
+ * kept.
  */
 
 const DAY_MS = 86_400_000;
@@ -49,6 +52,8 @@ function candidates(row: QueueRow, now: number): RowFact[] {
   const out: RowFact[] = [];
   const blocker = blockerOf(row);
   if (blocker !== null) out.push({ text: blocker, tone: "blocker" });
+  const asked = row.years_asked;
+  if (asked != null && asked >= 1) out.push({ text: `Asks ${String(asked)}+ years`, tone: "plain" });
   const applied = appliedHere(row, now);
   if (applied !== null) out.push({ text: applied, tone: "plain" });
   const follow = followUp(row);
@@ -58,6 +63,9 @@ function candidates(row: QueueRow, now: number): RowFact[] {
 }
 
 const shape = (text: string): string => text.replace(/\d+/g, "#");
+const yearsFact = /^Asks \d+\+ years$/;
+/** The drop-rule key: the years fact keeps its digits; every other fact ignores them. */
+const factKey = (text: string): string => (yearsFact.test(text) ? text : shape(text));
 
 export function factFor(rows: QueueRow[]): (row: QueueRow) => RowFact | null {
   const now = Date.now();
@@ -66,7 +74,7 @@ export function factFor(rows: QueueRow[]): (row: QueueRow) => RowFact | null {
   for (const row of rows) {
     const facts = candidates(row, now);
     all.set(row.posting_id, facts);
-    for (const key of new Set(facts.map((fact) => shape(fact.text)))) {
+    for (const key of new Set(facts.map((fact) => factKey(fact.text)))) {
       seen.set(key, (seen.get(key) ?? 0) + 1);
     }
   }
@@ -74,7 +82,7 @@ export function factFor(rows: QueueRow[]): (row: QueueRow) => RowFact | null {
   for (const [key, count] of seen) if (count * 3 > rows.length) dropped.add(key);
   return (row) => {
     const facts = all.get(row.posting_id) ?? candidates(row, now);
-    return facts.find((fact) => !dropped.has(shape(fact.text))) ?? null;
+    return facts.find((fact) => !dropped.has(factKey(fact.text))) ?? null;
   };
 }
 

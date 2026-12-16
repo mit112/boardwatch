@@ -1,5 +1,10 @@
 import { useId, useState } from "react";
 
+import { readSaved, writeSaved } from "../lib/savedViews";
+import type { QueueView, Saved } from "../lib/savedViews";
+
+export type { QueueView };
+
 /*
  * Named filter sets: the queue's toolbar, band facet and sort, saved under a name and put back in
  * one choice.
@@ -10,46 +15,6 @@ import { useId, useState } from "react";
  * none. Every access is wrapped, because storage throws outright when disabled, and a page that
  * cannot remember a view must still be a page that works.
  */
-
-const STORAGE_KEY = "boardwatch.queue.views";
-
-/** One saved view. Values are kept as the page's own session encodings, so restoring one goes
- *  through the same decoders a reload does and an out-of-catalog value is dropped there. */
-export type QueueView = Record<string, string>;
-
-interface Saved {
-  name: string;
-  view: QueueView;
-}
-
-function readSaved(): Saved[] {
-  try {
-    const parsed: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (entry): entry is Saved =>
-        typeof entry === "object" &&
-        entry !== null &&
-        typeof (entry as Saved).name === "string" &&
-        typeof (entry as Saved).view === "object" &&
-        (entry as Saved).view !== null &&
-        // Every value a string, as this module writes them: storage is editable by anything on
-        // the origin, and a number restored into the filter box would throw on its first `.trim()`.
-        Object.values((entry as Saved).view).every((value) => typeof value === "string"),
-    );
-  } catch {
-    return [];
-  }
-}
-
-function writeSaved(saved: Saved[]): boolean {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const CONTROL =
   "min-h-11 rounded-sm border border-control px-3 text-sm text-fg-2 transition-colors duration-150 ease-in-out hover:border-fg-2 hover:text-fg";
@@ -88,7 +53,8 @@ export function SavedViews({
       return;
     }
     // Saving under an existing name replaces it: the name is how the reader finds it again.
-    const next = [...saved.filter((entry) => entry.name !== trimmed), { name: trimmed, view: current }];
+    // Read again: another window may have saved one since this page was opened.
+    const next = [...readSaved().filter((entry) => entry.name !== trimmed), { name: trimmed, view: current }];
     if (!store(next)) return;
     setChosen(trimmed);
     setNaming(false);
@@ -125,7 +91,7 @@ export function SavedViews({
           type="button"
           aria-label={`Delete the saved view ${chosen}`}
           onClick={() => {
-            if (store(saved.filter((entry) => entry.name !== chosen))) setChosen("");
+            if (store(readSaved().filter((entry) => entry.name !== chosen))) setChosen("");
           }}
           className={CONTROL}
         >

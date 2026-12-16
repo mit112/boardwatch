@@ -95,7 +95,7 @@ test("recording from the workspace holds the pending heading, then confirms, and
   await expect(applyGrid(page).getByText("Backend Engineer", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Applied" }).click();
   await expect(
-    page.getByRole("region", { name: "Application history" }).getByText("Backend Engineer", { exact: true }),
+    page.getByRole("listbox", { name: "Waiting" }).getByRole("option", { name: "Backend Engineer" }),
   ).toBeVisible();
 });
 

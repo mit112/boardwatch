@@ -3,14 +3,29 @@ import { useEffect, useState } from "react";
 import { getSourceYield } from "../api/client";
 import type { FunnelSource, SourceYieldResponse } from "../api/types";
 import { sourceYield } from "../lib/sourceYield";
+import { Panel } from "./desk/DeskFrame";
+import { type Col, DataTable, Explain, Lead, measured } from "./PanelParts";
 
-const count = (n: number | null): string =>
-  n === null ? "—" : n.toLocaleString();
+const count = (n: number | null): string => measured(n, (v) => v.toLocaleString());
+
+type Row = ReturnType<typeof sourceYield>[number];
+
+const COLS: Col<Row>[] = [
+  { head: "Source", row: true, cell: (r) => r.source },
+  { head: "Open now", num: true, same: (r) => r.open, cell: (r) => count(r.open) },
+  { head: "Eligible now", num: true, same: (r) => r.eligible, cell: (r) => count(r.eligible) },
+  { head: "Résumés built", num: true, same: (r) => r.built, cell: (r) => count(r.built) },
+  { head: "Applied", num: true, same: (r) => r.applied, cell: (r) => count(r.applied) },
+  {
+    head: "Applied ÷ built",
+    num: true,
+    same: (r) => r.applyRate,
+    cell: (r) => measured(r.applyRate, (v) => `${(v * 100).toFixed(0)}%`),
+  },
+];
 
 export function SourceYield({ boards }: { boards: FunnelSource[] }) {
-  const [allTime, setAllTime] = useState<SourceYieldResponse["sources"] | null>(
-    null,
-  );
+  const [allTime, setAllTime] = useState<SourceYieldResponse["sources"] | null>(null);
   useEffect(() => {
     let live = true;
     void Promise.resolve()
@@ -19,7 +34,7 @@ export function SourceYield({ boards }: { boards: FunnelSource[] }) {
         if (live) setAllTime(r.sources);
       })
       .catch(() => {
-        /* The snapshot columns still stand; the all-time ones read as dashes. */
+        /* The snapshot columns still stand; the all-time ones read as not measured. */
       });
     return () => {
       live = false;
@@ -28,54 +43,18 @@ export function SourceYield({ boards }: { boards: FunnelSource[] }) {
   const rows = sourceYield(boards, allTime);
 
   return (
-    <section aria-label="Discovery yield per source">
-      <h2 className="text-sm text-fg">Discovery yield per source</h2>
-      <p className="text-sm text-fg-2">
-        Open and eligible are this run&apos;s snapshot. Built and applied are
-        all time, each lead counted once for the source that first delivered it.
-        Only applied ÷ built is a rate; the two scopes are not divided into each
-        other.
-      </p>
-      <div className="mt-2 overflow-x-auto">
-        <table className="text-sm">
-          <thead className="text-fg-3">
-            <tr>
-              <th className="pr-5 text-left font-normal">Source</th>
-              <th className="pr-5 text-right font-normal">Open now</th>
-              <th className="pr-5 text-right font-normal">Eligible now</th>
-              <th className="pr-5 text-right font-normal">Résumés built</th>
-              <th className="pr-5 text-right font-normal">Applied</th>
-              <th className="text-right font-normal">Applied ÷ built</th>
-            </tr>
-          </thead>
-          <tbody className="text-fg">
-            {rows.map((r) => (
-              <tr key={r.source}>
-                <th scope="row" className="pr-5 text-left font-normal">
-                  {r.source}
-                </th>
-                <td className="pr-5 text-right tabular-nums">
-                  {count(r.open)}
-                </td>
-                <td className="pr-5 text-right tabular-nums">
-                  {count(r.eligible)}
-                </td>
-                <td className="pr-5 text-right tabular-nums">
-                  {count(r.built)}
-                </td>
-                <td className="pr-5 text-right tabular-nums">
-                  {count(r.applied)}
-                </td>
-                <td className="text-right tabular-nums">
-                  {r.applyRate === null
-                    ? "—"
-                    : `${(r.applyRate * 100).toFixed(0)}%`}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <Panel title="Sources">
+      <Lead>Open and eligible are this run; built and applied are all time.</Lead>
+      <DataTable label="Yield per source" rows={rows} cols={COLS} rowKey={(r) => r.source} />
+      <Explain>
+        <p>
+          Open and eligible are this run&apos;s snapshot. Built and applied are all time, each job
+          counted once for the source that first delivered it.
+        </p>
+        <p>
+          Only applied ÷ built is a rate; the two scopes are not divided into each other.
+        </p>
+      </Explain>
+    </Panel>
   );
 }
