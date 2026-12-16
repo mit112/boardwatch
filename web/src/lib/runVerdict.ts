@@ -46,10 +46,9 @@ const USUAL_OF = 5;
  * Some boards fail on every run, and a page that asks for a check every day is a page nobody reads.
  */
 export function usualFailed(run: RunSummary, runs: readonly RunSummary[]): number | null {
-  const counts = runs
-    .filter(
+  const alike = runs.filter(
       (other) =>
-        other.id < run.id &&
+        other.id !== run.id &&
         // A run still going, or one that broke off, has not counted its boards.
         other.finished !== null &&
         other.status !== "failed" &&
@@ -57,7 +56,10 @@ export function usualFailed(run: RunSummary, runs: readonly RunSummary[]): numbe
         other.incremental === run.incremental &&
         (other.boards_attempted ?? 0) > 0 &&
         other.boards_failed != null,
-    )
+    );
+  const earlier = alike.filter((other) => other.id < run.id);
+  // The oldest rows of the list have nothing before them here; the later ones say as well what is usual.
+  const counts = (earlier.length > 0 ? earlier : alike)
     .sort((a, b) => b.id - a.id)
     .slice(0, USUAL_OF)
     .map((other) => other.boards_failed as number)
@@ -93,10 +95,38 @@ function gaps(run: RunSummary, funnel: RunFunnel) {
     boardsFailedKnown,
     attempted,
     failedOpen,
-    errors: funnel.errors.length,
+    // A source that answered nothing all run. The run says so itself, as a flag and not as a note.
+    silent: funnel.lanes.filter((lane) => lane.is_silent_outage).map((lane) => lane.name),
     reconciles: funnel.reconciles,
   };
 }
+
+/** Whether this sort of run writes a details file. A scan and an upkeep run never do, so a missing
+ *  one says nothing about them. */
+export function keepsDetails(run: RunSummary): boolean {
+  return run.kind !== "scan" && run.kind !== "maintenance";
+}
+
+/** A run that keeps no details, judged on its own row alone. */
+function ownWords(run: RunSummary, finished: string, usual: number | null): Verdict {
+  const ended = `Run ${String(run.id)} finished ${finished}`;
+  if (run.kind === "maintenance") {
+    return { kind: "worked", label: "Finished", detail: `${ended}. Upkeep reads no boards and delivers nothing.`, todo: [] };
+  }
+  const kind = nightKind(run, usual);
+  const failed = run.boards_failed;
+  return {
+    kind,
+    label: VERDICT_LABEL[kind],
+    detail:
+      failed == null
+        ? `${ended}, but how many boards failed was not recorded.`
+        : `${ended}. ${failed.toLocaleString()} of ${count(run.boards_attempted)} boards failed${kind === "usual" ? ", about as many as usual" : ""}.`,
+    todo: [],
+  };
+}
+
+const count = (value: number | null | undefined): string => (value == null ? "an unknown number of" : value.toLocaleString());
 
 export function runVerdict(input: {
   run: RunSummary;
@@ -126,6 +156,9 @@ export function runVerdict(input: {
       todo: [{ text: "Read what the run recorded.", target: null }],
     };
   }
+  if (funnel === "absent" && (run.kind === "scan" || run.kind === "maintenance")) {
+    return ownWords(run, finished ?? "", usual);
+  }
   if (typeof funnel === "string") {
     return {
       kind: "unknown",
@@ -141,6 +174,9 @@ export function runVerdict(input: {
   }
   const g = gaps(run, funnel);
   const routine = g.boardsFailed > 0 && isUsual(g.boardsFailed, usual);
+  /* What the run wrote down (`errors` on the wire) is its log: a dead job withheld, a board that fails
+     every night, a check put off. Its length says nothing about how the run went, so it is
+     never judged here. The page shows the notes, with their number, under the verdict. */
   const parts: string[] = [];
   const todo: Verdict["todo"] = [];
   if (g.boardsFailed > 0) {
@@ -155,9 +191,9 @@ export function runVerdict(input: {
     parts.push(plural(g.failedOpen, "batch of jobs was not reviewed", "batches of jobs were not reviewed"));
     todo.push({ text: "See what was not reviewed.", target: "judge" });
   }
-  if (g.errors > 0) {
-    parts.push(plural(g.errors, "error recorded", "errors recorded"));
-    todo.push({ text: "Read what the run recorded.", target: null });
+  if (g.silent.length > 0) {
+    parts.push(`${g.silent.join(", ")} brought nothing`);
+    todo.push({ text: "See the source that brought nothing.", target: "path" });
   }
   if (!g.reconciles) {
     parts.push("its counts do not add up");

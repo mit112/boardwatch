@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RunFunnel, RunSummary } from "../api/types";
@@ -506,6 +506,23 @@ describe("the page as a desk", () => {
     expect(third).toContain("Mon, Dec 14");
     expect(third).toContain("Started 04:00 AM");
     expect(third).toContain("Running");
+  });
+
+  it("keeps many notes closed, shows a few, and gives no missing-details notice for a scan", async () => {
+    const many = Array.from({ length: 144 }, (_, at) => `note ${String(at)}`);
+    await renderRuns(runFunnel({ errors: many }));
+    expect(screen.getByText("144 notes from the run").closest("details")?.open).toBe(false);
+    cleanup();
+    await renderRuns(runFunnel({ errors: many.slice(0, 2) }));
+    expect(screen.getByText("2 notes from the run").closest("details")?.open).toBe(true);
+    cleanup();
+
+    vi.mocked(getRuns).mockResolvedValue({ runs: [runSummary({ id: 9, kind: "scan", incremental: true })] });
+    vi.mocked(getFunnel).mockRejectedValue(notFound(9));
+    render(<RunsPage />);
+    const verdict = await screen.findByRole("region", { name: "Verdict" });
+    await within(verdict).findByText(/Run 9 finished/);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("selects a run from the list", async () => {

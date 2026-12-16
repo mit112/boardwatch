@@ -87,6 +87,42 @@ describe("the run verdict", () => {
     // 104, 300, 105, 103, 106: the middle one. Not the later run, the scan, or the sixth back.
     expect(usualFailed(nightly, runs)).toBe(105);
     expect(usualFailed(nightly, [nightly])).toBeNull();
+    // The oldest row on the list has only later ones to go by.
+    expect(usualFailed(nightly, [run(21, 103), nightly])).toBe(103);
+  });
+
+  it("never judges a run by how many notes it wrote down", () => {
+    const gate = { ...runFunnel().gate, failed_open_batches: 0 } as ReturnType<typeof runFunnel>["gate"];
+    const errors = Array.from({ length: 144 }, (_, at) => `liveness: job ${String(at)} withheld as gone`);
+    const nightly = compare(106, 105, { gate, errors });
+    expect(nightly.label).toBe("Worked, with the usual gaps");
+    expect(nightly.todo).toEqual([]);
+  });
+
+  it("reads a source that brought nothing as a gap, from the run's own flag", () => {
+    const lane: ReturnType<typeof runFunnel>["lanes"][number] = {
+      name: "boards-a", counts: {}, attempted: 40, resolved: 0, is_silent_outage: true, admitted: [], refused: [],
+      search_pages: [], fetch_seconds: null, apply_seconds: null, stage_elapsed_seconds: null,
+    };
+    const gate = { ...runFunnel().gate, failed_open_batches: 0 } as ReturnType<typeof runFunnel>["gate"];
+    const v = compare(106, 105, { gate, lanes: [lane] });
+    expect(v.label).toBe("Worked, with gaps");
+    expect(v.detail).toContain("boards-a brought nothing");
+    expect(v.todo.map((item) => item.target)).toEqual(["path"]);
+  });
+
+  it("judges a scan and an upkeep run on their own row: neither keeps details", () => {
+    const own = (over: Parameters<typeof runSummary>[0], usual: number | null = 79) =>
+      runVerdict({ run: runSummary({ ...finishedToday, ...over }), funnel: "absent", newest: false, usual, now: NOW });
+    const scan = { kind: "scan", incremental: true, boards_attempted: 4231 } as const;
+    expect(own({ ...scan, boards_failed: 81 }).label).toBe("Worked, with the usual gaps");
+    expect(own({ ...scan, boards_failed: 81 }).detail).toContain("81 of 4,231 boards failed, about as many as usual");
+    expect(own({ ...scan, boards_failed: 400 }).label).toBe("Worked, with gaps");
+    expect(own({ ...scan, boards_failed: null }).label).toBe("Not known");
+    expect(own({ ...scan, boards_failed: 0, status: "failed" }).label).toBe("Failed");
+    expect(own({ kind: "maintenance", boards_attempted: 0, boards_failed: null }).label).toBe("Finished");
+    // A delivery does keep details, so a missing file is still not known.
+    expect(own({ kind: "delivery", boards_failed: 0 }).label).toBe("Not known");
   });
 
   it("reads a judge batch that failed open as a gap", () => {
