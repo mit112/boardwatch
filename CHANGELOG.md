@@ -35,6 +35,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The web app's Jobs page is a new screen on a wide window (T434, T435).** From 1400 px it shows the lists, the list, the job, what to check
+  and the apply kit side by side, each in its own panel, with a job always selected. Senior roles have their own list, apart from Next up, and
+  one that was judged wrongly moves to Next up from "More". `a` records from the list and moves on, with one Undo. Job text gets its headings
+  and lists back, with the checked words marked. Only 50 jobs are drawn at a time: about 500 page elements on a list of 3,500 instead of 86,000.
+- **The web app has a new look (T434):** a 48 px bar with real links, dark and light in plain ink with one highlighter, four text sizes, shorter
+  words, and no ticks that could read as an overall pass. A role the check could not read now says so instead of reading as a no.
 - **Requirements are read more exactly (T422, T426, T428).** Newly read: clearances, enrolment and graduation windows, contract
   lengths, refusals to sponsor and "5 or more years" in wordings that were missed. No longer a rejection: a company's own
   history ("with over 40 years of experience"), years that belong to an associate or high-school path beside a bachelor's

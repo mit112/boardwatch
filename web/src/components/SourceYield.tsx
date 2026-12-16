@@ -29,7 +29,7 @@ export function SourceYield({ boards }: { boards: FunnelSource[] }) {
 
   return (
     <section aria-label="Discovery yield per source">
-      <h2 className="text-base text-fg">Discovery yield per source</h2>
+      <h2 className="text-sm text-fg">Discovery yield per source</h2>
       <p className="text-sm text-fg-2">
         Open and eligible are this run&apos;s snapshot. Built and applied are
         all time, each lead counted once for the source that first delivered it.

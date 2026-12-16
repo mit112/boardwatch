@@ -54,7 +54,7 @@ export function RuleDispositions({
   return (
     <div className="flex flex-col gap-6">
       <section aria-label="Blocking rules">
-        <h2 className="text-base text-fg">Why leads are not eligible</h2>
+        <h2 className="text-sm text-fg">Why leads are not eligible</h2>
         <p className="text-sm text-fg-2">
           Unmet requirement rows per rule, over the current evaluation of every
           open posting. A posting can fail several rules, so these are rows, not
@@ -87,7 +87,7 @@ export function RuleDispositions({
       </section>
 
       <section aria-label="Abstain rate per rule">
-        <h2 className="text-base text-fg">Abstain rate per rule</h2>
+        <h2 className="text-sm text-fg">Abstain rate per rule</h2>
         <p className="text-sm text-fg-2">
           {abstain.rule_count} rules over {abstain.total_rows.toLocaleString()}{" "}
           requirement rows. {abstain.fully_abstaining} abstain on every row,{" "}

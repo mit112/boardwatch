@@ -72,7 +72,7 @@ export function ApplyReadiness({ rows }: { rows: AppliedRow[] }) {
       aria-label="Apply-lane readiness"
       className="rounded-md bg-surface p-4"
     >
-      <h2 className="text-base text-fg">Ready to apply</h2>
+      <h2 className="text-sm text-fg">Ready to apply</h2>
       {r.source === null ? (
         <p className="mt-1 text-sm text-fg-2">
           No apply plan reported. Pace: {pace}.

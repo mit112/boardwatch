@@ -156,12 +156,12 @@ describe("working state across a tab switch", () => {
      * jsdom queues it as a task, so back-to-back clicks in one turn would land BEFORE it and the
      * test would never exercise the re-parse that actually threatens the remembered params.
      */
-    fireEvent.click(screen.getByRole("button", { name: "Runs" }));
+    fireEvent.click(screen.getByRole("link", { name: "Runs" }));
     fireEvent(window, new HashChangeEvent("hashchange"));
     // `#/runs` stays bare — a runs URL must not carry a queue lead id.
     expect(window.location.hash).toBe("#/runs");
 
-    fireEvent.click(screen.getByRole("button", { name: "Jobs" }));
+    fireEvent.click(screen.getByRole("link", { name: "Jobs" }));
     fireEvent(window, new HashChangeEvent("hashchange"));
 
     // Both keys are back: the round trip is a navigation, not a reset. The page re-mounts and
@@ -178,17 +178,17 @@ describe("working state across a tab switch", () => {
 
     fireEvent.change(screen.getByLabelText("Search"), { target: { value: "RUN-5" } });
     fireEvent.change(screen.getByLabelText("Minimum ranking score"), { target: { value: "3" } });
-    fireEvent.click(screen.getByRole("button", { name: /^not evaluated 1 —/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Not evaluated yet 1 —/ }));
     view.unmount();
 
     render(<App />);
     // The reason facet is what says "loaded".
-    await screen.findByRole("button", { name: /^not evaluated 1 —/ });
+    await screen.findByRole("button", { name: /^Not evaluated yet 1 —/ });
 
     expect(screen.getByLabelText("Search")).toHaveProperty("value", "RUN-5");
     expect(screen.getByLabelText("Minimum ranking score")).toHaveProperty("value", "3");
     expect(
-      screen.getByRole("button", { name: /^not evaluated 1 —/ }).getAttribute("aria-pressed"),
+      screen.getByRole("button", { name: /^Not evaluated yet 1 —/ }).getAttribute("aria-pressed"),
     ).toBe("true");
   });
 
