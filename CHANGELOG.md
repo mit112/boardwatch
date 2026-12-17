@@ -39,6 +39,8 @@ All notable changes to this project are documented here. The format follows
   and the apply kit side by side, each in its own panel, with a job always selected. Senior roles have their own list, apart from Next up, and
   one that was judged wrongly moves to Next up from "More". `a` records from the list and moves on, with one Undo. Job text gets its headings
   and lists back, with the checked words marked. Only 50 jobs are drawn at a time: about 500 page elements on a list of 3,500 instead of 86,000.
+- **The job keeps its room on a 1700 to 2000 px window (T440).** The list and the apply kit no longer squeeze it, so its four facts and its
+  buttons stay on one line.
 - **Applied, Filtered out, Runs and Needs you follow the new Jobs screen (T439).** Each has its lists on the left, one list, the selected record
   beside it and framed panels next to that. Applied has four lists (Needs you now, Waiting, Quiet, Ended) and the record, what was sent and the
   history stay in view. The lists replace its two filters (follow-up due, no update recorded): a due follow-up is under Needs you now with

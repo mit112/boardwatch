@@ -53,6 +53,28 @@ for (const scheme of ["dark", "light"] as const) {
   }
 }
 
+// T440: from 1700 px the list and the kit took their full width first, and the job got what was left: 230 px at
+// 1700, 450 at 1920. Its labels ran over their boxes and its buttons broke onto two lines.
+for (const width of [1400, 1700, 1920, 2048]) {
+  test(`the job keeps room for its facts and its buttons at ${String(width)} px`, async ({ page, viewer }) => {
+    await open(page, viewer, { width, height: 1080 });
+    const job = page.getByRole("article", { name: "Job", exact: true });
+    expect((await job.boundingBox())?.width).toBeGreaterThanOrEqual(560);
+    const broken = await job.evaluate((article) => {
+      const lines = (element: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const hidden = element.querySelector(".sr-only");
+        if (hidden !== null) range.setEndBefore(hidden);
+        return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+      };
+      const parts = [...article.querySelectorAll("dt, dd, [aria-label='Actions'] a, [aria-label='Actions'] button")];
+      return parts.filter((part) => lines(part) !== 1 || part.scrollWidth > part.clientWidth).map((part) => part.textContent);
+    });
+    expect(broken).toEqual([]);
+  });
+}
+
 test("the keys walk the list, act on the row, and never lose the cursor", async ({ page, viewer }) => {
   await open(page, viewer, SIZES[0]);
   const options = jobs(page).getByRole("option");
