@@ -84,7 +84,7 @@ function Readings({ row }: { row: JobHead }) {
     ["Résumé", row.pdf_available ? "Ready" : "Not built"],
   ];
   return (
-    <dl className="grid w-fit grid-cols-2 rounded-md border border-divider sm:grid-cols-4">
+    <dl className="grid w-fit grid-cols-2 rounded-md border border-divider sm:grid-cols-[repeat(4,auto)]">
       {items.map(([label, value], index) => (
         <div key={label} className={`px-5 py-3 ${index > 0 ? "sm:border-l sm:border-divider" : ""}`}>
           <dt className="text-xs text-fg-3">{label}</dt>
