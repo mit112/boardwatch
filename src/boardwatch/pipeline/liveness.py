@@ -189,7 +189,7 @@ def build_prober(
     `retry_attempts=1`. Retrying is right for a scan, which must not lose a whole board to one
     blip, and wrong here: a liveness probe is a point-in-time question whose unknown answer is
     already safe, so a retry buys nothing and spends the operator's morning. With the Fetcher's
-    30 s timeout, one attempt bounds a shortlist of 20 at ten minutes in the pathological case
+    30 s read timeout, one attempt bounds a shortlist of 20 at ten minutes in the pathological case
     instead of thirty.
 
     GET, not HEAD: `Fetcher` exposes `get`/`post_json` only, and reusing it keeps the identifying

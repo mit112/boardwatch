@@ -516,7 +516,9 @@ class Fetcher:
         # bypass the deadline backend silently; a proxy is therefore not honoured.
         self._client = client or httpx.Client(
             headers={"User-Agent": user_agent or identifying_user_agent()},
-            timeout=30.0,
+            # The connect timeout is spent on EACH address of a host that answers nothing (T442):
+            # at 30 s, one ask of a dead host with three addresses cost 90 s.
+            timeout=httpx.Timeout(30.0, connect=10.0),
             follow_redirects=True,
             transport=DeadlineTransport(),
             trust_env=False,
