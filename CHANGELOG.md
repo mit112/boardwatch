@@ -80,6 +80,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Plainly non-software jobs stop waiting as "role unconfirmed" (T441).** "Receiving Associate", "Crane Operator", "Patient
+  Registration Representative" and "Environmental Engineer" read as not software, so they no longer fill a quiet daytime pass or
+  the review list. A title with any technical word, or with nothing but the noun ("Operator I"), still waits for a person.
 - **The software role gate reads many more titles (T423).** ".NET Developer", "Salesforce Developer", "DevSecOps
   Engineer", "Artificial Intelligence Engineer", "Junior Developer", "Engineer, Software", "Founding Engineer" and
   similar titles were not recognised, so their leads were held in review and never offered. "Delivery Expert", "Retail

@@ -3,7 +3,7 @@
 Fixture strings are calibrated against the live `classify_location` / `role_verdict`
 classifiers (2026-08-27): US cities classify `us`; "Kaunas Office" is `unknown`
 (city without a country); "Kaunas, Lithuania"/"Zhubei, Taiwan" are `non_us`;
-"Front Office Agent"/"Field Auto Appraiser" have no role signal → `uncertain`;
+"Product Engineer"/"Field Auto Appraiser" have no role signal → `uncertain`;
 "Registered Nurse Practitioner" matches a deny pattern → `out_of_field`. The two role
 answers are asserted out loud where they are load-bearing rather than assumed, so a
 gate that moves under the fixture fails here instead of passing vacuously.
@@ -98,7 +98,7 @@ def test_eligible_still_faces_the_location_and_role_gates() -> None:
     # positive veto. That is the reason ALL FIVE items this gate moves on the live queue read
     # `role=uncertain` — R1's population is the unconfirmed, not the vetoed.
     assert classify(
-        verdict="eligible", locations=["Austin, TX"], title="Operations Associate"
+        verdict="eligible", locations=["Austin, TX"], title="Product Engineer"
     ) == LaneDecision(REVIEW_DIR, "role_unconfirmed")
     # ...and a confirmed US software role is still promoted, so the gate narrows rather than vetoes.
     assert lane(verdict="eligible", locations=["Austin, TX"], title="Software Engineer") == ""
@@ -166,7 +166,7 @@ def test_uncertain_non_swe_role_routes_to_review() -> None:
         lane(
             verdict="uncertain",
             locations=["Chicago, Illinois, United States"],
-            title="Front Office Agent",
+            title="Product Engineer",
         )
         == REVIEW_DIR
     )
@@ -199,7 +199,7 @@ def test_an_unevaluated_lead_is_held_for_review() -> None:
     assert classify(
         verdict=None, locations=["Kaunas, Lithuania"], title="Software Engineer"
     ) == (REVIEW_DIR, "non_us_location")
-    assert classify(verdict=None, locations=["Austin, TX"], title="Front Office Agent") == (
+    assert classify(verdict=None, locations=["Austin, TX"], title="Product Engineer") == (
         REVIEW_DIR,
         "role_unconfirmed",
     )
@@ -242,7 +242,7 @@ def test_a_vetoed_title_and_an_unconfirmed_one_are_DIFFERENT_reasons() -> None:
     classifier, and not merely in how the page words them.
     """
     assert role_verdict("Registered Nurse Practitioner")[0] == "out_of_field"
-    assert role_verdict("Front Office Agent")[0] == "uncertain"
+    assert role_verdict("Product Engineer")[0] == "uncertain"
 
     vetoed = classify(
         verdict="uncertain", locations=["Chicago, Illinois, United States"],
@@ -250,7 +250,7 @@ def test_a_vetoed_title_and_an_unconfirmed_one_are_DIFFERENT_reasons() -> None:
     )
     unconfirmed = classify(
         verdict="uncertain", locations=["Chicago, Illinois, United States"],
-        title="Front Office Agent",
+        title="Product Engineer",
     )
     assert vetoed == (REVIEW_DIR, "role_vetoed")
     assert unconfirmed == (REVIEW_DIR, "role_unconfirmed")
@@ -282,17 +282,17 @@ _CASES: list[tuple[str | None, list[str], str]] = [
     ("eligible", ["Kaunas, Lithuania"], "Janitor"),
     ("eligible", ["Austin, TX"], "Software Engineer"),
     ("ineligible", ["Austin, TX"], "Software Engineer"),
-    ("ineligible", ["Kaunas, Lithuania"], "Front Office Agent"),
+    ("ineligible", ["Kaunas, Lithuania"], "Product Engineer"),
     ("uncertain", ["Kaunas, Lithuania"], "Software Engineer"),
-    ("uncertain", ["Zhubei, Taiwan"], "Front Office Agent"),
-    ("uncertain", ["Chicago, Illinois, United States"], "Front Office Agent"),
+    ("uncertain", ["Zhubei, Taiwan"], "Product Engineer"),
+    ("uncertain", ["Chicago, Illinois, United States"], "Product Engineer"),
     ("uncertain", ["Chicago, Illinois, United States"], "Registered Nurse Practitioner"),
     ("uncertain", ["San Jose, CA, United States"], "Software Engineer"),
     ("uncertain", ["Remote"], "Software Engineer"),
     ("uncertain", [], "Software Engineer"),
     (None, ["Austin, TX"], "Software Engineer"),
     (None, ["Kaunas, Lithuania"], "Software Engineer"),
-    (None, ["Austin, TX"], "Front Office Agent"),
+    (None, ["Austin, TX"], "Product Engineer"),
 ]
 
 
@@ -805,7 +805,7 @@ def test_a_judge_eligible_is_powerless_against_the_location_and_role_gates() -> 
         no_requirement_rows=True, judge_verdict="eligible",
     ) == LaneDecision(REVIEW_DIR, "non_us_location")
     assert classify(
-        verdict="uncertain", locations=["Austin, TX"], title="Operations Associate",
+        verdict="uncertain", locations=["Austin, TX"], title="Product Engineer",
         no_requirement_rows=True, judge_verdict="eligible",
     ) == LaneDecision(REVIEW_DIR, "role_unconfirmed")
 
@@ -1094,7 +1094,7 @@ def test_the_judges_rejection_outranks_its_own_seniority_note() -> None:
         ({"verdict": "ineligible"}, "ineligible_verdict"),
         ({"locations": ["Kaunas, Lithuania"]}, "non_us_location"),
         ({"title": "Registered Nurse Practitioner"}, "role_vetoed"),
-        ({"title": "Front Office Agent"}, "role_unconfirmed"),
+        ({"title": "Product Engineer"}, "role_unconfirmed"),
         ({"seniority_above_band": True}, "seniority_above_band"),
     ],
     ids=[
@@ -1199,7 +1199,7 @@ def test_an_unrevised_lead_is_untouched_by_the_new_hold() -> None:
         ({"verdict": "ineligible"}, "ineligible_verdict"),
         ({"locations": ["Kaunas, Lithuania"]}, "non_us_location"),
         ({"title": "Registered Nurse Practitioner"}, "role_vetoed"),
-        ({"title": "Front Office Agent"}, "role_unconfirmed"),
+        ({"title": "Product Engineer"}, "role_unconfirmed"),
         ({"seniority_above_band": True}, "seniority_above_band"),
         ({"judge_verdict": "ineligible"}, "judged_ineligible_verdict"),
         ({"judge_seniority_above_band": True}, "seniority_judged_above_band"),
