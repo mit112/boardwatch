@@ -1390,6 +1390,29 @@ def test_three_black_holed_addresses_end_at_the_fetch_deadline(
     _assert_the_backend_fired(info.value)
 
 
+def test_a_dead_host_costs_ten_seconds_an_address_and_a_slow_answer_keeps_thirty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T442. A hosting company's outage left each of its sites' three addresses answering nothing,
+    and one ask of one posting cost 90 s. The time to ANSWER is a different limit and stays."""
+    clock = _FakeTime()
+    monkeypatch.setattr(politeness, "time", clock)
+    settings = _settings(tmp_path, retries=1).model_copy(update={"fetch_deadline_seconds": 240.0})
+    fetcher = Fetcher(settings, pacing=politeness.HostPacing())
+    names = {"many.invalid": lambda port: [_tcp(a, port) for a in _BLACK_HOLES]}
+    waits: list[float] = []
+
+    def hang(timeout: float) -> None:
+        waits.append(timeout)
+        clock.advance(timeout)
+
+    with _network(monkeypatch, names, hang=hang):
+        with pytest.raises(FetchFailure):
+            fetcher.get("http://many.invalid/")
+    assert waits == [10.0, 10.0, 10.0]
+    assert fetcher._client.timeout.read == 30.0
+
+
 @_coarse_windows_clock
 def test_a_reachable_address_behind_a_black_hole_still_connects(
     monkeypatch: pytest.MonkeyPatch,
