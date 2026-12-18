@@ -843,7 +843,7 @@ class TestE5SignalMisses:
         # A 30-char `engineer ... new grad` gap would also clear the Bot Auto title, but 4 of its
         # 5 new clears were non-software ("Environmental Engineer - Water Services", CDM Smith).
         verdict = role_verdict("Environmental Engineer - Water Services - (2027 New Grads!)")[0]
-        assert verdict == "uncertain"
+        assert verdict == "out_of_field"  # `uncertain` until T441 read the trade
 
     def test_deployed_takes_only_an_agent_word_before_engineer(self) -> None:
         assert role_verdict("Forward Deployed Legal Engineer")[0] == "uncertain"
@@ -1129,4 +1129,43 @@ class TestT423Signals:
 
     @pytest.mark.parametrize("title", SOFTWARE_BESIDE_A_DENY_WORD)
     def test_a_software_title_beside_a_deny_word_is_not_vetoed(self, title: str) -> None:
+        assert role_verdict(title)[0] != "out_of_field"
+
+
+# T441. Expected values are the plain reading of each title, taken from the open store.
+PLAIN_JOB_NOUNS = [
+    "Receiving Associate", "Hospitality Associate - 3rd shift", "Room Attendants", "Crane Operator",
+    "Patient Registration Representative", "Care Advocate (Shift: 8:00 AM - 5:00 PM EST)",
+    "PRN Security Officers", "Estimator", "Growth Marketer", "Maintenance", "Barback",
+    "Butler Service Agent", "Domino's Shift Leader - Alki, WA (7057)", "Reservations Assistant",
+    "Seeking General Liability Adjusters!", "SNAP ELIGIBILITY INTERVIEWER", "CRNA", "2027 EMT",
+    "Commercial Door Technicians - Hiring Experienced or Trainees!", "CNC Setup Operator I, Second Shift",
+]
+OTHER_ENGINEERING_TRADES = [
+    "Environmental Engineer", "Power Electronics Engineer", "Construction Engineer", "Plant Engineer",
+    "FPGA Design Engineer", "RTL Engineer, Die-to-Die Link Layer", "Hotel Engineer",
+    "Structures Design Engineer I, Launch & Recovery (6751)",
+]
+# A technical word beside the noun, a title that is only the noun, or an unsettled engineering title.
+NOT_VETOED_BY_A_JOB_NOUN = [
+    "Associate .NET Dev", "Associate C++ Dev", "Associate Front-End Dev", "Associate Firmware Dev",
+    "Associate, Node.js", "Associate Flutter Dev", "Associate, C#", "Associate, GenAI Model Fine-Tuning", "Associate, Distributed Consensus",
+    "Threat Detection Associate", "Associate API Pentester", "Junior Pentester Associate",
+    "Associate, Large Language Model Fine-Tuning", "Red Team Operator", "ServiceNow Operations Associate", "Sr Associate, SW Eng",
+    "Part-Time Assistant / Vibe Coder", "Information Security - Summer 2027 Student Associate",
+    "Security Associate", "Bioinformatics Associate, Prenatal", "Oracle DBA (Shift)",
+    "Agent Post-Training, Personality", "Quality Assurance Associate", "Founder's Associate",
+    "Senior Associate", "Operator I", "Associate III", "SCADA Operator", "Contingent Worker",
+    "Product Engineer", "Simulation Engineer", "Systems Engineer I", "Applied Scientist",
+    "Environmental Data Engineer", "Plant Automation Software Engineer",
+]
+
+
+class TestT441JobNouns:
+    @pytest.mark.parametrize("title", PLAIN_JOB_NOUNS + OTHER_ENGINEERING_TRADES)
+    def test_a_plain_non_software_job_is_read(self, title: str) -> None:
+        assert role_verdict(title)[0] == "out_of_field"
+
+    @pytest.mark.parametrize("title", NOT_VETOED_BY_A_JOB_NOUN)
+    def test_a_technical_word_or_a_bare_noun_is_not_vetoed(self, title: str) -> None:
         assert role_verdict(title)[0] != "out_of_field"

@@ -110,6 +110,31 @@ _NOSW = (
     r"qa|automation|security|network|mobile|ios|android|web)\b).*"
 )
 
+# T441: the guard for plain job nouns ("associate", "operator", "agent"), which also end software
+# titles. Any technical word anywhere in the title stands the deny down, so "ServiceNow Operations
+# Associate", "Red Team Operator" and "Multi-Agent Learning Intern" stay `uncertain`. `senior`,
+# `founder` and `technical` are here because those associates and operators were labelled unclear,
+# and a title that is only the noun ("Operator I", "Associate III") names no work at all.
+_NOTECHWORD = (
+    r"^(?!\s*(?:associate|operator|processor|officer|assistant|agent|representative)"
+    r"(?:\s+(?:i{1,3}|iv|\d))?\s*$)"
+    r"(?!.*(?:\.net\b|\bc\+\+|\bc#))"
+    r"(?!.*\b(?:software|sw|firmware|eng|engineer\w*|devs?|develop\w*|"
+    r"architect\w*|program(?:mer|ming|ing)\w*|"
+    r"swe|sde|sdet|back[\s-]?end|front[\s-]?end|full[\s-]?stack|devops|devsecops|mlops|sre|reliability|data\w*|"
+    r"platform|infrastructure|cloud|server|low\s+code|machine\s+learning|learning|training|ml|ai|"
+    r"artificial|intelligence|llms?|qa|quality\s+assurance|test\w*|validation|automation|"
+    r"security(?!\s+(?:officers?|office|guards?))|cyber\w*|threats?|vulnerabilit\w*|malware|embedded|"
+    r"gen\s?ai|nlp|big\s?data|models?|contingent|oss|"
+    r"network\w*|mobile|ios|android|web|bioinformatic\w*|scien\w*|research\w*|comput\w*|cod(?:er|ing)|"
+    r"technical|technolog\w*|tech|digital|algorithm\w*|math\w*|robot\w*|servicenow|salesforce|"
+    r"oracle|sap|jde|ibm|dba|sql|etl|java|javascript|typescript|node(?:\.?js)?|angular|"
+    r"golang|rust|scala|kotlin|swift|flutter|ruby|php|perl|cobol|kubernetes|python|react|"
+    r"aws|azure|sharepoint|mainframe|linux|windows|"
+    r"admin|scada|pentest\w*|api|red\s+team|incident|soc|it|systems?|apps?|applications?|agentic|product|"
+    r"implementations?|deployed|deployment|founder\W?s?|founders|senior|sr)\b).*"
+)
+
 # Non-software engineering and technical disciplines.
 _DENY_DISCIPLINE: tuple[str, ...] = tuple([
     r"\b(mechanical|civil|chemical|industrial|aerospace|structural|electrical|process|"
@@ -511,6 +536,27 @@ _DENY_FAMILIES_SOFT: tuple[str, ...] = tuple([
     r"(?:copy|content|grant|bid|proposal|creative)\s+writer|"
     r"field\s+(?:marketing|service)\s+representative|"
     r"account\s+(?:supervisor|representative|coordinator))\b",
+    # T441: the plain job nouns, behind a wider guard than `_NOSW`. `associate` counts only after
+    # another word: in front it is a level ("Associate, GenAI Model Fine-Tuning").
+    _NOTECHWORD + r"\b(?:(?<=\w\s)(?:associates?|assoc)|operators?|"
+    r"representatives?|reps?|assistants?|asst|agents?|estimators?|officers?|workers?|planners?|trainers?|jewell?ers?|ambassadors?|aides?|"
+    r"coach(?:es)?|clinicians?|receiv(?:ing|er)|backroom|stockroom|maintenance|supervisors?|"
+    r"processors?|handlers?|helpers?|runners?|hosts?|conductors?|investigators?|lecturers?|"
+    r"marketers?|keynote|advocates?|mappers?|dealers?|clerks?|attendants?|cleaners?|custodians?|"
+    r"technicians?|installers?|inspectors?|adjusters?|originators?|caseworkers?|interviewers?|"
+    r"interpreters?|transcriptionists?|liaisons?|selectors?|sellers?|facilitators?|locksmiths?|"
+    r"(?:store|shift|team|department)\s+leaders?|bar\s?backs?|bartenders?|waitstaff|commis|"
+    r"houseman|bell(?:man|person)|mixologists?|pipefitters?|fitters?|stagehands?|estheticians?|"
+    r"optometrists?|urologists?|dermatologists?|psychiatrists?|crna|aprn|np|emt|paramedics?|"
+    r"paraprofessionals?|police|butler|crew|kitchen|banquet|housekeeping|catering|f&b|cnc|"
+    r"accounting|event\s+staff)\b",
+    # T441: engineering trades. None had a software title among the labelled ones.
+    r"^(?!.*\b(?:software|firmware|embedded|simulation|tools?|automation|data|robotics|ai|ml|"
+    r"machine\s+learning|platform|cloud)\b).*\b(?:environmental|(?:power\s+)?electronics|"
+    r"electromechanical|electromagnetic|mechatronics?|structures|construction|plumbing|"
+    r"wastewater|substation|transportation|mechanisms|stress|aerodynamics|microwave|"
+    r"industrialization|sourcing|plant|hotel|rtl|dft|ddr|pcb|fpga|asic)\s+"
+    r"(?:design\s+)?engineers?\b",
 ])
 
 # Positive SWE signal on the title. Bare `reliability` is deliberately absent: it made a
