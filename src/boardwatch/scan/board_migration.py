@@ -6,7 +6,7 @@ plaid lever->ashby, vercel ashby->greenhouse). A static watch cannot follow that
 at zero forever. This module probes the OTHER simple-slug providers for the same company handle and,
 if one answers OK, proposes the migration. Doctor suggests only. The pipeline may apply a suggestion
 when `follow_board_moves` is enabled and three consecutive pipeline scans proved the board dead
-(D-669).
+(D-669, and D-775 for a rename on the same provider).
 
 Pure and network-free: `suggest_migrations` takes an injected `probe`, so the same logic serves
 `doctor`'s live probe and a unit test. It imports no store and no fetcher."""

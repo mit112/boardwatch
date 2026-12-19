@@ -80,6 +80,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A board renamed on the same site is followed (T444).** With `follow_board_moves` on, a board that has answered "not found" for three
+  runs is moved to the name its own last job links used, such as Lendable's Ashby board, now `Zable`. Before, only a move to another
+  site was found, so the employer's new jobs were missed and its old ones stayed listed.
 - **A plain title over a body that names almost no technology no longer takes a slot (T443).** "Weekend Morning Anchor" and
   "In-Room Dining Order Taker" filled quiet daytime passes because their job text mentions one or two terms. With no technical
   word in the title, fewer than 3 recognised terms now hides a job as zero-signal; `top --include-zero-signal` still shows it.
