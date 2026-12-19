@@ -14,6 +14,7 @@ from boardwatch.providers.lever import LeverProvider, parse_posting
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "lever"
 BOARD_URL = "https://api.lever.co/v0/postings/acme?mode=json"
+EU_URL = "https://api.eu.lever.co/v0/postings/acme?mode=json"
 
 
 def _fixture_bytes(name: str) -> bytes:
@@ -173,10 +174,54 @@ def test_dead_404_body_maps_to_failed_not_empty(tmp_path: Path) -> None:
     respx.get(BOARD_URL).mock(
         return_value=httpx.Response(404, content=_fixture_bytes("dead_404.json"))
     )
+    respx.get(EU_URL).mock(
+        return_value=httpx.Response(404, content=_fixture_bytes("dead_404.json"))
+    )
     snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
     assert snapshot.status == "failed"
+    assert snapshot.dead
     assert snapshot.postings == []
     assert snapshot.error
+
+
+@respx.mock
+def test_a_board_on_the_eu_host_is_read_there(tmp_path: Path) -> None:
+    """T445: Quantinuum and Cirrus Logic answer 404 on the US host and 200 on the EU one. The
+    snapshot keeps the request's url, which is the cache key, and so keeps no validators."""
+    us = respx.get(BOARD_URL).mock(return_value=httpx.Response(404))
+    respx.get(EU_URL).mock(return_value=httpx.Response(
+        200, content=_fixture_bytes("normal.json"), headers={"ETag": '"eu"'}))
+    snapshot = provider.fetch_board(
+        _fetcher(tmp_path), _request(ResponseValidators(etag='"us"', last_modified=None))
+    )
+    assert len(us.calls) == 1
+    assert "If-None-Match" not in respx.calls.last.request.headers
+    assert snapshot.status == "complete" and not snapshot.dead
+    assert len(snapshot.postings) == len(_fixture_json("normal.json"))
+    assert snapshot.url == BOARD_URL
+    assert snapshot.observed_validators is None
+    assert provider.healthcheck(_fetcher(tmp_path), "acme") == BoardHealth.OK
+
+
+@respx.mock
+@pytest.mark.parametrize("eu", [httpx.Response(500), httpx.ConnectError("boom")])
+def test_a_us_404_is_not_dead_until_the_eu_host_says_so_too(
+    tmp_path: Path, eu: httpx.Response | Exception
+) -> None:
+    respx.get(BOARD_URL).mock(return_value=httpx.Response(404))
+    respx.get(EU_URL).mock(side_effect=[eu, eu])
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
+    assert snapshot.status == "failed" and not snapshot.dead
+    assert provider.healthcheck(_fetcher(tmp_path), "acme") != BoardHealth.DEAD
+
+
+@respx.mock
+@pytest.mark.parametrize("status_code", [403, 429, 500])
+def test_only_a_404_is_asked_again_on_the_eu_host(tmp_path: Path, status_code: int) -> None:
+    respx.get(BOARD_URL).mock(return_value=httpx.Response(status_code))
+    eu = respx.get(EU_URL).mock(return_value=httpx.Response(200, content=b"[]"))
+    assert provider.fetch_board(_fetcher(tmp_path), _request()).status == "failed"
+    assert not eu.called
 
 
 @respx.mock
@@ -214,6 +259,7 @@ def test_healthcheck_mapping(
 ) -> None:
     content = _fixture_bytes(fixture) if fixture else b""
     respx.get(BOARD_URL).mock(return_value=httpx.Response(status_code, content=content))
+    respx.get(EU_URL).mock(return_value=httpx.Response(404))
     assert provider.healthcheck(_fetcher(tmp_path), "acme") == expected
 
 

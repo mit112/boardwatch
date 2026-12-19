@@ -80,6 +80,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Lever boards hosted in Europe are read (T445).** An employer on `jobs.eu.lever.co` is served from a separate address, and Boardwatch
+  asked only the American one, so it called a live board dead. A board is now dead only when both say so.
 - **A board renamed on the same site is followed (T444).** With `follow_board_moves` on, a board that has answered "not found" for three
   runs is moved to the name its own last job links used, such as Lendable's Ashby board, now `Zable`. Before, only a move to another
   site was found, so the employer's new jobs were missed and its old ones stayed listed.
