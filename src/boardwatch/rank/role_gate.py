@@ -58,7 +58,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from boardwatch.rank.role_taxonomy import MISSING_ROLE_TAXONOMY, RoleTaxonomy
+from boardwatch.rank.role_taxonomy import BUNDLED_FIELDS, MISSING_ROLE_TAXONOMY, RoleTaxonomy
 
 # `unmeasured` is the gate declining to fire because the user has no role taxonomy: never
 # `in_field`, never `out_of_field`, and deliberately not `uncertain` either, because `uncertain`
@@ -983,7 +983,12 @@ def zero_signal_verdict(
             "veto",
             "no role signal in title and 0 recognised requirement terms in the body",
         )
-    if len(skills) < _PLAIN_TITLE_MIN_TERMS and _PLAIN_TITLE_RE.match(title):
+    # `_NOTECHWORD` lists software words, so it can call a title plain only for a software user.
+    if (
+        role_field in BUNDLED_FIELDS
+        and len(skills) < _PLAIN_TITLE_MIN_TERMS
+        and _PLAIN_TITLE_RE.match(title)
+    ):
         return (
             "veto",
             f"no role signal or technical word in title and only {len(skills)} recognised "

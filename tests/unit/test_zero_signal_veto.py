@@ -235,6 +235,19 @@ def test_a_plain_title_does_not_reach_the_abstains_or_a_decided_title() -> None:
     )[0] == "unmeasured"
 
 
+def test_the_plain_title_arm_is_for_a_software_user_only() -> None:
+    """The list of technical words is a software list. A nurse with her own skill taxonomy keeps the
+    zero threshold: to that list every clinical title is plain."""
+    clinical = {"taxonomy_field": "clinical_care", "role_field": "clinical_care"}
+    two = {"skills": ["Triage", "Wound care"]}
+    assert zero_signal_verdict(
+        "uncertain", two, title="Physiotherapist", body_empty=False, **clinical
+    ) == ("pass", "")
+    assert zero_signal_verdict(
+        "uncertain", {"skills": []}, title="Physiotherapist", body_empty=False, **clinical
+    )[0] == "veto"
+
+
 def test_a_missing_extraction_is_not_zero_skills() -> None:
     """The distinction the whole rule rests on: "we looked and found nothing" is a claim, and
     "nothing looked" is the absence of one. Only the first may fire."""

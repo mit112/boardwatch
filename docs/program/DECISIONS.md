@@ -38618,7 +38618,7 @@ bodies name one or two terms in passing. None of the 194 unread-title leads buil
 
 **Choice.** The zero threshold stays for a title with a technical word. A title with none needs at least 3 terms. Over the labelled titles that
 withholds 39.7% of the non-software ones and 0.9% of the software ones; on the held-out third 38.6% and 0.7%. Same counter, drain and `show`
-line as D-315, and still only for a user whose field is the skill taxonomy's.
+line as D-315. It is for software users only, because the word list is a software list: another field keeps the zero threshold.
 
 **Alternatives.** Three terms for every unread title (refused: it loses 20% of the software ones). No slot for any unread title (refused: 14% are
 software). More title words (T441's way: each round reads less, and titles have no end). Asking the judge for the field (refused: a new prompt version
