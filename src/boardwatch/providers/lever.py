@@ -6,21 +6,34 @@ additionalPlain, the order the posting page shows them. `lists` is where employe
 put requirements and qualifications, and its `content` is HTML, so only that part
 goes through html_to_text() (D-667). createdAt is epoch MILLISECONDS. Salary
 text may appear in additionalPlain and is NEVER mined (D19): Lever writes no
-salary_* columns. Dead board = 404 {"ok":false,"error":"Document not found"};
+salary_* columns. A board hosted in the EU (jobs.eu.lever.co) answers only on
+api.eu.lever.co and 404s on the US host, so a 404 is asked there once more and a
+board is dead only when both say so (T445).
+Dead board = 404 {"ok":false,"error":"Document not found"};
 empty-but-live = 200 [].
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.html_text import html_to_text, unescape_html_field
-from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
-from boardwatch.core.politeness import Fetcher, FetchFailure
+from boardwatch.core.models import (
+    BoardRequest,
+    BoardSnapshot,
+    RawPosting,
+    RemotePolicy,
+    ResponseValidators,
+)
+from boardwatch.core.politeness import Fetcher, FetchFailure, FetchResult
 from boardwatch.providers.base import BoardHealth, count_listed_ids, has_id, health_from_failure
+
+_US_API = "https://api.lever.co/"
+_EU_API = "https://api.eu.lever.co/"
 
 
 class LeverProvider:
@@ -28,11 +41,11 @@ class LeverProvider:
     board_hosts: tuple[str, ...] = ("jobs.lever.co", "jobs.eu.lever.co")
 
     def board_url(self, slug: str) -> str:
-        return f"https://api.lever.co/v0/postings/{slug}?mode=json"
+        return f"{_US_API}v0/postings/{slug}?mode=json"
 
     def fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
         try:
-            result = fetcher.get(request.url, validators=request.validators)
+            result = _get_either_region(fetcher, request.url, request.validators)
         except FetchFailure as exc:
             return BoardSnapshot(
                 status="failed", postings=[], url=request.url,
@@ -95,7 +108,7 @@ class LeverProvider:
 
     def healthcheck(self, fetcher: Fetcher, slug: str) -> BoardHealth:
         try:
-            result = fetcher.get(self.board_url(slug))
+            result = _get_either_region(fetcher, self.board_url(slug))
         except FetchFailure as exc:
             return health_from_failure(exc)  # transport -> UNREACHABLE, 404 -> DEAD, else ERROR
         try:
@@ -105,6 +118,23 @@ class LeverProvider:
         except (ValueError, RecursionError, TypeError):
             return BoardHealth.ERROR
         return BoardHealth.OK if postings else BoardHealth.EMPTY
+
+
+def _get_either_region(
+    fetcher: Fetcher, url: str, validators: ResponseValidators | None = None
+) -> FetchResult:
+    """The board at `url`, or the EU host's copy when the US host answers 404.
+
+    A failure there is the one raised: only its own 404 says the board is dead. The EU answer gives
+    no validators, because the HTTP cache is keyed by the US url and that host never had the board.
+    """
+    try:
+        return fetcher.get(url, validators=validators)
+    except FetchFailure as exc:
+        if exc.status_code != 404 or not url.startswith(_US_API):
+            raise
+    result = fetcher.get(_EU_API + url.removeprefix(_US_API))
+    return replace(result, observed_validators=None)
 
 
 def parse_posting(raw: dict[str, Any]) -> RawPosting:

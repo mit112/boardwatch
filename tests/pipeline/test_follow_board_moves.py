@@ -347,6 +347,7 @@ def test_a_provider_that_failed_is_not_asked_again_in_the_same_run(
         for slug in ("acme", "beta"):
             routes.get(_PROVIDERS["lever"].board_url(slug)).respond(404)
             routes.get(_PROVIDERS["ashby"].board_url(slug)).respond(404)
+        routes.route(host="api.eu.lever.co").respond(404)  # Lever asks its EU host too (T445)
         workable = routes.route(host="apply.workable.com").respond(429)
         actions, errors = follow_board_moves(engine, settings, boards)
     assert actions == [] and workable.call_count == 1
