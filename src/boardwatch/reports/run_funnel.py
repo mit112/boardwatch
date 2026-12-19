@@ -2608,7 +2608,8 @@ def build_run_funnel(
                     count=shortlist.hidden_zero_signal,
                     note=(
                         "role unrecognised and the job description yielded no recognised "
-                        "requirement terms, so there is nothing to tailor to; drain with "
+                        "requirement terms, or fewer than 3 under a title with no technical "
+                        "word, so there is nothing to tailor to; drain with "
                         "`top --include-zero-signal`"
                     ),
                 ),

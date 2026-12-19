@@ -172,7 +172,7 @@ def select_new_matches(
         # pushed: an abstain is never a suppression, exactly as `uncertain` band is.
         # Suppressed rather than dropped — `top --include-zero-signal` still shows it.
         if not include_zero_signal and zero_signal_verdict(
-            role, row.extraction_json, body_empty=bool(row.body_empty),
+            role, row.extraction_json, title=row.title, body_empty=bool(row.body_empty),
             taxonomy_field=skill_taxonomy.field, role_field=declared_field(role_taxonomy),
         )[0] == "veto":
             continue

@@ -344,7 +344,8 @@ def test_help_smoke(env: Path) -> None:
 # filter ever ran — and each of these tests would then pass for the wrong reason, asserting a
 # posting's absence that the bucket under test had nothing to do with.
 DEGREE_BODY = (
-    "We are hiring a backend engineer. A Bachelor's degree is required. Python experience helps."
+    "We are hiring a backend engineer. A Bachelor's degree is required. "
+    "Python, Docker and PostgreSQL experience helps."
 )
 PLAIN_BODY = "Python and Go services with PostgreSQL."
 

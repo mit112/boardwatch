@@ -173,11 +173,11 @@ def test_an_eligible_lead_with_no_role_signal_ranks_below_an_uncertain_swe_lead(
     only for the release population, role `in_field`; an `eligible` lead with no role signal is
     tier 2, below the undecided software leads it used to displace.
     """
-    # The Ranger's body names one recognised skill, as the real ones did, so the zero-signal
-    # veto (title without role signal AND body without terms) does not hide it first.
+    # The Ranger's body names three recognised skills, so the zero-signal
+    # veto (plain title AND fewer than three terms, T443) does not hide it first.
     posting_ids = _seed(
         tmp_path, ["Urban Park Ranger", "Software Engineer"],
-        bodies={"Urban Park Ranger": SAFE_BODY + " Familiarity with Python is a plus."},
+        bodies={"Urban Park Ranger": SAFE_BODY + " Familiarity with Python, Docker and PostgreSQL is a plus."},
     )
     ranger_id, swe_id = posting_ids["Urban Park Ranger"], posting_ids["Software Engineer"]
     engine = get_engine(tmp_path)
@@ -193,8 +193,8 @@ def test_an_eligible_lead_with_no_role_signal_ranks_below_an_uncertain_swe_lead(
 
 
 NEW_GRAD = "Software Engineer, New Grad"
-# A body naming a recognised skill, so the zero-signal veto cannot hide a no-role-signal title.
-SKILL_BODY = SAFE_BODY + " Familiarity with Python is a plus."
+# A body naming three recognised skills, so the zero-signal veto cannot hide a no-role-signal title.
+SKILL_BODY = SAFE_BODY + " Familiarity with Python, Docker and PostgreSQL is a plus."
 
 
 def test_an_entry_marked_swe_title_outranks_a_decided_eligible_lead_for_an_entry_profile(

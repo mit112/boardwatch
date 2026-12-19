@@ -173,34 +173,77 @@ def test_the_titles_this_module_relies_on_still_carry_the_role_verdicts_it_assum
 
 def test_only_uncertain_and_zero_skills_is_vetoed() -> None:
     """The four combinations. Three of them must NOT veto, and each for its own reason."""
-    assert zero_signal_verdict("uncertain", {"skills": []}, body_empty=False, **SOFTWARE)[0] == "veto"
+    assert zero_signal_verdict("uncertain", {"skills": []}, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[0] == "veto"
     assert zero_signal_verdict(
-        "uncertain", {"skills": ["Distributed systems"]}, body_empty=False, **SOFTWARE
+        "uncertain", {"skills": ["Distributed systems"]}, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE
     )[0] == "pass"
-    assert zero_signal_verdict("in_field", {"skills": []}, body_empty=False, **SOFTWARE)[0] == "pass"
-    assert zero_signal_verdict("in_field", {"skills": ["Python"]}, body_empty=False, **SOFTWARE)[0] == "pass"
+    assert zero_signal_verdict("in_field", {"skills": []}, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[0] == "pass"
+    assert zero_signal_verdict("in_field", {"skills": ["Python"]}, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[0] == "pass"
     # `out_of_field` is the role gate's own bucket and is already gone by this point; asserted so
     # nobody widens the rule to it and quietly changes which counter a posting lands in.
-    assert zero_signal_verdict("out_of_field", {"skills": []}, body_empty=False, **SOFTWARE)[0] == "pass"
+    assert zero_signal_verdict("out_of_field", {"skills": []}, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[0] == "pass"
 
 
 def test_exactly_one_recognised_term_survives() -> None:
-    """The threshold is exactly zero and is not tunable. At <=1 this posting is dropped, and
-    the measured loss rate more than triples."""
+    """Under a title with a technical word the threshold is exactly zero and is not tunable. At <=1
+    this posting is dropped, and the measured loss rate more than triples."""
     assert zero_signal_verdict(
-        "uncertain", {"skills": ["Distributed systems"]}, body_empty=False, **SOFTWARE
+        "uncertain", {"skills": ["Distributed systems"]}, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE
     ) == ("pass", "")
+
+
+@pytest.mark.parametrize(
+    ("title", "terms", "expected"),
+    [
+        # Leads the pipeline built in December 2026, each with one or two terms read in passing.
+        ("Weekend Morning Anchor", 2, "veto"),
+        ("In-Room Dining Order Taker", 1, "veto"),
+        ("Community & Belonging Partner", 2, "veto"),
+        # Three terms are a signal, whatever the title.
+        ("Weekend Morning Anchor", 3, "pass"),
+        # A technical word in the title keeps the zero threshold: one term is enough.
+        ("Salesforce Platform Architect", 1, "pass"),
+        ("Product Engineer", 1, "pass"),
+        ("Systems Engineer I", 1, "pass"),
+        # A bare noun names no work, so nothing about it is evidence of another field.
+        ("Operator I", 1, "pass"),
+    ],
+)
+def test_a_plain_title_needs_three_recognised_terms(
+    title: str, terms: int, expected: str
+) -> None:
+    """T443: fewer than three terms under a title with no technical word is not a signal."""
+    assert role_verdict(title)[0] == "uncertain"
+    skills = ["AI (umbrella)", "Security (word)", "Python"][:terms]
+    verdict, reason = zero_signal_verdict(
+        "uncertain", {"skills": skills}, title=title, body_empty=False, **SOFTWARE
+    )
+    assert verdict == expected
+    if expected == "veto":
+        assert f"only {terms} recognised requirement term(s)" in reason
+
+
+def test_a_plain_title_does_not_reach_the_abstains_or_a_decided_title() -> None:
+    """The second arm hides nothing the first could not read, and nothing the role gate decided."""
+    one = {"skills": ["Python"]}
+    plain = "Weekend Morning Anchor"
+    assert zero_signal_verdict("in_field", one, title=plain, body_empty=False, **SOFTWARE)[0] == "pass"
+    assert zero_signal_verdict("uncertain", one, title=plain, body_empty=True, **SOFTWARE)[0] == "unmeasured"
+    assert zero_signal_verdict(
+        "uncertain", one, title=plain, body_empty=False,
+        taxonomy_field="software", role_field="clinical_care",
+    )[0] == "unmeasured"
 
 
 def test_a_missing_extraction_is_not_zero_skills() -> None:
     """The distinction the whole rule rests on: "we looked and found nothing" is a claim, and
     "nothing looked" is the absence of one. Only the first may fire."""
-    verdict, reason = zero_signal_verdict("uncertain", None, body_empty=False, **SOFTWARE)
+    verdict, reason = zero_signal_verdict("uncertain", None, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)
     assert verdict == "unmeasured"
     assert "no taxonomy extraction" in reason
     # An extraction whose payload has no skills list is unreadable, not empty. Same treatment.
-    assert zero_signal_verdict("uncertain", {}, body_empty=False, **SOFTWARE)[0] == "unmeasured"
-    assert zero_signal_verdict("uncertain", {"skills": None}, body_empty=False, **SOFTWARE)[0] == "unmeasured"
+    assert zero_signal_verdict("uncertain", {}, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[0] == "unmeasured"
+    assert zero_signal_verdict("uncertain", {"skills": None}, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[0] == "unmeasured"
 
 
 def test_an_empty_jd_body_is_never_read_as_zero_signal() -> None:
@@ -213,12 +256,12 @@ def test_an_empty_jd_body_is_never_read_as_zero_signal() -> None:
     substantive body that recognised nothing — and only `body_empty` separates them. Reading it
     as a veto would claim 0 recognised terms in a body that was never there.
     """
-    verdict, reason = zero_signal_verdict("uncertain", {"skills": []}, body_empty=True, **SOFTWARE)
+    verdict, reason = zero_signal_verdict("uncertain", {"skills": []}, body_empty=True, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)
     assert verdict == "unmeasured"
     assert reason == "empty JD body — nothing to read"
     # `in_field` still short-circuits first: an empty body under a software title is not this
     # rule's population and must not inflate its abstain rate.
-    assert zero_signal_verdict("in_field", {"skills": []}, body_empty=True, **SOFTWARE)[0] == "pass"
+    assert zero_signal_verdict("in_field", {"skills": []}, body_empty=True, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[0] == "pass"
 
 
 def test_the_reason_string_distinguishes_all_three_states() -> None:
@@ -226,9 +269,9 @@ def test_the_reason_string_distinguishes_all_three_states() -> None:
     to, for different causes that call for different operator action — a stale backfill clears
     itself on the next ranking command, a board serving empty bodies does not. A shared or
     borrowed reason string would make either outage look like a clean gate."""
-    vetoed = zero_signal_verdict("uncertain", {"skills": []}, body_empty=False, **SOFTWARE)[1]
-    no_row = zero_signal_verdict("uncertain", None, body_empty=False, **SOFTWARE)[1]
-    empty_body = zero_signal_verdict("uncertain", {"skills": []}, body_empty=True, **SOFTWARE)[1]
+    vetoed = zero_signal_verdict("uncertain", {"skills": []}, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[1]
+    no_row = zero_signal_verdict("uncertain", None, body_empty=False, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[1]
+    empty_body = zero_signal_verdict("uncertain", {"skills": []}, body_empty=True, title=UNCERTAIN_WITH_SIGNAL, **SOFTWARE)[1]
     assert len({vetoed, no_row, empty_body}) == 3
     assert "0 recognised requirement terms" in vetoed
     assert "body never read" in no_row
@@ -458,18 +501,18 @@ def test_a_taxonomy_written_for_another_field_is_unmeasured_never_a_veto() -> No
     """Zero TECH terms in a nursing JD is not "no signal"; it is the wrong instrument. The rule
     declines to fire and names both fields, so the abstain is auditable against its cause."""
     verdict, reason = zero_signal_verdict(
-        "uncertain", {"skills": []}, body_empty=False,
+        "uncertain", {"skills": []}, body_empty=False, title=UNCERTAIN_NOISE,
         taxonomy_field="software", role_field="clinical_care",
     )
     assert verdict == "unmeasured"
     assert "software" in reason and "clinical_care" in reason
     # An override taxonomy that declares no field is not assumed to be the user's either.
     assert zero_signal_verdict(
-        "uncertain", {"skills": []}, body_empty=False, taxonomy_field=None, role_field="software"
+        "uncertain", {"skills": []}, body_empty=False, title=UNCERTAIN_NOISE, taxonomy_field=None, role_field="software"
     )[0] == "unmeasured"
     # A title the role gate decided is still not this rule's population.
     assert zero_signal_verdict(
-        "in_field", {"skills": []}, body_empty=False,
+        "in_field", {"skills": []}, body_empty=False, title=UNCERTAIN_NOISE,
         taxonomy_field="software", role_field="clinical_care",
     ) == ("pass", "")
 

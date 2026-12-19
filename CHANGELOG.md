@@ -80,6 +80,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A plain title over a body that names almost no technology no longer takes a slot (T443).** "Weekend Morning Anchor" and
+  "In-Room Dining Order Taker" filled quiet daytime passes because their job text mentions one or two terms. With no technical
+  word in the title, fewer than 3 recognised terms now hides a job as zero-signal; `top --include-zero-signal` still shows it.
 - **A careers site that is down holds up a run for a third as long (T442).** A connection that gets no answer is given up after 10 seconds
   per address instead of 30. A site that connects still has 30 seconds to answer.
 - **Plainly non-software jobs stop waiting as "role unconfirmed" (T441).** "Receiving Associate", "Crane Operator", "Patient

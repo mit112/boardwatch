@@ -173,7 +173,7 @@ def compute_stats(
         # ALSO be `over_seniority` here, which is the same irreconcilable double-count the
         # comment above records for `non_swe`.
         zero_signal = not non_swe and zero_signal_verdict(
-            role, row.extraction_json, body_empty=bool(row.body_empty),
+            role, row.extraction_json, title=row.title, body_empty=bool(row.body_empty),
             taxonomy_field=skill_taxonomy.field, role_field=declared_field(role_taxonomy),
         )[0] == "veto"
         over_seniority = not non_swe and not zero_signal and seniority_verdict(

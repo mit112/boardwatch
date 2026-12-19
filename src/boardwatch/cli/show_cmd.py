@@ -221,7 +221,8 @@ def show(
         # whitespace SQLite's `trim` does not — this surface has to agree with `top` about
         # which body is empty, or `show` would explain a row `top` did not hide.
         zero_signal, zero_signal_reason = zero_signal_verdict(
-            role, extraction, body_empty=not (row.body_text or "").strip(" \t\n\r\f\v"),
+            role, extraction, title=row.title,
+            body_empty=not (row.body_text or "").strip(" \t\n\r\f\v"),
             taxonomy_field=skill_taxonomy.field, role_field=declared_field(role_taxonomy),
         )
         if zero_signal != "pass":
