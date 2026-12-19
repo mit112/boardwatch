@@ -38641,4 +38641,6 @@ watch is only dropped. The target may be stored under another employer name here
 (refused: `phoenix` and `arch` on Ashby are other employers). Close the old rows on the rename (refused: a job can be on the old key and not on the new
 one for other reasons, and the sweep asks each one).
 
-**Consequence.** Links on an employer's own site name no board, so such a rename is not followed. One link to another board is enough to stop it.
+**Consequence.** Links on an employer's own site, or to an ATS's embed page, name no board, so such a rename is not followed. One link to another board is
+enough to stop it. The named board is asked before D-669's same-handle reading, so a namesake on another provider cannot hide it. Workday is left out:
+its links drop the facet slice its slug carries.

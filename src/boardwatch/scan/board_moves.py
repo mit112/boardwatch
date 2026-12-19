@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from shlex import join
+from urllib.parse import unquote
 
 from sqlalchemy import Connection, Engine, func, select, update
 
@@ -12,9 +13,10 @@ from boardwatch.core.board_urls import UnknownBoardURL, parse_board_target
 from boardwatch.core.models import ResponseValidators
 from boardwatch.core.politeness import Fetcher, FetchFailure, FetchResult
 from boardwatch.core.settings import Settings
+from boardwatch.lanes.common_crawl import ATS_CHROME
 from boardwatch.providers.base import BoardHealth
 from boardwatch.providers.registry import build_providers
-from boardwatch.scan.board_migration import company_key, suggest_migrations
+from boardwatch.scan.board_migration import MIGRATION_TARGETS, company_key, suggest_migrations
 from boardwatch.store.queries import get_watched_companies, upsert_watch
 from boardwatch.store.tables import board_scans, companies, postings
 
@@ -80,8 +82,11 @@ def _renamed_to(conn: Connection, board: DeadBoard) -> str | None:
 
     An ATS keeps answering a renamed board's old key for a while and its listing already links each
     job under the new one (T444), so the last listings read say where the board went. Links
-    to an employer's own site name no board and leave the question open.
+    to an employer's own site, or to an ATS page that is no board (`/embed/`), leave the question
+    open. Only providers whose slug is a bare handle: a Workday link drops the slice a slug carries.
     """
+    if board.provider not in MIGRATION_TARGETS:
+        return None
     urls = conn.execute(
         select(postings.c.url).where(postings.c.company_id == board.company_id)
         .order_by(postings.c.last_seen_at.desc(), postings.c.id.desc()).limit(_RENAME_LINKS)
@@ -92,10 +97,10 @@ def _renamed_to(conn: Connection, board: DeadBoard) -> str | None:
             provider, slug = parse_board_target(url or "")
         except UnknownBoardURL:
             return None
-        if provider != board.provider:
+        if provider != board.provider or slug.casefold() in ATS_CHROME:
             return None
-        named.setdefault(slug.casefold(), slug)
-    if len(named) != 1 or board.slug.casefold() in named:
+        named.setdefault(unquote(slug).casefold(), slug)
+    if len(named) != 1 or unquote(board.slug).casefold() in named:
         return None
     return next(iter(named.values()))
 
@@ -155,12 +160,17 @@ def follow_board_moves(
                 continue
             covered = next((r for r in watched if renamed is not None and
                             r.provider == board.provider and r.id not in dead_ids and
-                            r.slug.casefold() == renamed.casefold()), None)
-            covered = covered or next((r for r in watched if r.provider != board.provider and
-                            r.id not in dead_ids and
-                            r.name.casefold() == board.name.casefold() and
-                            company_key(r.provider, r.slug).casefold() ==
-                            company_key(board.provider, board.slug).casefold()), None)
+                            unquote(r.slug).casefold() == unquote(renamed).casefold()), None)
+            # Before the same-handle reading below: a namesake on another provider must not hide it.
+            by_link = (covered is None and renamed is not None and
+                       probe([(board.provider, renamed)])[board.provider, renamed]
+                       is BoardHealth.OK)
+            if covered is None and not by_link:
+                covered = next((r for r in watched if r.provider != board.provider and
+                                r.id not in dead_ids and
+                                r.name.casefold() == board.name.casefold() and
+                                company_key(r.provider, r.slug).casefold() ==
+                                company_key(board.provider, board.slug).casefold()), None)
             undo = join(["boardwatch", "--data-dir", str(settings.data_dir),
                          "companies", "add", f"{board.provider}:{board.slug}"])
             if covered is not None:
@@ -171,14 +181,13 @@ def follow_board_moves(
                     f"{covered.provider}:{covered.slug}. Undo: `{undo}`"
                 )
                 continue
-            target = None if renamed is None else (board.provider, renamed)
-            by_link = target is not None and probe([target])[target] is BoardHealth.OK
-            if target is None or not by_link:
+            if by_link and renamed is not None:
+                new_provider, new_slug = board.provider, renamed
+            else:
                 suggestions = suggest_migrations([(board.provider, board.slug)], probe)
                 if not suggestions:
                     continue
-                target = (suggestions[0].new_provider, suggestions[0].new_slug)
-            new_provider, new_slug = target
+                new_provider, new_slug = suggestions[0].new_provider, suggestions[0].new_slug
             with engine.begin() as conn:
                 # A stored board under another name is another employer's: never rename it. The
                 # board's own links name the target of a rename, so there the name may differ.
