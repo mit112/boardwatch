@@ -95,7 +95,8 @@ def test_new_respects_the_limit(env: Path, seeded_events) -> None:
 # the eligibility filter ran — and the hide-before-limit test below would then pass because the
 # posting was gone for an unrelated reason, which is not what it is written to prove.
 DEGREE_BODY = (
-    "We are hiring a backend engineer. A Bachelor's degree is required. Python experience helps."
+    "We are hiring a backend engineer. A Bachelor's degree is required. "
+    "Python, Docker and PostgreSQL experience helps."
 )
 PLAIN_BODY = "Python and Go services with PostgreSQL."
 

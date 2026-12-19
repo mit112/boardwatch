@@ -17,11 +17,11 @@ from boardwatch.store.tables import companies, jobs, posting_versions
 # Naive UTC, matching boardwatch.core.clock.utcnow() (A2).
 NOW = datetime(2026, 7, 30, 12, 0, 0)
 
-# The JD body every seeded posting carries. The `Python` mention is LOAD-BEARING: the titles
+# The JD body every seeded posting carries. The three skill terms are LOAD-BEARING: the titles
 # below are single words, which the role gate reads as `uncertain`, so a body that recognises
-# no taxonomy term at all would put every posting in the zero-signal quarantine and the
+# fewer than three taxonomy terms would put every posting in the zero-signal quarantine and the
 # ranking tests that consume this fixture would assert against an empty shortlist.
-BODY = "We are hiring a {title} engineer. Python experience required."
+BODY = "We are hiring a {title} engineer. Python, Docker and PostgreSQL experience required."
 
 # Ordered: posting ids and event ids both follow this sequence.
 EVENTS = (

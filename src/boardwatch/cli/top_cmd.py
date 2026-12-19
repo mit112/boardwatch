@@ -914,7 +914,8 @@ def rank_open_postings(
         # boolean computed in SQLite by the same `select(...)`, so the emptiness check costs no
         # transfer of the body itself.
         zero_signal, zero_signal_reason = zero_signal_verdict(
-            role, row.extraction_json, body_empty=int(row.id) in empty_bodies,
+            role, row.extraction_json, title=row.title,
+            body_empty=int(row.id) in empty_bodies,
             taxonomy_field=skill_taxonomy.field, role_field=declared_field(role_taxonomy),
         )
         tenant.observe(
@@ -1990,7 +1991,8 @@ def _print_hidden_notices(
     if results.hidden_zero_signal and not include_zero_signal:
         target.print(
             f"{results.hidden_zero_signal} hidden as zero-signal — the title carried no role "
-            "signal and the job description yielded no recognised requirement terms. See them "
+            "signal and the job description yielded no recognised requirement terms, or fewer "
+            "than 3 under a title with no technical word. See them "
             "with --include-zero-signal, each naming what triggered it.",
             markup=False,
         )
@@ -2144,7 +2146,8 @@ def top(
         False,
         "--include-zero-signal",
         help="Show postings whose title carried no role signal and whose job description "
-        "yielded no recognised requirement terms.",
+        "yielded no recognised requirement terms (fewer than 3 if the title has no technical "
+        "word).",
     ),
     include_over_seniority: bool = typer.Option(
         False,

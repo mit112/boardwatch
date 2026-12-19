@@ -58,7 +58,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from boardwatch.rank.role_taxonomy import MISSING_ROLE_TAXONOMY, RoleTaxonomy
+from boardwatch.rank.role_taxonomy import BUNDLED_FIELDS, MISSING_ROLE_TAXONOMY, RoleTaxonomy
 
 # `unmeasured` is the gate declining to fire because the user has no role taxonomy: never
 # `in_field`, never `out_of_field`, and deliberately not `uncertain` either, because `uncertain`
@@ -807,10 +807,17 @@ def taxonomy_role_verdict(title: str, taxonomy: RoleTaxonomy | None) -> tuple[Ro
     return "uncertain", "no role signal in title"
 
 
+# T443: the second arm of the zero-signal rule. A title with no technical word anywhere needs this
+# many recognised terms in its body to pass; see `zero_signal_verdict`.
+_PLAIN_TITLE_MIN_TERMS = 3
+_PLAIN_TITLE_RE = re.compile(_NOTECHWORD, re.IGNORECASE)
+
+
 def zero_signal_verdict(
     role: RoleVerdict,
     extraction: Mapping[str, Any] | None,
     *,
+    title: str,
     body_empty: bool,
     taxonomy_field: str | None,
     role_field: str | None,
@@ -893,6 +900,17 @@ def zero_signal_verdict(
     blind to a software role whose title carries no software word, which is by construction
     this very population.
 
+    **Below three, for a PLAIN title only (T443, D-774).** The table above moves one threshold for
+    every `uncertain` title, and what it loses are titles that name a technology. A title with no
+    technical word anywhere (`_NOTECHWORD`, T441's guard) is a different population: over T423's
+    labelled titles, "plain and fewer than 3 terms" withholds 39.7% of the non-software titles and
+    0.9% of the software ones, and 38.6% and 0.7% on the held-out third. Such bodies name one or two
+    terms in passing ("AI", "security"), which is what "Weekend Morning Anchor" and "Order Taker"
+    carried. Of 194 unread-title leads built from 2026-11-25 to 2026-12-18 it withholds 50, none of
+    them software, and none of the 6 unread titles ever applied to. The guard reads English words:
+    the software titles it loses are mostly in another language or misspelled. A bare noun
+    ("Operator I") names no work and stays on the zero threshold.
+
     **Scoped to `uncertain`, not unconditional.** "Embedded Software Engineer - MCU Platforms"
     and "Associate Software Engineer" both have zero-recognised-term bodies and are `in_field` by
     title; applied unconditionally this rule would delete them.
@@ -960,9 +978,20 @@ def zero_signal_verdict(
         # Same claim, different shape: a payload without a `skills` list is unreadable, not
         # empty. Typed at the read site rather than trusted, because the column is JSON.
         return "unmeasured", "extraction carries no skills list — body signal unreadable"
-    if skills:
-        return "pass", ""
-    return (
-        "veto",
-        "no role signal in title and 0 recognised requirement terms in the body",
-    )
+    if not skills:
+        return (
+            "veto",
+            "no role signal in title and 0 recognised requirement terms in the body",
+        )
+    # `_NOTECHWORD` lists software words, so it can call a title plain only for a software user.
+    if (
+        role_field in BUNDLED_FIELDS
+        and len(skills) < _PLAIN_TITLE_MIN_TERMS
+        and _PLAIN_TITLE_RE.match(title)
+    ):
+        return (
+            "veto",
+            f"no role signal or technical word in title and only {len(skills)} recognised "
+            "requirement term(s) in the body",
+        )
+    return "pass", ""
