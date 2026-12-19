@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from shlex import join, split
 
@@ -387,3 +388,156 @@ def test_one_boards_unreadable_answer_does_not_refuse_the_provider_for_the_next(
         actions, errors = follow_board_moves(engine, settings, boards)
     assert errors == ["board moves: greenhouse:acme: lever:acme returned unreachable"]
     assert len(actions) == 1 and "to lever:beta" in actions[0]
+
+
+def _dead_ashby_board(
+    engine: Engine, urls: list[str], slug: str = "lendable"
+) -> DeadBoard:
+    """A watched Ashby board with one open posting per url, the last url seen most recently."""
+    now = utcnow()
+    with engine.begin() as conn:
+        upsert_watch(conn, provider="ashby", slug=slug, name="Lendable", source="user")
+        company_id = conn.execute(select(tables.companies.c.id)).scalar_one()
+        for i, url in enumerate(urls):
+            job_id = conn.execute(
+                insert(tables.jobs).values(created_at=now)
+            ).inserted_primary_key[0]
+            insert_posting(conn,
+                job_id=job_id, company_id=company_id, provider_posting_id=f"p{i}", title="Job",
+                normalized_title="job", url=url, locations_json=[], remote_policy="unknown",
+                first_seen_at=now, last_seen_at=now + timedelta(minutes=i), status="open",
+                consecutive_missing=0, content_hash=f"h{i}", body_text="Job",
+            )
+    return DeadBoard(company_id, "ashby", slug, "Lendable")
+
+
+def _watched(engine: Engine) -> set[tuple[str, str]]:
+    with engine.connect() as conn:
+        rows = conn.execute(select(tables.companies.c.provider, tables.companies.c.slug).where(
+            tables.companies.c.watched.is_(True))).all()
+    return {(r.provider, r.slug) for r in rows}
+
+
+OLD_LINK = "https://jobs.ashbyhq.com/lendable/11111111-1111-1111-1111-111111111111"
+NEW_LINK = "https://jobs.ashbyhq.com/Zable/22222222-2222-2222-2222-222222222222"
+
+
+def test_a_board_renamed_on_its_own_ats_is_followed_by_its_job_links(
+    setup: tuple[Engine, Settings],
+) -> None:
+    """T444: `ashby:lendable` answers 404 and its last listings linked every job under `Zable`. The
+    same-handle candidates on other providers can never find that name."""
+    engine, settings = setup
+    board = _dead_ashby_board(engine, [OLD_LINK, *[NEW_LINK] * 5])
+    with respx.mock as routes:
+        routes.get(_PROVIDERS["ashby"].board_url("Zable")).respond(200, json={"jobs": [{"id": "x"}]})
+        actions, errors = follow_board_moves(engine, settings, [board])
+        assert len(routes.calls) == 1, "the named board is asked first and nothing else is"
+    assert errors == []
+    assert len(actions) == 1 and actions[0].startswith("Moved ashby:lendable to ashby:Zable. Undo:")
+    assert _watched(engine) == {("ashby", "Zable")}
+    with engine.connect() as conn:
+        assert conn.execute(select(tables.companies.c.name).where(
+            tables.companies.c.slug == "Zable")).scalar_one() == "Lendable"
+        assert set(conn.execute(select(tables.postings.c.status)).scalars()) == {"open"}
+
+
+def test_a_rename_already_watched_only_drops_the_old_watch(
+    setup: tuple[Engine, Settings],
+) -> None:
+    """The new board may be stored under another name and another case: the links are the evidence."""
+    engine, settings = setup
+    board = _dead_ashby_board(engine, [NEW_LINK] * 5)
+    with engine.begin() as conn:
+        upsert_watch(conn, provider="ashby", slug="zable", name="Zable Cards", source="user")
+    with respx.mock:  # no route: any request fails the test
+        actions, errors = follow_board_moves(engine, settings, [board])
+    assert errors == []
+    assert len(actions) == 1 and "already watched on ashby:zable" in actions[0]
+    assert _watched(engine) == {("ashby", "zable")}
+
+
+def test_a_namesake_on_another_provider_does_not_hide_a_rename(
+    setup: tuple[Engine, Settings],
+) -> None:
+    """A watched `lever:lendable` of the same name covers the old handle, never the named board."""
+    engine, settings = setup
+    board = _dead_ashby_board(engine, [NEW_LINK] * 5)
+    with engine.begin() as conn:
+        upsert_watch(conn, provider="lever", slug="lendable", name="Lendable", source="user")
+    with respx.mock as routes:
+        routes.get(_PROVIDERS["ashby"].board_url("Zable")).respond(200, json={"jobs": [{"id": "x"}]})
+        actions, errors = follow_board_moves(engine, settings, [board])
+    assert errors == [] and len(actions) == 1
+    assert _watched(engine) == {("ashby", "Zable"), ("lever", "lendable")}
+
+
+def test_an_embedded_greenhouse_link_names_no_board(setup: tuple[Engine, Settings]) -> None:
+    """`/embed/job_app?for=acme` parses as a board called `embed`, which a store may hold."""
+    engine, settings = setup
+    board = _dead_board(engine, "acme")
+    _watch(engine, "embed")
+    now = utcnow()
+    with engine.begin() as conn:
+        job_id = conn.execute(insert(tables.jobs).values(created_at=now)).inserted_primary_key[0]
+        insert_posting(conn,
+            job_id=job_id, company_id=board.company_id, provider_posting_id="1", title="Job",
+            normalized_title="job", url="https://boards.greenhouse.io/embed/job_app?for=acme&token=1",
+            locations_json=[], remote_policy="unknown", first_seen_at=now, last_seen_at=now,
+            status="open", consecutive_missing=0, content_hash="h", body_text="Job",
+        )
+    with respx.mock as routes:
+        routes.get().respond(404)
+        actions, _errors = follow_board_moves(engine, settings, [board])
+    assert actions == []
+    assert _watched(engine) == {("greenhouse", "acme"), ("greenhouse", "embed")}
+
+
+@pytest.mark.parametrize("links", [
+    [NEW_LINK, OLD_LINK, NEW_LINK],                                          # two boards named
+    [NEW_LINK, "https://jobs.ashbyhq.com/other/33333333-3333-3333-3333-333333333333"],
+    [NEW_LINK, "https://careers.lendable.example/jobs/1"],                   # an employer's own page
+    ["https://boards.greenhouse.io/zable/jobs/1"],                           # another provider
+    [OLD_LINK.replace("lendable", "Lendable")],                              # the same board
+    [OLD_LINK.replace("lendable", "%6Cendable")],                            # the same, encoded
+    [],
+])
+def test_links_that_do_not_name_one_other_board_move_nothing(
+    setup: tuple[Engine, Settings], links: list[str],
+) -> None:
+    engine, settings = setup
+    board = _dead_ashby_board(engine, links)
+    with respx.mock as routes:
+        routes.get().respond(404)
+        actions, _errors = follow_board_moves(engine, settings, [board])
+        asked = [str(c.request.url) for c in routes.calls]
+    assert actions == []
+    assert not any("ashbyhq.com" in url for url in asked), asked
+    assert _watched(engine) == {("ashby", "lendable")}
+
+
+def test_a_slug_stored_percent_encoded_is_not_renamed_to_itself(
+    setup: tuple[Engine, Settings],
+) -> None:
+    engine, settings = setup
+    link = NEW_LINK.replace("Zable", "Verne%20Robotics")
+    board = _dead_ashby_board(engine, [link], slug="Verne%20Robotics")
+    with respx.mock as routes:
+        routes.get().respond(404)
+        actions, errors = follow_board_moves(engine, settings, [board])
+        assert not any("ashbyhq.com" in str(c.request.url) for c in routes.calls)
+    assert actions == [] and errors == []
+
+
+@pytest.mark.parametrize("answer", [404, 500])
+def test_a_rename_whose_new_board_does_not_answer_moves_nothing(
+    setup: tuple[Engine, Settings], answer: int,
+) -> None:
+    engine, settings = setup
+    board = _dead_ashby_board(engine, [NEW_LINK] * 5)
+    with respx.mock as routes:
+        routes.get(_PROVIDERS["ashby"].board_url("Zable")).respond(answer)
+        routes.get().respond(404)
+        actions, errors = follow_board_moves(engine, settings, [board])
+    assert actions == [] and len(errors) == (1 if answer == 500 else 0)
+    assert _watched(engine) == {("ashby", "lendable")}

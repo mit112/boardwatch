@@ -6,7 +6,7 @@ plaid lever->ashby, vercel ashby->greenhouse). A static watch cannot follow that
 at zero forever. This module probes the OTHER simple-slug providers for the same company handle and,
 if one answers OK, proposes the migration. Doctor suggests only. The pipeline may apply a suggestion
 when `follow_board_moves` is enabled and three consecutive pipeline scans proved the board dead
-(D-669).
+(D-669, and D-775 for a rename on the same provider).
 
 Pure and network-free: `suggest_migrations` takes an injected `probe`, so the same logic serves
 `doctor`'s live probe and a unit test. It imports no store and no fetcher."""
@@ -29,7 +29,7 @@ MIGRATION_TRIGGER = frozenset(
 # alone. smartrecruiters is excluded because it returns EMPTY (not an error) for an unknown slug,
 # so a coincidental same-handle hit could not be told from a real board — it would manufacture
 # false OK suggestions. In target order: the order a single suggestion is chosen in.
-_MIGRATION_TARGETS: tuple[str, ...] = ("greenhouse", "lever", "ashby", "workable")
+MIGRATION_TARGETS: tuple[str, ...] = ("greenhouse", "lever", "ashby", "workable")
 
 Probe = Callable[[list[tuple[str, str]]], dict[tuple[str, str], BoardHealth]]
 
@@ -60,7 +60,7 @@ def company_key(provider: str, slug: str) -> str:
 def migration_candidates(provider: str, slug: str) -> list[tuple[str, str]]:
     """The `(other_provider, handle)` pairs to probe for a possible migration of this board."""
     key = company_key(provider, slug)
-    return [(p, key) for p in _MIGRATION_TARGETS if p != provider]
+    return [(p, key) for p in MIGRATION_TARGETS if p != provider]
 
 
 def suggest_migrations(
