@@ -536,6 +536,32 @@ class TestHardFilterWordBoundaries:
             is False
         )
 
+    def test_an_exclusion_that_names_the_masked_phrase_vetoes_it(self) -> None:
+        """T448: a user who excludes the phrase itself must reach it; the mask blanked it."""
+        profile = _profile(exclude_titles=("Member of Technical Staff, Research",))
+        for title in (
+            "Member of Technical Staff, Research",
+            "Member of Technical Staff, Research (Pretraining)",
+        ):
+            assert passes_hard_filters(title, ["NY"], "unknown", profile, "soft") is False, title
+        # Only the phrase it names: a different MTS title still clears.
+        assert (
+            passes_hard_filters(
+                "Member of Technical Staff, Backend", ["NY"], "unknown", profile, "soft"
+            )
+            is True
+        )
+
+    def test_naming_the_phrase_does_not_unmask_it_for_other_exclusions(self) -> None:
+        """A bare seniority word keeps the mask even beside a phrase-naming exclusion."""
+        profile = _profile(exclude_titles=("Staff", "Member of Technical Staff, Research"))
+        assert (
+            passes_hard_filters(
+                "Member of Technical Staff, Backend", ["NY"], "unknown", profile, "soft"
+            )
+            is True
+        )
+
     def test_a_senior_word_outside_the_masked_phrase_still_vetoes(self) -> None:
         """Only the phrase is masked, never the whole title."""
         profile = _profile(exclude_titles=("Sr",))

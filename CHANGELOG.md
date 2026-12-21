@@ -80,6 +80,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A title exclusion can name "Member of Technical Staff" (T448).** The phrase is hidden from a bare seniority word, so
+  `Staff` does not drop it, but an exclusion such as "Member of Technical Staff, Research" was hidden from too and never matched.
+  An exclusion that names the phrase now matches it; a bare `Staff` still does not.
 - **Lever boards hosted in Europe are read (T445).** An employer on `jobs.eu.lever.co` is served from a separate address, and Boardwatch
   asked only the American one, so it called a live board dead. A board is now dead only when both say so.
 - **A board renamed on the same site is followed (T444).** With `follow_board_moves` on, a board that has answered "not found" for three
