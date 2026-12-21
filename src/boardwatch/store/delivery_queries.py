@@ -1572,7 +1572,10 @@ def delivered_unapplied(
     else:
         reached = limit_standing(conn, settings, standing, now=now).reached
     return [
-        replace(row, application_limit_reached=True) if row.job_id in reached else row
+        replace(row, application_limit_reached=True)
+        # A windowed read can show an older posting of the job, which may state no limit itself.
+        if row.job_id in reached and row.application_limit is not None
+        else row
         for row in standing
         if row.job_id not in skipped
     ]

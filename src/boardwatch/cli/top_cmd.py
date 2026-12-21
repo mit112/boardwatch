@@ -1503,7 +1503,9 @@ def rank_open_postings(
                 continue
             # T451. Last of the holds: it reads the body, and it takes one of the employer's places
             # for the lead it admits, which must be a lead every cap above let through.
-            if not slate_limits.admit(posting.posting_id, job_id, posting.company):
+            if not slate_limits.admit(
+                version_ids.get(posting.posting_id), job_id, posting.company
+            ):
                 hidden_application_limit += 1
                 if trace is not None:
                     trace.drop("hidden_application_limit", posting.tier, posting.posting_id)

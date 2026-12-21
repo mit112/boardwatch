@@ -141,6 +141,25 @@ test("a review-lane job shows why it is held, quoting the posting", async ({ pag
   await expect(workspace(page).locator("mark")).toHaveText("3+ years of professional experience");
 });
 
+test("a job past its employer's application limit quotes the limit", async ({ page, viewer }) => {
+  const limit = "Candidates can apply to a maximum of two positions.";
+  const patch = { review_reason: "application_limit_reached", application_limit: limit };
+  await alterJob(page, "Review Lane Engineer", patch);
+  // The workspace reads its own copy of the job, so that answer carries the same facts.
+  await page.route(/\/api\/queue\/\d+$/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { row: object };
+    await route.fulfill({ response, json: { ...body, row: { ...body.row, ...patch } } });
+  });
+  await page.goto(viewer.url);
+  const review = page.getByRole("grid", { name: REVIEW_GRID });
+  await review.getByRole("button", { name: /Review Lane Engineer/ }).click();
+  await expect(
+    workspace(page).getByText("Employer's application limit reached").first(),
+  ).toBeVisible();
+  await expect(workspace(page).getByText(`“${limit}”`).first()).toBeVisible();
+});
+
 test("search narrows both lanes to the rows it matches, and clearing it restores every row", async ({
   page,
   viewer,

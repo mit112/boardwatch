@@ -43,7 +43,7 @@ from boardwatch.store.owner_holds import owner_holds
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.queries import current_posting_versions
 from boardwatch.store.queue_state import manual_job_ids, reported_job_ids, skipped_job_ids
-from boardwatch.store.tables import applications, companies, postings
+from boardwatch.store.tables import applications, companies, posting_versions, postings
 
 if TYPE_CHECKING:  # its runtime import is function-local, to break the cycle with this module
     from boardwatch.store.delivery_queries import QueueRow
@@ -164,11 +164,17 @@ class SlateLimits:
         #: Why `employer-groups.yaml` could not be used, or None.
         self.problem = self._employers.problem
 
-    def admit(self, posting_id: int, job_id: int | None, company: str) -> bool:
-        """True, taking a place where the job states a limit; False when its limit is used up."""
+    def admit(self, version_id: int | None, job_id: int | None, company: str) -> bool:
+        """True, taking a place where the job states a limit; False when its limit is used up.
+
+        `version_id` is the version the ranker's own snapshot named. One body is read and dropped:
+        holding many is what once pushed a run into swap.
+        """
         with self._engine.connect() as conn:
-            version = current_posting_versions(conn, [posting_id]).get(posting_id)
-            limit = None if version is None else read_application_limit(version.body_text)
+            body = conn.execute(
+                select(posting_versions.c.body_text).where(posting_versions.c.id == version_id)
+            ).scalar_one_or_none()
+            limit = None if body is None else read_application_limit(body)
             if limit is None:
                 return True
             if self._standing is None:

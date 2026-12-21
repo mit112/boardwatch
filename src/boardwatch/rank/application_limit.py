@@ -177,9 +177,11 @@ def load_employer_groups(config_dir: Path) -> EmployerGroups:
     if not path.is_file():
         return EmployerGroups()
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         return EmployerGroups(problem=f"it cannot be read ({exc})")
+    if raw is None:  # an empty file
+        return EmployerGroups()
     if not isinstance(raw, dict):
         return EmployerGroups(problem="the top level must be a mapping")
     group_of: dict[str, str] = {}

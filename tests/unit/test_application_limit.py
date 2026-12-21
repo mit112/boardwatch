@@ -146,7 +146,7 @@ def test_without_the_file_each_company_counts_on_its_own(tmp_path: Path) -> None
 
 @pytest.mark.parametrize(
     "text",
-    ["- TikTok\n", "bytedance: TikTok\n", "a: [TikTok]\nb: [TikTok Inc.]\n", "a: [TikTok\n"],
+    ["- TikTok\n", "[]\n", "bytedance: TikTok\n", "a: [TikTok]\nb: [TikTok Inc.]\n", "a: [TikTok\n"],
 )
 def test_a_malformed_groups_file_reads_as_none_and_the_ranker_says_so(
     engine: Engine, data_dir: Path, text: str
@@ -456,6 +456,27 @@ def test_a_report_that_also_reads_applied_jobs_does_not_count_one_twice(engine: 
         )
     assert {r.job_id for r in rows} > {applied_job}
     assert not any(r.application_limit_reached for r in rows)
+
+
+def test_a_windowed_report_never_holds_a_posting_that_states_no_limit(engine: Engine) -> None:
+    """One job, two deliveries: the older posting is silent and the newer one states the limit.
+    The job is held on the list, and the report over the older window shows the silent posting."""
+    with engine.begin() as conn:
+        for age in (1, 2):
+            _deliver(conn, "TikTok", age=age)
+        silent, job = _deliver(conn, "TikTok", age=60, body="No limit here.")
+        stating, own = _deliver(conn, "TikTok", age=60)
+        update_posting(conn, stating, {"job_id": job})
+        rival, _ = _deliver(conn, "TikTok", age=90)
+        old, new = NOW - timedelta(days=30), NOW + timedelta(days=1)
+        for posting_id, at in ((silent, old), (rival, old), (stating, new)):
+            conn.execute(update(artifacts).where(
+                artifacts.c.uri == f"/out/{posting_id}.typ").values(created_at=at))
+    assert _held(engine) == {stating, rival}
+    with engine.connect() as conn:
+        rows = {r.posting_id: r.application_limit_reached for r in delivered_unapplied(
+            conn, skipped=set(), delivered_before=NOW - timedelta(days=7))}
+    assert rows == {silent: False, rival: True}
 
 
 # ---------------------------------------------------------------------------------- the ranker
