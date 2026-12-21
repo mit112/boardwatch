@@ -273,8 +273,8 @@ def company_term(name: str) -> str:
     which is the failure mode worth spending a line on.
 
     **A name carrying a PATH is refused outright**, because `companies add` writes
-    `name = entry.name if entry else slug` and the shipped registry has 37 entries, so a board
-    added by hand is named by its slug -- and a Workday slug is a full composite. The live store
+    `name = entry.name if entry else slug` so a board outside the shipped registry
+    is named by its slug -- and a Workday slug is a full composite. The live store
     holds `walmart.wd504.myworkdayjobs.com/walmart/WalmartExternal` as a company NAME, which
     composes a cell no requisition can contain, costs a slot in the rotation, and reports nothing
     about why it found nothing.
