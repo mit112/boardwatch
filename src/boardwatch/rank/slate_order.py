@@ -1,4 +1,15 @@
-"""T368: which post-gate survivors the slate cut keeps, read against the judge's current readings.
+"""How the judge's current readings order the slate: the ranker's order inside a tier (T449) and
+which post-gate survivors the slate cut keeps (T368).
+
+**The ranker (T449).** The backlog judges postings the slate cannot reach, and a cleared one was
+then ranked by score alone inside its tier, beside leads already read above band. On the 2026-12-21
+store 737 postings read eligible and in band passed every filter and waited, while the first 120
+places held 38 of them and 35 leads read above band. `judged_group` is the order inside a tier: in
+band first, then what is open (unread, or a level the judge could not tell), then what the judge has
+already not cleared. An unread lead is OPEN here, not REST: the ranker runs before the judge, so it
+is a lead nobody has asked about yet, where at the cut a missing reading means the judge failed.
+
+**The cut (T368).**
 
 The cut (T63) used to take the survivors in ranker order. The ranker's tiers are read before the
 judge, so a lead the judge had just read above the target band took a slot and the lane split then
@@ -49,6 +60,15 @@ def cut_group(
     if seniority_fit == "yes":
         return IN_BAND
     return REST if seniority_fit == "no" else OPEN
+
+
+def judged_group(decision: str | None, seniority_fit: str | None) -> int:
+    """The posting's place inside its ranker tier, from readings that stood before this run:
+    `IN_BAND`, `OPEN` or `REST`. A `no` counts without a current decision, because an effort switch
+    leaves a seniority reading standing (T155) and the lane split still holds the lead by it."""
+    if seniority_fit == "no" or decision in ("uncertain", "ineligible"):
+        return REST
+    return IN_BAND if decision == "eligible" and seniority_fit == "yes" else OPEN
 
 
 def seniority_first_cut(

@@ -6,7 +6,14 @@ from __future__ import annotations
 import pytest
 
 from boardwatch.rank.role_gate import RoleVerdict
-from boardwatch.rank.slate_order import IN_BAND, OPEN, REST, cut_group, seniority_first_cut
+from boardwatch.rank.slate_order import (
+    IN_BAND,
+    OPEN,
+    REST,
+    cut_group,
+    judged_group,
+    seniority_first_cut,
+)
 
 
 @pytest.mark.parametrize(
@@ -69,3 +76,25 @@ def test_a_slate_as_large_as_the_survivors_keeps_every_one() -> None:
 
 def test_with_no_readings_the_cut_is_the_rankers_prefix() -> None:
     assert seniority_first_cut([9, 3, 5, 1], {}, {}, {}, 2) == {9, 3}
+
+
+@pytest.mark.parametrize(
+    ("decision", "fit", "group"),
+    [
+        ("eligible", "yes", IN_BAND),
+        ("eligible", "unclear", OPEN),
+        ("eligible", None, OPEN),
+        # Nobody has asked the judge yet: at the cut this is REST, before the judge it is open.
+        (None, None, OPEN),
+        (None, "yes", OPEN),
+        ("eligible", "no", REST),
+        # After an effort switch the reading stands and the decision does not; the hold still acts.
+        (None, "no", REST),
+        ("uncertain", "yes", REST),
+        ("ineligible", None, REST),
+    ],
+)
+def test_the_ranker_reads_a_standing_reading_into_its_group(
+    decision: str | None, fit: str | None, group: int
+) -> None:
+    assert judged_group(decision, fit) == group

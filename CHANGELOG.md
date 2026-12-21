@@ -38,6 +38,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The shortlist takes the jobs the judge already cleared first (T449).** With `gate.seniority_hold` on, each rank tier now
+  lists postings the judge read as eligible and at your level, then those it has not read or could not place, then those it
+  read as above your level or did not clear. Before, only the score decided, so cleared jobs waited while jobs already read
+  as too senior took places. `slate_direct_share` still holds. The size of the shortlist, every filter and every verdict are
+  unchanged.
 - **The web app's Jobs page is a new screen on a wide window (T434, T435).** From 1400 px it shows the lists, the list, the job, what to check
   and the apply kit side by side, each in its own panel, with a job always selected. Senior roles have their own list, apart from Next up, and
   one that was judged wrongly moves to Next up from "More". `a` records from the list and moves on, with one Undo. Job text gets its headings

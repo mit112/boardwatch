@@ -137,7 +137,7 @@ success.
 | `gate.value_model_min_readings` | int, ≥ 1 | 1000 | Readings the judge must already hold under its current identity before the value model trains on them; below it there is no model, and the backlog keeps its existing order | next run |
 | `gate.backlog_value_order` | bool | `false` | Send the backlog by the value model's P(good): postings a judge ever read eligible first, then a random exploration share, then the rest by P(good); off, newest first | next run |
 | `gate.backlog_exploration_share` | float, 0–1 | 0.15 | Share of the backlog budget, after the ever-eligible postings, drawn at random as the value order's control; read only while `backlog_value_order` is on | next run |
-| `gate.seniority_hold` | bool | `false` | Hold a lead for review when the judge reads its body as above your target band; off, the reading is still recorded | next run |
+| `gate.seniority_hold` | bool | `false` | Hold a lead for review when the judge reads its body as above your target band; off, the reading is still recorded. On, the shortlist also takes jobs the judge already cleared first and above-band ones last, inside each rank tier | next run |
 
 For example, `model = "codex:gpt-6.1-sol"` and `effort = "high"` use that model through
 Codex without an API key. Log in with `codex login` beforehand. This requires a Codex CLI

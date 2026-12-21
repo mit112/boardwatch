@@ -1,0 +1,154 @@
+"""T449: inside a tier, the ranker puts postings the judge cleared first and those it already read above
+band last. Seeded through the lane's own write (`record_gate_verdict`); every expected order is
+hand-read from the seeded scores and readings, never from the module's own sort."""
+
+from __future__ import annotations
+
+from io import StringIO
+from pathlib import Path
+
+import pytest
+from rich.console import Console
+from sqlalchemy import Engine
+
+from boardwatch.cli.top_cmd import RankedPosting, interleave_direct, rank_open_postings
+from boardwatch.core.settings import load_settings
+from boardwatch.eligibility import final_gate
+from boardwatch.eligibility.catalog import load_rules
+from boardwatch.eligibility.facts import Policy
+from boardwatch.eligibility.oracle import OracleVerdict
+from boardwatch.eligibility.preflight import current_judge_inputs
+from boardwatch.rank.heuristic import Score
+from boardwatch.rank.slate_order import IN_BAND, OPEN, REST
+from boardwatch.store.db import get_engine
+from boardwatch.store.queries import current_posting_versions
+from tests.unit import test_sponsor_tiebreak as sponsors
+from tests.unit.test_slate_direct_share import _ROUTES_TOML, _reconciles, _seed
+
+# `_seed`: agg1 and agg2 outscore dir1 and dir2, all four in one tier.
+
+
+@pytest.fixture()
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    return tmp_path / "data"
+
+
+def _read(engine: Engine, data_dir: Path, posting_id: int, decision: str, seniority: str) -> None:
+    settings = load_settings(data_dir=data_dir)
+    with engine.begin() as conn:
+        facts, band = current_judge_inputs(conn, settings)
+        assert facts is not None
+        version = current_posting_versions(conn, [posting_id])[posting_id]
+        final_gate.record_gate_verdict(
+            conn, posting_version_id=version.posting_version_id, jd_text=version.body_text,
+            facts=facts, policy=Policy(), catalog=load_rules(settings.config_dir),
+            verdict=OracleVerdict(
+                label=str(posting_id), decision=decision, reason=None, evidence="",
+                confidence="high", seniority_fit=seniority,
+            ),
+            model=settings.gate.model, effort=final_gate.gate_effort_key(settings.gate.effort),
+            target_band=band,
+        )
+
+
+def _order(
+    data_dir: Path, *, hold: bool, share: float = 0.0, limit: int = 4, gate: bool = True
+) -> list[int]:
+    settings = load_settings(data_dir=data_dir)
+    settings = settings.model_copy(update={
+        "slate_direct_share": share,
+        "gate": settings.gate.model_copy(update={"enabled": gate, "seniority_hold": hold}),
+    })
+    ranked = rank_open_postings(
+        get_engine(data_dir), settings, limit=limit, record_surfaced=False,
+        output_console=Console(file=StringIO(), width=200),
+    )
+    assert ranked.considered == 4 and _reconciles(ranked)
+    return [p.posting_id for p in ranked.visible]
+
+
+def test_a_cleared_lead_leads_its_tier_and_an_above_band_one_trails_it(env: Path) -> None:
+    ids = _seed(env)
+    engine = get_engine(env)
+    _read(engine, env, ids["agg1"], "eligible", "no")
+    _read(engine, env, ids["dir1"], "eligible", "yes")
+    _read(engine, env, ids["dir2"], "eligible", "unclear")
+    # The readings put all but agg2 in tier 1 (decided eligible); agg2 is unread.
+    tier_one = [i for i in _order(env, hold=True) if i != ids["agg2"]]
+    assert tier_one == [ids["dir1"], ids["dir2"], ids["agg1"]]
+    # The one slot goes to the lead the judge cleared, not to the best score it read above band.
+    assert _order(env, hold=True, limit=1) == [ids["dir1"]]
+
+
+@pytest.mark.parametrize(("gate", "hold"), [(True, False), (False, True)])
+def test_with_the_gate_or_its_hold_off_the_order_is_the_score_order(
+    env: Path, gate: bool, hold: bool
+) -> None:
+    ids = _seed(env)
+    engine = get_engine(env)
+    _read(engine, env, ids["agg1"], "eligible", "no")
+    _read(engine, env, ids["dir1"], "eligible", "yes")
+    tier_one = [i for i in _order(env, gate=gate, hold=hold) if i in (ids["agg1"], ids["dir1"])]
+    assert tier_one == [ids["agg1"], ids["dir1"]]
+
+
+def test_the_direct_share_lifts_an_open_lead_over_a_cleared_one_but_never_a_read_above_band(
+    env: Path,
+) -> None:
+    """The owner's share (D-674) outranks the judge's order among leads that may still be good."""
+    ids = _seed(env)
+    (env.parent / "cfg").mkdir(exist_ok=True)
+    (env.parent / "cfg" / "apply-routes.toml").write_text(_ROUTES_TOML)
+    engine = get_engine(env)
+    _read(engine, env, ids["agg1"], "eligible", "yes")
+    _read(engine, env, ids["dir1"], "eligible", "unclear")
+    _read(engine, env, ids["dir2"], "eligible", "no")
+    order = [i for i in _order(env, hold=True, share=1.0) if i != ids["agg2"]]
+    assert order == [ids["dir1"], ids["agg1"], ids["dir2"]]
+
+
+def test_the_share_runs_over_cleared_and_open_leads_together_and_the_rest_apart() -> None:
+    def lead(name: str, judged: int) -> RankedPosting:
+        return RankedPosting(
+            posting_id=0, title=name, company="c", score=Score(0.0, {}, 0, 0), why="", tier=1,
+            judged=judged,
+        )
+
+    rows = [lead(n, g) for n, g in [
+        ("O1", IN_BAND), ("O2", IN_BAND), ("D1", IN_BAND),
+        ("O3", OPEN), ("D2", OPEN), ("O4", REST), ("D3", REST),
+    ]]
+    reserved: dict[int, int] = {}
+    out = interleave_direct(rows, lambda r: r.title.startswith("D"), 0.5, reserved=reserved)
+    # Cleared and open: D1 at 0 (0 < 0.5), O1, D2 at 2 (1 < 1.5), then O2, O3. The rest: D3, O4.
+    assert [r.title for r in out] == ["D1", "O1", "D2", "O2", "O3", "D3", "O4"]
+    assert reserved == {1: 3}
+
+
+@pytest.mark.parametrize("sponsor_index", [False, True])
+def test_the_reading_moves_a_lead_inside_its_tier_and_never_below_a_lower_one(
+    env: Path, monkeypatch: pytest.MonkeyPatch, sponsor_index: bool
+) -> None:
+    """The sponsor fixture: by score B, A, D, C, or A first once its filer flag breaks its near tie
+    with B; X, the top score, is rejected and alone in the lowest tier. All four are read eligible,
+    so they share tier 1. A, read above band, goes behind B, D and C on either sort, and stays
+    ahead of X, whose own group (unread) would put it first if the group outranked the tier."""
+    ids = sponsors._setup(env, monkeypatch, sponsors.NEEDS)
+    if sponsor_index:
+        sponsors._write_index(env.parent / "cfg")
+    for name in "BCD":
+        _read(get_engine(env), env, ids[name], "eligible", "unclear")
+    _read(get_engine(env), env, ids["A"], "eligible", "no")
+    settings = load_settings(data_dir=env)
+    settings = settings.model_copy(update={
+        "gate": settings.gate.model_copy(update={"enabled": True, "seniority_hold": True}),
+    })
+    out = StringIO()
+    ranked = rank_open_postings(
+        get_engine(env), settings, limit=5, record_surfaced=False, include_ineligible=True,
+        output_console=Console(file=out, width=200),
+    )
+    assert ("carry an H-1B filer flag" in out.getvalue()) is sponsor_index
+    assert sponsors._order(ranked, ids) == "BDCAX"
