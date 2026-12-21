@@ -27,6 +27,7 @@ from boardwatch.eligibility.facts import (
     ProfileRowInvalid,
     facts_payload,
     parse_facts,
+    parse_policy,
 )
 from boardwatch.rank.role_taxonomy import (
     BUNDLED_FIELDS,
@@ -251,11 +252,15 @@ def init(ctx: typer.Context) -> None:
     if typer.confirm("Set up eligibility checks now?", default=False):
         rules_catalog = load_rules(app_ctx.settings.config_dir)
         facts, policy = Facts(), Policy()
-        # Never asked here, so a rerun must not drop it. An unreadable row is replaced whole.
+        # Never asked here, so a rerun must not drop them: the licences, and every policy setting
+        # beside the severities. An unreadable column is replaced whole.
         if existing is not None:
             with contextlib.suppress(ProfileRowInvalid):
                 stored = parse_facts(existing.eligibility_facts_json)
                 facts = Facts(professional_licences=stored.professional_licences)
+            with contextlib.suppress(ProfileRowInvalid):
+                kept = parse_policy(existing.eligibility_policy_json)
+                policy = kept.model_copy(update={"families": {}})
         if rules_catalog.fields_of_study:
             study_hint = ", ".join(sorted(s.id for s in rules_catalog.fields_of_study))
             while True:

@@ -88,6 +88,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Running `boardwatch init` again keeps the eligibility settings it does not ask about (T450):** the near-miss years ceiling, the
+  graduation hemisphere and whether a degree's field of study counts. Answering yes to its eligibility questions used to clear them.
 - **A title exclusion can name "Member of Technical Staff" (T448).** The phrase is hidden from a bare seniority word, so
   `Staff` does not drop it, but an exclusion such as "Member of Technical Staff, Research" was hidden from too and never matched.
   An exclusion that names the phrase now matches it; a bare `Staff` still does not.

@@ -87,6 +87,27 @@ def test_init_rerun_keeps_the_licence_inventory_it_never_asks_about(env: Path) -
     assert facts.professional_licences == before
 
 
+def test_init_rerun_keeps_the_policy_settings_it_never_asks_about(env: Path) -> None:
+    assert _invoke(env, ["init"], INIT_INPUT).exit_code == 0
+    kept = {
+        "near_miss_years_ceilings": {"experience_years": 1},
+        "graduation_hemisphere": "southern",
+        "degree_field_of_study": "ignore",
+    }
+    # A severity init DOES ask about, set to something other than its default.
+    stored = {"families": {"work_auth": "ignore"}, **kept}
+    with get_engine(env).begin() as conn:
+        conn.execute(tables.profile.update().values(eligibility_policy_json=stored))
+    rerun = INIT_INPUT.replace("n\nsoftware\n", "y\n" + "\n" * 40)
+    result = _invoke(env, ["init"], rerun)
+    assert result.exit_code == 0, result.output
+    with get_engine(env).connect() as conn:
+        policy = parse_policy(get_profile(conn).eligibility_policy_json)
+    assert policy.model_dump(exclude={"families"}) == kept
+    # The blank answer took the prompt's default, as a rerun always has.
+    assert policy.families["work_auth"] == "blocker"
+
+
 def test_init_rerun_replaces_an_unreadable_facts_row(env: Path) -> None:
     assert _invoke(env, ["init"], INIT_INPUT).exit_code == 0
     with get_engine(env).begin() as conn:
