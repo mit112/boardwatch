@@ -38698,8 +38698,8 @@ applying, not delivery, was the limit. That still holds, so this changes which l
 because before the judge runs it is a lead nobody has asked about. The owner's direct share (D-674) runs over the in-band and open leads together, so an
 unread employer-board lead can still pass a cleared aggregator copy, and never lifts one from the rest. `last_hosts` still moves its leads to the end of the tier. Tiers, filters, counters, the slate size and every verdict are unchanged.
 
-**Alternatives.** Run the direct share inside each group (built first, then changed: 85 cleared of 100 instead of 57, but 24 direct leads instead of 52, and the
-owner had asked for half). Order the slate by the value model's P(good) (T367 step 2; not built: on top of the standing readings it gained nothing). Hide above-band leads (refused: D-771 keeps them on their own list, and a wrong reading must stay reachable). A larger slate
+**Alternatives.** Run the direct share inside each group (built first, then changed: 86 cleared of the first 100 instead of 77, but 24 direct leads instead of 33,
+and the owner had asked for half). Order the slate by the value model's P(good) (T367 step 2; not built: on top of the standing readings it gained nothing). Hide above-band leads (refused: D-771 keeps them on their own list, and a wrong reading must stay reachable). A larger slate
 (refused: the queue already holds more than is applied to).
 
 **Consequence.** Fewer unread aggregator leads reach the slate while cleared ones wait, so such a posting is usually judged by the backlog and delivered the night
