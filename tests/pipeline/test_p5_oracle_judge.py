@@ -181,6 +181,18 @@ def test_build_request_excludes_hint_includes_policy(tmp_path):
     assert items[0]["jd_text"] == "JD body"
 
 
+def test_build_request_never_sends_the_licence_inventory_to_the_judge():
+    inventory = {"complete": True, "entries": []}
+    kept = {"total_years_experience": 1, "highest_degree": None}
+    rows = [
+        {"label": "skip/x", "facts": kept | {"professional_licences": inventory}, "body_text": "b"},
+        {"label": "skip/y", "facts": dict(kept), "body_text": "b"},
+    ]
+    items = build_label_request(rows, CAT, request_id="r", target_band="any")["items"]
+    assert [json.dumps(item["facts"]) for item in items] == [json.dumps(kept)] * 2
+    assert rows[0]["facts"]["professional_licences"] == inventory  # the worksheet row is untouched
+
+
 def test_build_request_marks_applied_as_hard_negative(tmp_path):
     ws = tmp_path / "c.jsonl"
     ws.write_text(

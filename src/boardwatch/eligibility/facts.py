@@ -16,6 +16,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
+from boardwatch.eligibility.licences import LicenceInventory
+
 PolicyChoice = Literal["blocker", "preference", "ignore"]
 
 
@@ -115,6 +117,7 @@ class Facts(BaseModel):
     # abstains, exactly as every other profile-tier fact does.
     education_timing: EducationTimingFact | None = None
     career_field: str | None = None
+    professional_licences: LicenceInventory | None = None
 
 
 class Policy(BaseModel):
@@ -229,3 +232,11 @@ def facts_payload(facts: Facts) -> dict[str, object]:
     two different fingerprints for the same behaviour.
     """
     return facts.model_dump(mode="json")
+
+
+def without_judge_excluded(payload: dict[str, object]) -> dict[str, object]:
+    """A facts document minus what no judge request may carry. Every path that puts facts in
+    front of a model goes through this, so the exclusion cannot differ between them.
+
+    Professional licences are stored for future rules (D-777)."""
+    return {key: value for key, value in payload.items() if key != "professional_licences"}

@@ -8,7 +8,7 @@ from __future__ import annotations
 from sqlalchemy import Connection
 
 from boardwatch.eligibility.catalog import RulesCatalog
-from boardwatch.eligibility.facts import Facts, Policy, facts_payload
+from boardwatch.eligibility.facts import Facts, Policy, facts_payload, without_judge_excluded
 from boardwatch.eligibility.hashing import build_identity, digest
 from boardwatch.eligibility.oracle import (
     POLICY_VERSION,
@@ -53,12 +53,10 @@ def judge_facts_payload(facts: Facts) -> dict[str, object]:
     row value) and `gate_facts_key` digests: `facts_payload(facts)` with every None-valued
     key omitted, recursively into any nested fact object.
 
-    For a fully-populated `Facts` (nothing None) this is byte-identical to `facts_payload` —
-    there is nothing to omit — so the judge's prompt is unchanged for a fully-set profile.
-    For a partially-set profile the prompt is now shorter: the judge is no longer told which
-    facts are absent, only what is present, which is the schema-stability property T179 needs.
+    Professional licences are stored for future rules. Keep them out of both the
+    judge's prompt and its cache key until the family is active.
     """
-    pruned = _omit_none(facts_payload(facts))
+    pruned = _omit_none(without_judge_excluded(facts_payload(facts)))
     assert isinstance(pruned, dict)
     return pruned
 

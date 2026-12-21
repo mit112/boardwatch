@@ -1,6 +1,7 @@
 """Facts and policy are user-owned, so the CLI is the only writer. Values are validated
 against the CATALOG's declared choices, never against a source literal."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -374,3 +375,45 @@ def test_a_non_integer_ceiling_is_refused(env: Path) -> None:
     assert "1.5" in result.output
     _, policy = _facts(env)
     assert policy.near_miss_years_ceilings == {}
+
+
+def test_licence_inventory_round_trip(env: Path) -> None:
+    assert _run(env, ["init"], INIT_INPUT).exit_code == 0
+    command = ["eligibility", "facts", "set", "professional_licences"]
+    assert _facts(env)[0].professional_licences is None
+    inventory = {"complete": False, "entries": [
+        {"type": "rn", "jurisdiction": "US-TX", "status": "active", "compact": "nlc"},
+        {"type": "lpn", "jurisdiction": "US-CA", "status": "expired",
+         "expires_on": "2024-02-29", "eligible_to_obtain": True, "obtainable_within_days": 90},
+        {"type": "rn", "jurisdiction": "US-CA", "status": "not_held"},
+    ]}
+    assert _run(env, [*command, json.dumps(inventory)]).exit_code == 0
+    assert _run(env, [*command, '{"entries":[]}']).exit_code == 1
+    assert _run(env, [*command, 'bad json']).exit_code == 1
+    assert _run(env, ["eligibility", "facts", "set", "highest_degree", "bachelor"]).exit_code == 0
+    stored = _facts(env)[0].professional_licences
+    assert stored.model_dump(mode="json", exclude_none=True) == inventory
+    shown = _run(env, ["eligibility", "facts"])
+    assert "US-CA" in shown.output and "US-TX" in shown.output
+    assert _run(env, [*command, '{"complete":true,"entries":[]}']).exit_code == 0
+    assert _facts(env)[0].professional_licences.complete is True
+    assert _run(env, [*command, "null"]).exit_code == 0
+    facts, _ = _facts(env)
+    assert facts.professional_licences is None and facts.highest_degree == "bachelor"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        '{"complete":true,"entries":[{"type":"rn","jurisdiction":"US-TX","status":"active"}],'
+        '"entries":[]}',
+        '{"complete":true,"entries":[{"type":"rn","jurisdiction":"US-TX",'
+        '"status":"expired","status":"active"}]}',
+    ],
+)
+def test_a_duplicated_licence_key_is_refused(env: Path, value: str) -> None:
+    assert _run(env, ["init"], INIT_INPUT).exit_code == 0
+    result = _run(env, ["eligibility", "facts", "set", "professional_licences", value])
+    assert result.exit_code == 1
+    assert "duplicate key" in result.output
+    assert _facts(env)[0].professional_licences is None

@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Record US RN and LPN licences with `boardwatch eligibility facts set professional_licences` (#902).
+  Declarations stay local and have no effect on eligibility decisions. See the [user guide](docs/user-guide.md#eligibility-audit).
 - Added Ollama’s Ashby board to the bundled registry (#49). The 15 starter boards are unchanged.
 - **A job held as too senior can be moved back (T430).** The server records the owner's "this is not above my level" for one
   job and stops applying the two seniority checks to it. The page, the queue folders and the next run agree at once; every

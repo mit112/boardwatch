@@ -3,6 +3,7 @@ search / paste, then the P0 profile + filter flow (unchanged)."""
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,13 @@ from boardwatch.cli.profile_cmd import persist_profile, split_csv
 from boardwatch.core.board_urls import UnknownBoardURL, parse_board_target
 from boardwatch.core.settings import load_settings
 from boardwatch.eligibility.catalog import load_rules
-from boardwatch.eligibility.facts import Facts, Policy, facts_payload
+from boardwatch.eligibility.facts import (
+    Facts,
+    Policy,
+    ProfileRowInvalid,
+    facts_payload,
+    parse_facts,
+)
 from boardwatch.rank.role_taxonomy import (
     BUNDLED_FIELDS,
     MISSING_ROLE_TAXONOMY,
@@ -244,6 +251,11 @@ def init(ctx: typer.Context) -> None:
     if typer.confirm("Set up eligibility checks now?", default=False):
         rules_catalog = load_rules(app_ctx.settings.config_dir)
         facts, policy = Facts(), Policy()
+        # Never asked here, so a rerun must not drop it. An unreadable row is replaced whole.
+        if existing is not None:
+            with contextlib.suppress(ProfileRowInvalid):
+                stored = parse_facts(existing.eligibility_facts_json)
+                facts = Facts(professional_licences=stored.professional_licences)
         if rules_catalog.fields_of_study:
             study_hint = ", ".join(sorted(s.id for s in rules_catalog.fields_of_study))
             while True:

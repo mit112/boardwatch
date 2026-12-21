@@ -40,6 +40,7 @@ from boardwatch.eligibility.facts import (
     PolicyChoice,
     ProfileRowInvalid,
     facts_payload,
+    parse_facts,
 )
 from boardwatch.eligibility.gate_handshake import apply_gate_verdicts, build_gate_request
 from boardwatch.eligibility.oracle import (
@@ -170,6 +171,16 @@ def _resolve_field(family: FamilySpec, fact_name: str, field_name: str) -> Field
     return family.fields[0]
 
 
+def _refuse_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """`json.loads` keeps the last of two equal keys, which would drop a declaration unseen."""
+    seen: dict[str, object] = {}
+    for key, item in pairs:
+        if key in seen:
+            raise typer.BadParameter(f"duplicate key {key!r} in the licence inventory")
+        seen[key] = item
+    return seen
+
+
 def set_fact(facts: Facts, catalog: RulesCatalog, dotted: str, value: str) -> Facts:
     """Apply one dotted assignment to the facts, returning a new Facts.
 
@@ -177,12 +188,22 @@ def set_fact(facts: Facts, catalog: RulesCatalog, dotted: str, value: str) -> Fa
     fact is looked up by iterating the catalog for a matching `family.fact`, and the value is
     validated against the matching field's declared type and choices. Pure and CLI-free.
     """
+    if dotted == "professional_licences":
+        # Replace the entire declaration atomically, including its completeness flag.
+        try:
+            inventory = json.loads(value, object_pairs_hook=_refuse_duplicate_keys)
+            return parse_facts({**facts.model_dump(), dotted: inventory})
+        except json.JSONDecodeError as exc:
+            raise typer.BadParameter("expected a JSON licence inventory or null") from exc
+        except ProfileRowInvalid as exc:
+            raise typer.BadParameter(exc.reason) from exc
     fact_name, _, field_name = dotted.partition(".")
     family = next(
         (candidate for candidate in catalog.families if candidate.fact == fact_name), None
     )
     if family is None:
-        valid = ", ".join(sorted(candidate.fact for candidate in catalog.families))
+        names = {candidate.fact for candidate in catalog.families}
+        valid = ", ".join(sorted(names | {"professional_licences"}))
         raise typer.BadParameter(f"unknown fact {fact_name!r}. Valid facts: {valid}")
     field = _resolve_field(family, fact_name, field_name)
     parsed = _coerce(field, value)
@@ -286,6 +307,9 @@ def facts_root(ctx: typer.Context) -> None:
         f"Career field: {_render_value(facts.career_field)} (from {ROLE_TAXONOMY_FILE})"
     )
     console.print(f"Field of study: {_render_value(facts.field_of_study)}")
+    inventory = facts.professional_licences
+    if inventory is not None:
+        typer.echo(f"Professional licences: {inventory.model_dump_json(exclude_none=True)}")
 
 
 @facts_app.command("set")
@@ -317,7 +341,10 @@ def facts_set(ctx: typer.Context, fact: str, value: str) -> None:
             facts_json=facts_payload(new_facts),
             policy_json=policy.model_dump(mode="json"),
         )
-    console.print(f"set {fact} = {value}")
+    if fact == "professional_licences":
+        typer.echo("Updated professional licences")
+    else:
+        console.print(f"set {fact} = {value}")
 
 
 @eligibility_app.command("run")
