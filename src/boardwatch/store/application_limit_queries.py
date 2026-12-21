@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -32,9 +33,9 @@ from sqlalchemy import Connection, Engine, select
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.settings import Settings
 from boardwatch.rank.application_limit import (
-    ApplicationLimit,
+    EmployerGroups,
     GroupPlaces,
-    employer_group,
+    load_employer_groups,
     read_application_limit,
 )
 from boardwatch.store.applications import APPLIED_STATUSES
@@ -49,9 +50,9 @@ if TYPE_CHECKING:  # its runtime import is function-local, to break the cycle wi
 
 
 def _jobs_stating_limits(
-    conn: Connection, job_ids: Collection[int], groups: Collection[str]
+    conn: Connection, job_ids: Collection[int], employers: EmployerGroups, keys: Collection[str]
 ) -> dict[int, str]:
-    """job id -> employer group, for each job with a posting in `groups` that states a limit."""
+    """job id -> employer key, for each job with a posting under `keys` that states a limit."""
     group_of: dict[int, str] = {}
     job_of: dict[int, int] = {}
     for chunk in id_chunks(sorted(job_ids)):
@@ -60,8 +61,8 @@ def _jobs_stating_limits(
             .join(companies, postings.c.company_id == companies.c.id)
             .where(postings.c.job_id.in_(chunk))
         ):
-            group = employer_group(str(row.name))
-            if group in groups:
+            group = employers.key(str(row.name))
+            if group in keys:
                 group_of[int(row.id)] = group
                 job_of[int(row.id)] = int(row.job_id)
     return {
@@ -71,13 +72,24 @@ def _jobs_stating_limits(
     }
 
 
+@dataclass(frozen=True)
+class LimitStanding:
+    #: Jobs held because their employer's limit is used up.
+    reached: set[int] = field(default_factory=set)
+    #: Jobs that hold a place.
+    keeping: set[int] = field(default_factory=set)
+    #: The places used, for each employer group with a lead that states a limit.
+    places: dict[str, GroupPlaces] = field(default_factory=dict)
+
+
 def limit_standing(
     conn: Connection, settings: Settings, rows: Sequence[QueueRow], *, now: datetime
-) -> tuple[set[int], dict[str, GroupPlaces]]:
-    """(the postings of `rows` past their employer's limit, each limited group's places).
+) -> LimitStanding:
+    """Which standing leads keep a place and which are held.
 
-    `rows` is a `delivered_unapplied` read, whatever it withheld: which leads compete is decided
-    here from the stored owner actions, so two callers that withhold differently still agree.
+    `rows` must be EVERY delivered, unapplied lead. Which of them compete is decided here from the
+    stored owner actions, never by the caller: a lead's copy or its rival can be under any company
+    name, so a shorter list gives a different answer.
     """
     from boardwatch.delivery.api import page_order  # noqa: PLC0415 - import cycle
     from boardwatch.store.delivery_queries import (  # noqa: PLC0415 - import cycle
@@ -86,10 +98,11 @@ def limit_standing(
         requisition_copy_posting_ids,
     )
 
-    groups = {employer_group(row.company) for row in rows if row.application_limit is not None}
-    if not groups:
-        return set(), {}
-    places = _places_used(conn, groups)
+    employers = load_employer_groups(settings.config_dir)
+    keys = {employers.key(row.company) for row in rows if row.application_limit is not None}
+    if not keys:
+        return LimitStanding()
+    places = _places_used(conn, employers, keys)
     withheld = (
         set(skipped_job_ids(conn)) | set(reported_job_ids(conn)) | set(owner_holds(conn))
         | set(manual_job_ids(conn))
@@ -104,18 +117,21 @@ def limit_standing(
         and row.posting_id not in copies
         and lane_decision(row).lane == ""
     ]
-    reached: set[int] = set()
+    standing = LimitStanding(places=places)
     for row in page_order(conn, settings, competing):
-        group = places[employer_group(row.company)]
+        group = places[employers.key(row.company)]
         if row.application_limit is not None and group.full(row.application_limit, now):
-            reached.add(row.posting_id)
+            standing.reached.add(row.job_id)
         else:
+            standing.keeping.add(row.job_id)
             group.waiting += 1
-    return reached, places
+    return standing
 
 
-def _places_used(conn: Connection, groups: Collection[str]) -> dict[str, GroupPlaces]:
-    """Each group's places before the Apply list takes any: the applications sent."""
+def _places_used(
+    conn: Connection, employers: EmployerGroups, keys: Collection[str]
+) -> dict[str, GroupPlaces]:
+    """Each employer's places before the Apply list takes any: the applications sent."""
     submitted: dict[int, datetime | None] = {}
     for row in conn.execute(
         select(applications.c.job_id, applications.c.submitted_at)
@@ -126,47 +142,55 @@ def _places_used(conn: Connection, groups: Collection[str]) -> dict[str, GroupPl
             None if row.submitted_at is None else to_naive_utc(row.submitted_at)
         )
     by_group: dict[str, list[datetime | None]] = defaultdict(list)
-    for job_id, group in _jobs_stating_limits(conn, submitted, groups).items():
+    for job_id, group in _jobs_stating_limits(conn, submitted, employers, keys).items():
         by_group[group].append(submitted[job_id])
-    return {group: GroupPlaces(applied=by_group[group]) for group in groups}
+    return {key: GroupPlaces(applied=by_group[key]) for key in keys}
 
 
 class SlateLimits:
     """The ranker's view of the same places, so a lead the queue would hold takes no slate slot.
 
-    Read per employer group, and only once a candidate that states a limit asks: a shortlist
-    where none does pays one body read per lead and nothing else.
+    The standing leads are read once, when the first candidate that states a limit asks: a
+    shortlist where none does pays one body read per lead and nothing else.
     """
 
     def __init__(self, engine: Engine, settings: Settings, *, now: datetime) -> None:
         self._engine = engine
         self._settings = settings
         self._now = now
-        self._places: dict[str, GroupPlaces] = {}
+        self._standing: LimitStanding | None = None
+        self._by_hand: set[int] = set()
+        self._employers = load_employer_groups(settings.config_dir)
+        #: Why `employer-groups.yaml` could not be used, or None.
+        self.problem = self._employers.problem
 
-    def admit(self, posting_id: int, company: str) -> bool:
+    def admit(self, posting_id: int, job_id: int | None, company: str) -> bool:
         """True, taking a place where the job states a limit; False when its limit is used up."""
         with self._engine.connect() as conn:
             version = current_posting_versions(conn, [posting_id]).get(posting_id)
-            limit: ApplicationLimit | None = (
-                None if version is None else read_application_limit(version.body_text)
-            )
+            limit = None if version is None else read_application_limit(version.body_text)
             if limit is None:
                 return True
-            group = employer_group(company)
-            if group not in self._places:
-                self._places[group] = self._read(conn, group)
-        if self._places[group].full(limit, self._now):
+            if self._standing is None:
+                self._standing = self._read(conn)
+                self._by_hand = set(manual_job_ids(conn))
+            # A reopened lead ranks again while it still stands in the queue. It has its place
+            # already, or is on the by-hand list, which uses none.
+            if job_id in self._standing.keeping or job_id in self._by_hand:
+                return True
+            group = self._employers.key(company)
+            if group not in self._standing.places:
+                self._standing.places.update(_places_used(conn, self._employers, {group}))
+        places = self._standing.places[group]
+        if places.full(limit, self._now):
             return False
-        self._places[group].waiting += 1
+        places.waiting += 1
         return True
 
-    def _read(self, conn: Connection, group: str) -> GroupPlaces:
+    def _read(self, conn: Connection) -> LimitStanding:
         from boardwatch.store.delivery_queries import (  # noqa: PLC0415 - import cycle
             delivered_unapplied,
         )
 
-        rows = delivered_unapplied(conn, skipped=set(), employer=group)
-        _, places = limit_standing(conn, self._settings, rows, now=self._now)
-        # No standing lead states a limit, so only applications can have used a place.
-        return places.get(group) or _places_used(conn, {group})[group]
+        rows = delivered_unapplied(conn, skipped=set())
+        return limit_standing(conn, self._settings, rows, now=self._now)

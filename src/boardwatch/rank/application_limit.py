@@ -14,7 +14,7 @@ count of two or more ("up to 5 applications during any rolling 30-day period"), 
 ONE that are plainly employer-wide ("one application per candidate", "one application in 30 days",
 "no more than once every 6 months"). It deliberately leaves alone:
 
-* one application to THIS posting, programme, region or territory: a limit on something else;
+* a limit for each posting, or for this programme, region or territory: not the employer's;
 * "you only need to apply once": a convenience, not a limit;
 * "3 open requisitions at any given time": it frees a place when an application is rejected, and
   the owner's record is not a reliable reading of that.
@@ -24,13 +24,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from functools import lru_cache
-from importlib.resources import files
+from pathlib import Path
+
+import yaml
 
 from boardwatch.core.normalize import normalize_company
-from boardwatch.core.yamlio import load_bundled
+
+#: The user's list of companies that share one limit.
+EMPLOYER_GROUPS_FILENAME = "employer-groups.yaml"
 
 #: The window for a limit that states none. Such a limit belongs to a hiring season ("one
 #: application per candidate per recruitment cycle"), so a year re-opens it with the next season.
@@ -85,6 +88,11 @@ _ONE = tuple(
 )
 _WINDOW = re.compile(rf"\b(?P<n>{_NUMBER})[\s-]*(?P<unit>day|week|month|year)s?\b")
 _AT_A_TIME = re.compile(r"\bat\s+(?:a|any(?:\s+(?:one|given))?|one)\s+time\b")
+#: "One application per candidate for each vacancy" limits that vacancy, not the employer.
+_PER_JOB = re.compile(
+    r"\b(?:per|(?:for|to)\s+(?:each|every|an|any\s+(?:one|single|given)))\s+(?:individual\s+)?"
+    r"(?:vacanc|position|posting|role|job|opening|requisition)"
+)
 _SENTENCE_END = re.compile(r"[.!?;](?=\s|$)|\n")
 
 
@@ -117,17 +125,21 @@ def read_application_limit(body: str) -> ApplicationLimit | None:
         if count >= 2 and (limit := _limit(body, text, count, match, match.end())) is not None:
             return limit
     for match in _matches(_ONE, text):
-        return _limit(body, text, 1, match, match.start())
+        if (limit := _limit(body, text, 1, match, match.start())) is not None:
+            return limit
     return None
 
 
 def _limit(
     body: str, text: str, count: int, match: re.Match[str], window_from: int
 ) -> ApplicationLimit | None:
-    """The limit `match` states, with its sentence's period, or None when it is "at a time"."""
+    """The limit `match` states, with its sentence's period, or None when the sentence says it is
+    for each job or at one time."""
     starts = [m.end() for m in _SENTENCE_END.finditer(text, 0, match.start())]
     stop = _SENTENCE_END.search(text, match.end())
     start, end = starts[-1] if starts else 0, stop.end() if stop else len(text)
+    if _PER_JOB.search(text, match.end(), end):
+        return None
     window = _WINDOW.search(text, window_from, end)
     if window is None and _AT_A_TIME.search(text, match.end(), end):
         return None
@@ -137,32 +149,47 @@ def _limit(
     return ApplicationLimit(count, days, " ".join(source[start:end].split())[:_QUOTE_MAX])
 
 
-class EmployerGroupsError(ValueError):
-    """`employer_groups.yaml` is malformed, message naming the offending value."""
+@dataclass(frozen=True)
+class EmployerGroups:
+    """Which company names share one application limit: the user's `employer-groups.yaml`.
+
+    User config and not shipped data, as `leveling-bindings.yaml` is: which companies are one
+    employer is a fact about particular companies, and the package names none. Without the file
+    every company counts on its own, which holds fewer leads and never a wrong one.
+    """
+
+    #: Normalized company name -> group name.
+    group_of: Mapping[str, str] = field(default_factory=dict)
+    #: Why the file could not be used, for the ranker to print. A typo in an optional file must
+    #: not stop a run or the queue page, so it reads as no groups.
+    problem: str | None = None
+
+    def key(self, company: str) -> str:
+        """What one limit is counted under: the group, or the company on its own."""
+        name = normalize_company(company)
+        group = self.group_of.get(name)
+        # The prefix keeps a lone company from sharing a key with a group of the same name.
+        return f"group:{group}" if group is not None else f"company:{name}"
 
 
-@lru_cache(maxsize=1)
-def _group_of() -> Mapping[str, str]:
-    raw = load_bundled(
-        files("boardwatch.rank").joinpath("employer_groups.yaml").read_text(encoding="utf-8")
-    )
-    if not isinstance(raw, dict) or raw.get("version") != 1:
-        raise EmployerGroupsError("employer_groups.yaml: version must be 1")
+def load_employer_groups(config_dir: Path) -> EmployerGroups:
+    path = config_dir / EMPLOYER_GROUPS_FILENAME
+    if not path.is_file():
+        return EmployerGroups()
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        return EmployerGroups(problem=f"it cannot be read ({exc})")
+    if not isinstance(raw, dict):
+        return EmployerGroups(problem="the top level must be a mapping")
     group_of: dict[str, str] = {}
-    for group, names in raw["groups"].items():
+    for group, names in raw.items():
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            return EmployerGroups(problem=f"{group!r} must be a list of company names")
         for name in names:
-            key = normalize_company(str(name))
-            if group_of.setdefault(key, str(group)) != group:
-                raise EmployerGroupsError(f"{name!r} is in two employer groups")
-    return group_of
-
-
-def employer_group(company: str) -> str:
-    """The key one limit is counted under: the affiliate group, or the company on its own."""
-    key = normalize_company(company)
-    group = _group_of().get(key)
-    # The prefix keeps a lone company that happens to be called "Block Group" out of a group id.
-    return f"group:{group}" if group is not None else f"company:{key}"
+            if group_of.setdefault(normalize_company(name), str(group)) != str(group):
+                return EmployerGroups(problem=f"{name!r} is in two groups")
+    return EmployerGroups(group_of)
 
 
 @dataclass

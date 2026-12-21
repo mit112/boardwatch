@@ -38719,15 +38719,16 @@ given a résumé and a slate slot. Nothing read the limit.
 `application_limit_reached` and the ranker gives them no slot (`hidden_application_limit`). A place is used by an application to a job that states a limit, inside
 its period, and then by the leads on the Apply list in the page's own order. **Owner rulings, 2026-12-21:** keep the best up to the limit and hold the rest; an
 application to a job that states no limit uses no place (all ten recorded TikTok applications were to such jobs, so two graduate places are left); the page's ranking chooses which.
-Affiliates are data, `rank/employer_groups.yaml`, listed only where the job texts themselves show one limit.
+Affiliates are user config, `{config_dir}/employer-groups.yaml`; without it each company name counts alone, and a malformed file reads as none and is printed.
 **The drain:** nothing is stored. Every read counts again, so a held lead returns when a kept one is skipped or closes, when an application is withdrawn, or when the period
 passes. A limit that states no period is taken as 365 days, one hiring season, so no hold is permanent.
 
-**Alternatives.** A verdict (refused: the limit says nothing about whether the job suits the person). A note only (refused by the owner: new ones would keep taking slots). Letting
+**Alternatives.** Shipping the affiliate list in the package (built, then moved: generalization rule R8 allows company lists only in the registry, and `leveling-bindings.yaml` is
+already user config for the same reason). A verdict (refused: the limit says nothing about whether the job suits the person). A note only (refused by the owner: new ones would keep taking slots). Letting
 apply-by-hand leads use places first (built, then dropped: that list is filled in bulk, held 29 open TikTok and ByteDance graduate jobs, and left the owner none of the two he had
 ruled for). Keeping the pair delivered first (refused: not the best two). Reading "one application to this programme or posting" (refused: a limit on something else),
 or "at any given time" (refused: a rejection frees that place, and the record does not show rejections reliably).
 
 **Consequence.** On a clone of the live store: 95 leads leave the Apply list (94 TikTok/ByteDance, 1 Robinhood, whose three in 90 days were used on 12-20) and 5 that state a limit stay. The reader
 matched 3,570 of 680,383 open postings, and every distinct sentence it matched is a limit. The hold needs the whole list to compare, so each queue read costs 0.8 s more (1.2 to 2.0 s) and the
-detail pane of a lead that states a limit 0.7 s. `routing_hash` moves, so apply-lane volume before and after is not comparable.
+detail pane of a lead that states a limit takes 2.0 s. `routing_hash` moves, so apply-lane volume before and after is not comparable.

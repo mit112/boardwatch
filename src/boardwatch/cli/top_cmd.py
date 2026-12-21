@@ -1277,6 +1277,12 @@ def rank_open_postings(
     hidden_requisition_twin = 0
     hidden_application_limit = 0
     slate_limits = SlateLimits(engine, settings, now=now)
+    if slate_limits.problem is not None:
+        output_console.print(
+            f"employer-groups.yaml is unusable: {slate_limits.problem}. Application limits are "
+            "counted for each company on its own.",
+            markup=False,
+        )
     # requisition key -> the posting_ids holding it: the delivered and applied ones from the seed,
     # then every row this run delivers (D-654).
     requisition_held_by: dict[tuple[str, str, str], list[int]] = {}
@@ -1497,7 +1503,7 @@ def rank_open_postings(
                 continue
             # T451. Last of the holds: it reads the body, and it takes one of the employer's places
             # for the lead it admits, which must be a lead every cap above let through.
-            if not slate_limits.admit(posting.posting_id, posting.company):
+            if not slate_limits.admit(posting.posting_id, job_id, posting.company):
                 hidden_application_limit += 1
                 if trace is not None:
                     trace.drop("hidden_application_limit", posting.tier, posting.posting_id)

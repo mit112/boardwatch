@@ -8,23 +8,28 @@ the best leads up to the limit, hold the rest, and count only applications to jo
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from io import StringIO
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 from sqlalchemy import Connection, Engine, insert, select, update
 
 from boardwatch.cli.top_cmd import RankedResults, rank_open_postings
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import Settings
+from boardwatch.delivery.queue import standing_queue_rows
 from boardwatch.rank.application_limit import (
+    EMPLOYER_GROUPS_FILENAME,
     ApplicationLimit,
     GroupPlaces,
-    employer_group,
+    load_employer_groups,
     read_application_limit,
 )
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.delivery_queries import delivered_unapplied, lane_decision, queue_detail
 from boardwatch.store.ledger_queries import record_disposition
+from boardwatch.store.owner_holds import hold_job
 from boardwatch.store.posting_blobs import insert_posting, update_posting
 from boardwatch.store.queries import save_profile
 from boardwatch.store.queue_state import (
@@ -88,6 +93,9 @@ def test_a_stated_limit_is_read_with_its_period(sentence: str, count: int, days:
         "we do ask that you make only one application to the Airbus Global Graduate Programme.",
         "Please apply to only one territory job post (East, Central, West).",
         "You may submit no more than one application per job posting.",
+        "Candidates can apply to a maximum of one position in the 2027 Graduate Programme.",
+        "We accept one application per candidate for each vacancy.",
+        "Candidates may submit up to 2 applications per position.",
         "You will be presented with the opportunity to attach up to five (5) documents.",
         # A convenience, and a statement that there is no limit.
         "We're hiring for one position across multiple locations - you only need to apply once.",
@@ -120,13 +128,40 @@ def test_a_letter_that_changes_length_when_lowered_does_not_break_the_reader() -
 # ------------------------------------------------------------------------- groups and counting
 
 
-def test_affiliates_that_publish_one_limit_share_it_and_nobody_else_does() -> None:
-    tiktok = {employer_group(n) for n in
-              ("TikTok", "TikTok Inc.", "ByteDance", "TikTok USDS JV", "TikTok USDS Joint Venture")}
-    assert len(tiktok) == 1
-    assert employer_group("Robinhood") not in tiktok
-    assert employer_group("Robinhood") != employer_group("Coinbase")
-    assert employer_group("Slack") == employer_group("Salesforce")
+GROUPS = "bytedance: [ByteDance, TikTok, TikTok USDS JV, TikTok USDS Joint Venture]\n"
+
+
+def test_the_users_groups_share_one_limit_and_nobody_else_does(tmp_path: Path) -> None:
+    (tmp_path / EMPLOYER_GROUPS_FILENAME).write_text(GROUPS, encoding="utf-8")
+    employers = load_employer_groups(tmp_path)
+    names = ("TikTok", "TikTok Inc.", "ByteDance", "TikTok USDS JV", "TikTok USDS Joint Venture")
+    assert {employers.key(name) for name in names} == {"group:bytedance"}
+    assert employers.key("Robinhood") == "company:robinhood"
+
+
+def test_without_the_file_each_company_counts_on_its_own(tmp_path: Path) -> None:
+    employers = load_employer_groups(tmp_path)
+    assert employers.key("TikTok Inc.") == employers.key("TikTok") != employers.key("ByteDance")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["- TikTok\n", "bytedance: TikTok\n", "a: [TikTok]\nb: [TikTok Inc.]\n", "a: [TikTok\n"],
+)
+def test_a_malformed_groups_file_reads_as_none_and_the_ranker_says_so(
+    engine: Engine, data_dir: Path, text: str
+) -> None:
+    (data_dir / EMPLOYER_GROUPS_FILENAME).write_text(text, encoding="utf-8")
+    employers = load_employer_groups(data_dir)
+    assert employers.problem is not None and not employers.group_of
+    with engine.begin() as conn:
+        lead, _ = _post(conn, "TikTok", age=1)
+    out = StringIO()
+    results = rank_open_postings(
+        engine, Settings(data_dir=data_dir, config_dir=data_dir), output_console=Console(file=out)
+    )
+    assert [p.posting_id for p in results.visible] == [lead]
+    assert "employer-groups.yaml is unusable" in out.getvalue()
 
 
 def test_places_are_counted_inside_the_limits_own_period() -> None:
@@ -155,6 +190,7 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("BOARDWATCH_DATA_DIR", str(root))
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     write_bundled_role_taxonomy(root)
+    (root / EMPLOYER_GROUPS_FILENAME).write_text(GROUPS, encoding="utf-8")
     return root
 
 
@@ -379,6 +415,49 @@ def test_the_pane_and_the_list_give_one_answer_and_both_quote_the_limit(engine: 
     assert listed[ids[2]] == "application_limit_reached"
 
 
+def test_every_reader_gives_one_answer_when_a_copys_holder_is_withheld(engine: Engine) -> None:
+    """A and B are one requisition and A is owner-held, so sync does not list A. B is a copy all
+    the same, and must not use a place in one reader and none in another."""
+    url = "https://statestreet.wd1.myworkdayjobs.com/{}/job/Boston/Engineer_R-785495"
+    with engine.begin() as conn:
+        _, a_job = _deliver(conn, "TikTok", age=1, url=url.format("Global"))
+        _deliver(conn, "ByteDance", age=2, url=url.format("Campus"))
+        _deliver(conn, "TikTok", age=60)
+        _deliver(conn, "TikTok", age=90)
+        hold_job(conn, job_id=a_job, reason="owner: later", at=NOW)
+    with engine.connect() as conn:
+        synced = {r.job_id: lane_decision(r).lane for r in standing_queue_rows(conn)}
+        listed = {r.job_id: lane_decision(r).lane for r in delivered_unapplied(conn, skipped=set())}
+    assert synced and synced == {job: listed[job] for job in synced}
+
+
+def test_the_pane_agrees_when_the_copys_holder_has_another_employers_name(engine: Engine) -> None:
+    url = "https://statestreet.wd1.myworkdayjobs.com/{}/job/Boston/Engineer_R-785495"
+    with engine.begin() as conn:
+        _deliver(conn, "Talent Partner", age=1, url=url.format("Global"), body="No limit here.")
+        _deliver(conn, "TikTok", age=2, url=url.format("Campus"))
+        kept = [_deliver(conn, "TikTok", age=age)[0] for age in (60, 90)]
+    assert _held(engine) == set()
+    with engine.connect() as conn:
+        for posting_id in kept:
+            detail = queue_detail(conn, posting_id)
+            assert detail is not None and lane_decision(detail.row).reason is None
+
+
+def test_a_report_that_also_reads_applied_jobs_does_not_count_one_twice(engine: Engine) -> None:
+    with engine.begin() as conn:
+        _, applied_job = _deliver(conn, "TikTok", age=1)
+        second, _ = _deliver(conn, "TikTok", age=30)
+        _apply(conn, applied_job, at=NOW - timedelta(days=1))
+    assert _held(engine) == set()
+    with engine.connect() as conn:
+        rows = delivered_unapplied(
+            conn, skipped=set(), applied_too=True, delivered_since=NOW - timedelta(days=7)
+        )
+    assert {r.job_id for r in rows} > {applied_job}
+    assert not any(r.application_limit_reached for r in rows)
+
+
 # ---------------------------------------------------------------------------------- the ranker
 
 
@@ -412,6 +491,19 @@ def test_the_slate_takes_no_more_than_the_places_left_and_refills(
     with engine.begin() as conn:
         mark_job_skipped(conn, job_id=standing_job, at=NOW)
     assert over in [p.posting_id for p in _rank(engine, data_dir).visible]
+
+
+def test_a_reopened_standing_lead_keeps_its_own_place(engine: Engine, data_dir: Path) -> None:
+    """No `built` row hides these, as after `ledger reopen`: each ranks again while it stands."""
+    with engine.begin() as conn:
+        standing, _ = _deliver(conn, "TikTok", age=1)
+        by_hand, by_hand_job = _deliver(conn, "TikTok", age=2)
+        mark_job_manual(conn, job_id=by_hand_job, at=NOW)
+        fresh, _ = _post(conn, "TikTok", age=3)
+        over, _ = _post(conn, "TikTok", age=4)
+    results = _rank(engine, data_dir)
+    assert [p.posting_id for p in results.visible] == [standing, by_hand, fresh]
+    assert results.hidden_application_limit == 1
 
 
 def test_a_lead_below_the_cutoff_is_counted_there_and_not_against_the_limit(

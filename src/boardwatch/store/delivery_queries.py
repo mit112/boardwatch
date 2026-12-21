@@ -72,7 +72,6 @@ from boardwatch.lanes.dereference import posting_requisition_key
 from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.application_limit import (
     ApplicationLimit,
-    employer_group,
     read_application_limit,
 )
 from boardwatch.rank.role_gate import RoleVerdict, taxonomy_role_verdict
@@ -1414,7 +1413,6 @@ def delivered_unapplied(
     applied_too: bool = False,
     delivered_since: datetime | None = None,
     delivered_before: datetime | None = None,
-    employer: str | None = None,
 ) -> list[QueueRow]:
     """Every delivered, unapplied, unskipped lead across ALL runs, one row per canonical job.
 
@@ -1439,7 +1437,7 @@ def delivered_unapplied(
     delivered leads in a window asked for, applied or not. A job counts when it has a delivery in
     the window, and its posting is chosen among those deliveries by the same `_supersedes`.
     `delivered_before` closes the window (strictly before), for the web panel's previous window
-    (T384). `employer` keeps the read to one `employer_group` (T451).
+    (T384).
     """
     applied = set() if applied_too else applied_job_ids(conn)
     settings = load_settings()
@@ -1456,9 +1454,7 @@ def delivered_unapplied(
         if row.job_id is None:
             continue
         job_id = int(row.job_id)
-        if job_id in applied or job_id in skipped:
-            continue
-        if employer is not None and employer_group(str(row.company)) != employer:
+        if job_id in applied:
             continue
         incumbent = winners.get(job_id)
         if incumbent is None or _supersedes(row, incumbent):
@@ -1564,18 +1560,31 @@ def delivered_unapplied(
         )
         for row in ordered
     ]
-    # T451. Last, because it compares leads the reads above have already placed.
-    reached, _ = limit_standing(conn, settings, standing, now=now)
+    # T451. Last, because it compares leads the reads above have already placed, and over EVERY
+    # standing lead: `skipped` is applied after it, and a windowed or applied-too read asks the
+    # whole list. A comparison over what one caller kept gave two callers two answers for one lead.
+    if applied_too or delivered_since is not None or delivered_before is not None:
+        reached = (
+            _past_application_limit(conn)
+            if any(row.application_limit is not None for row in standing)
+            else set()
+        )
+    else:
+        reached = limit_standing(conn, settings, standing, now=now).reached
     return [
-        replace(row, application_limit_reached=True) if row.posting_id in reached else row
+        replace(row, application_limit_reached=True) if row.job_id in reached else row
         for row in standing
+        if row.job_id not in skipped
     ]
 
 
-def _application_limit_reached(conn: Connection, job_id: int, company: str) -> bool:
-    """The LIST's answer for one lead (T451): the hold compares it with its employer's others."""
-    rows = delivered_unapplied(conn, skipped=set(), employer=employer_group(company))
-    return any(row.job_id == job_id and row.application_limit_reached for row in rows)
+def _past_application_limit(conn: Connection) -> set[int]:
+    """The jobs the standing LIST holds as past their employer's limit (T451)."""
+    return {
+        row.job_id
+        for row in delivered_unapplied(conn, skipped=set())
+        if row.application_limit_reached
+    }
 
 
 def revised_since_build_ids(
@@ -2093,8 +2102,8 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
             ),
             internship_preference=None if facts is None else facts.internship_preference,
             application_limit=limit,
-        ), application_limit_reached=limit is not None and _application_limit_reached(
-            conn, int(row.job_id), str(row.company)
+        ), application_limit_reached=(
+            limit is not None and int(row.job_id) in _past_application_limit(conn)
         )),
         jd_body=_jd_body(version, quarantined=quarantined),
         jd_absent_reason=_jd_absent_reason(version, quarantined=quarantined),
