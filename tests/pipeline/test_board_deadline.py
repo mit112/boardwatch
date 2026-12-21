@@ -337,11 +337,16 @@ def test_an_abandoned_board_stops_fetching_at_its_cap(
             )
         ).scalar_one()
     assert status == "failed"
-    deadline = started + 1.5
+    # Timed from dispatch, where the board's own clock starts, not from before `run_scan`: the
+    # setup before it (the run row, the host-busy read) is no part of the cap, and on a loaded
+    # Windows runner it alone took the old measure past 1.0s (T447).
+    clock = summary.dispatch_started
+    assert clock is not None and clock >= started
+    deadline = clock + 1.5
     while "slow" not in looping.ended and time.monotonic() < deadline:
         time.sleep(0.02)
     assert "slow" in looping.ended, "the abandoned thread was still fetching 1.5s in"
-    assert looping.ended["slow"] - started < 1.0
+    assert looping.ended["slow"] - clock < 1.0
     assert len(looping.requests) <= 5  # of 20
 
 
