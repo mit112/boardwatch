@@ -87,6 +87,7 @@ from boardwatch.rank.sponsors import (
 from boardwatch.rank.tenant_assumptions import TenantAssumptionTally, ungrounded_reasons
 from boardwatch.store.app_state import get_digest_cursor
 from boardwatch.store.application_destinations import effective_apply_url, verified_application_url
+from boardwatch.store.application_limit_queries import SlateLimits
 from boardwatch.store.applications import applied_job_ids
 from boardwatch.store.delivery_queries import (
     EMPTY_BODY_HASH,
@@ -220,7 +221,8 @@ class RankedResults:
     `considered == len(visible) + skipped_not_new + hidden_hard_filter + hidden_non_swe +
     hidden_zero_signal + hidden_over_seniority + hidden_ineligible + hidden_duplicate +
     hidden_applied + hidden_handled + hidden_slate_cap + hidden_cluster_cap +
-    hidden_lane_copy + hidden_requisition_twin + hidden_below_cutoff`. Each is its own counter,
+    hidden_lane_copy + hidden_requisition_twin + hidden_application_limit +
+    hidden_below_cutoff`. Each is its own counter,
     incremented where the posting actually leaves, never a remainder by subtraction —
     a remainder cannot catch a `continue` that forgot to count, which is the only way this
     identity realistically breaks (P0 item 3).
@@ -395,6 +397,9 @@ class RankedResults:
     # above. Never folded into `hidden_duplicate` (no dedup survivor is elected) or into
     # `hidden_lane_copy` (it reaches board-vs-board pairs: one Oracle requisition on two sites).
     hidden_requisition_twin: int = 0
+    # T451: the job's own text limits applications to its employer and every place is taken.
+    # Like the caps above: no `seen` is written, so the lead ranks again when a place opens.
+    hidden_application_limit: int = 0
     # Whether the dedup gate was actually open. Defaults to False, the noisy direction: a
     # caller that forgets to set it gets "suppression disabled" rather than silently
     # claiming the subsystem ran. `hidden_duplicate == 0` on its own is ambiguous — it means
@@ -1270,6 +1275,14 @@ def rank_open_postings(
     kept = 0
     hidden_lane_copy_held = 0
     hidden_requisition_twin = 0
+    hidden_application_limit = 0
+    slate_limits = SlateLimits(engine, settings, now=now)
+    if slate_limits.problem is not None:
+        output_console.print(
+            f"employer-groups.yaml is unusable: {slate_limits.problem}. Application limits are "
+            "counted for each company on its own.",
+            markup=False,
+        )
     # requisition key -> the posting_ids holding it: the delivered and applied ones from the seed,
     # then every row this run delivers (D-654).
     requisition_held_by: dict[tuple[str, str, str], list[int]] = {}
@@ -1488,6 +1501,15 @@ def rank_open_postings(
             if len(cluster_holders) >= CLUSTER_CAP_PER_KEY:
                 visible.append(replace(posting, cluster_capped_by=cluster_holders[0]))
                 continue
+            # T451. Last of the holds: it reads the body, and it takes one of the employer's places
+            # for the lead it admits, which must be a lead every cap above let through.
+            if not slate_limits.admit(
+                version_ids.get(posting.posting_id), job_id, posting.company
+            ):
+                hidden_application_limit += 1
+                if trace is not None:
+                    trace.drop("hidden_application_limit", posting.tier, posting.posting_id)
+                continue
             # A drained row is NOT surfaced. `--include-over-seniority`, `--include-non-swe` and
             # `--include-zero-signal` let you inspect a quarantine; recording those rows `seen`
             # would make looking into the bucket suppress them from later runs, so the drain
@@ -1608,6 +1630,7 @@ def rank_open_postings(
         hidden_cluster_cap=hidden_cluster_cap,
         hidden_lane_copy=hidden_lane_copy,
         hidden_requisition_twin=hidden_requisition_twin,
+        hidden_application_limit=hidden_application_limit,
         identities_are_complete=ids_complete,
         hidden_handled=hidden_handled,
         hidden_applied=hidden_applied,
@@ -2115,6 +2138,14 @@ def _print_hidden_notices(
             "single opening written several ways cannot take the day. They return on the next "
             "run; nothing is dropped and nothing is claimed to be a duplicate. See them with "
             "--include-cluster-cap.",
+            markup=False,
+        )
+    if results.hidden_application_limit:
+        # No flag drains it: the leads it waits on are on the queue page, and so is the way out.
+        target.print(
+            f"{results.hidden_application_limit} held because the job says how many of its "
+            "employer's jobs you may apply to, and your applications and waiting leads already "
+            "use every place. They return when you skip one of those leads or the period passes.",
             markup=False,
         )
     if results.hidden_lane_copy and not include_lane_copy:

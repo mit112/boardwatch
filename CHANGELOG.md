@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **An employer's application limit is read from the job text (T451).** Some jobs say how many of the employer's jobs one
+  person may apply to ("a maximum of two positions", "3 applications in any 90 days"). The best matches up to that number stay
+  on your list; the others are held under Needs review with the sentence quoted, and new ones take no place on the slate.
+  They come back by themselves when you skip a kept job, withdraw an application, or the period passes.
 - Record US RN and LPN licences with `boardwatch eligibility facts set professional_licences` (#902).
   Declarations stay local and have no effect on eligibility decisions. See the [user guide](docs/user-guide.md#eligibility-audit).
 - Added Ollama’s Ashby board to the bundled registry (#49). The 15 starter boards are unchanged.

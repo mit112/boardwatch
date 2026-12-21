@@ -89,6 +89,12 @@ export type ReviewReason =
    */
   | "revised_since_build"
   /*
+   * The only member about OTHER jobs. This job's own text says how many of the employer's jobs one
+   * person may apply to, and better leads or your applications use every place. The way out is to
+   * choose between them, so the sentence travels with the row (`application_limit` below).
+   */
+  | "application_limit_reached"
+  /*
    * The only member that does not come from the job description at all. The Greenhouse
    * APPLICATION FORM states a citizenship or export-control requirement the JD never mentions —
    * measured live on three apply-lane leads a hand pre-flight withdrew, none of which says
@@ -256,6 +262,11 @@ export interface QueueRow {
    * "no hard stop" and "a hard stop we cannot quote" the same value.
    */
   form_question?: string | null;
+  /**
+   * How many of this employer's jobs one person may apply to, in the job's own words. Set on every
+   * job that says so, held or not. Optional: an older server does not send it.
+   */
+  application_limit?: string | null;
   /**
    * T92. The provider's `employmentType` verbatim when it states a non-full-time engagement, for
    * the `provider_employment_type` chip's tooltip. Optional for the reason `form_question` above

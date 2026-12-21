@@ -47,9 +47,9 @@ afterEach(() => {
 const REASONS = Object.keys(REASON_PLAIN) as ReviewReason[];
 
 describe("one reason catalog", () => {
-  it("holds the fifteen reasons, spelled out", () => {
-    expect(REASONS).toHaveLength(15);
-    expect(new Set(REASONS.map((r) => REASON_PLAIN[r].next)).size).toBe(15);
+  it("holds the sixteen reasons, spelled out", () => {
+    expect(REASONS).toHaveLength(16);
+    expect(new Set(REASONS.map((r) => REASON_PLAIN[r].next)).size).toBe(16);
   });
 
   it("words the owner ruled on are exact", () => {

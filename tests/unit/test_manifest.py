@@ -343,7 +343,7 @@ def test_routing_hash_fails_closed_on_an_unclassified_knob(
 
 def test_routing_hash_covers_the_modules_that_decide_the_lane(tmp_path: Path) -> None:
     """The second half: a routing change arrives through the CODE as often as through a knob, and
-    none of these six modules is inside `engine_version`'s four.
+    none of these eight modules is inside `engine_version`'s four.
 
     Checked rather than asserted — `digested_modules()` is read here, so this fails if that list
     ever grows to cover a lane module and the two fingerprints start double-counting it.
@@ -423,3 +423,12 @@ def test_the_github_lists_setting_moves_neither_config_hash_nor_routing_hash(
     )
     assert config_hash(armed) == config_hash(_settings(tmp_path))
     assert routing_hash(armed) == routing_hash(_settings(tmp_path))
+
+
+def test_routing_hash_moves_with_the_employer_groups_file(tmp_path: Path) -> None:
+    """T451: which companies share a limit decides which leads are held, and it is user config."""
+    settings = _settings(tmp_path)
+    before = routing_hash(settings)
+    settings.config_dir.mkdir(parents=True, exist_ok=True)
+    (settings.config_dir / "employer-groups.yaml").write_text("a: [One, Two]\n", encoding="utf-8")
+    assert routing_hash(settings) != before

@@ -146,6 +146,12 @@ CLOSED_DIR = "_closed"
 #:
 #: It HOLDS and writes NOTHING. No ledger write, no drain, no reopen: the ``built`` row keeps
 #: governing, which is what stops this becoming a blanket re-open of every built job.
+#:
+#: ``application_limit_reached`` (T451) is the only member about OTHER leads. The posting's own text
+#: says how many of the employer's jobs one person may apply to, and better leads or the owner's
+#: applications have used every place. It is not a flaw in the lead, so it is never folded into a
+#: reason that says to read the job text: the reader's next action is to choose between leads. It
+#: stores nothing, so the lead returns by itself the moment a place opens.
 ReviewReason = Literal[
     "form_question_hard_stop",
     "ineligible_verdict",
@@ -162,6 +168,7 @@ ReviewReason = Literal[
     "judged_ineligible_verdict",
     "provider_employment_type",
     "revised_since_build",
+    "application_limit_reached",
 ]
 
 
@@ -220,6 +227,7 @@ def classify(
     judge_verdict: str | None,
     judge_seniority_above_band: bool,
     revised_since_build: bool,
+    application_limit_reached: bool,
     target_countries: Sequence[str],
     form_question_hit: str | None = None,
     provider_employment_type: str | None = None,
@@ -267,6 +275,9 @@ def classify(
     ``store.delivery_queries.revised_since_build_ids``, and passed by both call sites — never
     recomputed here — for the reason every fact beside it is: two derivations of the same
     question disagree the first time one of them is changed (D-332).
+
+    ``application_limit_reached`` (T451) compares the lead with its employer's other leads, so it
+    is derived over a whole read, once, in ``store.application_limit_queries.limit_standing``.
 
     ``role`` is the role gate's verdict against the USER's role taxonomy
     (``rank.role_gate.taxonomy_role_verdict``), derived by the caller once per read — the verdict
@@ -478,6 +489,11 @@ def classify(
         return LaneDecision(REVIEW_DIR, "provider_employment_type")
     if revised_since_build:
         return LaneDecision(REVIEW_DIR, "revised_since_build")
+    # T451, and it must sit above the `eligible` short-circuit to reach the leads it is about. Its
+    # place among the holds changes nothing: `limit_standing` sets it only on a lead this function
+    # would otherwise send to the apply lane, so no other reason is ever hidden behind it.
+    if application_limit_reached:
+        return LaneDecision(REVIEW_DIR, "application_limit_reached")
     # R1. `eligible` used to short-circuit ABOVE the two gates above, so an eligible posting was
     # blindly-appliable however foreign or however far from software it was — the 2026-08-30 audit
     # found a "Field Auto Adjuster" marked eligible sitting in the apply queue, and an independent
@@ -561,6 +577,7 @@ def lane(
     judge_verdict: str | None,
     judge_seniority_above_band: bool,
     revised_since_build: bool,
+    application_limit_reached: bool,
     target_countries: Sequence[str],
     form_question_hit: str | None = None,
     provider_employment_type: str | None = None,
@@ -587,6 +604,7 @@ def lane(
         judge_verdict=judge_verdict,
         judge_seniority_above_band=judge_seniority_above_band,
         revised_since_build=revised_since_build,
+        application_limit_reached=application_limit_reached,
         target_countries=target_countries,
         form_question_hit=form_question_hit,
         provider_employment_type=provider_employment_type,

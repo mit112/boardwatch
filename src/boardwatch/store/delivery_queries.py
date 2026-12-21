@@ -45,7 +45,7 @@ write: `load_settings` creates no directory, and neither does `load_rules`.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -70,10 +70,15 @@ from boardwatch.eligibility.read import (
 )
 from boardwatch.lanes.dereference import posting_requisition_key
 from boardwatch.providers.registry import PROVIDER_NAMES
+from boardwatch.rank.application_limit import (
+    ApplicationLimit,
+    read_application_limit,
+)
 from boardwatch.rank.role_gate import RoleVerdict, taxonomy_role_verdict
 from boardwatch.rank.role_taxonomy import RoleTaxonomy, load_role_taxonomy
 from boardwatch.rank.title_band import TitleBandReader, profile_target_band, title_band_reader
 from boardwatch.store.application_destinations import effective_apply_url, verified_application_url
+from boardwatch.store.application_limit_queries import limit_standing
 from boardwatch.store.applications import APPLIED_STATUSES, STATE_EVENTS, applied_job_ids
 from boardwatch.store.lane_twins import evidence_for, proven_different
 from boardwatch.store.ledger_queries import live_dispositions
@@ -245,6 +250,12 @@ class QueueRow:
     #:
     #: Defaulted `False` so a fixture built before this field existed routes exactly as it did.
     revised_since_build: bool = False
+    #: T451. The limit this posting's own text puts on applications to its employer, or None.
+    application_limit: ApplicationLimit | None = None
+    #: T451. Whether that limit is used up by better leads and the owner's applications, from
+    #: `application_limit_queries.limit_standing`. A comparison between leads, so it is derived
+    #: over a whole read and never from this row alone.
+    application_limit_reached: bool = False
     #: DESIGN-T183 L6. The profile's `target_countries`, read ONCE per read beside the title band
     #: and for the same reason (D-332): `review_gate.classify` holds a lead confirmed outside it.
     #: A profile edit must re-route standing leads, so it is read live, never persisted per row.
@@ -581,6 +592,7 @@ def _queue_row(
     marked_not_senior: bool,
     band: TitleBandReader | None = None,
     revised_since_build: bool = False,
+    application_limit: ApplicationLimit | None = None,
     target_countries: tuple[str, ...] = (),
     employment_type_preference: str | None = None,
     internship_preference: str | None = None,
@@ -624,6 +636,7 @@ def _queue_row(
         ),
         marked_not_senior=marked_not_senior,
         revised_since_build=revised_since_build,
+        application_limit=application_limit,
         target_countries=target_countries,
         employment_type_preference=employment_type_preference,
         internship_preference=internship_preference,
@@ -681,6 +694,7 @@ def lane_decision(row: QueueRow) -> LaneDecision:
         judge_verdict=row.judge_verdict,
         judge_seniority_above_band=row.judge_seniority_fit == "no",
         revised_since_build=row.revised_since_build,
+        application_limit_reached=row.application_limit_reached,
         target_countries=row.target_countries,
         form_question_hit=row.form_question_hit,
         provider_employment_type=row.provider_employment_type,
@@ -1440,7 +1454,7 @@ def delivered_unapplied(
         if row.job_id is None:
             continue
         job_id = int(row.job_id)
-        if job_id in applied or job_id in skipped:
+        if job_id in applied:
             continue
         incumbent = winners.get(job_id)
         if incumbent is None or _supersedes(row, incumbent):
@@ -1522,7 +1536,7 @@ def delivered_unapplied(
     # profile -- the same condition every other identity-scoped read here already guards.
     employment_type_preference = None if facts is None else facts.employment_type_preference
     internship_preference = None if facts is None else facts.internship_preference
-    return [
+    standing = [
         _queue_row(
             row,
             verdict=verdicts.get(int(row.posting_id)),
@@ -1535,12 +1549,45 @@ def delivered_unapplied(
             marked_not_senior=int(row.job_id) in not_senior,
             band=band,
             revised_since_build=int(row.posting_id) in revised,
+            application_limit=(
+                None
+                if (version := versions.get(int(row.posting_id))) is None
+                else read_application_limit(version.body_text)
+            ),
             target_countries=target_countries,
             employment_type_preference=employment_type_preference,
             internship_preference=internship_preference,
         )
         for row in ordered
     ]
+    # T451. Last, because it compares leads the reads above have already placed, and over EVERY
+    # standing lead: `skipped` is applied after it, and a windowed or applied-too read asks the
+    # whole list. A comparison over what one caller kept gave two callers two answers for one lead.
+    if applied_too or delivered_since is not None or delivered_before is not None:
+        reached = (
+            _past_application_limit(conn)
+            if any(row.application_limit is not None for row in standing)
+            else set()
+        )
+    else:
+        reached = limit_standing(conn, settings, standing, now=now).reached
+    return [
+        replace(row, application_limit_reached=True)
+        # A windowed read can show an older posting of the job, which may state no limit itself.
+        if row.job_id in reached and row.application_limit is not None
+        else row
+        for row in standing
+        if row.job_id not in skipped
+    ]
+
+
+def _past_application_limit(conn: Connection) -> set[int]:
+    """The jobs the standing LIST holds as past their employer's limit (T451)."""
+    return {
+        row.job_id
+        for row in delivered_unapplied(conn, skipped=set())
+        if row.application_limit_reached
+    }
 
 
 def revised_since_build_ids(
@@ -2031,8 +2078,9 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
     # the LIST held, on the surface where the reader decides whether to apply. `row.job_id` is
     # non-`None` by the guard at the top of this function.
     revised = revised_since_build_ids(conn, {posting_id: int(row.job_id)}, now=utcnow())
+    limit = None if version is None else read_application_limit(version.body_text)
     return QueueDetail(
-        row=_queue_row(
+        row=replace(_queue_row(
             row,
             verdict=verdicts.get(posting_id),
             now=utcnow(),
@@ -2056,7 +2104,10 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
                 None if facts is None else facts.employment_type_preference
             ),
             internship_preference=None if facts is None else facts.internship_preference,
-        ),
+            application_limit=limit,
+        ), application_limit_reached=(
+            limit is not None and int(row.job_id) in _past_application_limit(conn)
+        )),
         jd_body=_jd_body(version, quarantined=quarantined),
         jd_absent_reason=_jd_absent_reason(version, quarantined=quarantined),
         requirements=[] if audit is None else list(audit.requirements),

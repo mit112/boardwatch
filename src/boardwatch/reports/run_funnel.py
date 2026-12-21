@@ -184,7 +184,8 @@ _TOP_MISSING = 10
 #
 # **D-654's `shortlist.hidden_requisition_twin` does NOT bump it either**, on D-498's precedent just
 # above: a new reason `advanced` can be smaller, published as its own `Drop` in the same stage, so
-# the reconciliation identity a consumer checks still adds up from keys it can read.
+# the reconciliation identity a consumer checks still adds up from keys it can read. T451's
+# `shortlist.hidden_application_limit` is the same case.
 #
 # **T117's `scan.watched_never_complete` does NOT bump it either**, on the same `fetch_cost` /
 # `empty_complete_guarded` precedent. No new top-level section — `scan` has been here since v1 —
@@ -547,6 +548,9 @@ class ShortlistCounts:
     # already on this slate. A genuine DROP and part of the identity above, never folded into
     # `hidden_duplicate` or `hidden_lane_copy`. Not gated on identity completeness, so 0 means 0.
     hidden_requisition_twin: int = 0
+    # T451: the job's own text limits applications to its employer, and every place is taken by an
+    # application or a waiting lead. A DROP and part of the identity above.
+    hidden_application_limit: int = 0
     # P6 slice 2: suppressed by a live ledger disposition — already built, already refused, or
     # surfaced recently enough to still be inside its `seen` TTL. Unlike `hidden_duplicate` this
     # is NOT gated on identity completeness, so 0 here means 0: no job the ranker considered
@@ -2685,6 +2689,16 @@ def build_run_funnel(
                         "requisition on two career sites. No `seen` row is written, so a held "
                         "posting returns once every delivered holder is closed or reported; an "
                         "applied requisition holds for good"
+                    ),
+                ),
+                Drop(
+                    reason="hidden_application_limit",
+                    count=shortlist.hidden_application_limit,
+                    note=(
+                        "the job's own text limits how many of its employer's jobs one person may "
+                        "apply to, and the owner's applications and waiting leads already use "
+                        "every place. No `seen` row is written, so it ranks again when a waiting "
+                        "lead is skipped or closes, or when the stated period passes"
                     ),
                 ),
                 Drop(

@@ -51,15 +51,16 @@ afterEach(() => {
 });
 
 describe("the review-reason catalogs", () => {
-  it("hold the same fifteen members, so a reason has both its short label and its plain sentence", () => {
+  it("hold the same sixteen members, so a reason has both its short label and its plain sentence", () => {
     const labels = Object.keys(REVIEW_REASON_LABELS).sort();
     const plain = Object.keys(REASON_PLAIN).sort();
     // FIFTEEN, spelled out: a member dropped from one map would otherwise pass this vacuously. The
     // count is hand-kept on purpose — deriving it from a map under test would make the guard agree
     // with whatever the map happens to hold, which is the failure it exists to catch. Bump it with
     // the server's `ReviewReason` catalog (`len(REVIEW_REASONS)`), never to make this go green.
-    // 13 -> 14 for T92's `provider_employment_type`; 14 -> 15 for T184b's `role_gate_unmeasured`.
-    expect(labels).toHaveLength(15);
+    // 13 -> 14 for T92's `provider_employment_type`; 14 -> 15 for T184b's `role_gate_unmeasured`;
+    // 15 -> 16 for T451's `application_limit_reached`.
+    expect(labels).toHaveLength(16);
     expect(plain).toEqual(labels);
   });
 });

@@ -268,6 +268,18 @@ The schemes themselves ship with boardwatch and name no companies — which comp
 is yours to declare, exactly like your board list. With no bindings file, every level token abstains,
 which is the honest default.
 
+Some employers say in the job text how many of their jobs one person may apply to. boardwatch reads that limit by itself and
+holds the extra leads. When one employer posts under several names and the text says the limit covers all of them, list the
+names together in `{config_dir}/employer-groups.yaml`:
+
+```yaml
+example_group:
+  - Example Inc
+  - Example Labs
+```
+
+Each group is counted as one employer. Without the file, every company name is counted on its own.
+
 A bound company's bare trailing number ("Software Engineer 5", "Software Engineer 5 - Payments", but not "Software Engineer, Python 3") is read
 through its scheme too. For an unbound company it is ignored, so a title like "Engineer 2" is neither
 abstained nor read as a level.
