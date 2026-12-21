@@ -223,6 +223,13 @@ def _exclusion_pattern(excluded: str) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w){re.escape(excluded.strip())}(?!\w)", re.IGNORECASE)
 
 
+@lru_cache(maxsize=256)
+def _names_masked_phrase(excluded: str) -> bool:
+    """Whether the exclusion itself contains a phrase the mask blanks (T448). Cached for the
+    same reason as `_exclusion_pattern`: it is asked per exclusion of every posting."""
+    return mask_non_seniority_phrases(excluded) != excluded
+
+
 # Closed catalog. `hidden_hard_filter` deliberately stays ONE bucket (D-251, D-264: a new
 # bucket has >=27 hand-maintained mirror sites), so the clause rides on the ROW instead --
 # which is what lets `top --include-hard-filter` say why without moving any mirror site.
@@ -271,12 +278,15 @@ def hard_filter_verdict(
     # match, and masking only removes candidate text — so this can never veto a title the old
     # rule admitted. `test_veto_is_monotonically_narrower` pins that direction.
     #
-    # Known limitation: a user who deliberately excludes "Member of Technical Staff" is defeated
-    # by the mask. Left standing because the phrase is a POSITIVE software signal in `role_gate`,
-    # so excluding it is self-contradicting; revisit if a real profile ever wants it.
+    # The mask is there to stop a bare SENIORITY word ("Staff") firing inside the phrase. An
+    # exclusion that itself names a masked phrase ("Member of Technical Staff, Research") is the
+    # user pointing at the phrase on purpose, so it is tested against the raw title (T448): the
+    # masked one has blanked exactly the words it asks for. A word-bounded match on the raw
+    # title is still a subset of containment, so the monotonic direction above holds.
     masked_title = mask_non_seniority_phrases(posting_title)
     for excluded in profile.exclude_titles:
-        if _exclusion_pattern(excluded).search(masked_title):
+        haystack = posting_title if _names_masked_phrase(excluded) else masked_title
+        if _exclusion_pattern(excluded).search(haystack):
             return HardFilterVeto("excluded_title", excluded)
     if location_filter_mode == "hard":
         # A remote-only profile keeps its non-remote veto (unchanged).
