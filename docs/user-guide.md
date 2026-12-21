@@ -170,6 +170,22 @@ boardwatch eligibility facts set employment_type_preference fte_only
 boardwatch eligibility policy set work_auth blocker   # treat this family as disqualifying
 ```
 
+You can also record US nursing licences locally. These records do not affect eligibility
+decisions or go to the eligibility judge. Each command replaces the whole inventory.
+Use `complete: false` for a partial list. Use `null` to remove the declaration.
+
+```bash
+boardwatch eligibility facts set professional_licences '{"complete":false,"entries":[{"type":"rn","jurisdiction":"US-TX","status":"active"}]}'
+boardwatch eligibility facts
+```
+
+Use one entry per `rn` or `lpn` and issuing state (including DC). Choose `active`, `pending`,
+`eligible_to_obtain`, `expired` or `not_held`. You can separately declare `eligible_to_obtain`
+as a boolean, `obtainable_within_days` as a nonnegative integer, `expires_on` as YYYY-MM-DD,
+and `compact` as `nlc` for an active licence with declared multistate privileges.
+No licence numbers are accepted. To declare no credentials, use
+`'{"complete":true,"entries":[]}'`.
+
 Work authorization needs both its `status` and its `jurisdiction`: with either one missing, its
 rules abstain (`uncertain`) instead of deciding.
 

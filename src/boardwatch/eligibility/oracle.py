@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from boardwatch.eligibility.catalog import RulesCatalog
+from boardwatch.eligibility.facts import without_judge_excluded
 from boardwatch.lanes.quality import is_employer_body
 
 # Verdict-cache invalidation knobs, ported from job-apps judge.py:14-15. Bump either to
@@ -347,7 +348,7 @@ def build_label_request(
     items = [
         {
             "label": r["label"],
-            "facts": r.get("facts", {}),
+            "facts": without_judge_excluded(r.get("facts", {})),
             "jd_text": r.get("body_text", ""),
             "bucket": _bucket(r["label"]),
         }

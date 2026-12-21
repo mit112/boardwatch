@@ -67,6 +67,38 @@ def test_init_is_idempotent(env: Path) -> None:
     assert "Terraform" in profiles[0].skills_json  # re-derived on save
 
 
+def test_init_rerun_keeps_the_licence_inventory_it_never_asks_about(env: Path) -> None:
+    assert _invoke(env, ["init"], INIT_INPUT).exit_code == 0
+    inventory = (
+        '{"complete":false,"entries":[{"type":"rn","jurisdiction":"US-TX",'
+        '"status":"expired","expires_on":"2024-02-29"}]}'
+    )
+    command = ["eligibility", "facts", "set", "professional_licences", inventory]
+    assert _invoke(env, command).exit_code == 0
+    with get_engine(env).connect() as conn:
+        before = parse_facts(get_profile(conn).eligibility_facts_json).professional_licences
+    # yes to eligibility, one answered field of study, then blanks and default policies
+    rerun = INIT_INPUT.replace("n\nsoftware\n", "y\ncomputer_science\n" + "\n" * 40)
+    result = _invoke(env, ["init"], rerun)
+    assert result.exit_code == 0, result.output
+    with get_engine(env).connect() as conn:
+        facts = parse_facts(get_profile(conn).eligibility_facts_json)
+    assert facts.field_of_study == "computer_science"
+    assert facts.professional_licences == before
+
+
+def test_init_rerun_replaces_an_unreadable_facts_row(env: Path) -> None:
+    assert _invoke(env, ["init"], INIT_INPUT).exit_code == 0
+    with get_engine(env).begin() as conn:
+        conn.execute(tables.profile.update().values(eligibility_facts_json={"bogus": 1}))
+    rerun = INIT_INPUT.replace("n\nsoftware\n", "y\n" + "\n" * 40)
+    result = _invoke(env, ["init"], rerun)
+    assert result.exit_code == 0, result.output
+    with get_engine(env).connect() as conn:
+        facts = parse_facts(get_profile(conn).eligibility_facts_json)
+    assert facts.professional_licences is None
+
+
 def test_zero_skill_warning(env: Path) -> None:
     no_skill_input = INIT_INPUT.replace(
         "Backend engineer: Python, Go, PostgreSQL, Kubernetes.",

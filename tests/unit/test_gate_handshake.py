@@ -123,17 +123,15 @@ def test_build_gate_request_facts_bytes_for_a_fully_set_profile_are_unchanged_by
     tmp_path: Path,
 ) -> None:
     """T179/F4's fix sends the judge `judge_facts_payload(facts)` (None-valued keys pruned,
-    recursively) in place of the raw `facts_payload(facts)`. For a FULLY-populated profile
-    there is nothing to prune, so the item the judge is sent must be byte-identical to the
-    pre-fix payload — the ticket's explicit promise for this case, pinned rather than left to
-    reasoning. (For a partially-set profile the prompt is now shorter: the unset keys this
-    profile happens not to have are simply absent instead of null.)"""
+    recursively). With all original fields set, the request must still carry exactly
+    the pre-T179 facts, even when the profile also declares a private inventory."""
     from boardwatch.eligibility.facts import (
         ClearanceFact,
         EducationTimingFact,
         WorkAuthFact,
         facts_payload,
     )
+    from boardwatch.eligibility.licences import LicenceInventory
 
     catalog = _catalog(tmp_path)
     facts = Facts(
@@ -153,6 +151,7 @@ def test_build_gate_request_facts_bytes_for_a_fully_set_profile_are_unchanged_by
             currently_enrolled=False, graduation_yyyymm=202312,
         ),
         career_field="software_engineering",
+        professional_licences=LicenceInventory(complete=True, entries=()),
     )
     ranked_visible = [_FakeRankedPosting(posting_id=1)]
     versions = {
@@ -163,7 +162,9 @@ def test_build_gate_request_facts_bytes_for_a_fully_set_profile_are_unchanged_by
         ranked_visible, versions, facts, catalog, request_id="req-full", target_band="entry"
     )
 
-    assert request["items"][0]["facts"] == facts_payload(facts)
+    original = facts_payload(facts)
+    del original["professional_licences"]
+    assert request["items"][0]["facts"] == original
 
 
 # ---------------------------------------------------------------------------
