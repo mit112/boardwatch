@@ -34,7 +34,11 @@ from boardwatch.eligibility.engine import ENGINE_KIND, engine_version
 from boardwatch.eligibility.facts import Facts, ProfileRowInvalid
 from boardwatch.eligibility.final_gate import gate_effort_key
 from boardwatch.eligibility.preflight import engine_facts, run_eligibility
-from boardwatch.eligibility.read import current_gate_verdicts, current_verdicts
+from boardwatch.eligibility.read import (
+    current_gate_seniority,
+    current_gate_verdicts,
+    current_verdicts,
+)
 from boardwatch.extract.preflight import run_preflight
 from boardwatch.extract.taxonomy import load_taxonomy
 from boardwatch.lanes.dereference import posting_requisition_key
@@ -73,6 +77,7 @@ from boardwatch.rank.seniority_gate import (
     build_token_probe,
     seniority_verdict,
 )
+from boardwatch.rank.slate_order import OPEN, REST, judged_group
 from boardwatch.rank.sponsors import (
     SPONSORS_FILENAME,
     SponsorIndex,
@@ -202,6 +207,9 @@ class RankedPosting:
     # 0 = entry-marked in-field title, 1 = decided `eligible` + in-field, 2 = `uncertain` +
     # in-field, 3 = the rest.
     tier: int = 3
+    # Where the judge's standing readings put the row inside its tier (`slate_order.judged_group`,
+    # T449). The same for every row while `gate.seniority_hold` is off, so it orders nothing then.
+    judged: int = OPEN
 
 
 @dataclass(frozen=True)
@@ -561,10 +569,13 @@ def interleave_direct(
 ) -> list[RankedPosting]:
     """Reserve `share` of each tier's positions for direct-apply leads, by REORDERING only.
 
-    Walks one tier at a time over a list already sorted by `(tier, -score)`. At position `p` of
-    a tier it takes the next direct lead while `direct_taken < share * (p + 1)` and direct leads
-    remain, and otherwise the best remaining lead of either kind. Each kind keeps its own order,
-    so a shortage of direct leads leaves the slots to the rest and no slot goes unused.
+    Walks a list already sorted by `(tier, judged, -score)` one tier at a time, and inside a tier
+    the leads the judge has not cleared (`judged == REST`, T449) apart from the others: the share
+    lifts a direct lead nobody has judged yet over a cleared aggregator copy, never one already read
+    above band. At position `p` of a run it takes the next direct lead while
+    `direct_taken < share * (p + 1)` and direct leads remain, and otherwise the best remaining lead
+    of either kind. Each kind keeps its own order, so a shortage of direct leads leaves the slots
+    to the rest and no slot goes unused.
 
     It never moves a lead across a tier (`runner._slate_size` reads tier 0-1 as a prefix of the
     list) and never drops one, so every filter, counter and refill after it sees the same
@@ -576,13 +587,17 @@ def interleave_direct(
     """
     if share <= 0:
         return list(ranked)
+
+    def run(posting: RankedPosting) -> tuple[int, bool]:
+        return posting.tier, posting.judged == REST
+
     out: list[RankedPosting] = []
     start = 0
     while start < len(ranked):
         stop = start
-        while stop < len(ranked) and ranked[stop].tier == ranked[start].tier:
+        while stop < len(ranked) and run(ranked[stop]) == run(ranked[start]):
             stop += 1
-        # (index in the tier, lead): the index lets "best remaining" compare the two queues' heads.
+        # (index in the run, lead): the index lets "best remaining" compare the two queues' heads.
         direct = [(i, r) for i, r in enumerate(ranked[start:stop]) if is_direct(r)]
         rest = [(i, r) for i, r in enumerate(ranked[start:stop]) if not is_direct(r)]
         d = o = 0
@@ -785,6 +800,17 @@ def rank_open_postings(
             model=settings.gate.model,
             effort=gate_effort_key(settings.gate.effort),
             target_band=profile_row.target_seniority_band,
+        )
+        # T449: read only while the hold is on, as the slate cut's order is (D-729). With it off an
+        # above-band lead goes to the apply lane, so there is nothing to put last. A job the owner
+        # marked "not above my level" (D-771) is a delivered one, which the ledger hides below.
+        judged_first = settings.gate.enabled and settings.gate.seniority_hold
+        gate_seniority = (
+            current_gate_seniority(
+                conn, list(version_ids.values()), facts, model=settings.gate.model,
+                target_band=profile_row.target_seniority_band,
+            )
+            if judged_first else {}
         )
         new_ids = _new_posting_ids(conn) if only_new else None
         # The leads ALREADY in front of the owner, keyed the way the slate cap keys a run
@@ -1059,10 +1085,20 @@ def rank_open_postings(
             entry_body_marked=posting.posting_id in entry_body_marked,
         )
 
-    scored = [replace(r, tier=_rank_tier(r)) for r in scored]
+    scored = [
+        replace(
+            r,
+            tier=_rank_tier(r),
+            judged=(
+                judged_group(gate_verdicts.get(r.posting_id), gate_seniority.get(r.posting_id))
+                if judged_first else OPEN
+            ),
+        )
+        for r in scored
+    ]
     sponsor_index = _active_sponsor_index(settings, facts, output_console)
     if sponsor_index is None:
-        scored.sort(key=lambda r: (r.tier, -r.score.total))
+        scored.sort(key=lambda r: (r.tier, r.judged, -r.score.total))
     else:
         # A near-tie-break, never a verdict: `Score.total` is a float on [0, 1], so an exact tie
         # almost never fires and the 0.01 band (`round(total, 2)`) is what makes a tie exist. A
@@ -1070,7 +1106,8 @@ def rank_open_postings(
         seen = {r.posting_id: sponsor_index.lookup(r.company) is not None for r in scored}
         scored.sort(
             key=lambda r: (
-                r.tier, -round(r.score.total, 2), 0 if seen[r.posting_id] else 1, -r.score.total
+                r.tier, r.judged, -round(r.score.total, 2), 0 if seen[r.posting_id] else 1,
+                -r.score.total,
             )
         )
         output_console.print(
