@@ -8,7 +8,7 @@
 # scan->extract->rank workload <=480 s on the slowest CI OS, and Mit's
 # recognizability sign-off. Boards that fail re-verification get dropped then.
 #
-# 37 entries across five providers (M3): two non-starter (`tags: []`) entries were
+# 38 entries across five providers (M3): two non-starter (`tags: []`) entries were
 # added for workable and smartrecruiters so `doctor` can probe real connectivity for
 # those providers (scan/health.py's `_fallback`) without inflating the curated
 # starter set — they are catalog, not yet starter-grade.
@@ -103,7 +103,7 @@ companies:
     provider: lever
     slug: ro
     tags: []
-  # --- ashby (13) ---
+  # --- ashby (14) ---
   - name: Ramp
     provider: ashby
     slug: ramp
@@ -155,6 +155,10 @@ companies:
   - name: Shield AI
     provider: ashby
     slug: shield
+    tags: []
+  - name: Ollama
+    provider: ashby
+    slug: ollama
     tags: []
   # --- workable ---
   - name: Rokt

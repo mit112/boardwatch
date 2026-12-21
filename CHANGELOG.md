@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Added Ollama’s Ashby board to the bundled registry (#49). The 15 starter boards are unchanged.
 - **A job held as too senior can be moved back (T430).** The server records the owner's "this is not above my level" for one
   job and stops applying the two seniority checks to it. The page, the queue folders and the next run agree at once; every
   other check still applies, no verdict is written, and it can be undone. The button comes with the new Jobs screen.

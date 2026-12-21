@@ -333,8 +333,8 @@ def test_a_company_name_carrying_a_double_quote_cannot_break_the_phrase():
 
 
 def test_a_company_name_that_is_really_a_PATH_yields_no_cell_but_a_dotted_name_still_does():
-    """`companies add` writes `name = entry.name if entry else slug` and the shipped registry has
-    37 entries, so a hand-added board is named by its slug — and a Workday slug is a full
+    """`companies add` writes `name = entry.name if entry else slug` so a board outside the
+    shipped registry is named by its slug — and a Workday slug is a full
     composite. The live store really holds this one.
 
     **The second and third arms are the control, and they are why the rule is a PATH and not a

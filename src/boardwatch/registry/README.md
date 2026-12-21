@@ -24,7 +24,7 @@ companies:
 
 ## Starter-set selection rule
 
-15 of the 37 catalog entries are tagged `starter`. This subset must
+15 of the 38 catalog entries are tagged `starter`. This subset must
 satisfy **four cumulative criteria** (from Issue #19):
 
 1. **Stability**: the board was live-verified OK in **two attended checks ≥ 7
