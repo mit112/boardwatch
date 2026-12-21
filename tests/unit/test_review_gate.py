@@ -44,6 +44,7 @@ _INERT: dict[str, object] = {
     "judge_verdict": None,
     "judge_seniority_above_band": False,
     "revised_since_build": False,
+    "application_limit_reached": False,
     # NOT an inert value: undeclared targets hold nothing on location (DESIGN-T183 Q2). Every
     # location fixture in this file is calibrated against the US reading, so the tenant is a US
     # one; `test_location_target.py` owns the other targets.
@@ -1448,3 +1449,15 @@ def test_lane_and_classify_agree_about_the_provider_hold() -> None:
     decision = classify(**kwargs)  # type: ignore[arg-type]
     assert decision.lane == lane(**kwargs)  # type: ignore[arg-type]
     assert decision.lane == REVIEW_DIR
+
+
+def test_a_used_application_limit_holds_even_an_eligible_lead_and_only_when_it_is_used() -> None:
+    """T451. `eligible` says the lead suits the owner, not that the employer will read one more
+    application, so the hold has to sit above the `eligible` short-circuit to reach any lead."""
+    assert classify(
+        verdict="eligible", **{**_US_SWE, "application_limit_reached": True}
+    ) == LaneDecision(REVIEW_DIR, "application_limit_reached")
+    assert classify(verdict="eligible", **_US_SWE) == LaneDecision("", None)
+    assert classify(
+        verdict="eligible", **{**_US_SWE, "application_limit_reached": True, "posting_closed": True}
+    ) == LaneDecision(CLOSED_DIR, None)

@@ -41,6 +41,7 @@ RANKER_STEPS: tuple[str, ...] = (
     "hidden_requisition_twin",
     "hidden_slate_cap",
     "hidden_cluster_cap",
+    "hidden_application_limit",
     "capped_by_top_n",
 )
 
@@ -66,6 +67,7 @@ RANKER_STEP_COUNTER: Mapping[str, str] = {
     "hidden_requisition_twin": "hidden_requisition_twin",
     "hidden_slate_cap": "hidden_slate_cap",
     "hidden_cluster_cap": "hidden_cluster_cap",
+    "hidden_application_limit": "hidden_application_limit",
     "capped_by_top_n": "hidden_below_cutoff",
 }
 

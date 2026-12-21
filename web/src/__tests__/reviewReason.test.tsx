@@ -77,7 +77,7 @@ describe("the plain-language review reasons", () => {
 
   it("gives every reason its OWN sentence, so no two holds read alike", () => {
     const reasons = Object.keys(REASON_PLAIN) as ReviewReason[];
-    expect(reasons).toHaveLength(15);
+    expect(reasons).toHaveLength(16);
     const lines = reasons.map((reason) => REASON_PLAIN[reason].next);
     expect(new Set(lines).size).toBe(lines.length);
     const details = reasons.map((reason) => REASON_PLAIN[reason].detail);
@@ -165,6 +165,31 @@ describe("the form-hard-stop job quotes the question the JD does not contain", (
     const section = within(whatToCheckSection());
     section.getByText("Form has a hard-stop question");
     expect(section.queryByText(/“/)).toBeNull();
+  });
+});
+
+describe("a job whose employer limits applications says so in the job's own words", () => {
+  const limit = "Candidates can apply to a maximum of two positions.";
+
+  it("names the limit as the hold and quotes it when every place is used", () => {
+    renderPane(
+      queueRow({
+        verdict: "eligible",
+        review_reason: "application_limit_reached",
+        application_limit: limit,
+      }),
+    );
+    const section = within(whatToCheckSection());
+    section.getByText("Employer's application limit reached");
+    section.getByText(`“${limit}”`);
+  });
+
+  it("still shows the limit, once, on a job that keeps its place", () => {
+    renderPane(queueRow({ verdict: "eligible", review_reason: null, application_limit: limit }));
+    const section = within(whatToCheckSection());
+    section.getByText("This employer limits how many of its jobs you can apply to");
+    expect(section.getAllByText(`“${limit}”`)).toHaveLength(1);
+    expect(section.queryByText("Employer's application limit reached")).toBeNull();
   });
 });
 

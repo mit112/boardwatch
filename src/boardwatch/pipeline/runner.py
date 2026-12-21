@@ -2195,6 +2195,9 @@ def _lead_lanes(
             # lane.
             form_question_hit=form_questions.get(posting.posting_id),
             revised_since_build=posting.posting_id in revised,
+            # The ranker already gave each lead here one of its employer's places
+            # (`SlateLimits`, T451), so no lead on this slate is past its limit.
+            application_limit_reached=False,
             posting_closed=False,
             target_countries=target_countries,
         )
@@ -3140,6 +3143,7 @@ def _run_pipeline_leased(
             hidden_cluster_cap=ranked.hidden_cluster_cap,
             hidden_lane_copy=ranked.hidden_lane_copy,
             hidden_requisition_twin=ranked.hidden_requisition_twin,
+            hidden_application_limit=ranked.hidden_application_limit,
             hidden_handled=ranked.hidden_handled,
             hidden_applied=ranked.hidden_applied,
             hidden_over_seniority=ranked.hidden_over_seniority,

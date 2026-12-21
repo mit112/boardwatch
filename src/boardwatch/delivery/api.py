@@ -88,7 +88,7 @@ from boardwatch.delivery.answers import (
     AnswersPanel,
     load_answers,
 )
-from boardwatch.delivery.apply_routes import ApplyRoute, load_apply_routes
+from boardwatch.delivery.apply_routes import ApplyRoute, ApplyRoutes, load_apply_routes
 from boardwatch.delivery.names import NameBudgetError, plan_lead_names
 from boardwatch.delivery.queue import (
     APPLIED_DIR,
@@ -365,14 +365,12 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     open_rows = [row for row in rest if not _rejected(row)]
     kept = [row for row in open_rows if row.posting_id not in lane_copy]
     drained = len(rest) - len(open_rows)
-    facts = _live_facts(conn, ctx, [*kept, *manual_rows])
+    facts = _live_facts(conn, ctx.settings, [*kept, *manual_rows])
     # Read per request like the rest of this payload: job-apps rewrites these ledgers during a pass.
     routes = load_apply_routes(ctx.settings.config_dir)
 
     def rank_key(row: QueueRow) -> tuple[int, bool, bool, float]:
-        # A `last_hosts` lead goes after every other lead in its tier, as on the slate (D-716).
-        fact = facts[row.posting_id]
-        return (fact.tier, routes.is_last(row.apply_url), fact.score is None, -(fact.score or 0.0))
+        return _rank_key(row, facts[row.posting_id], routes)
 
     # The SAME split the folder tree uses, from the SAME call (D-332). Calling `lane_decision`
     # rather than re-deriving "is this appliable" here is the whole point: a second opinion in
@@ -470,6 +468,21 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     payload["apply_routes"] = {"configured": routes.configured, "problem": routes.problem}
     _attach_sponsor_seen(conn, ctx, [*payload["rows"], *payload["review"], *payload["manual"]])
     return payload
+
+
+def _rank_key(
+    row: QueueRow, fact: LiveFacts, routes: ApplyRoutes
+) -> tuple[int, bool, bool, float]:
+    # A `last_hosts` lead goes after every other lead in its tier, as on the slate (D-716).
+    return (fact.tier, routes.is_last(row.apply_url), fact.score is None, -(fact.score or 0.0))
+
+
+def page_order(conn: Connection, settings: Settings, rows: Sequence[QueueRow]) -> list[QueueRow]:
+    """`rows` as the page lists them, best first. An employer's application limit keeps the first
+    ones (T451), so the leads that stay are the ones the page would have shown on top."""
+    facts = _live_facts(conn, settings, rows)
+    routes = load_apply_routes(settings.config_dir)
+    return sorted(rows, key=lambda row: _rank_key(row, facts[row.posting_id], routes))
 
 
 def _attach_sponsor_seen(
@@ -573,7 +586,7 @@ def detail_payload(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[s
     detail = queue_detail(conn, posting_id)
     if detail is None:
         return None
-    facts = _live_facts(conn, ctx, [detail.row])[detail.row.posting_id]
+    facts = _live_facts(conn, ctx.settings, [detail.row])[detail.row.posting_id]
     # The same prefix scan the queue uses. `queue_detail` is deliberately not filtered by
     # applied or skipped, and neither is this: the pane is the only surface that can still
     # show the follow-up on a lead that has left the list.
@@ -712,6 +725,11 @@ def _row_json(
         # JD does not state, so a chip that could not quote the field would send the reader to a
         # description that never mentions it. `None` on every lead the gate does not hold.
         "provider_employment_type": row.provider_employment_type,
+        # T451. The employer's limit in the job's own words. On every lead that states one, held or
+        # not: a kept lead uses one of the places, so the owner has to see it before applying.
+        "application_limit": (
+            None if row.application_limit is None else row.application_limit.quote
+        ),
         "apply_url": row.apply_url,
         "delivered_run_id": row.delivered_run_id,
         "tex_uri": row.tex_uri,
@@ -953,7 +971,7 @@ def _last_finished_run(conn: Connection) -> Row[Any] | None:
 
 
 def _live_facts(
-    conn: Connection, ctx: ApiContext, rows: Sequence[QueueRow]
+    conn: Connection, settings: Settings, rows: Sequence[QueueRow]
 ) -> dict[int, LiveFacts]:
     """Recompute score, why, coverage and the role verdict for every row, once per request.
 
@@ -967,7 +985,6 @@ def _live_facts(
     """
     if not rows:
         return {}
-    settings = ctx.settings
     now = utcnow()
     taxonomy = _taxonomy(settings.config_dir)
     role_taxonomy = load_role_taxonomy(settings.config_dir)
@@ -1931,7 +1948,7 @@ def _sent_snapshot(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[s
     if detail is None:
         return None
     row = detail.row
-    facts = _live_facts(conn, ctx, [row])[row.posting_id]
+    facts = _live_facts(conn, ctx.settings, [row])[row.posting_id]
     # No follow-up, twins, recent applications or freshness: none is a key here, and each costs
     # a read.
     shown = _row_json(row, facts, ctx, None, (), (), {})

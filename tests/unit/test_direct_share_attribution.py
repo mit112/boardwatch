@@ -476,7 +476,7 @@ def test_attribution_files_every_lead_under_its_tier_route_and_step(env: Path) -
     assert dict(t2.direct.removed) == {
         "hidden_duplicate": 1, "hidden_handled": 2, "hidden_applied": 1, "hidden_lane_copy": 2,
         "hidden_requisition_twin": 1, "hidden_slate_cap": 1, "hidden_cluster_cap": 1,
-        "capped_by_top_n": 0, "withheld_not_live": 1, "gate_rejected": 1, "beyond_slate": 0,
+        "hidden_application_limit": 0, "capped_by_top_n": 0, "withheld_not_live": 1, "gate_rejected": 1, "beyond_slate": 0,
         "execution_deferred": 1, "projection_failed": 0, "tailor_failed": 0,
     }
     # Tier 2, other: 17 entered = 11 removed (9 by the ranker, c2n1 projection, d2n1 tailoring)
@@ -486,7 +486,7 @@ def test_attribution_files_every_lead_under_its_tier_route_and_step(env: Path) -
     assert dict(t2.non_direct.removed) == {
         "hidden_duplicate": 1, "hidden_handled": 3, "hidden_applied": 1, "hidden_lane_copy": 1,
         "hidden_requisition_twin": 1, "hidden_slate_cap": 1, "hidden_cluster_cap": 1,
-        "capped_by_top_n": 0, "withheld_not_live": 0, "gate_rejected": 0, "beyond_slate": 0,
+        "hidden_application_limit": 0, "capped_by_top_n": 0, "withheld_not_live": 0, "gate_rejected": 0, "beyond_slate": 0,
         "execution_deferred": 0, "projection_failed": 1, "tailor_failed": 1,
     }
     # Tier 3, direct: 5 = handled 1 + cut 2 + beyond the slate 1 + delivered t3d1.
@@ -729,6 +729,7 @@ def test_the_funnel_cross_checks_every_step_against_its_own_counter(env: Path) -
         "direct_share:hidden_requisition_twin": (2, 2),
         "direct_share:hidden_slate_cap": (2, 2),
         "direct_share:hidden_cluster_cap": (2, 2),
+        "direct_share:hidden_application_limit": (0, 0),
         "direct_share:capped_by_top_n": (6, 6),   # 4 cut by the ranker + 2 beyond the slate
         "direct_share:withheld_not_live": (2, 2),
         "direct_share:gate_rejected": (1, 1),
@@ -759,6 +760,7 @@ def test_a_regression_in_any_counter_shows_as_a_named_disagreement(env: Path) ->
     for field in (
         "hidden_duplicate", "hidden_handled", "hidden_applied", "hidden_lane_copy",
         "hidden_requisition_twin", "hidden_slate_cap", "hidden_cluster_cap",
+        "hidden_application_limit",
     ):
         moved = replace(shortlist, **{field: getattr(shortlist, field) + 1})
         broken = _funnel(report, shortlist=moved)
@@ -827,7 +829,8 @@ def test_the_json_section_and_the_markdown_for_the_fixture(env: Path) -> None:
             "removed": {
                 "hidden_duplicate": 1, "hidden_handled": 3, "hidden_applied": 1,
                 "hidden_lane_copy": 2, "hidden_requisition_twin": 1, "hidden_slate_cap": 1,
-                "hidden_cluster_cap": 1, "capped_by_top_n": 2, "withheld_not_live": 1,
+                "hidden_cluster_cap": 1, "hidden_application_limit": 0, "capped_by_top_n": 2,
+                "withheld_not_live": 1,
                 "gate_rejected": 1, "beyond_slate": 1, "execution_deferred": 1,
                 "projection_failed": 0, "tailor_failed": 0,
             },
@@ -838,7 +841,8 @@ def test_the_json_section_and_the_markdown_for_the_fixture(env: Path) -> None:
             "removed": {
                 "hidden_duplicate": 1, "hidden_handled": 3, "hidden_applied": 2,
                 "hidden_lane_copy": 1, "hidden_requisition_twin": 1, "hidden_slate_cap": 1,
-                "hidden_cluster_cap": 1, "capped_by_top_n": 2, "withheld_not_live": 1,
+                "hidden_cluster_cap": 1, "hidden_application_limit": 0, "capped_by_top_n": 2,
+                "withheld_not_live": 1,
                 "gate_rejected": 0, "beyond_slate": 1, "execution_deferred": 0,
                 "projection_failed": 1, "tailor_failed": 1,
             },

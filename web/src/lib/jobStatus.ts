@@ -46,6 +46,11 @@ export interface Mark {
  * "failed". The two absences — nothing extracted, not evaluated — are worded as absences of ours.
  */
 export const REASON_PLAIN: Record<ReviewReason, { next: string; detail: string }> = {
+  application_limit_reached: {
+    next: "Employer's application limit reached",
+    detail:
+      "This employer limits how many of its jobs you can apply to. Better matches or your own applications use every place. Skip one of those and this job can come back, or move this one to apply by hand.",
+  },
   eligibility_unconfirmed: {
     next: "Check work authorization or clearance",
     detail:
@@ -371,7 +376,18 @@ export function whatToCheck(detail: QueueDetail): CheckItem[] {
           ? (row.form_question ?? null)
           : row.review_reason === "provider_employment_type"
             ? (row.provider_employment_type ?? null)
-            : null,
+            : row.review_reason === "application_limit_reached"
+              ? (row.application_limit ?? null)
+              : null,
+    });
+  }
+
+  if (row.application_limit != null && row.review_reason !== "application_limit_reached") {
+    items.push({
+      key: "application-limit",
+      tone: "unknown",
+      headline: "This employer limits how many of its jobs you can apply to",
+      quote: row.application_limit,
     });
   }
 

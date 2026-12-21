@@ -1,0 +1,182 @@
+"""T451: how many jobs an employer lets one person apply to, read from the job's own text.
+
+TikTok's graduate jobs say "Candidates can apply to a maximum of two positions ... The application
+limit is applicable to our Company and its affiliates' jobs globally", and on 2026-12-21 the Apply
+list held 96 of them. This module reads that sentence (`read_application_limit`), says which
+company names share one limit (`EmployerGroups`), and counts the places left (`GroupPlaces`).
+
+**It holds, and never decides.** A limit is a fact about how many of an employer's jobs are worth
+the owner's effort, not about whether any one of them suits the owner, so nothing here is a
+verdict or an abstain. A statement this module cannot read is no limit, and the lead stays put.
+
+**What it reads, labelled against every open posting (680,383) on 2026-12-21.** An employer-wide
+count of two or more ("up to 5 applications during any rolling 30-day period"), and the forms of
+ONE that are plainly employer-wide ("one application per candidate", "one application in 30 days",
+"no more than once every 6 months"). It deliberately leaves alone:
+
+* one application to THIS posting, programme, region or territory: a limit on something else;
+* "you only need to apply once": a convenience, not a limit;
+* "3 open requisitions at any given time": it frees a place when an application is rejected, and
+  the owner's record is not a reliable reading of that.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from functools import lru_cache
+from importlib.resources import files
+
+from boardwatch.core.normalize import normalize_company
+from boardwatch.core.yamlio import load_bundled
+
+#: The window for a limit that states none. Such a limit belongs to a hiring season ("one
+#: application per candidate per recruitment cycle"), so a year re-opens it with the next season.
+#: It is also the scheduled drain: without it a used limit would hold an employer's jobs for good.
+UNSTATED_WINDOW_DAYS = 365
+
+#: The most of a sentence that is quoted back to the owner.
+_QUOTE_MAX = 300
+
+_WORDS = {
+    word: value
+    for value, word in enumerate(
+        ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+         "eleven", "twelve"),
+        start=1,
+    )
+}
+_UNIT_DAYS = {"day": 1, "week": 7, "month": 31, "year": 365}
+
+_NUMBER = rf"(?:{'|'.join(_WORDS)}|\d{{1,3}})"
+#: "three (3)" counts once.
+_COUNT = rf"(?P<count>{_NUMBER})(?:\s*\(\d{{1,3}}\))?"
+_AT_MOST = r"(?:a\s+)?(?:max(?:imum)?\s+of|up\s+to|(?:no|not)\s+more\s+than|at\s+most)"
+#: No "additional": "one primary role and up to 3 additional roles" is a limit of four, not three.
+_JOBS = (
+    r"(?:(?:active|open|total|different|separate)\s+)?"
+    r"(?:positions?|jobs?|roles?|openings?|requisitions?|postings?)\b"
+)
+_ANY = rf"(?:{_JOBS}|(?:(?:active|open|total|separate)\s+)?applications?\b)"
+
+#: Run over LOWERED text, and each starts with a literal: the regex engine then skips straight to
+#: the word. That matters because the queue page reads every delivered lead's body.
+_MANY = tuple(
+    re.compile(pattern)
+    for pattern in (
+        rf"appl(?:y|ying)\s+(?:(?:to|for)\s+)?{_AT_MOST}\s+{_COUNT}\s+{_JOBS}",
+        rf"submit(?:ting)?\s+(?:applications?\s+(?:to|for)\s+)?{_AT_MOST}\s+{_COUNT}\s+{_ANY}",
+        rf"candidates?\s+(?:is|are)\s+limited\s+to\s+{_COUNT}\s+{_ANY}",
+        rf"applicants?\s+(?:is|are)\s+limited\s+to\s+{_COUNT}\s+{_ANY}",
+        rf"you\s+are\s+limited\s+to\s+{_COUNT}\s+{_ANY}",
+        rf"limit\s+(?:yourself|(?:your|their)\s+applications)\s+to\s+{_COUNT}\s+{_ANY}",
+    )
+)
+_PERIOD = rf"(?:any\s+|a\s+)?{_NUMBER}[\s-]*(?:day|week|month|year)"
+_ONE = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"one\s+application\s+per\s+(?:candidate|applicant|person)\b",
+        rf"one\s+application\s+(?:in|per|every|within)\s+{_PERIOD}",
+        rf"applying\s+(?:no\s+)?more\s+than\s+once\s+(?:every|in|per|within)\s+{_PERIOD}",
+    )
+)
+_WINDOW = re.compile(rf"\b(?P<n>{_NUMBER})[\s-]*(?P<unit>day|week|month|year)s?\b")
+_AT_A_TIME = re.compile(r"\bat\s+(?:a|any(?:\s+(?:one|given))?|one)\s+time\b")
+_SENTENCE_END = re.compile(r"[.!?;](?=\s|$)|\n")
+
+
+@dataclass(frozen=True)
+class ApplicationLimit:
+    """One stated limit: at most `count` applications in any `window_days`."""
+
+    count: int
+    #: None when the sentence states no period. See `UNSTATED_WINDOW_DAYS`.
+    window_days: int | None
+    #: The sentence, cut from the text it was read in.
+    quote: str
+
+
+def _number(text: str) -> int:
+    return _WORDS.get(text) or int(text)
+
+
+def _matches(patterns: Sequence[re.Pattern[str]], text: str) -> list[re.Match[str]]:
+    """Every match of any pattern, in the order the text states them."""
+    return sorted((m for p in patterns for m in p.finditer(text)), key=lambda m: m.start())
+
+
+def read_application_limit(body: str) -> ApplicationLimit | None:
+    """The first employer-wide application limit `body` states, or None."""
+    text = body.lower()
+    for match in _matches(_MANY, text):
+        count = _number(match["count"])
+        # "Only ONE position" is as often about this programme or region as about the employer.
+        if count >= 2 and (limit := _limit(body, text, count, match, match.end())) is not None:
+            return limit
+    for match in _matches(_ONE, text):
+        return _limit(body, text, 1, match, match.start())
+    return None
+
+
+def _limit(
+    body: str, text: str, count: int, match: re.Match[str], window_from: int
+) -> ApplicationLimit | None:
+    """The limit `match` states, with its sentence's period, or None when it is "at a time"."""
+    starts = [m.end() for m in _SENTENCE_END.finditer(text, 0, match.start())]
+    stop = _SENTENCE_END.search(text, match.end())
+    start, end = starts[-1] if starts else 0, stop.end() if stop else len(text)
+    window = _WINDOW.search(text, window_from, end)
+    if window is None and _AT_A_TIME.search(text, match.end(), end):
+        return None
+    days = None if window is None else _number(window["n"]) * _UNIT_DAYS[window["unit"]]
+    # Lowering can change the length of a few non-English letters, which would shift the cut.
+    source = body if len(body) == len(text) else text
+    return ApplicationLimit(count, days, " ".join(source[start:end].split())[:_QUOTE_MAX])
+
+
+class EmployerGroupsError(ValueError):
+    """`employer_groups.yaml` is malformed, message naming the offending value."""
+
+
+@lru_cache(maxsize=1)
+def _group_of() -> Mapping[str, str]:
+    raw = load_bundled(
+        files("boardwatch.rank").joinpath("employer_groups.yaml").read_text(encoding="utf-8")
+    )
+    if not isinstance(raw, dict) or raw.get("version") != 1:
+        raise EmployerGroupsError("employer_groups.yaml: version must be 1")
+    group_of: dict[str, str] = {}
+    for group, names in raw["groups"].items():
+        for name in names:
+            key = normalize_company(str(name))
+            if group_of.setdefault(key, str(group)) != group:
+                raise EmployerGroupsError(f"{name!r} is in two employer groups")
+    return group_of
+
+
+def employer_group(company: str) -> str:
+    """The key one limit is counted under: the affiliate group, or the company on its own."""
+    key = normalize_company(company)
+    group = _group_of().get(key)
+    # The prefix keeps a lone company that happens to be called "Block Group" out of a group id.
+    return f"group:{group}" if group is not None else f"company:{key}"
+
+
+@dataclass
+class GroupPlaces:
+    """The places one employer group's limit has already given away."""
+
+    #: When each application to a job that states a limit was submitted; None when unrecorded.
+    applied: Sequence[datetime | None] = ()
+    #: Leads holding a place: the best ones on the Apply list.
+    waiting: int = 0
+
+    def full(self, limit: ApplicationLimit, now: datetime) -> bool:
+        """Whether one more job under `limit` would go past it."""
+        since = now - timedelta(days=limit.window_days or UNSTATED_WINDOW_DAYS)
+        # An application with no recorded date cannot be placed in a window, so it uses no place.
+        used = sum(1 for at in self.applied if at is not None and at >= since)
+        return used + self.waiting >= limit.count

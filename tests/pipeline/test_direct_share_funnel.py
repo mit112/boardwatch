@@ -87,7 +87,8 @@ def test_the_artifact_says_where_each_direct_and_other_lead_went(env: Path, tmp_
     # No gate and no projection ran, so those steps are ABSENT rather than zero.
     assert section["steps"] == [
         "hidden_duplicate", "hidden_handled", "hidden_applied", "hidden_lane_copy",
-        "hidden_requisition_twin", "hidden_slate_cap", "hidden_cluster_cap", "capped_by_top_n",
+        "hidden_requisition_twin", "hidden_slate_cap", "hidden_cluster_cap",
+        "hidden_application_limit", "capped_by_top_n",
         "withheld_not_live", "beyond_slate", "execution_deferred", "tailor_failed",
     ]
     zero = {step: 0 for step in section["steps"]}  # type: ignore[attr-defined]
