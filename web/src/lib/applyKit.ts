@@ -40,9 +40,6 @@ export interface KitAnswer {
   value: string;
 }
 
-/** Longest answer that stays on its question's line; a longer one wraps under it. */
-export const SHORT_ANSWER_MAX = 32;
-
 const BRANDS: Record<string, string> = { linkedin: "LinkedIn", github: "GitHub" };
 
 export function fieldLabel(key: string): string {
@@ -54,10 +51,6 @@ export function fieldLabel(key: string): string {
 
 const isSet = (value: string | null | undefined): value is string =>
   value != null && value.trim() !== "";
-
-export function isShortAnswer(value: string): boolean {
-  return value.length <= SHORT_ANSWER_MAX && !value.includes("\n");
-}
 
 export function kitModel(answers: Answers): KitModel {
   const details: KitDetail[] = [];
@@ -100,9 +93,4 @@ export function kitAnswerList(answers: Answers | null): KitAnswer[] {
     ...model.questions.map(({ id, question, value }) => ({ id, label: question, value })),
     ...model.permit.map(({ id, label, value }) => ({ id, label, value })),
   ];
-}
-
-/** The first nine, which the keys 1 to 9 copy. */
-export function numberKeyAnswers(answers: Answers | null): KitAnswer[] {
-  return kitAnswerList(answers).slice(0, 9);
 }

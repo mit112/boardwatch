@@ -4,6 +4,7 @@
  */
 import type { Locator, Page } from "@playwright/test";
 
+import { viaMore } from "./jobs";
 import { expect, test } from "./viewer";
 import type { Viewer } from "./server.mjs";
 
@@ -72,7 +73,7 @@ test("the two seeded applications show with their dates", async ({ page, viewer 
 
   await page.goto(viewer.url);
   // The queue first: what happens to a click during the first load is not this test's subject.
-  await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("ML Engineer", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Applied" }).click();
 
   const today = byCompany.get("Acme h1");
@@ -109,7 +110,7 @@ test("a status move, a note and a follow-up survive a reload and match the API",
   const named = "Acme h1 — Data Engineer";
 
   await page.goto(viewer.url);
-  await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("ML Engineer", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Applied" }).click();
   const row = appliedRow(page, "Acme h1");
   await expect(row.getByText("Data Engineer", { exact: true })).toBeVisible();
@@ -210,7 +211,7 @@ test("the newest run has no funnel, so the page falls back and says the thin one
   viewer,
 }) => {
   await page.goto(viewer.url);
-  await page.getByRole("link", { name: "Runs" }).click();
+  await viaMore(page, "Runs");
 
   await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
   // Run 2 is newest and has no funnel artifact; run 1's file is thin on purpose.
@@ -359,7 +360,7 @@ test("a full funnel draws every stage, and an unmeasured stage never reads as ze
   });
 
   await page.goto(viewer.url);
-  await page.getByRole("link", { name: "Runs" }).click();
+  await viaMore(page, "Runs");
 
   await expect(
     page.getByText("Showing run 1, the newest with details. Run 2 has none."),
@@ -408,11 +409,11 @@ test("a 500 on the queue shows the documented message, and retrying loads the re
   const alert = page.getByRole("alert");
   await expect(alert.getByRole("heading", { name: "The jobs could not be loaded." })).toBeVisible();
   await expect(alert.getByText("500 from /api/queue")).toBeVisible();
-  await expect(page.getByText("Backend Engineer", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("ML Engineer", { exact: true })).toHaveCount(0);
 
   await page.unroute(queue);
   await alert.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("ML Engineer", { exact: true })).toBeVisible();
 });
 
 test("a dropped connection on the queue shows the documented message, and retrying loads the real queue", async ({
@@ -431,7 +432,7 @@ test("a dropped connection on the queue shows the documented message, and retryi
 
   await page.unroute(queue);
   await alert.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("ML Engineer", { exact: true })).toBeVisible();
 });
 
 test("a queue answer that is not JSON shows the documented message, and retrying loads the real queue", async ({
@@ -447,11 +448,11 @@ test("a queue answer that is not JSON shows the documented message, and retrying
   const alert = page.getByRole("alert");
   await expect(alert.getByRole("heading", { name: "The jobs could not be loaded." })).toBeVisible();
   await expect(alert.getByRole("button", { name: "Try again" })).toBeVisible();
-  await expect(page.getByText("Backend Engineer", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("ML Engineer", { exact: true })).toHaveCount(0);
 
   await page.unroute(queue);
   await alert.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("ML Engineer", { exact: true })).toBeVisible();
 });
 
 test("a 401 mid-session shows the documented message and forgets the token", async ({
@@ -459,7 +460,7 @@ test("a 401 mid-session shows the documented message and forgets the token", asy
   viewer,
 }) => {
   await page.goto(viewer.url);
-  await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("ML Engineer", { exact: true })).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => window.localStorage.getItem("boardwatch.web-token")))
     .not.toBeNull();
@@ -497,21 +498,21 @@ test("every page reached through the navigation logs no console error and throws
   });
 
   await page.goto(viewer.url);
-  await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("ML Engineer", { exact: true })).toBeVisible();
 
-  await page.getByRole("link", { name: "Needs you" }).click();
+  await viaMore(page, "Needs you");
   await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
   await expect(page.getByText("Loading items to review…")).toBeHidden();
 
   await page.getByRole("link", { name: "Applied" }).click();
   await expect(appliedRow(page, "Acme h1")).toBeVisible();
 
-  await page.getByRole("link", { name: "Filtered out" }).click();
+  await viaMore(page, "Filtered out");
   await expect(
     page.getByText("No delivered job has been filtered out right now."),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: "Runs" }).click();
+  await viaMore(page, "Runs");
   await expect(
     page
       .getByRole("alert")
@@ -519,7 +520,7 @@ test("every page reached through the navigation logs no console error and throws
   ).toBeVisible();
 
   await page.getByRole("link", { name: "Jobs" }).click();
-  await expect(page.getByText("Backend Engineer", { exact: true })).toBeVisible();
+  await expect(page.getByText("ML Engineer", { exact: true })).toBeVisible();
 
   // The one documented 404: the newest run has no funnel artifact stored.
   const noFunnel = `${viewer.origin}/api/runs/2 `;

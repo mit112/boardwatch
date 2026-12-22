@@ -19,9 +19,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../api/client", () => ({
   FIXTURE_MODE: false,
   getQueue: vi.fn(),
-  getApplied: vi.fn(),
-  getDetail: vi.fn(),
-  getAnswers: vi.fn(),
+  getApplied: vi.fn(() => new Promise(() => undefined)),
+  getDetail: vi.fn(() => new Promise(() => undefined)),
+  getAnswers: vi.fn(() => new Promise(() => undefined)),
   getRuns: vi.fn(),
   getFunnel: vi.fn(),
   markApplied: vi.fn(),
@@ -112,7 +112,7 @@ describe("the queue page's response to a captured token", () => {
     });
 
     expect(vi.mocked(getQueue)).toHaveBeenCalledTimes(2);
-    expect(await screen.findByText("AFTER-TOKEN")).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "AFTER-TOKEN" })).toBeTruthy();
     // The card is gone: leaving it up would tell the reader to do what they just did.
     expect(screen.queryByRole("alert")).toBeNull();
   });

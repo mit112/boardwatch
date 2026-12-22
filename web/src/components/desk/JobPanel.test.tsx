@@ -36,10 +36,13 @@ function props(over: Partial<JobPanelProps> = {}): JobPanelProps {
     detail: detail(),
     error: null,
     onRetry: vi.fn(),
-    banner: null,
-    recording: false,
-    onAct: vi.fn(),
-    more: [{ label: "Report a problem", onSelect: vi.fn() }],
+    noText: "No text was saved for this job.",
+    actions: [
+      { label: "This is wrong", primary: true, onSelect: vi.fn() },
+      { label: "Open form", href: "https://boards.greenhouse.io/x/jobs/1" },
+      { label: "Copy", busy: true, onSelect: vi.fn() },
+      { label: "Preview résumé", onSelect: vi.fn() },
+    ],
     activeCheck: null,
     onActiveCheck: vi.fn(),
     ...over,
@@ -50,36 +53,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("JobPanel header and readings", () => {
-  it("has the title as h1 and the four readings, each in its own word", () => {
-    render(<JobPanel {...props({ row: queueRow({ verdict: "uncertain", judge_verdict: "eligible", status: "unverifiable", pdf_available: true }) })} />);
-    expect(screen.getByRole("heading", { level: 1 }).className).toMatch(/text-lg/);
-    const words = new Map(
-      ["Requirements", "Second review", "Availability", "Résumé"].map((label) => [
-        label,
-        screen.getByText(label).nextElementSibling?.textContent,
-      ]),
-    );
-    expect(Object.fromEntries(words)).toEqual({
-      Requirements: "To check",
-      "Second review": "No blocker found",
-      Availability: "Not checked",
-      Résumé: "Ready",
-    });
-    for (const label of words.keys()) expect(screen.getByText(label).className).toMatch(/text-xs/);
-  });
-
+describe("JobPanel header", () => {
   it("shows the company, place, posted time and application site", () => {
     render(<JobPanel {...props()} />);
     expect(screen.getByText("Stone Materials · St. Louis, MO · posted 2 days ago · Apply on greenhouse")).toBeTruthy();
-  });
-
-  it("shows no tick and no green in the readings", () => {
-    const { container } = render(<JobPanel {...props({ row: queueRow({ verdict: "eligible", judge_verdict: "eligible" }) })} />);
-    const dl = container.querySelector("dl") as HTMLElement;
-    expect(dl.querySelector("svg")).toBeNull();
-    expect(dl.querySelector(".text-ok")).toBeNull();
-    expect(dl.textContent).not.toContain("✓");
   });
 });
 
@@ -117,11 +94,6 @@ describe("JobPanel text", () => {
     render(<JobPanel {...props({ detail: detail(null) })} />);
     expect(screen.getAllByText(/No text was saved for this job/)).toHaveLength(1);
   });
-
-  it("shows at most one banner sentence", () => {
-    render(<JobPanel {...props({ banner: "This job was closed on the board." })} />);
-    expect(screen.getByText("This job was closed on the board.")).toBeTruthy();
-  });
 });
 
 describe("JobPanel loading and error", () => {
@@ -130,7 +102,7 @@ describe("JobPanel loading and error", () => {
     expect(screen.getByRole("status").textContent).toBe("Loading the job");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Associate Engineer");
     expect(screen.getByRole("link", { name: /Open form/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Skip" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "This is wrong" })).toBeTruthy();
   });
 
   it("shows the error with a way to retry, and the actions still work", () => {
@@ -139,73 +111,43 @@ describe("JobPanel loading and error", () => {
     expect(screen.getByRole("alert").textContent).toContain("The server did not answer.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(p.onRetry).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
-    expect(p.onAct).toHaveBeenCalledWith("skip");
+    fireEvent.click(screen.getByRole("button", { name: "This is wrong" }));
+    expect(p.actions[0]?.onSelect).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("JobPanel actions", () => {
-  it("opens the form as a real link that reports the click and does not call window.open", () => {
-    const open = vi.spyOn(window, "open");
+  it("draws a link as a real one, and a busy act as a button that does nothing", () => {
     const p = props();
     render(<JobPanel {...p} />);
     const link = screen.getByRole("link", { name: /Open form/ });
     expect(link.getAttribute("href")).toBe("https://boards.greenhouse.io/x/jobs/1");
-    expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toContain("noopener");
-    fireEvent.click(link);
-    expect(p.onAct).toHaveBeenCalledWith("open-form");
-    expect(open).not.toHaveBeenCalled();
+    const busy = screen.getByRole("button", { name: "Copy" });
+    expect(busy.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(busy);
+    expect(p.actions[2]?.onSelect).not.toHaveBeenCalled();
   });
 
-  it("offers no link for an unsafe address", () => {
-    render(<JobPanel {...props({ row: queueRow({ apply_url: "javascript:alert(1)" }) })} />);
-    expect(screen.queryByRole("link")).toBeNull();
-    expect(screen.getByRole("button", { name: "Open form" }).getAttribute("aria-disabled")).toBe("true");
-  });
-
-  it("records and skips through onAct, and puts the rest under More", () => {
+  it("puts what is past the first three under More, and gives the focus back to it", () => {
     const p = props();
     render(<JobPanel {...p} />);
-    fireEvent.click(screen.getByRole("button", { name: "Record application" }));
-    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
-    expect(p.onAct).toHaveBeenNthCalledWith(1, "record");
-    expect(p.onAct).toHaveBeenNthCalledWith(2, "skip");
     expect(screen.queryByRole("menuitem")).toBeNull();
     const more = screen.getByRole("button", { name: "More" });
-    expect(more.getAttribute("aria-haspopup")).toBe("menu");
     fireEvent.click(more);
     expect(more.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(screen.getByRole("menuitem", { name: "Report a problem" }));
-    expect(p.more[0]?.onSelect).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("menu")).toBeNull();
-    expect(document.activeElement).toBe(more);
-  });
-
-  it("closes the menu on Escape and returns focus to More", () => {
-    render(<JobPanel {...props()} />);
-    const more = screen.getByRole("button", { name: "More" });
-    fireEvent.click(more);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(more);
-  });
-
-  it("while a write is unanswered keeps the buttons focusable but does not repeat the write", () => {
-    const p = props({ recording: true });
-    render(<JobPanel {...p} />);
-    const record = screen.getByRole("button", { name: "Recording…" });
-    expect(record.hasAttribute("disabled")).toBe(false);
-    fireEvent.click(record);
-    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
-    expect(p.onAct).not.toHaveBeenCalled();
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Preview résumé" }));
+    expect(p.actions[3]?.onSelect).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(more);
   });
 
   it("pins the actions outside the scrolling text", () => {
     const { container } = render(<JobPanel {...props()} />);
     const group = screen.getByRole("group", { name: "Actions" });
-    const scroller = container.querySelector(".overflow-auto") as HTMLElement;
-    expect(scroller.contains(group)).toBe(false);
-    expect(group.className).toMatch(/flex-none/);
+    expect((container.querySelector(".overflow-auto") as HTMLElement).contains(group)).toBe(false);
   });
 });

@@ -330,6 +330,7 @@ export function RejectedPage({ push }: { push: (request: ToastRequest) => void }
         title: entry.title,
         meta: entry.location == null || entry.location === "" ? entry.company : `${entry.company} · ${entry.location}`,
         when: formatAge(entry.posted_days),
+        art: entry.company,
         fact: fact === null ? null : { text: fact, tone: "plain" },
       };
     },
@@ -475,12 +476,7 @@ export function RejectedPage({ push }: { push: (request: ToastRequest) => void }
               detail={detail}
               error={detailError}
               onRetry={retry}
-              banner={null}
-              recording={false}
-              onAct={() => undefined}
-              more={[]}
               actions={actions}
-              readings={false}
               noText="No text was saved for this job."
               activeCheck={activeCheck ?? mainNumber}
               onActiveCheck={setActiveCheck}

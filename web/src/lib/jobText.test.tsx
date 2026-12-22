@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { layoutRuns, parseJobText, shownText, type JobBlock } from "./jobText";
+import { layoutRuns, parseJobText, type JobBlock } from "./jobText";
+
+/** What a block shows, as one string. */
+const shownText = (block: JobBlock): string => block.pieces.map((piece) => piece.text).join("");
 
 const kinds = (body: string): string[] => parseJobText(body).map((b) => `${b.kind}:${shownText(b)}`);
 const wordsOf = (text: string): string[] => text.split(/\s+/).filter(Boolean);

@@ -28,17 +28,6 @@ export function formatFraction(fraction: number | null): string {
   return `${(fraction * 100).toFixed(0)}%`;
 }
 
-/**
- * TWO decimals, not one. Measured on the live store: every row on the first screen printed 0.9 or
- * 1.0, so the column that the list sorts by carried no information at all — one decimal collapses
- * the whole ranked head onto two values. The scale is not fixed at 0..1 (the fixtures run to ~90),
- * so this is a precision change rather than a percentage.
- */
-export function formatScore(score: number | null): string {
-  if (score == null) return EM_DASH;
-  return score.toFixed(2);
-}
-
 export function formatTimestamp(iso: string | null): string {
   if (iso == null) return EM_DASH;
   const when = new Date(iso);
@@ -121,23 +110,6 @@ export function isFollowUpDue(followUp: string | null | undefined): boolean {
   return followUp <= todayIso();
 }
 
-/**
- * The window a follow-up may be pinned in, as the `min`/`max` a date input takes.
- *
- * The same 366 days as `delivery/server.FOLLOWUP_MAX_DAYS`, and two-sided for the same reason
- * that guard is: a date input fills its segments left to right, so typing the year of a date
- * walks the value through `0002-…`, `0020-…` and `0202-…`, and every one of those is `<= today`
- * and therefore due forever. A control that offers a value the route refuses is a 400 the reader
- * could not have predicted. A recent PAST date is inside the window — overdue is a real state.
- *
- * Local parts, never `toISOString()`, for the reason `todayIso` gives.
- */
-const FOLLOW_UP_MAX_DAYS = 366;
-
-export function followUpWindow(): { min: string; max: string } {
-  return { min: isoDaysFromToday(-FOLLOW_UP_MAX_DAYS), max: isoDaysFromToday(FOLLOW_UP_MAX_DAYS) };
-}
-
 /** `YYYY-MM-DD`, `days` from today on the browser's calendar — local parts, for `todayIso`'s
  *  reason. `setDate` carries month and year ends. */
 export function isoDaysFromToday(days: number): string {
@@ -174,11 +146,4 @@ export function pathFromFileUri(uri: string | null): string | null {
   // `file:///C:/x` — a Windows path keeps its drive letter and loses the leading slash.
   if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1);
   return path;
-}
-
-/** The queue folder is the PDF's parent directory; shown so "Reveal folder" is not a mystery. */
-export function parentDirectory(path: string | null): string | null {
-  if (path == null) return null;
-  const index = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  return index <= 0 ? null : path.slice(0, index);
 }

@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { getApplicationSent, openPdf, openSentPdf } from "../api/client";
 import type { SentCheck, SentSummary } from "../api/types";
-import type { Mark } from "../lib/jobStatus";
-import { StatusMark } from "./StatusMark";
+import { StatusMark, type Mark } from "./StatusMark";
 
 /*
  * T386: what was sent with an application, and whether the files on disk still hold it.

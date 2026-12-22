@@ -28,7 +28,29 @@ const SITES: readonly [string, string][] = [
   ["linkedin.com", "linkedin"],
   ["indeed.com", "indeed"],
   ["jobright.ai", "jobright"],
+  ["joinhandshake.com", "handshake"],
+  ["ycombinator.com", "y combinator"],
+  ["eightfold.ai", "eightfold"],
+  ["avature.net", "avature"],
+  ["dice.com", "dice"],
+  ["dayforcehcm.com", "dayforce"],
 ];
+
+/** Names that a capital first letter does not spell. */
+const SPELLED: Record<string, string> = {
+  smartrecruiters: "SmartRecruiters",
+  icims: "iCIMS",
+  successfactors: "SuccessFactors",
+  bamboohr: "BambooHR",
+  jazzhr: "JazzHR",
+  ultipro: "UKG",
+  adp: "ADP",
+  linkedin: "LinkedIn",
+  "y combinator": "Y Combinator",
+};
+
+export const OWN_SITE = "Company's own site";
+export const NO_LINK = "No link";
 
 /** The site opened by this application link, shared by labels, filters and sorting. */
 export function applicationSite(url: string | null | undefined): string | null {
@@ -36,4 +58,12 @@ export function applicationSite(url: string | null | undefined): string | null {
   const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
   const known = SITES.find(([domain]) => host === domain || host.endsWith(`.${domain}`));
   return known?.[1] ?? host.replace(/^www\./, "");
+}
+
+/** The kind of form a job is applied to on, in words: every employer's own page is one kind. */
+export function siteName(url: string | null | undefined): string {
+  const site = applicationSite(url);
+  if (site === null) return NO_LINK;
+  if (!SITES.some(([, label]) => label === site)) return OWN_SITE;
+  return SPELLED[site] ?? site.charAt(0).toUpperCase() + site.slice(1);
 }

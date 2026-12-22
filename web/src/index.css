@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./jobs.css" layer(components);
 
 /*
  * Test files are NOT production sources: Tailwind v4 auto-scans every file under web/, so a
@@ -11,69 +12,58 @@
 @source not "../e2e";
 
 /*
- * The header only sticks where there is room for it. Wrapped to two rows (below 42rem) it is
- * 137-185px tall, which
- * at 200% zoom (640x450) or on a phone is a quarter to a third of the screen, and a focused control
- * could sit entirely beneath it (SC 2.4.11). Below this size it scrolls away with the page.
+ * Design tokens. Every colour, radius, shadow and easing curve resolves here.
+ *
+ * Every neutral and the accent are one formula over ONE hue, `--h`, which the Jobs screen sets from
+ * the company's name (`lib/artwork.ts`). So the whole page takes the company's colour, and no token
+ * may assume a hue. `__tests__/contrastTokens.test.tsx` reads this file and recomputes every pair the
+ * app paints, light and dark, at all 360 hues (WCAG 2.2 AA).
+ *
+ * The default Tailwind palette, radius scale and easing namespace are cleared (`*: initial`): there
+ * is no `bg-white`, no bare `rounded` and no `ease-in` to reach for.
+ *
+ * Green (`ok`) is one requirement confirmed met, red (`bad`) a confirmed blocker or a failure, the
+ * highlighter (`mark`) evidence marks only; `unknown` is quiet ink, never amber. These four keep
+ * their own hue whatever the company.
  */
-@custom-variant roomy (@media (min-width: 42rem) and (min-height: 34rem));
+@font-face {
+  font-family: "Schibsted Grotesk"; /* SIL OFL 1.1: public/SchibstedGrotesk-OFL.txt */
+  src: url("./fonts/SchibstedGrotesk.ttf") format("truetype");
+  font-weight: 400 900;
+  font-display: swap;
+}
 
-/*
- * Design tokens. Every colour, radius, shadow and easing curve in the application resolves here;
- * nothing downstream hard-codes a hex value, a pixel radius or a cubic-bezier.
- *
- * The default Tailwind palette, the default radius scale and the default easing namespace are ALL
- * cleared (`*: initial`). That is what keeps the promises structural rather than a matter of review
- * discipline: with the palette gone there is no `bg-white` to reach for, with the radius scale gone
- * there is no bare `rounded` to emit a fourth corner, and with `--ease-*` cleared there is no
- * `ease-in` or `ease-linear` utility to accidentally emit a fourth curve.
- *
- * THE VALUES BELOW ARE THE LIGHT THEME, which is the default. The dark theme is the second block
- * in `@layer base`, applied by the system preference or by an explicit `data-theme`.
- *
- * Contrast is verified by computation (WCAG 2.2 AA), never by eye, against the WORST surface a
- * token is ever painted on, not against `bg`: `__tests__/contrastTokens.test.tsx` reads this file
- * and recomputes every text/surface pair the app uses, light and dark.
- *
- * Ink is the accent: no blue, amber or green wash anywhere. Green (`ok`) is for one requirement
- * confirmed met; red (`bad`) is for a confirmed blocker or a failure; the highlighter (`mark`) is
- * for evidence marks only; `unknown` is neutral ink, never amber.
- */
 @theme {
   --color-*: initial;
   --color-transparent: transparent;
   --color-current: currentColor;
 
-  --color-bg: #f1f1ed; /* the page ground: panels sit on it */
-  --color-surface: #ffffff; /* a panel: list, job, checks, kit */
-  --color-surface-2: #f1f1ed; /* a control or hover wash on a panel (the ground's own tone) */
-  --color-surface-3: #e9e9e6; /* the deep surface: selected row, chips, the strongest fill */
-  --color-fg: #111111; /* ink */
-  --color-fg-2: #3d3d3d;
-  --color-fg-3: #595959;
-  --color-control: #7c7c78; /* a control's edge: clears 3:1 on every surface. Never lighten. */
-  --color-accent: #111111; /* ink is the accent: links, the selection mark, focus rings */
-  --color-primary: #111111; /* ink FILL: the one primary action per view */
-  --color-primary-strong: #3d3d3d;
-  --color-on-primary: #ffffff;
-  --color-ok: #14532d; /* ONE requirement confirmed met. Never a status wash. */
-  --color-warn: #3d3d3d; /* interim alias of neutral ink; deleted with its last user (UI-22) */
-  --color-unknown: #3d3d3d; /* not known: neutral ink, never amber */
-  --color-bad: #9b1c1c; /* a confirmed blocker or a failure */
-  --color-mark: #e9f745; /* the highlighter: evidence marks only; carry meaning with the edge */
-  --color-on-mark: #111111; /* the employer's words inside the highlighter, both themes */
-  --color-divider: #d4d4cf; /* rules between items: decorative ONLY, never carries meaning */
-  --color-frame: #bdbdb8; /* a panel's or section's outer border: the heavier second line weight */
+  --color-bg: oklch(.955 .022 var(--h)); /* the page ground */
+  --color-surface: oklch(.99 .008 var(--h)); /* what stands on it: a panel, a menu */
+  --color-surface-2: oklch(.93 .03 var(--h)); /* a control or hover wash */
+  --color-surface-3: oklch(.885 .055 var(--h)); /* the strongest fill: a chip, a selected row */
+  --color-fg: oklch(.22 .04 var(--h)); /* ink */
+  --color-fg-2: oklch(.42 .04 var(--h));
+  --color-fg-3: oklch(.45 .04 var(--h));
+  --color-control: oklch(.56 .06 var(--h)); /* a control's edge: clears 3:1 on every surface */
+  --color-accent: oklch(.40 .13 var(--h)); /* focus rings, what is chosen */
+  --color-primary: oklch(.40 .13 var(--h)); /* the one main action */
+  --color-primary-strong: oklch(.34 .12 var(--h));
+  --color-on-primary: oklch(.985 .01 var(--h));
+  --color-ok: oklch(.38 .10 150); /* ONE requirement confirmed met. Never a status wash. */
+  --color-warn: oklch(.42 .04 var(--h)); /* an alias of quiet ink */
+  --color-unknown: oklch(.42 .04 var(--h)); /* not known: quiet ink, never amber */
+  --color-bad: oklch(.42 .15 25); /* a confirmed blocker or a failure */
+  --color-mark: oklch(.90 .14 100); /* the highlighter: the employer's words a check read */
+  --color-on-mark: oklch(.22 .04 100);
+  --color-divider: oklch(.86 .03 var(--h)); /* rules between items: decorative ONLY */
+  --color-frame: oklch(.76 .04 var(--h)); /* a panel's outer border */
 
-  /*
-   * A radius LANGUAGE, three steps, and the bare `rounded` utility is deliberately gone: a corner
-   * is always chosen (`rounded-sm` for a control, `rounded-md` for a panel, `rounded-lg` for the
-   * detail workspace) rather than defaulted.
-   */
+  /* Three corners: a control, a button or tile, a panel. The bare `rounded` is gone. */
   --radius-*: initial;
-  --radius-sm: 2px;
-  --radius-md: 4px;
-  --radius-lg: 4px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
   --radius-full: 9999px;
 
   /* No shadows. The default scale is cleared (`shadow-lg` must not ship); `shadow-card` is the
@@ -81,17 +71,17 @@
   --shadow-*: initial;
   --shadow-card: 0 0 0 1px var(--color-frame);
 
-  /* Type: exactly four sizes, xs 12 / sm 14 / base 17 / lg 20 px. The default scale is cleared, so
-     no fifth size exists. Body and interface text are `sm`; `base` is the employer's words. */
+  /* Type: four sizes for the interface. The Jobs screen's own title, sentence and facts scale with
+     the window and are set in `jobs.css`. */
   --text-*: initial;
-  --text-xs: 0.75rem;
-  --text-xs--line-height: 1.5;
-  --text-sm: 0.875rem;
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 1rem;
   --text-sm--line-height: 1.5;
   --text-base: 1.0625rem;
-  --text-base--line-height: 1.5;
-  --text-lg: 1.25rem;
-  --text-lg--line-height: 1.3;
+  --text-base--line-height: 1.6;
+  --text-lg: 1.375rem;
+  --text-lg--line-height: 1.25;
 
   /* Motion: three curves, no springs. Everything is 120-250ms and conveys state. */
   --ease-*: initial;
@@ -102,98 +92,87 @@
   --default-transition-timing-function: var(--ease-in-out);
   --default-transition-duration: 150ms;
 
-  /*
-   * The sticky app header's height, in ONE place: one 48 px bar, its bottom border included.
-   */
-  --spacing-header: 3rem;
+  /* The header's height, in one place. */
+  --spacing-header: 4.75rem;
 
-  /*
-   * ONE sans voice. A task tool does not need a display face: headings, job facts, labels and
-   * prose all set in the platform's own UI sans, which renders offline with no request and no
-   * bytes shipped in the wheel. Monospace is kept for what is genuinely technical — file paths,
-   * rule names, quoted source text — and is reached only through `font-mono`.
-   */
+  /* One family, shipped with the page, so it draws offline and needs no request elsewhere. Monospace
+     is for what is technical: file paths, rule names. */
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  --font-sans:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-sans);
-  /* The employer's words (the job text) are set in a serif; everything the app says is sans. */
-  --font-serif: Charter, "Iowan Old Style", Georgia, serif;
 }
 
 @layer base {
   :root {
+    --h: 250;
     color-scheme: light;
   }
 
   /*
-   * THE DARK THEME. Same hierarchy as the light one — page, surface, panel, hover — on warm
-   * near-black rather than blue-black, with the forest accent lifted to a green that holds its
-   * ratio on dark. Applied by the system preference unless the reader chose light explicitly, and
-   * by `data-theme="dark"` when they chose dark. Written twice because a media query and an
-   * attribute are two selectors with no way to share one rule block in plain CSS.
+   * THE DARK THEME, designed first. By the system preference unless the reader chose light, and by
+   * `data-theme="dark"` when they chose dark. Written twice because a media query and an attribute
+   * cannot share one rule block.
    */
   :root[data-theme="dark"] {
-    --color-bg: #0f0f0f;
-    --color-surface: #1d1d1d;
-    --color-surface-2: #0f0f0f;
-    --color-surface-3: #2d2d2d;
-    --color-fg: #ececec;
-    --color-fg-2: #c6c6c6;
-    --color-fg-3: #a6a6a6;
-    --color-control: #8a8a8a;
-    --color-accent: #ececec;
-    --color-primary: #ececec;
-    --color-primary-strong: #c6c6c6;
-    --color-on-primary: #121212;
-    --color-ok: #8fd6a3;
-    --color-warn: #c6c6c6;
-    --color-unknown: #c6c6c6;
-    --color-bad: #f2a49c;
-    --color-mark: #ffe27a;
-    --color-on-mark: #111111;
-    --color-divider: #383838;
-    --color-frame: #5a5a5a;
+    --color-bg: oklch(.215 .042 var(--h));
+    --color-surface: oklch(.275 .05 var(--h));
+    --color-surface-2: oklch(.245 .046 var(--h));
+    --color-surface-3: oklch(.36 .07 var(--h));
+    --color-fg: oklch(.975 .008 var(--h));
+    --color-fg-2: oklch(.83 .025 var(--h));
+    --color-fg-3: oklch(.79 .03 var(--h));
+    --color-control: oklch(.66 .06 var(--h));
+    --color-accent: oklch(.87 .13 var(--h));
+    --color-primary: oklch(.87 .13 var(--h));
+    --color-primary-strong: oklch(.91 .10 var(--h));
+    --color-on-primary: oklch(.2 .05 var(--h));
+    --color-ok: oklch(.87 .12 150);
+    --color-warn: oklch(.83 .025 var(--h));
+    --color-unknown: oklch(.83 .025 var(--h));
+    --color-bad: oklch(.82 .10 25);
+    --color-mark: oklch(.90 .14 100);
+    --color-on-mark: oklch(.22 .04 100);
+    --color-divider: oklch(.40 .05 var(--h));
+    --color-frame: oklch(.46 .055 var(--h));
     color-scheme: dark;
   }
 
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --color-bg: #0f0f0f;
-      --color-surface: #1d1d1d;
-      --color-surface-2: #0f0f0f;
-      --color-surface-3: #2d2d2d;
-      --color-fg: #ececec;
-      --color-fg-2: #c6c6c6;
-      --color-fg-3: #a6a6a6;
-      --color-control: #8a8a8a;
-      --color-accent: #ececec;
-      --color-primary: #ececec;
-      --color-primary-strong: #c6c6c6;
-      --color-on-primary: #121212;
-      --color-ok: #8fd6a3;
-      --color-warn: #c6c6c6;
-      --color-unknown: #c6c6c6;
-      --color-bad: #f2a49c;
-      --color-mark: #ffe27a;
-      --color-on-mark: #111111;
-      --color-divider: #383838;
-      --color-frame: #5a5a5a;
+      --color-bg: oklch(.215 .042 var(--h));
+      --color-surface: oklch(.275 .05 var(--h));
+      --color-surface-2: oklch(.245 .046 var(--h));
+      --color-surface-3: oklch(.36 .07 var(--h));
+      --color-fg: oklch(.975 .008 var(--h));
+      --color-fg-2: oklch(.83 .025 var(--h));
+      --color-fg-3: oklch(.79 .03 var(--h));
+      --color-control: oklch(.66 .06 var(--h));
+      --color-accent: oklch(.87 .13 var(--h));
+      --color-primary: oklch(.87 .13 var(--h));
+      --color-primary-strong: oklch(.91 .10 var(--h));
+      --color-on-primary: oklch(.2 .05 var(--h));
+      --color-ok: oklch(.87 .12 150);
+      --color-warn: oklch(.83 .025 var(--h));
+      --color-unknown: oklch(.83 .025 var(--h));
+      --color-bad: oklch(.82 .10 25);
+      --color-mark: oklch(.90 .14 100);
+      --color-on-mark: oklch(.22 .04 100);
+      --color-divider: oklch(.40 .05 var(--h));
+      --color-frame: oklch(.46 .055 var(--h));
       color-scheme: dark;
     }
   }
 
   html {
     background-color: var(--color-bg);
+    transition: background-color 0.45s;
   }
 
   body {
     margin: 0;
-    background-color: var(--color-bg);
     color: var(--color-fg);
     font-family: var(--font-sans);
-    font-size: 0.875rem;
+    font-size: 1.0625rem;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -213,20 +192,13 @@
 
   /* A visible focus ring on every interactive element, without exception. */
   :focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 2px;
+    outline: 3px solid var(--color-accent);
+    outline-offset: 3px;
   }
 
-  /*
-   * WCAG 2.2 SC 2.4.11 Focus Not Obscured. The app header is sticky (only at the `roomy` size,
-   * where it is one row, well under 7.5rem) and the detail workspace has a sticky action bar, so a
-   * control scrolled into view must stop clear of both. This reserves the
-   * height of the header above and the action bar below for the browser's own scroll-into-view,
-   * so a component that adds a control later cannot forget it.
-   */
+  /* WCAG 2.2 SC 2.4.11: a control scrolled into view stops clear of the edge of its panel. */
   :where(a, button, input, select, textarea, summary, [tabindex]) {
-    scroll-margin-top: 7.5rem;
-    scroll-margin-bottom: 6rem;
+    scroll-margin-block: 2rem;
   }
 
   ::selection {
@@ -250,6 +222,11 @@
   [hidden] {
     display: none !important;
   }
+}
+
+/* This family's tabular figures also widen the comma, the colon and the space, so "1,065" falls apart. */
+@utility tabular-nums {
+  font-variant-numeric: normal;
 }
 
 @layer utilities {

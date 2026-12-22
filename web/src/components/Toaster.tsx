@@ -35,8 +35,6 @@ function ToastItem({
   const pointer = useRef(false);
   const keyboard = useRef(false);
 
-  const border = toast.tone === "error" ? "border-fg-2" : "border-control";
-
   return (
     <div
       /*
@@ -63,19 +61,19 @@ function ToastItem({
         keyboard.current = false;
         if (!pointer.current) onRelease(toast.id);
       }}
-      className={`flex items-center gap-4 rounded-md border ${border} bg-surface-2 px-4 py-3 shadow-card transition-[opacity,translate] duration-[180ms] ease-out ${
+      className={`flex items-center gap-4 rounded-md bg-fg py-2 pr-2 pl-6 font-semibold text-bg transition-[opacity,translate] duration-[180ms] ease-out ${
         shown ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0"
       }`}
     >
-      <span className="text-sm text-fg">
-        {toast.tone === "error" ? <span className="mr-2 text-fg-2">failed</span> : null}
+      <span>
+        {toast.tone === "error" ? <span className="mr-2 font-normal">Failed:</span> : null}
         {toast.message}
       </span>
       <div className="ml-auto flex items-center gap-2">
         {toast.undo ? (
           <button
             type="button"
-            className="min-h-11 rounded-sm border border-fg-2 px-3 text-sm text-fg transition-colors duration-150 ease-in-out hover:bg-surface"
+            className="min-h-11 rounded-sm bg-bg px-4 text-fg hover:bg-surface-3 focus-visible:outline-bg"
             onClick={() => {
               onActed();
               toast.undo?.();
@@ -87,7 +85,7 @@ function ToastItem({
         ) : null}
         <button
           type="button"
-          className="min-h-11 min-w-11 rounded-sm text-fg-2 transition-colors duration-150 ease-in-out hover:text-fg"
+          className="min-h-11 min-w-11 rounded-sm focus-visible:outline-bg"
           onClick={() => {
             onActed();
             onDismiss(toast.id);
@@ -129,7 +127,7 @@ export function Toaster({
   }, [toasts]);
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 p-4"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-start gap-2 p-4 sm:px-12 sm:pb-7"
       role="status"
       aria-live="polite"
       /*
@@ -141,7 +139,7 @@ export function Toaster({
       aria-atomic="false"
     >
       {toasts.map((toast) => (
-        <div key={toast.id} className="pointer-events-auto w-full max-w-xl">
+        <div key={toast.id} className="pointer-events-auto max-w-2xl">
           <ToastItem
             toast={toast}
             onDismiss={onDismiss}

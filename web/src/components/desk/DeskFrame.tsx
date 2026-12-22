@@ -37,7 +37,7 @@ export function DeskFrame<Id extends string>({
 }) {
   const railWide = useMediaQuery("(min-width: 1700px)");
   return (
-    <div className="flex flex-col gap-4 p-4 min-[1400px]:grid min-[1400px]:h-[calc(100dvh-3rem)] min-[1400px]:min-h-[36rem] min-[1400px]:grid-cols-[22.5rem_minmax(0,1fr)_23.75rem] min-[1700px]:grid-cols-[13rem_minmax(22.5rem,38.75rem)_minmax(36rem,1fr)_minmax(24rem,35rem)] min-[2100px]:gap-6 min-[2100px]:p-6">
+    <div className="flex flex-col gap-4 p-4 min-[1400px]:grid min-[1400px]:h-[calc(100dvh-var(--spacing-header))] min-[1400px]:min-h-[36rem] min-[1400px]:grid-cols-[22.5rem_minmax(0,1fr)_23.75rem] min-[1700px]:grid-cols-[13rem_minmax(22.5rem,38.75rem)_minmax(36rem,1fr)_minmax(24rem,35rem)] min-[2100px]:gap-6 min-[2100px]:p-6">
       <h1 className="sr-only">{title}</h1>
       {railWide ? (
         <div className="flex min-h-0 flex-col gap-8 overflow-auto">

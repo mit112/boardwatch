@@ -2,6 +2,7 @@
  * The Filtered out page in a real browser. The seeded store has no filtered-out job, so the list
  * and the job's text are answered here; nothing is written.
  */
+import { viaMore } from "./jobs";
 import { expect, test } from "./viewer";
 
 const QUOTE = "must be authorized to work in the United States";
@@ -61,7 +62,7 @@ test("the quote that filtered a job is marked and brought into view, without mov
   );
 
   await page.goto(viewer.url);
-  await page.getByRole("link", { name: "Filtered out", exact: true }).click();
+  await viaMore(page, "Filtered out");
 
   const mark = page.locator("mark", { hasText: QUOTE });
   await expect(mark).toBeVisible();
