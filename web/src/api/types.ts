@@ -229,6 +229,12 @@ export interface QueueRow {
    * evidence of nothing. Optional because a viewer older than the field omits it.
    */
   sponsor_seen?: SponsorSeen | null;
+  /** Whether the employer's visa filings read like a staffing firm's. `null`: no record says. */
+  staffing?: boolean | null;
+  /** The pay range the job lists. `null`: none was found, which is not "unpaid". */
+  pay?: Pay | null;
+  /** The requirements the job's own page lists. `null`: nothing current has read the job. */
+  checks?: CheckCounts | null;
   /**
    * The final gate's BODY-seniority reading: `true` exactly when the judge read the job
    * description as describing a role above the target band.
@@ -315,6 +321,25 @@ export interface QueueRow {
    * closed. Never a hold or a rank. Optional on the wire for the reason `follow_up` is.
    */
   freshness?: Freshness;
+}
+
+export interface Pay {
+  low: number;
+  high: number;
+  period: string;
+  /** The currency sign the job prints. Never converted. */
+  sign: string;
+}
+
+export interface CheckCounts {
+  met: number;
+  /** Not met, or not known. */
+  open: number;
+}
+
+export interface SponsorRecords {
+  /** Why the visa records could not be read, for a profile that needs them, or `null`. */
+  problem: string | null;
 }
 
 export interface Freshness {
@@ -452,6 +477,7 @@ export interface QueueResponse {
   meta?: { reveal_supported: boolean };
   /** Whether routing is set up here. `problem` names a config or ledger that could not be read. */
   apply_routes?: { configured: boolean; problem: string | null };
+  sponsors?: SponsorRecords;
 }
 
 /**

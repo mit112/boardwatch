@@ -781,7 +781,9 @@ declaration; approval is granted on a terminal and used durably.""",
         ("writes files",),
         """Builds `sponsors.json` in the config directory from US DOL LCA disclosure `.xlsx` files,
 streaming them. Counts only H-1B rows with status exactly `Certified`. Opens no store. A record
-means an employer was seen filing; no record never means it does not sponsor.""",
+means an employer was seen filing; no record never means it does not sponsor. A company that posts
+under one name and files under another is joined by a line `posted name = filed name` in
+`sponsor-aliases.txt` beside it.""",
     ),
     # ---- the profile bundle (files under --bundle; no store) --------------------------------
     "profile-bundle init": Entry(
