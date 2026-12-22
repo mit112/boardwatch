@@ -1916,11 +1916,11 @@ def _reject_by_live_text(
 ) -> tuple[list[str], set[int]]:
     """T453's step for one set of probed pages. A fault costs the step and nothing else."""
     try:
-        rejected = reject_by_live_text(engine, settings, ads)
+        rejected, errors = reject_by_live_text(engine, settings, ads)
     except Exception as exc:  # noqa: BLE001 - never mask the run's own outcome
         return [f"live text: not read this run ({type(exc).__name__}: {exc})"], set()
     console.print(f"live text: {len(ads)} page(s) read, {len(rejected)} rejected by the rules")
-    return [], rejected
+    return errors, rejected
 
 
 def _closed_twin_priority(engine: Engine, console: Console) -> frozenset[int]:

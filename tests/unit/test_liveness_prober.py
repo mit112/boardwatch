@@ -1823,3 +1823,34 @@ def test_a_dead_job_gives_no_text(tmp_path: Path) -> None:
     result = _li_prober(tmp_path)(42, LI_VIEW)
 
     assert (result.verdict, result.ad_html) == ("dead", None)
+
+
+@respx.mock
+def test_the_text_a_workday_answer_was_redirected_to_is_not_this_jobs(tmp_path: Path) -> None:
+    other = "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Careers/job/Other_R2"
+    info = {"title": "Engineer", "canApply": True, "jobDescription": "<p>Another ad.</p>"}
+    respx.get(WD_CXS).mock(return_value=httpx.Response(302, headers={"Location": other}))
+    respx.get(other).mock(return_value=httpx.Response(200, json={"jobPostingInfo": info}))
+
+    result = build_prober(_settings(tmp_path))(42, WD_PAGE)
+
+    assert (result.verdict, result.ad_html) == ("alive", None)
+
+
+@respx.mock
+def test_a_night_linkedin_refuses_stops_waiting_until_it_answers(tmp_path: Path) -> None:
+    refused = httpx.Response(429)
+    route = respx.get(LI_GUEST).mock(return_value=refused)
+    probe = _li_prober(tmp_path)
+
+    asked = []
+    for posting_id in range(5):
+        before = route.call_count
+        assert probe(posting_id, LI_VIEW).verdict == "unknown"
+        asked.append(route.call_count - before)
+    assert asked == [4, 4, 4, 1, 1]
+
+    answer = httpx.Response(200, content=_li_body(closed=False))
+    route.mock(side_effect=[answer, refused, answer])
+    assert probe(5, LI_VIEW).verdict == "alive"
+    assert probe(6, LI_VIEW).verdict == "alive"  # patient again: the refusal is waited out

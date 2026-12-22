@@ -38847,12 +38847,14 @@ passing them on the stored one (four are one employer's copies of one ad), and 0
 LinkedIn leads closed within 20 hours of delivery since 11-20, 128 had not been confirmed, 11 had, and 4 cannot be told. 29 of the 36 LinkedIn leads in 3092's slate were unknown. The cause is ours: the guest endpoint answers about 5 quick
 requests, then 429 for 10 to 31 seconds, and the probe asked once. Of 45 such leads asked again, 32 were closed, 4 were removed and 9 were open.
 
-**Choice.** (1) `Liveness.ad_html` carries the ad of a page that answered `alive`: Workday, Greenhouse and LinkedIn by their own answers, any other page only when it was not redirected and holds exactly one `JobPosting`. `pipeline/live_text.py`
+**Choice.** (1) `Liveness.ad_html` carries the ad of a page that answered `alive`: Workday, Greenhouse and LinkedIn by their own answers, any other page only when it holds exactly one `JobPosting`, and none of them after a redirect. `pipeline/live_text.py`
 puts it to the rules for the shortlist and for the death probe's pages. A posting of an unwatched company they reject gets that text as its current version and leaves the slate as `rejected_by_live_text`, its own terminal state.
-(2) The guest endpoint is asked 3 seconds apart, up to 4 times. On 25 leads nobody had asked that day, 25 answered in 72 seconds.
+(2) The guest endpoint is asked 3 seconds apart, up to 4 times, and once after 3 leads in a row were refused. On 25 leads nobody had asked that day, 25 answered in 72 seconds.
 
 **Alternatives.** Preferring a confirmed-open lead in the slate, as T460 proposed (not built: with LinkedIn answering, about 15 unknowns a night are left, most on Indeed, where 5 leads in a month died that fast). Storing every changed text
 (refused: it throws away the judge's reading and sends a built lead to review, and most differences are formatting). A nightly re-read of standing Workday leads (refused: 0 of 19). Hiding an unknown lead (refused by the ticket).
+
+A page that names another job at the same URL is still read (review; kept: it is the page the lead's link opens).
 
 **Consequence.** No new request for the text; the LinkedIn pace adds an estimated 5 to 10 minutes to a nightly that takes 78. The slate can fall under 100 until the dead LinkedIn rows have their second strike and close. A lane that lists a
 posting again can put its older text back; the page is then read again before the job can be delivered. Text the rules newly leave undecided is still delivered on the old reading. A guest 404 still reads `unknown`: 5 were seen among 70 leads.

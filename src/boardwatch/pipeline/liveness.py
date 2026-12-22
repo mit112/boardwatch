@@ -99,6 +99,9 @@ _DIRECT_PAGE_GONE = frozenset({410})
 # T460). At this pace with this many tries 25 of 25 answered.
 _LINKEDIN_GUEST_DELAY_SECONDS = 3.0
 _LINKEDIN_GUEST_ATTEMPTS = 4
+# After this many leads in a row were refused on every try, waiting is not working: each later one
+# is asked once, until one answers. Without it a night LinkedIn refuses would wait on 200 leads.
+_LINKEDIN_REFUSED_IN_A_ROW = 3
 
 
 def _with_ad(
@@ -257,6 +260,7 @@ def build_prober(
     linkedin_fetcher = Fetcher(
         settings.model_copy(update={"retry_attempts": _LINKEDIN_GUEST_ATTEMPTS})
     )
+    linkedin_refused = 0
     ask_linkedin_guest = asks_linkedin_guest(settings)
 
     def probe_workday(posting_id: int, cxs_url: str) -> Liveness:
@@ -271,6 +275,8 @@ def build_prober(
         except Exception as exc:  # noqa: BLE001 - any transport fault is `unknown`, never `dead`
             return verdict_for_failure(posting_id, None, f"{type(exc).__name__}: {exc}")
         verdict = verdict_for_workday_cxs(posting_id, result.status_code, result.content)
+        if moved(result.final_url, cxs_url):  # the verdict stands; the text may be another job's
+            return verdict
         return _with_ad(verdict, result.content, _workday_ad)
 
     def probe_oracle(posting_id: int, details_url: str) -> Liveness:
@@ -302,11 +308,15 @@ def build_prober(
         )
 
     def probe_linkedin(posting_id: int, guest_url: str) -> Liveness:
+        nonlocal linkedin_refused
+        patient = linkedin_refused < _LINKEDIN_REFUSED_IN_A_ROW
         try:
-            result = linkedin_fetcher.get(
+            result = (linkedin_fetcher if patient else fetcher).get(
                 guest_url, min_host_delay=_LINKEDIN_GUEST_DELAY_SECONDS
             )
         except FetchFailure as exc:
+            # A 404 is LinkedIn answering; a 429, a 999 or no answer at all is not.
+            linkedin_refused = 0 if exc.status_code in GONE_STATUSES else linkedin_refused + 1
             if exc.status_code is None:
                 verdict = verdict_for_failure(posting_id, None, str(exc))
             else:
@@ -318,6 +328,7 @@ def build_prober(
         except Exception as exc:  # noqa: BLE001 - any transport fault is `unknown`, never `dead`
             verdict = verdict_for_failure(posting_id, None, f"{type(exc).__name__}: {exc}")
             return replace(verdict, linkedin_guest=LinkedInGuestObservation(None))
+        linkedin_refused = 0
         moved = bool(result.final_url) and urlsplit(result.final_url)[:3] != urlsplit(guest_url)[:3]
         verdict = verdict_for_linkedin_guest(
             posting_id, result.status_code, result.content, redirected=moved

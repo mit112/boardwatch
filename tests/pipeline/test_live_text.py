@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 from boardwatch.core.liveness import Liveness
 from boardwatch.core.settings import load_settings
 from boardwatch.eligibility.facts import Facts
+from boardwatch.pipeline import live_text
 from boardwatch.pipeline.live_text import reject_by_live_text
 from boardwatch.store import tables
 from boardwatch.store.db import get_engine
@@ -59,7 +60,11 @@ def _bodies(data_dir: Path, ids: list[int]) -> list[str]:
 
 
 def _reject(data_dir: Path, ads: dict[int, str]) -> set[int]:
-    return reject_by_live_text(get_engine(data_dir), load_settings(data_dir=data_dir), ads)
+    rejected, errors = reject_by_live_text(
+        get_engine(data_dir), load_settings(data_dir=data_dir), ads
+    )
+    assert errors == []
+    return rejected
 
 
 def _shortlist_only(data_dir: Path, out_root: Path, top_n: int, prober):  # type: ignore[no-untyped-def]
@@ -173,3 +178,33 @@ def test_the_death_probes_pages_are_read_before_the_same_runs_eligibility_pass(
     assert summary.live_text_swept == 1
     assert summary.live_text_rejected_ids == []  # never shortlisted: the pass read the new text
     assert summary.shortlist is not None and summary.shortlist.shortlisted == 0
+
+
+def test_an_aggregators_page_is_ignored(env: Path) -> None:
+    """The quarantine would withhold this body, so no verdict would ever follow the rejection."""
+    ids = _with_one_year(env, 1)
+    page = REFUSED + "<p>Apply on employer site</p><p>H1B sponsor likely</p>"
+
+    assert _reject(env, {ids[0]: page}) == set()
+    assert _bodies(env, ids) == [BODY]
+
+
+def test_one_postings_fault_does_not_lose_the_rejections_around_it(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _with_one_year(env, 3)
+    store = live_text.apply_refetched
+
+    def failing(engine, raw, company_id, source_url):  # type: ignore[no-untyped-def]
+        if raw.provider_posting_id == "p-1":
+            raise OSError("disk")
+        return store(engine, raw, company_id, source_url)
+
+    monkeypatch.setattr(live_text, "apply_refetched", failing)
+
+    rejected, errors = reject_by_live_text(
+        get_engine(env), load_settings(data_dir=env), dict.fromkeys(ids, REFUSED)
+    )
+
+    assert rejected == {ids[0], ids[2]}
+    assert len(errors) == 1 and str(ids[1]) in errors[0]

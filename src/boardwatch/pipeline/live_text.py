@@ -31,7 +31,7 @@ from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.engine import evaluate
 from boardwatch.eligibility.facts import parse_policy
 from boardwatch.eligibility.preflight import engine_facts
-from boardwatch.lanes.quality import assess_body
+from boardwatch.lanes.quality import assess_body, is_employer_body
 from boardwatch.rank.location_gate import resolve_countries
 from boardwatch.scan.apply import apply_refetched
 from boardwatch.store.param_chunks import id_chunks
@@ -39,13 +39,20 @@ from boardwatch.store.queries import get_profile
 from boardwatch.store.tables import companies, postings
 
 
-def reject_by_live_text(engine: Engine, settings: Settings, ads: Mapping[int, str]) -> set[int]:
-    """Store the live text of each unwatched posting the rules reject on it; return those ids.
+def reject_by_live_text(
+    engine: Engine, settings: Settings, ads: Mapping[int, str]
+) -> tuple[set[int], list[str]]:
+    """Store the live text of each unwatched posting the rules reject on it; return those ids and
+    one line per posting that could not be read or stored.
 
     `ads` is posting id -> the ad's HTML (`Liveness.ad_html`). Text that fails the lanes' own body
-    check, or that is the text already stored, is ignored."""
+    check, that the quarantine would withhold as an aggregator's page (no verdict would ever follow
+    it), or that is the text already stored, is ignored.
+
+    One posting's fault is its own: each store is its own commit, so a rejection already stored has
+    to reach the caller whatever happens to the next posting."""
     if not ads:
-        return set()
+        return set(), []
     with engine.connect() as conn:
         profile = get_profile(conn)
         rows = [
@@ -66,38 +73,47 @@ def reject_by_live_text(engine: Engine, settings: Settings, ads: Mapping[int, st
             )
         ]
     if profile is None:
-        return set()
+        return set(), []
     facts = engine_facts(profile.eligibility_facts_json, settings.config_dir)
     policy = parse_policy(profile.eligibility_policy_json)
     catalog = load_rules(settings.config_dir)
     rejected: set[int] = set()
+    errors: list[str] = []
     for row in rows:
-        text, unreadable = assess_body(ads[int(row.id)], title=str(row.title))
-        if unreadable is not None or content_hash(text) == row.content_hash:
+        posting_id = int(row.id)
+        try:
+            text, unreadable = assess_body(ads[posting_id], title=str(row.title))
+            if (
+                unreadable is not None
+                or not is_employer_body(text)
+                or content_hash(text) == row.content_hash
+            ):
+                continue
+            locations = list(row.locations_json or [])
+            result = evaluate(text, facts, policy, catalog, resolve_countries(locations))
+            if result.verdict != "ineligible":
+                continue
+            url = str(row.url or "")
+            apply_refetched(
+                engine,
+                RawPosting(
+                    provider_posting_id=str(row.provider_posting_id),
+                    title=str(row.title),
+                    url=url,
+                    locations=locations,
+                    body_text=text,
+                    raw_json={},
+                    # The page is read for its text alone; every other column stays the lane's.
+                    secondhand=CONVERGED_SECONDHAND - {"body_text"},
+                ),
+                int(row.company_id),
+                url,
+            )
+        except Exception as exc:  # noqa: BLE001 - see the docstring
+            errors.append(f"live text: posting {posting_id} not read ({type(exc).__name__}: {exc})")
             continue
-        locations = list(row.locations_json or [])
-        if evaluate(
-            text, facts, policy, catalog, resolve_countries(locations)
-        ).verdict != "ineligible":
-            continue
-        url = str(row.url or "")
-        apply_refetched(
-            engine,
-            RawPosting(
-                provider_posting_id=str(row.provider_posting_id),
-                title=str(row.title),
-                url=url,
-                locations=locations,
-                body_text=text,
-                raw_json={},
-                # The page is read for its text alone; every other column stays the lane's.
-                secondhand=CONVERGED_SECONDHAND - {"body_text"},
-            ),
-            int(row.company_id),
-            url,
-        )
-        rejected.add(int(row.id))
-    return rejected
+        rejected.add(posting_id)
+    return rejected, errors
 
 
 __all__ = ["reject_by_live_text"]
