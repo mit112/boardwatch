@@ -8,6 +8,9 @@ import type { ApplyPlace, Size } from "./viewChoices";
  * this page, the employer's page could send boardwatch itself elsewhere through `opener`. So it is
  * opened from an empty hidden frame, and all its `opener` reaches is that frame. Tested both ways.
  *
+ * The frame has to be there before the press. A press lets the page and the frames it already has
+ * open a window; one made during the press may not, and the browser blocks what it opens.
+ *
  * A site that cuts the link to its opener (COOP `same-origin`) makes the handle read closed, so the
  * next job opens a new window.
  */
@@ -27,6 +30,11 @@ function opener(): Window {
     document.body.append(frame);
   }
   return frame.contentWindow ?? window;
+}
+
+/** Make the frame, before any press. */
+export function readyForms(): void {
+  opener();
 }
 
 function newTab(url: string): void {

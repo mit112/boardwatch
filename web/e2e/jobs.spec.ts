@@ -212,6 +212,16 @@ test("the form opens beside, is used again, and cannot steer this page", async (
   }
 });
 
+test("the frame the form is opened from is there before the first press", async ({ page, viewer }) => {
+  // Made during the press, it may open nothing: Ardia blocked the first form of every page load. This
+  // browser blocks no window, so it can only show the frame in place.
+  await openJobs(page, viewer);
+  await expect(page.locator("body > iframe")).toHaveCount(1);
+  await page.keyboard.press("o");
+  await expect(page.getByRole("button", { name: "I applied" })).toBeVisible();
+  await expect(page.locator("body > iframe")).toHaveCount(1);
+});
+
 test("a javascript: link opens nothing and runs nothing", async ({ page, viewer }) => {
   const dialogs: string[] = [];
   page.on("dialog", (dialog) => {

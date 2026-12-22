@@ -29,7 +29,7 @@ import { errorMessage } from "../lib/errorMessage";
 import { isoDaysFromToday } from "../lib/format";
 import { jobs as countOf, nice, payWords } from "../lib/jobWords";
 import { keep, readKept } from "../lib/kept";
-import { openForm } from "../lib/openForm";
+import { openForm, readyForms } from "../lib/openForm";
 import {
   POOLS,
   after,
@@ -411,6 +411,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
   /* ------------------------------------------------------------------------------------- the keys */
 
   useEffect(settleFirst, []);
+  useEffect(readyForms, []);
   const onKey = useRef<(event: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
     onKey.current = (event) => {
