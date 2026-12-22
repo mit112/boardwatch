@@ -102,6 +102,7 @@ STAYS_HIDDEN = [
     # Made up: the span is a trial's phase; a manager; an internship; another exclusion.
     "Software Engineer II, Phase I/II Trials",
     "Engineering Manager I/II",
+    "Data Science Manager I/II",
     "Software Engineering Intern I/II",
     "Security Engineer I/II",
 ]

@@ -307,7 +307,7 @@ def entry_beats_level(title: str, tier: FieldTier) -> bool:
         if people and re.search(rf"\b(?:{people})\b", part, re.IGNORECASE) and (
             re.match(rf"(?:{people})\b", part, re.IGNORECASE)
             or _ROLE_TOKEN.search(part) is not None
-            or any(is_level_word(token, tier) for token in part.split())
+            or any(is_level_word(token, tier) for token in re.findall(r"\w+", part))
         ):
             return False
     return True
