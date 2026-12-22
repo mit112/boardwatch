@@ -120,6 +120,7 @@ from boardwatch.pipeline.funnel_writer import (
     read_execution_provenance,
     read_run_identity,
 )
+from boardwatch.pipeline.live_text import reject_by_live_text
 from boardwatch.pipeline.liveness import LivenessProber, asks_linkedin_guest, check_leads
 from boardwatch.pipeline.local_twin import find_closed_twin_wrappers, record_local_twins
 from boardwatch.pipeline.on_disk_links import drain_grnh_seeds, record_on_disk_links
@@ -612,6 +613,11 @@ class PipelineSummary:
     # The postings withheld as gone, kept by ID rather than by count so the cohort guard can
     # reconcile SETS. They are not tailor failures and not leads; they never entered the loop.
     dead_lead_ids: list[int] = field(default_factory=list)
+    # T453: shortlisted postings the rules reject on the text their live page carries today. Its own
+    # terminal state, never folded into `dead_lead_ids`: the job is open. `swept` counts the ones
+    # the death probe's pages gave, which were on nobody's shortlist. None when nothing was probed.
+    live_text_rejected_ids: list[int] = field(default_factory=list)
+    live_text_swept: int | None = None
     # P5a — the run-scoped projection verdict. Decided by the `--project` preflight, and re-decided
     # only if a RUN-SCOPED cause surfaces later inside the per-lead loop: `select()` raises
     # `PINNED_SET_COMPILE_FAILED`, `PINNED_SET_EXCEEDS_BUDGET` and `COMPILE_INFRASTRUCTURE_FAILURE`
@@ -1905,6 +1911,18 @@ def _record_probed_links(
     return [], links
 
 
+def _reject_by_live_text(
+    engine: Engine, settings: Settings, ads: Mapping[int, str], console: Console
+) -> tuple[list[str], set[int]]:
+    """T453's step for one set of probed pages. A fault costs the step and nothing else."""
+    try:
+        rejected, errors = reject_by_live_text(engine, settings, ads)
+    except Exception as exc:  # noqa: BLE001 - never mask the run's own outcome
+        return [f"live text: not read this run ({type(exc).__name__}: {exc})"], set()
+    console.print(f"live text: {len(ads)} page(s) read, {len(rejected)} rejected by the rules")
+    return errors, rejected
+
+
 def _closed_twin_priority(engine: Engine, console: Console) -> frozenset[int]:
     """The standing wrappers whose only employer twin is closed (D-691).
 
@@ -2348,6 +2366,7 @@ def _zero_output_guard(
     duplicate_this_run: int = 0,
     dead_this_run: int = 0,
     gate_rejected_this_run: int = 0,
+    live_text_rejected_this_run: int = 0,
 ) -> str | None:
     """P3 item 5 (B5) — 0 leads is provably right IFF every candidate THIS run judged
     (`eligible`/`uncertain`) was either delivered or honestly SUPPRESSED (already built/skipped/
@@ -2375,7 +2394,10 @@ def _zero_output_guard(
     the caller CONSTRUCTS disjointness by removing the dead ids rather than arguing it, because
     these are counts and an overlap would be subtracted twice and underflow.
 
-    `unexplained` is what is left after subtracting all five; a negative value is a counting bug
+    A lead the rules rejected on its live page (T453) is the sixth, for the gate's reason, and is
+    disjoint from the rest: it was `alive`, and it left the slate before the gate saw it.
+
+    `unexplained` is what is left after subtracting all six; a negative value is a counting bug
     and raises `ZeroOutputReconciliationError` rather than being silently clamped to 0.
     """
     unexplained = (
@@ -2385,12 +2407,13 @@ def _zero_output_guard(
         - duplicate_this_run
         - dead_this_run
         - gate_rejected_this_run
+        - live_text_rejected_this_run
     )
     if unexplained < 0:
         raise ZeroOutputReconciliationError(
             f"run-scoped suppression twins ({handled_this_run}+{applied_this_run}+"
-            f"{duplicate_this_run}+{dead_this_run}+{gate_rejected_this_run}) exceed candidates "
-            f"judged this run "
+            f"{duplicate_this_run}+{dead_this_run}+{gate_rejected_this_run}+"
+            f"{live_text_rejected_this_run}) exceed candidates judged this run "
             f"({candidate_judged_this_run})"
         )
     if unexplained > 0:
@@ -3022,10 +3045,18 @@ def _run_pipeline_leased(
             # D-691: a wrapper whose only employer twin is closed is a suspicion worth asking
             # about first, never a close. The probe's own evidence decides, below.
             priority_ids = _closed_twin_priority(engine, console)
+            swept_ads: dict[int, str] = {}
+
+            def reading_ads(posting_id: int, url: str) -> Liveness:
+                result = liveness_prober(posting_id, url)
+                if result.ad_html is not None:
+                    swept_ads[posting_id] = result.ad_html
+                return result
+
             try:
                 summary.death_probe = sweep_unwatched_deaths(
                     engine,
-                    prober=liveness_prober,
+                    prober=reading_ads,
                     listing_prober=listing_prober,
                     run_id=run_id,
                     budget=settings.death_probe_budget,
@@ -3063,6 +3094,11 @@ def _run_pipeline_leased(
                     f"unknown, {probe.closed_by_listing} closed "
                     f"({probe.companies_refused} refused by budget)"
                 )
+            # Before the eligibility pass below, which reads the stored text in this same run.
+            live_errors, swept = _reject_by_live_text(engine, settings, swept_ads, console)
+            summary.live_text_swept = len(swept)
+            stage_errors.extend(live_errors)
+            summary.errors.extend(live_errors)
         clock.mark("death_probe")
 
         console.print("[bold]eligibility[/bold]")
@@ -3209,6 +3245,7 @@ def _run_pipeline_leased(
             posting.posting_id: rank for rank, posting in enumerate(ranked.visible, start=1)
         }
         dead_job_ids: set[int] = set()
+        live_text_job_ids: set[int] = set()
         if liveness_prober is not None:
             results = check_leads(
                 engine, [p.posting_id for p in leads], prober=liveness_prober, console=console
@@ -3247,6 +3284,20 @@ def _run_pipeline_leased(
                         f"liveness strikes: {strikes.struck} struck, {strikes.closed} closed, "
                         f"{strikes.cleared} cleared"
                     )
+            live_errors, rewritten = _reject_by_live_text(
+                engine,
+                settings,
+                {pid: r.ad_html for pid, r in results.items() if r.ad_html is not None},
+                console,
+            )
+            stage_errors.extend(live_errors)
+            summary.errors.extend(live_errors)
+            if rewritten:
+                summary.live_text_rejected_ids = sorted(rewritten)
+                leads = [p for p in leads if p.posting_id not in rewritten]
+                # Presented to nobody, so no `seen` row, as for a dead lead below.
+                with engine.connect() as anchor_conn:
+                    live_text_job_ids = set(job_anchors(anchor_conn, sorted(rewritten)).values())
             dead_ids = {pid for pid, r in results.items() if r.withholds}
             if dead_ids:
                 summary.dead_lead_ids.extend(sorted(dead_ids))
@@ -3739,6 +3790,7 @@ def _run_pipeline_leased(
         # entered the tailor loop, so counting it as a render failure would report a working
         # judge as a broken résumé path.
         renderable = (shortlisted - len(summary.dead_lead_ids) - len(summary.gate_excluded_ids)
+                      - len(summary.live_text_rejected_ids)
                       - len(summary.execution_deferred_ids))
         # A projected lead that never reached `run_tailor` is counted here and NOT subtracted from
         # `renderable`, deliberately: it was renderable, and a run that produced nothing from a
@@ -3789,6 +3841,7 @@ def _run_pipeline_leased(
                 duplicate_this_run=ranked.hidden_duplicate_this_run,
                 dead_this_run=dead_this_run,
                 gate_rejected_this_run=gate_rejected_this_run,
+                live_text_rejected_this_run=len(set(summary.live_text_rejected_ids) & judged),
             )
 
         # P3 item 9 — cohort completeness. Every SHORTLISTED candidate (`ranked.visible`, which
@@ -3810,6 +3863,7 @@ def _run_pipeline_leased(
             visible_ids = (
                 frozenset(posting.posting_id for posting in ranked.visible)
                 - frozenset(summary.dead_lead_ids)
+                - frozenset(summary.live_text_rejected_ids)
                 - frozenset(summary.projection_failed_ids)
                 - frozenset(summary.gate_excluded_ids)
                 - beyond_slate_ids
@@ -3868,6 +3922,7 @@ def _run_pipeline_leased(
                 job_id
                 for job_id in ranked.surfaced_job_ids
                 if job_id not in dead_job_ids
+                and job_id not in live_text_job_ids
                 and job_id not in beyond_slate_job_ids
                 and job_id not in fresh_failed_job_ids
                 and job_id not in {admitted_jobs[p] for p in summary.execution_deferred_ids
@@ -5000,6 +5055,10 @@ def _emit_funnel(
             struck=summary.liveness_struck,
             closed=summary.liveness_closed,
             strikes_cleared=summary.liveness_strikes_cleared,
+            rejected_by_live_text=(
+                None if summary.liveness_checked is None else len(summary.live_text_rejected_ids)
+            ),
+            swept_by_live_text=summary.live_text_swept,
         ),
         # D-325. `None` when the sweep did not run — never a block of zeros.
         death_probe=summary.death_probe,
@@ -5095,6 +5154,7 @@ def _emit_funnel(
             gate_armed=settings.gate.enabled,
             projection_ran=summary.projection_availability is not None,
             dead_ids=summary.dead_lead_ids,
+            live_text_ids=summary.live_text_rejected_ids,
             gate_excluded_ids=summary.gate_excluded_ids,
             beyond_slate_ids=summary.beyond_slate_ids,
             execution_deferred_ids=summary.execution_deferred_ids,

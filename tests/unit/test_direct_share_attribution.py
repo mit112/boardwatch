@@ -452,7 +452,8 @@ def _attribute(ids: dict[str, int], tally: DirectShareTally, **overrides: object
 
     kwargs: dict[str, object] = dict(
         liveness_ran=True, gate_armed=True, projection_ran=True,
-        dead_ids=of("dead"), gate_excluded_ids=of("gate"), beyond_slate_ids=of("beyond"),
+        dead_ids=of("dead"), live_text_ids=[], gate_excluded_ids=of("gate"),
+        beyond_slate_ids=of("beyond"),
         execution_deferred_ids=of("deferred"), projection_failed_ids=of("projection"),
         tailor_failed_ids=of("tailoring"),
         delivered={ids[n]: n == "a2n2" for n in RUN_FATES["delivered"]},
@@ -477,7 +478,8 @@ def test_attribution_files_every_lead_under_its_tier_route_and_step(env: Path) -
         "hidden_duplicate": 1, "hidden_handled": 2, "hidden_applied": 1, "hidden_lane_copy": 2,
         "hidden_dormant_board": 0,
         "hidden_requisition_twin": 1, "hidden_slate_cap": 1, "hidden_cluster_cap": 1,
-        "hidden_application_limit": 0, "capped_by_top_n": 0, "withheld_not_live": 1, "gate_rejected": 1, "beyond_slate": 0,
+        "hidden_application_limit": 0, "capped_by_top_n": 0, "withheld_not_live": 1, "rejected_by_live_text": 0,
+        "gate_rejected": 1, "beyond_slate": 0,
         "execution_deferred": 1, "projection_failed": 0, "tailor_failed": 0,
     }
     # Tier 2, other: 17 entered = 11 removed (9 by the ranker, c2n1 projection, d2n1 tailoring)
@@ -488,7 +490,8 @@ def test_attribution_files_every_lead_under_its_tier_route_and_step(env: Path) -
         "hidden_duplicate": 1, "hidden_handled": 3, "hidden_applied": 1, "hidden_lane_copy": 1,
         "hidden_dormant_board": 0,
         "hidden_requisition_twin": 1, "hidden_slate_cap": 1, "hidden_cluster_cap": 1,
-        "hidden_application_limit": 0, "capped_by_top_n": 0, "withheld_not_live": 0, "gate_rejected": 0, "beyond_slate": 0,
+        "hidden_application_limit": 0, "capped_by_top_n": 0, "withheld_not_live": 0, "rejected_by_live_text": 0,
+        "gate_rejected": 0, "beyond_slate": 0,
         "execution_deferred": 0, "projection_failed": 1, "tailor_failed": 1,
     }
     # Tier 3, direct: 5 = handled 1 + cut 2 + beyond the slate 1 + delivered t3d1.
@@ -564,7 +567,7 @@ def test_offsetting_errors_do_not_cancel_in_the_remainder() -> None:
     tally.removed[(2, True, "hidden_handled")] = 2
     report = attribute(
         tally, liveness_ran=True, gate_armed=False, projection_ran=False, dead_ids=[],
-        gate_excluded_ids=[], beyond_slate_ids=[], execution_deferred_ids=[],
+        live_text_ids=[], gate_excluded_ids=[], beyond_slate_ids=[], execution_deferred_ids=[],
         projection_failed_ids=[], tailor_failed_ids=[], delivered={},
     )
     assert report.tiers[2].direct.unaccounted == -1
@@ -607,7 +610,7 @@ def test_attribution_of_an_unarmed_or_missing_tally_is_not_counts() -> None:
 
     common = dict(
         liveness_ran=True, gate_armed=True, projection_ran=True, dead_ids=[],
-        gate_excluded_ids=[], beyond_slate_ids=[], execution_deferred_ids=[],
+        live_text_ids=[], gate_excluded_ids=[], beyond_slate_ids=[], execution_deferred_ids=[],
         projection_failed_ids=[], tailor_failed_ids=[], delivered={},
     )
     off = attribute(DirectShareTally.off(0.0), **common)  # type: ignore[arg-type]
@@ -735,6 +738,7 @@ def test_the_funnel_cross_checks_every_step_against_its_own_counter(env: Path) -
         "direct_share:hidden_application_limit": (0, 0),
         "direct_share:capped_by_top_n": (6, 6),   # 4 cut by the ranker + 2 beyond the slate
         "direct_share:withheld_not_live": (2, 2),
+        "direct_share:rejected_by_live_text": (0, 0),
         "direct_share:gate_rejected": (1, 1),
         "direct_share:execution_deferred": (1, 1),
         "direct_share:projection_failed": (1, 1),
@@ -776,6 +780,11 @@ def test_a_regression_in_any_counter_shows_as_a_named_disagreement(env: Path) ->
         "direct_share:capped_by_top_n": dict(
             shortlist=replace(shortlist, hidden_below_cutoff=7)
         ),
+        "direct_share:rejected_by_live_text": dict(
+            liveness=type(base.liveness)(
+                checked=16, dead=2, unknown=0, rejected_by_live_text=1
+            )
+        ),
         "direct_share:withheld_not_live": dict(
             liveness=type(base.liveness)(checked=16, dead=3, unknown=0)
         ),
@@ -809,7 +818,7 @@ def test_no_checks_unless_the_share_was_measured(env: Path) -> None:
 
     common = dict(
         liveness_ran=True, gate_armed=True, projection_ran=True, dead_ids=[],
-        gate_excluded_ids=[], beyond_slate_ids=[], execution_deferred_ids=[],
+        live_text_ids=[], gate_excluded_ids=[], beyond_slate_ids=[], execution_deferred_ids=[],
         projection_failed_ids=[], tailor_failed_ids=[], delivered={},
     )
     for report in (None, attribute(off, **common), not_measured("x")):  # type: ignore[arg-type]
@@ -834,7 +843,7 @@ def test_the_json_section_and_the_markdown_for_the_fixture(env: Path) -> None:
                 "hidden_duplicate": 1, "hidden_handled": 3, "hidden_applied": 1,
                 "hidden_lane_copy": 2, "hidden_dormant_board": 0, "hidden_requisition_twin": 1, "hidden_slate_cap": 1,
                 "hidden_cluster_cap": 1, "hidden_application_limit": 0, "capped_by_top_n": 2,
-                "withheld_not_live": 1,
+                "withheld_not_live": 1, "rejected_by_live_text": 0,
                 "gate_rejected": 1, "beyond_slate": 1, "execution_deferred": 1,
                 "projection_failed": 0, "tailor_failed": 0,
             },
@@ -846,7 +855,7 @@ def test_the_json_section_and_the_markdown_for_the_fixture(env: Path) -> None:
                 "hidden_duplicate": 1, "hidden_handled": 3, "hidden_applied": 2,
                 "hidden_lane_copy": 1, "hidden_dormant_board": 0, "hidden_requisition_twin": 1, "hidden_slate_cap": 1,
                 "hidden_cluster_cap": 1, "hidden_application_limit": 0, "capped_by_top_n": 2,
-                "withheld_not_live": 1,
+                "withheld_not_live": 1, "rejected_by_live_text": 0,
                 "gate_rejected": 0, "beyond_slate": 1, "execution_deferred": 0,
                 "projection_failed": 1, "tailor_failed": 1,
             },
@@ -883,7 +892,7 @@ def test_markdown_says_off_inert_and_not_measured_in_words(env: Path) -> None:
 
     common = dict(
         liveness_ran=True, gate_armed=True, projection_ran=True, dead_ids=[],
-        gate_excluded_ids=[], beyond_slate_ids=[], execution_deferred_ids=[],
+        live_text_ids=[], gate_excluded_ids=[], beyond_slate_ids=[], execution_deferred_ids=[],
         projection_failed_ids=[], tailor_failed_ids=[], delivered={},
     )
     off = "\n".join(direct_share_lines(attribute(DirectShareTally.off(0.0), **common)))  # type: ignore[arg-type]

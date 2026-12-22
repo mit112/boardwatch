@@ -49,6 +49,7 @@ RANKER_STEPS: tuple[str, ...] = (
 #: Steps the runner applies to a lead that survived the ranker, in order.
 RUN_STEPS: tuple[str, ...] = (
     "withheld_not_live",
+    "rejected_by_live_text",
     "gate_rejected",
     "beyond_slate",
     "execution_deferred",
@@ -226,6 +227,7 @@ def attribute(
     gate_armed: bool,
     projection_ran: bool,
     dead_ids: Iterable[int],
+    live_text_ids: Iterable[int],
     gate_excluded_ids: Iterable[int],
     beyond_slate_ids: Iterable[int],
     execution_deferred_ids: Iterable[int],
@@ -255,13 +257,14 @@ def attribute(
     steps = tuple(
         step for step in STEPS
         if not (
-            (step == "withheld_not_live" and not liveness_ran)
+            (step in ("withheld_not_live", "rejected_by_live_text") and not liveness_ran)
             or (step == "gate_rejected" and not gate_armed)
             or (step == "projection_failed" and not projection_ran)
         )
     )
     run_fates: list[tuple[str, frozenset[int]]] = [
         ("withheld_not_live", frozenset(dead_ids)),
+        ("rejected_by_live_text", frozenset(live_text_ids)),
         ("gate_rejected", frozenset(gate_excluded_ids)),
         ("beyond_slate", frozenset(beyond_slate_ids)),
         ("execution_deferred", frozenset(execution_deferred_ids)),

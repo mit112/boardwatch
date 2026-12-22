@@ -236,7 +236,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -536,7 +536,14 @@ def seed_identity(url: str, seed_id: int) -> SeedPosting:
 
 
 def job_posting(page_html: str) -> dict[str, Any]:
-    """The `JobPosting` object out of the page's `application/ld+json` blocks.
+    """The page's first `JobPosting` object."""
+    for posting in job_postings(page_html):
+        return posting
+    raise NoJobPosting("no schema.org JobPosting block in the page")
+
+
+def job_postings(page_html: str) -> Iterator[dict[str, Any]]:
+    """Every `JobPosting` object out of the page's `application/ld+json` blocks.
 
     Parsed with selectolax rather than a regex over the page, for the reason
     `hiringcafe.parse_search_page` records: a JSON string value may contain `</script>`, and a
@@ -554,8 +561,7 @@ def job_posting(page_html: str) -> dict[str, Any]:
             types = candidate.get("@type")
             names = types if isinstance(types, list) else [types]
             if "JobPosting" in names:
-                return candidate
-    raise NoJobPosting("no schema.org JobPosting block in the page")
+                yield candidate
 
 
 def _ld_objects(payload: Any) -> list[dict[str, Any]]:

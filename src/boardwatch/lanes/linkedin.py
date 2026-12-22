@@ -570,7 +570,7 @@ class LinkedInLane:
         except FetchFailure as exc:
             tally.record(_failure_outcome(exc))
             return None
-        body_text, rejection = assess_body(_description(result.content), title=card.title)
+        body_text, rejection = assess_body(description_html(result.content), title=card.title)
         if rejection is not None:
             tally.record(rejection.outcome)
             return None
@@ -629,7 +629,7 @@ def _raw_posting(card: SearchCard, *, body_text: str) -> RawPosting:
     )
 
 
-def _description(content: bytes) -> str:
+def description_html(content: bytes) -> str:
     """The `.show-more-less-html__markup` body -- the field the search omits.
 
     `Node.html` is the div's OUTER HTML (the wrapper div included), which is harmless here: it is
