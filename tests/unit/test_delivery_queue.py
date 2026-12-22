@@ -1094,7 +1094,8 @@ def test_a_posting_with_no_jd_body_writes_no_description_file(
 def test_a_live_quarantine_withholds_only_the_job_description_file(
     engine: Engine, root: Path, apps: Path
 ) -> None:
-    """A live body quarantine is a JD absence, not a lead absence."""
+    """A live body quarantine is a JD absence, not a lead absence. Nothing readable backs a verdict,
+    so the lead waits under review and not in the blind-apply lane (T458)."""
     with engine.begin() as conn:
         posting_id, _job = _deliver(conn, apps, "quarantined")
         _quarantine_version(conn, posting_id)
@@ -1103,7 +1104,7 @@ def test_a_live_quarantine_withholds_only_the_job_description_file(
         report = sync_queue(conn, root=root, owner_name=OWNER)
 
     assert (report.created, report.failed) == (1, 0)
-    folder = _sole_folder(root)
+    folder = _sole_folder(root / REVIEW_DIR)
     assert not (folder / JD_FILE).exists()
     details = _details(folder)
     assert details["job_description_file"] is None
@@ -1122,7 +1123,7 @@ def test_a_quarantined_lead_still_has_its_pdf_and_apply_link(
         report = sync_queue(conn, root=root, owner_name=OWNER)
 
     assert (report.created, report.failed) == (1, 0)
-    folder = _sole_folder(root)
+    folder = _sole_folder(root / REVIEW_DIR)
     pdfs = list(folder.glob("*.pdf"))
     assert len(pdfs) == 1
     assert pdfs[0].read_bytes().startswith(b"%PDF-1.7\nquarantined-lead")

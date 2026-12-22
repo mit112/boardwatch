@@ -26,6 +26,7 @@ from boardwatch.eligibility.final_gate import (
 )
 from boardwatch.eligibility.oracle import is_allowed_reason
 from boardwatch.store.param_chunks import id_chunks
+from boardwatch.store.quarantine_queries import held_version_ids
 from boardwatch.store.tables import (
     eligibility_evaluations,
     eligibility_inputs,
@@ -57,10 +58,17 @@ def current_evaluations_chunked(
 
     Chunk-then-merge is exact: the engine's read is a per-posting-version lookup with no
     aggregate, so the union over chunks is the un-chunked result.
+
+    **A withheld version has no current evaluation (T458).** One stored before the body check
+    learned to recognise its text was read from that same text, so serving it could hide a real
+    job. Every deterministic read comes through here and every gate read through
+    `_latest_gate_rows`, which drops them too; the rows themselves stay for audit.
     """
     out: dict[int, tuple[int, str]] = {}
     for chunk in id_chunks(posting_version_ids):
-        out.update(current_evaluations(conn, chunk, profile_hash, rules_hash))
+        held = held_version_ids(conn, chunk)
+        readable = [vid for vid in chunk if vid not in held]
+        out.update(current_evaluations(conn, readable, profile_hash, rules_hash))
     return out
 
 
@@ -414,34 +422,12 @@ def current_gate_seniority(
             and_(~recorded, func.json_extract(raw, "$.facts_key") == gate_facts_key(facts)),
         ),
     ]
-    reading_by_version: dict[int, str] = {}
-    for chunk in id_chunks(posting_version_ids):
-        latest = (
-            select(eligibility_inputs.c.posting_version_id,
-                   func.max(eligibility_evaluations.c.id).label("eid"))
-            .join(eligibility_inputs, eligibility_evaluations.c.input_id == eligibility_inputs.c.id)
-            .where(eligibility_inputs.c.posting_version_id.in_(chunk), *scope)
-            .group_by(eligibility_inputs.c.posting_version_id)
-            .subquery()
-        )
-        rows = conn.execute(
-            select(
-                eligibility_inputs.c.posting_version_id,
-                eligibility_evaluations.c.raw_output_json,
-            )
-            .join(latest, eligibility_evaluations.c.id == latest.c.eid)
-            .join(eligibility_inputs, eligibility_evaluations.c.input_id == eligibility_inputs.c.id)
-        ).all()
-        for row in rows:
-            raw_output = row.raw_output_json
-            gate = raw_output.get("gate_verdict") if isinstance(raw_output, dict) else None
-            value = gate.get("seniority_fit") if isinstance(gate, dict) else None
-            reading_by_version[int(row.posting_version_id)] = (
-                str(value) if value in {"yes", "no", "unclear"} else "unclear"
-            )
-    v2p = _posting_by_version(conn, posting_version_ids)
-    return {v2p[vid]: reading
-            for vid, reading in reading_by_version.items() if vid in v2p}
+    readings: dict[int, str] = {}
+    for posting_id, (_, raw_output) in _latest_gate_rows(conn, posting_version_ids, scope).items():
+        gate = raw_output.get("gate_verdict") if isinstance(raw_output, dict) else None
+        value = gate.get("seniority_fit") if isinstance(gate, dict) else None
+        readings[posting_id] = str(value) if value in {"yes", "no", "unclear"} else "unclear"
+    return readings
 
 
 def _judge_inputs(facts: Facts, model: str, target_band: str) -> list[ColumnElement[bool]]:
@@ -483,14 +469,20 @@ def _latest_gate_rows(
     current_evaluations_chunked). Sound because the chunked column IS the group key: every
     posting_version's rows fall in exactly one chunk, so max(id) per posting_version is the same
     answer chunked or whole.
+
+    A withheld version is left out, for the reason `current_evaluations_chunked` gives.
     """
     by_version: dict[int, tuple[str, object]] = {}
     for chunk in id_chunks(posting_version_ids):
+        held = held_version_ids(conn, chunk)
         latest = (
             select(eligibility_inputs.c.posting_version_id,
                    func.max(eligibility_evaluations.c.id).label("eid"))
             .join(eligibility_inputs, eligibility_evaluations.c.input_id == eligibility_inputs.c.id)
-            .where(eligibility_inputs.c.posting_version_id.in_(chunk), *scope)
+            .where(
+                eligibility_inputs.c.posting_version_id.in_([v for v in chunk if v not in held]),
+                *scope,
+            )
             .group_by(eligibility_inputs.c.posting_version_id)
             .subquery()
         )

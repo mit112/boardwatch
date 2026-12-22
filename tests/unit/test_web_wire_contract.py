@@ -833,11 +833,13 @@ def _seed_store(engine: Engine, ctx: ApiContext) -> dict[str, int]:
             conn, rej, h.JD_INELIGIBLE, facts=h.BLOCKING_FACTS, policy=h.BLOCKING_POLICY
         ) == "ineligible"
         ids["rej"] = rej
+        # Its own lead: a withheld body has no verdict, so it could not also be the rejected one.
+        withheld, _ = h._deliver(conn, "withheld", judge=False)
         conn.execute(insert(quarantined_bodies).values(
             posting_version_id=int(conn.execute(
-                select(posting_versions.c.id).where(posting_versions.c.posting_id == rej)
+                select(posting_versions.c.id).where(posting_versions.c.posting_id == withheld)
             ).scalar_one()),
-            posting_id=rej,
+            posting_id=withheld,
             markers_json=[],
             catalog_version=1,
             quarantined_at=utcnow(),

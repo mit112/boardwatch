@@ -113,6 +113,7 @@ from boardwatch.store.lane_twins import (
 from boardwatch.store.ledger_queries import live_dispositions, record_disposition
 from boardwatch.store.owner_holds import owner_holds
 from boardwatch.store.param_chunks import id_chunks
+from boardwatch.store.quarantine_queries import live_quarantine
 from boardwatch.store.queries import (
     current_posting_version_ids,
     first_seen_since_clause,
@@ -787,6 +788,9 @@ def rank_open_postings(
         version_ids = current_posting_version_ids(
             conn, [int(row.id) for row in rows] if first_seen_since is not None else None
         )
+        # For the zero-signal rule: a withheld body was not read (T458).
+        held = live_quarantine(conn)
+        held_postings = {pid for pid, version_id in version_ids.items() if version_id in held}
         verdicts = current_verdicts(
             conn,
             list(version_ids.values()),
@@ -950,7 +954,7 @@ def rank_open_postings(
         # transfer of the body itself.
         zero_signal, zero_signal_reason = zero_signal_verdict(
             role, row.extraction_json, title=row.title,
-            body_empty=int(row.id) in empty_bodies,
+            body_empty=int(row.id) in empty_bodies or int(row.id) in held_postings,
             taxonomy_field=skill_taxonomy.field, role_field=declared_field(role_taxonomy),
         )
         tenant.observe(

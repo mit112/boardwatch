@@ -15,6 +15,7 @@ below necessarily uses a SYNTHETIC fixture, and says so.
 
 from __future__ import annotations
 
+import gzip
 import json
 
 import pytest
@@ -92,8 +93,8 @@ def test_the_catalog_is_closed_and_fingerprinted() -> None:
     edit invalidates the whole corpus's checks, which is a real cost and must not be silent.
     """
     assert MIN_FOREIGN_MARKERS == 2
-    assert FOREIGN_BODY_CATALOG_VERSION == 3
-    assert catalog_fingerprint() == "cfdc9b21f466ed57"
+    assert FOREIGN_BODY_CATALOG_VERSION == 4
+    assert catalog_fingerprint() == "e390f681c928e88e"
     assert foreign_body_markers(" ".join(_EXPECTED_MARKERS)) == tuple(_EXPECTED_MARKERS)
 
 
@@ -291,7 +292,37 @@ def test_machine_shaped_density_alone_condemns_a_body_that_is_not_valid_json() -
 
 def test_machine_shaped_threshold_is_the_measured_value() -> None:
     """Pinned so a future edit to the threshold is a decision, not an accident."""
-    assert MACHINE_SHAPED_DENSITY_THRESHOLD == 0.15
+    assert MACHINE_SHAPED_DENSITY_THRESHOLD == 0.10
+
+
+def test_a_settings_page_with_prose_values_is_held() -> None:
+    """T458. posting 1473812, live store, job-apps lane: Microsoft's whole Eightfold page, title
+    line first, so it is not valid JSON. The stored 485,111 characters read 0.146; this excerpt
+    keeps the shape at the density the sparsest held page had (Qualcomm, 0.112)."""
+    body = "Software Engineering, CoreAI | Microsoft Careers\n" + (
+        '{"questionId": "instr11", "label": "Are you legally authorized to work in the country '
+        'where this job is located, and will you need support now or at any later time in order to '
+        'keep working for us?", "choices": [{"value": "56608", "label": "Yes, I am or I will"}, '
+        '{"value": "56609", "label": "No, I am not and I will not"}]} '
+    ) * 40
+    density = sum(body.count(ch) for ch in '{}[]":') / len(body)
+    assert 0.10 < density < 0.15
+    assert not is_employer_body(body)
+
+
+def test_undecoded_bytes_are_held() -> None:
+    """T458. A gzip page read as text, as the job-apps lane stored 20 Amazon postings."""
+    body = gzip.compress(ASHBY_MODAL_JD.encode() * 3).decode("utf-8", errors="replace")
+    with pytest.raises(ForeignBodyText) as caught:
+        require_employer_body(body)
+    assert caught.value.markers == ("structural:undecoded",)
+
+
+def test_a_job_description_with_a_few_broken_characters_is_kept() -> None:
+    """One mangled bullet per line is an encoding slip in real text, not undecoded bytes."""
+    body = ASHBY_MODAL_JD.replace("\n", "\n\ufffd ")
+    assert body.count("\ufffd") >= 5
+    assert is_employer_body(body)
 
 
 # The SECOND structural class the ticket asked for -- "chrome-only": `count_section_markers ==

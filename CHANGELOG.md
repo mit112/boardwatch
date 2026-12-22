@@ -118,6 +118,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Unreadable job text no longer reaches the rules or the judge (T458).** A page stored as compressed bytes, or as a career site's
+  settings, is now recognised. The job stays visible and its verdict waits for readable text.
 - **Running `boardwatch init` again keeps the eligibility settings it does not ask about (T450):** the near-miss years ceiling, the
   graduation hemisphere and whether a degree's field of study counts. Answering yes to its eligibility questions used to clear them.
 - **A title exclusion can name "Member of Technical Staff" (T448).** The phrase is hidden from a bare seniority word, so
