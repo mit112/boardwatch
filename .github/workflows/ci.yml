@@ -101,7 +101,7 @@ jobs:
           [ "$decision" = true ] || decision=false
           echo "skip_ubuntu_tests=$decision" >> "$GITHUB_OUTPUT"
 
-  # The suite, split across jobs. Ubuntu only — see `test-other-os` for why.
+  # The suite, split across jobs. Ubuntu only — see `test-macos` for why.
   test-ubuntu:
     name: test (${{ matrix.python }}, shard ${{ matrix.shard }}/${{ needs.plan.outputs.shards }})
     needs: plan
@@ -170,25 +170,17 @@ jobs:
   #
   # Consequence worth stating plainly: this change targets PULL REQUEST latency. Pushes and the
   # nightly are still bounded by these full-suite jobs, and Windows remains the slowest of them.
-  test-other-os:
-    name: test (${{ matrix.python }}, ${{ matrix.os }})
+  #
+  # macOS stays on push: it is the platform boardwatch is actually run on.
+  test-macos:
+    name: test (${{ matrix.python }}, macos-latest)
     if: ${{ github.event_name != 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
-        # Windows is OFF the per-push path (D-151): it is the slowest job by far, so it set the
-        # wall clock of every push while serving no current user. It runs nightly and on demand
-        # instead, which caps a Windows regression at ~24h of drift rather than the ~180 commits
-        # that accumulated ~130 failures in D-145. Do NOT drop it entirely — that is the rot this
-        # cadence exists to prevent, and re-greening it is expensive.
-        # macOS stays on push: it is the platform boardwatch is actually run on.
-        os: >-
-          ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-              && fromJSON('["macos-latest", "windows-latest"]')
-              || fromJSON('["macos-latest"]') }}
         python: ["3.11", "3.12", "3.13"]
-    runs-on: ${{ matrix.os }}
-    steps:
+    runs-on: macos-latest
+    steps: &full-suite
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
@@ -198,6 +190,39 @@ jobs:
       - run: uv run ruff check .
       - run: uv run mypy --strict src tools
       - run: uv run pytest -n auto --dist worksteal --no-cov
+
+  # GitHub gives up on a macOS job that waited 15 minutes for a machine, and reports the job group
+  # as `abandoned` (D-781). That failed 19 of 96 runs in December 2026 with no code at fault. This
+  # asks once more. It runs all three versions, not only the missing ones, because `abandoned`
+  # also hides a real failure beside it. `!cancelled()` lets it start after a failed dependency.
+  test-macos-retry:
+    name: retry (${{ matrix.python }}, macos-latest)
+    needs: test-macos
+    if: ${{ !cancelled() && needs.test-macos.result == 'abandoned' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    runs-on: macos-latest
+    steps: *full-suite
+
+  # Windows is OFF the per-push path (D-151): it is the slowest job by far, so it set the
+  # wall clock of every push while serving no current user. It runs nightly and on demand
+  # instead, which caps a Windows regression at ~24h of drift rather than the ~180 commits
+  # that accumulated ~130 failures in D-145. Do NOT drop it entirely — that is the rot this
+  # cadence exists to prevent, and re-greening it is expensive.
+  #
+  # Its own job, not a row of the macOS matrix: a macOS job that never started would report the
+  # whole group as `abandoned`, and the retry would then pass over a Windows failure.
+  test-windows:
+    name: test (${{ matrix.python }}, windows-latest)
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    runs-on: windows-latest
+    steps: *full-suite
 
   # Ruff is platform- and version-independent, so once is enough.
   lint:
@@ -213,7 +238,7 @@ jobs:
 
   # mypy is NOT collapsed to a single job: its resolution follows the interpreter it runs under,
   # so one job per supported Python is the contract the matrix used to provide. The macOS and
-  # Windows axes are preserved inside `test-other-os` above.
+  # Windows axes are preserved inside `test-macos` and `test-windows` above.
   type:
     name: type (${{ matrix.python }})
     strategy:
@@ -451,7 +476,9 @@ jobs:
     needs:
       - plan
       - test-ubuntu
-      - test-other-os
+      - test-macos
+      - test-macos-retry
+      - test-windows
       - lint
       - type
       - shard-audit
@@ -477,9 +504,19 @@ jobs:
           results = {name: body["result"] for name, body in json.loads(os.environ["RESULTS"]).items()}
           event = os.environ["EVENT"]
 
-          # macOS/Windows do not run on pull_request, by design (D-151 and the job's own comment).
-          # Everything else must run on every event.
-          expected_skipped = {"test-other-os"} if event == "pull_request" else set()
+          # macOS does not run on pull_request, and Windows runs only nightly and on demand, by
+          # design (D-151 and the jobs' own comments). Everything else must run on every event.
+          expected_skipped = set()
+          if event == "pull_request":
+              expected_skipped |= {"test-macos"}
+          if event in ("pull_request", "push"):
+              expected_skipped |= {"test-windows"}
+          # A macOS job GitHub never gave a machine is not a pass: its retry must then succeed.
+          # In every other case the retry must not have run.
+          if event != "pull_request" and results["test-macos"] == "abandoned":
+              del results["test-macos"]
+          else:
+              expected_skipped |= {"test-macos-retry"}
           # A push whose plan found a green PR run on the same tree skips the Ubuntu shards and the
           # two jobs that read their artifacts (tools/ci_skip.py). Only then, and only as skips.
           if event == "push" and os.environ["SKIP_UBUNTU_TESTS"] == "true":
