@@ -11,7 +11,9 @@ flag a caller derives from a record is `sponsor_seen`; the absence of a record c
 This signal never touches eligibility. Nothing under `boardwatch/eligibility/` imports it.
 
 Matching is EXACT on the normalized name. No prefix, no fuzzy, no substring: a loose match turns a
-different company into a false green flag, and that is the only failure that matters here.
+different company into a false green flag, and that is the only failure that matters here. A company
+that posts under one name and files under another is joined only by `sponsor-aliases.txt` beside the
+data file, which a person writes: one `posted name = filed name` a line, `#` for a comment.
 """
 
 from __future__ import annotations
@@ -19,7 +21,8 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -28,10 +31,14 @@ from boardwatch.eligibility.facts import Facts
 
 SPONSORS_FILENAME = "sponsors.json"
 EXCLUSIONS_FILENAME = "sponsor-exclusions.txt"
+ALIASES_FILENAME = "sponsor-aliases.txt"
 FORMAT_VERSION = 1
 
 # A normalized name shorter than this is never matched: it is a common word, not an employer.
 MIN_KEY_LENGTH = 4
+
+STAFFING_MIN_COMPUTING_ROWS = 5
+STAFFING_SHARE = 0.3
 
 # Legal-form words, dropped from the END of a name. `usa`, `us`, `america`, `holdings` and `group`
 # are deliberately absent: removing them merges different companies.
@@ -87,6 +94,15 @@ class SponsorRecord(BaseModel):
     state: str
     latest_decision: str | None
 
+    @property
+    def staffing(self) -> bool:
+        """Most likely a staffing or consulting firm: at least three in ten of its certified filings
+        put the worker at another company. Fewer than five computing filings say too little."""
+        return (
+            self.computing_rows >= STAFFING_MIN_COMPUTING_ROWS
+            and self.secondary_entity_rows >= STAFFING_SHARE * max(1, self.certified_rows)
+        )
+
 
 class SponsorsFile(BaseModel):
     """The file's shape. `extra="forbid"` so a stray key is reported, never silently unused."""
@@ -97,6 +113,9 @@ class SponsorsFile(BaseModel):
     built: str
     sources: tuple[dict[str, object], ...]
     employers: dict[str, SponsorRecord]
+    #: Names that place at least half their workers at other companies. They carry no record. A file
+    #: built before this key says nothing about them.
+    staffing: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,13 +123,36 @@ class SponsorIndex:
     records: dict[str, SponsorRecord]
     exclusions: frozenset[str]
     problem: str | None
+    #: normalized posted name -> normalized filed name.
+    aliases: Mapping[str, str] = field(default_factory=dict)
+    staffing: frozenset[str] = frozenset()
+
+    def _filed_name(self, company_name: str) -> str | None:
+        """The key this company files under, or None for a name that must not be matched.
+
+        An alias is written by hand, so it may name a company shorter than `MIN_KEY_LENGTH`. An
+        exclusion still wins over it."""
+        key = normalize_employer(company_name)
+        if key in self.exclusions:
+            return None
+        if key in self.aliases:
+            return self.aliases[key]
+        return key if len(key) >= MIN_KEY_LENGTH else None
 
     def lookup(self, company_name: str) -> SponsorRecord | None:
         """The record for exactly this employer, or None. None means no record, nothing more."""
-        key = normalize_employer(company_name)
-        if len(key) < MIN_KEY_LENGTH or key in self.exclusions:
+        key = self._filed_name(company_name)
+        return None if key is None else self.records.get(key)
+
+    def is_staffing(self, company_name: str) -> bool | None:
+        """Whether its filings read like a staffing or consulting firm's. None: no record says."""
+        key = self._filed_name(company_name)
+        if key is None:
             return None
-        return self.records.get(key)
+        if key in self.staffing:
+            return True
+        record = self.records.get(key)
+        return None if record is None else record.staffing
 
 
 def facts_need_sponsorship(facts: Facts) -> bool:
@@ -129,7 +171,8 @@ def load_sponsor_index(config_dir: Path) -> SponsorIndex:
     A missing data file is an empty index with a problem, so a caller can say the signal is absent
     rather than render every company as unknown without a reason. An exclusions file that exists
     but cannot be read also yields an empty index: a name someone reviewed as wrong must not come
-    back as a match because its file was unreadable.
+    back as a match because its file was unreadable. An aliases file that cannot be read, or a line
+    of it that is not one, is a problem too: half of a list someone wrote is not the list.
     """
     path = config_dir / SPONSORS_FILENAME
     try:
@@ -148,12 +191,39 @@ def load_sponsor_index(config_dir: Path) -> SponsorIndex:
         exclusions = frozenset()
     except (OSError, UnicodeDecodeError) as exc:
         return _empty(f"{exclusions_path}: {exc}")
-    return SponsorIndex(records=dict(loaded.employers), exclusions=exclusions, problem=None)
+
+    aliases_path = config_dir / ALIASES_FILENAME
+    try:
+        aliases = _parse_aliases(aliases_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        aliases = {}
+    except (OSError, ValueError) as exc:
+        return _empty(f"{aliases_path}: {exc}")
+    return SponsorIndex(
+        records=dict(loaded.employers),
+        exclusions=exclusions,
+        problem=None,
+        aliases=aliases,
+        staffing=frozenset(loaded.staffing),
+    )
 
 
 def _parse_exclusions(text: str) -> frozenset[str]:
     names = (line.split("#", 1)[0].strip() for line in text.splitlines())
     return frozenset(normalize_employer(name) for name in names if name)
+
+
+def _parse_aliases(text: str) -> dict[str, str]:
+    aliases: dict[str, str] = {}
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        posted, _, filed = (normalize_employer(part) for part in line.partition("="))
+        if not posted or not filed:
+            raise ValueError(f"line {number} is not `posted name = filed name`")
+        aliases[posted] = filed
+    return aliases
 
 
 def _empty(problem: str) -> SponsorIndex:

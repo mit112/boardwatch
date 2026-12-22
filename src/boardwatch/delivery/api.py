@@ -103,6 +103,7 @@ from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.engine import ENGINE_KIND, engine_version
 from boardwatch.eligibility.facts import ProfileRowInvalid, parse_facts, parse_policy
 from boardwatch.eligibility.preflight import current_identity
+from boardwatch.extract.pay import Pay, pay_in_columns, pay_in_text
 from boardwatch.extract.taxonomy import Taxonomy, TaxonomyError, load_taxonomy
 from boardwatch.projection.errors import ProjectionError
 from boardwatch.projection.shell import load_shell
@@ -257,6 +258,8 @@ class LiveFacts:
     # The ranker's tier under today's verdicts (`rank.leveling.rank_tier`): the lists sort by it
     # before score, so a new-grad role is not shown below an off-target one (D-688).
     tier: int
+    # The pay range the board filed, else the first one in the job's text. None: none was found.
+    pay: Pay | None
 
 
 class PdfIssue(StrEnum):
@@ -466,7 +469,11 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
             posting_id=served["posting_id"], apply_url=served["apply_url"]
         )
     payload["apply_routes"] = {"configured": routes.configured, "problem": routes.problem}
-    _attach_sponsor_seen(conn, ctx, [*payload["rows"], *payload["review"], *payload["manual"]])
+    payload["sponsors"] = {
+        "problem": _attach_sponsor_seen(
+            conn, ctx, [*payload["rows"], *payload["review"], *payload["manual"]]
+        )
+    }
     return payload
 
 
@@ -487,35 +494,37 @@ def page_order(conn: Connection, settings: Settings, rows: Sequence[QueueRow]) -
 
 def _attach_sponsor_seen(
     conn: Connection, ctx: ApiContext, served_rows: Sequence[dict[str, Any]]
-) -> None:
-    """Set `sponsor_seen` on every served row: what the badge's tooltip needs, else `None`.
+) -> str | None:
+    """Set `sponsor_seen` and `staffing` on every served row, and answer why the records could not
+    be read, or None.
 
-    `None` is the answer for no record, a profile that does not declare `needs_sponsorship`, and
-    an index that is missing or unusable. It is never "does not sponsor": a record is evidence an
-    employer filed, and its absence is evidence of nothing. The index is read per request like
-    `load_apply_routes`, and only for a profile that needs sponsorship.
+    `sponsor_seen` is what the page says about visa filings, else `None`: for no record, a profile
+    that does not declare `needs_sponsorship`, and an index that is missing or unusable. It is
+    never "does not sponsor": a record is evidence an employer filed, and its absence is evidence
+    of nothing. `staffing` is about the employer, not the reader, so it needs no profile; `None` is
+    "no record says". The index is read per request, like `load_apply_routes`.
     """
-    index = None
+    needs = False
     profile_row = get_profile(conn)
     if profile_row is not None:
         try:
-            facts = parse_facts(profile_row.eligibility_facts_json)
+            needs = facts_need_sponsorship(parse_facts(profile_row.eligibility_facts_json))
         except ProfileRowInvalid:
-            facts = None  # the page must still render; the engine paths refuse this row loudly
-        if facts is not None and facts_need_sponsorship(facts):
-            loaded = load_sponsor_index(ctx.settings.config_dir)
-            index = loaded if loaded.problem is None else None
+            pass  # the page must still render; the engine paths refuse this row loudly
+    index = load_sponsor_index(ctx.settings.config_dir)
     for served in served_rows:
-        record = None if index is None else index.lookup(served["company"])
+        record = index.lookup(served["company"])
+        served["staffing"] = index.is_staffing(served["company"])
         served["sponsor_seen"] = (
             None
-            if record is None
+            if record is None or not needs
             else {
                 "computing_rows": record.computing_rows,
                 "computing_low_wage_rows": record.computing_low_wage_rows,
                 "latest_decision": record.latest_decision,
             }
         )
+    return index.problem if needs else None
 
 
 def _rejected(row: QueueRow) -> bool:
@@ -704,6 +713,15 @@ def _row_json(
         # The years bar the current evaluation found required and unmet, or None when there is
         # none. A row fact for display, never a ranking or lane input.
         "years_asked": row.requirement_flags.years_asked,
+        # How many requirements the detail lists as met, and how many as anything else, from the
+        # same evaluation. None when nothing current has read the job. For a filter over the list.
+        "checks": (
+            None
+            if row.checks is None
+            else dict(zip(("met", "open"), row.checks, strict=True))
+        ),
+        # The range the job lists, never converted. None is "no range found", not "unpaid".
+        "pay": None if facts.pay is None else facts.pay._asdict(),
         # Beside `verdict`, never merged into it: the rules engine and the final gate are two
         # engines and the page has to be able to say which one said what.
         "judge_verdict": row.judge_verdict,
@@ -1028,6 +1046,13 @@ def _live_facts(
             score = scored.total
             why = why_summary(scored, source.posted_at, now)
         version = versions.get(row.posting_id)
+        filed = (
+            None
+            if source is None
+            else pay_in_columns(
+                source.salary_min, source.salary_max, source.salary_currency, source.salary_period
+            )
+        )
         facts[row.posting_id] = LiveFacts(
             score=score,
             why=why,
@@ -1054,6 +1079,7 @@ def _live_facts(
                     and entry_tier.has_entry_body_marker(version.body_text)
                 ),
             ),
+            pay=filed or (None if version is None else pay_in_text(version.body_text)),
         )
     return facts
 
@@ -1083,6 +1109,10 @@ def _posting_inputs(
                 postings.c.posted_at,
                 postings.c.locations_json,
                 postings.c.remote_policy,
+                postings.c.salary_min,
+                postings.c.salary_max,
+                postings.c.salary_currency,
+                postings.c.salary_period,
                 extractions.c.json.label("extraction"),
             )
             .outerjoin(

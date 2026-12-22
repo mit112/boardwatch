@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from boardwatch.cli.app import app
 from boardwatch.rank.sponsors import (
+    ALIASES_FILENAME,
     EXCLUSIONS_FILENAME,
     SPONSORS_FILENAME,
     SponsorIndex,
@@ -388,6 +389,66 @@ def test_an_exclusion_removes_a_hit(tmp_path: Path) -> None:
     assert index.lookup("Opal") is None
     assert index.lookup("OPAL, INC.") is None
     assert index.lookup("Acme") is not None
+
+
+def _index_with(tmp_path: Path, rows: list[dict[str, str | int]], aliases: str) -> SponsorIndex:
+    build_sponsors([_write_xlsx(tmp_path / "a.xlsx", rows)], tmp_path / "cfg", today=TODAY)
+    (tmp_path / "cfg" / ALIASES_FILENAME).write_text(aliases, encoding="utf-8")
+    return load_sponsor_index(tmp_path / "cfg")
+
+
+def test_an_alias_joins_the_posted_name_to_the_filed_one(tmp_path: Path) -> None:
+    index = _index_with(
+        tmp_path,
+        [_row("Opal Retail Services LLC"), _row("Acme Inc")],
+        "# checked by hand\nOpal, Inc. = Opal Retail Services  # the filing entity\n\nOp = Acme\n",
+    )
+    assert index.problem is None
+    found = index.lookup("OPAL")
+    assert found is not None and found.name == "Opal Retail Services LLC"
+    assert index.lookup("Op") is not None  # shorter than an unaliased name may be
+    assert index.lookup("Opal Labs") is None  # still exact
+
+
+def test_an_exclusion_wins_over_an_alias(tmp_path: Path) -> None:
+    index = _index_with(tmp_path, [_row("Acme Inc")], "Opal = Acme")
+    assert index.lookup("Opal") is not None
+    (tmp_path / "cfg" / EXCLUSIONS_FILENAME).write_text("opal\n", encoding="utf-8")
+    assert load_sponsor_index(tmp_path / "cfg").lookup("Opal") is None
+
+
+@pytest.mark.parametrize("line", ["Opal Acme", "Opal =", "= Acme"])
+def test_a_line_that_is_no_alias_is_a_problem_that_names_the_line(
+    tmp_path: Path, line: str
+) -> None:
+    index = _index_with(tmp_path, [_row("Acme Inc")], f"Opal = Acme\n{line}\n")
+    assert index.problem is not None and "line 2" in index.problem
+    assert index.lookup("Acme") is None
+
+
+def test_staffing_is_read_from_where_the_workers_are_placed(tmp_path: Path) -> None:
+    rows = (
+        [_row("Bodyshop Inc", secondary="Yes")] * 3
+        + [_row("Bodyshop Inc")]  # 75%: no sponsor record, and still known to be staffing
+        + [_row("Consultco Inc", secondary="Yes")] * 3
+        + [_row("Consultco Inc")] * 7  # exactly three in ten
+        + [_row("Mostlydirect Inc", secondary="Yes")] * 2
+        + [_row("Mostlydirect Inc")] * 8  # two in ten
+        + [_row("Tiny Inc", secondary="Yes")]
+        + [_row("Tiny Inc")] * 3  # a quarter, of four filings
+    )
+    index = _index_with(tmp_path, rows, "The Body Shop Group = Bodyshop")
+    asked = ["Bodyshop", "The Body Shop Group", "Consultco", "Mostlydirect", "Tiny", "Unheard Of"]
+    assert [index.is_staffing(name) for name in asked] == [True, True, True, False, False, None]
+    assert index.lookup("Bodyshop") is None
+
+
+def test_a_file_built_before_the_staffing_names_still_loads(tmp_path: Path) -> None:
+    doc = _build(tmp_path, _write_xlsx(tmp_path / "a.xlsx", [_row("Acme Inc")]))
+    del doc["staffing"]
+    (tmp_path / "cfg" / SPONSORS_FILENAME).write_text(json.dumps(doc), encoding="utf-8")
+    index = load_sponsor_index(tmp_path / "cfg")
+    assert index.problem is None and index.lookup("Acme") is not None
 
 
 def test_missing_file_gives_an_empty_index_with_a_problem(tmp_path: Path) -> None:

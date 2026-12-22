@@ -140,18 +140,18 @@ afterEach(() => {
 });
 
 describe("the applied route", () => {
-  it("draws the page at #/applied, beside the two tabs it did not replace", async () => {
+  it("draws the page at #/applied, with the way to every other page kept", async () => {
     await renderApplied(appliedResponse([appliedRow({ company: "Acme Corp" })]));
 
     // The page, reached from the hash alone: no click, so this is the bookmark/reload path.
     expect(screen.getByRole("region", { name: "Waiting" })).toBeTruthy();
     expect(within(screen.getByRole("listbox")).getByText(/^Acme Corp/)).toBeTruthy();
-    // The third tab is pressed and the other two are still there — the route was ADDED.
+    // Its tab is pressed; Jobs is beside it, and Runs is in the More menu.
     expect(screen.getByRole("link", { name: "Applied" }).getAttribute("aria-current")).toBe(
       "page",
     );
     expect(screen.getByRole("link", { name: "Jobs" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Runs" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Runs", hidden: true })).toBeTruthy();
   });
 
   it("contains a throw from the page in the route's own boundary, keeping the tabs", async () => {
@@ -173,7 +173,7 @@ describe("the applied route", () => {
     // only way out this card offers. Asserted as a pair: a test that looked for the card alone
     // would pass just as happily against a blank document with one card in it.
     expect(screen.getByRole("link", { name: "Jobs" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Runs" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Runs", hidden: true })).toBeTruthy();
   });
 });
 
@@ -217,7 +217,7 @@ describe("the counts band", () => {
     );
 
     expect((dataRows()[0] as HTMLElement).textContent ?? "").toMatch(/2025/);
-    const closed = screen.getByText(/^Closed /).textContent ?? "";
+    const closed = screen.getByText(/^Job closed /).textContent ?? "";
     expect(closed).toMatch(/2026/);
     // No clock on a date. Written as "not a time" rather than as an exact string so the
     // assertion holds under whatever locale the reader's machine prints.
@@ -233,7 +233,7 @@ describe("the counts band", () => {
 
     // SC 1.4.1: the reader has to be able to tell a dead requisition from a live one in a
     // screenshot and read aloud, so the marker is TEXT carrying the date, never a colour.
-    expect(screen.getByText(/^Closed /)).toBeTruthy();
+    expect(screen.getByText(/^Job closed /)).toBeTruthy();
   });
 });
 
@@ -554,8 +554,9 @@ describe("a server older than this bundle", () => {
     // What it could not be told reads as absent, never as a zero and never as "open".
     // The list row says nothing for what it was not told; the opened record says so.
     const record = within(screen.getByRole("region", { name: "Application record" }));
-    expect(record.getAllByText("Not known").length).toBeGreaterThan(2);
-    expect(record.queryByText("Open")).toBeNull();
+    expect(record.getByText("Application date not known")).toBeTruthy();
+    expect(record.getByText("Not known if the job is open")).toBeTruthy();
+    expect(record.queryByText("Job open")).toBeNull();
   });
 });
 

@@ -1,6 +1,12 @@
-import type { Mark, Tone } from "../lib/jobStatus";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
+
+/** `ok` is only ever "a check came back clear". `quiet` is "nothing was said", never "all clear". */
+type Tone = "ok" | "unknown" | "bad" | "quiet";
+export interface Mark {
+  label: string;
+  tone: Tone;
+}
 
 /*
  * One reading, as an icon and a sentence. The tone is carried by the ICON'S SHAPE and the WORDS as

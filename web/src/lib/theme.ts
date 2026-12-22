@@ -37,10 +37,3 @@ export function setTheme(theme: Theme): void {
     /* Not remembering is not a failure. */
   }
 }
-
-/** The theme actually in force: the explicit one on `<html>`, else what the system asks for. */
-export function effectiveTheme(): Theme {
-  const explicit = document.documentElement.dataset["theme"];
-  if (explicit === "light" || explicit === "dark") return explicit;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}

@@ -255,14 +255,15 @@ def build_sponsors(files: Sequence[Path], config_dir: Path, *, today: date) -> B
     sources = tuple(_tally_file(path, tallies) for path in files)
 
     employers: dict[str, SponsorRecord] = {}
-    short = no_computing = secondary = 0
+    staffing: list[str] = []
+    short = no_computing = 0
     for key, tally in sorted(tallies.items()):
         if len(key) < MIN_KEY_LENGTH:
             short += 1
         elif tally.computing == 0:
             no_computing += 1
         elif tally.secondary / tally.certified >= MAX_SECONDARY_SHARE:
-            secondary += 1
+            staffing.append(key)  # no sponsor record, but the name still says what the firm is
         else:
             employers[key] = SponsorRecord(
                 name=tally.name,
@@ -291,6 +292,7 @@ def build_sponsors(files: Sequence[Path], config_dir: Path, *, today: date) -> B
             for s in sources
         ],
         "employers": {key: record.model_dump(mode="json") for key, record in employers.items()},
+        "staffing": staffing,
     }
     config_dir.mkdir(parents=True, exist_ok=True)
     target = config_dir / SPONSORS_FILENAME
@@ -298,5 +300,5 @@ def build_sponsors(files: Sequence[Path], config_dir: Path, *, today: date) -> B
     staging.write_text(json.dumps(document, separators=(",", ":")), encoding="utf-8")
     os.replace(staging, target)
     return BuildResult(
-        sources, len(tallies), len(employers), short, no_computing, secondary, target
+        sources, len(tallies), len(employers), short, no_computing, len(staffing), target
     )

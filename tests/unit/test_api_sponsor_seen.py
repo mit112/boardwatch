@@ -117,3 +117,55 @@ def test_null_when_the_index_is_missing_or_unusable(
     rows = _served(engine, ctx)
     assert rows[hit]["sponsor_seen"] is None
     assert rows[miss]["sponsor_seen"] is None
+
+
+def test_staffing_is_about_the_employer_and_needs_no_profile(
+    served: tuple[Engine, ApiContext, Path],
+) -> None:
+    engine, ctx, config_dir = served
+    hit, miss = _deliver_pair(engine, NOT_NEEDED)
+    _index(config_dir, "acme hit")
+    rows = _served(engine, ctx)
+    assert (rows[hit]["staffing"], rows[miss]["staffing"]) == (False, None)
+
+
+def test_the_page_is_told_when_the_records_cannot_be_read_and_only_who_needs_them(
+    served: tuple[Engine, ApiContext, Path],
+) -> None:
+    engine, ctx, config_dir = served
+    _deliver_pair(engine, NEEDS)
+    with engine.connect() as conn:
+        problem = queue_payload(conn, ctx)["sponsors"]["problem"]
+    assert problem is not None and SPONSORS_FILENAME in problem
+    _index(config_dir, "acme hit")
+    with engine.connect() as conn:
+        assert queue_payload(conn, ctx)["sponsors"] == {"problem": None}
+
+
+def test_no_problem_is_reported_to_a_profile_that_needs_no_sponsorship(
+    served: tuple[Engine, ApiContext, Path],
+) -> None:
+    engine, ctx, _ = served
+    _deliver_pair(engine, NOT_NEEDED)
+    with engine.connect() as conn:
+        assert queue_payload(conn, ctx)["sponsors"] == {"problem": None}
+
+
+def test_the_check_counts_on_a_row_are_the_ones_its_own_page_lists(
+    served: tuple[Engine, ApiContext, Path],
+) -> None:
+    engine, ctx, _ = served
+    body = "Bachelor's degree required. At least 10 years of total experience is preferred."
+    with engine.begin() as conn:
+        named, _ = _deliver(conn, "named", body=body, facts=NEEDS, policy=Policy())
+        none, _ = _deliver(conn, "none", body="We build software.", facts=NEEDS, policy=Policy())
+    rows = _served(engine, ctx)
+    with engine.connect() as conn:
+        detail = detail_payload(conn, ctx, named)
+    assert detail is not None
+    listed = [r["disposition"] for r in detail["requirements"] if r["rule"] is not None]
+    assert len(listed) >= 2
+    met = listed.count("met")
+    assert rows[named]["checks"] == {"met": met, "open": len(listed) - met}
+    assert detail["row"]["checks"] == rows[named]["checks"]
+    assert rows[none]["checks"] == {"met": 0, "open": 0}

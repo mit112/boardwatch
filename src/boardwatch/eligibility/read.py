@@ -214,6 +214,40 @@ def _years_asked(requirement_text: str | None, rationale: str | None) -> int | N
     return int(bar) if bar is not None else None
 
 
+def current_check_counts(
+    conn: Connection,
+    posting_version_ids: list[int],
+    profile_hash: str | None,
+    rules_hash: str | None,
+) -> dict[int, tuple[int, int]]:
+    """posting_id -> (requirements met, requirements not met or not known), CURRENT evaluation,
+    whatever their family or requiredness: the rows the job's own page lists, so a filter over the
+    list agrees with it. (0, 0) means it was read and named none; an absent posting was not read.
+    Display only. No lane, rank or verdict reads it."""
+    if profile_hash is None or rules_hash is None or not posting_version_ids:
+        return {}
+    evals = current_evaluations_chunked(conn, posting_version_ids, profile_hash, rules_hash)
+    is_met = eligibility_requirements.c.disposition == "met"
+    counts: dict[int, tuple[int, int]] = {}
+    for chunk in id_chunks([eval_id for eval_id, _ in evals.values()]):
+        for eval_id, met, total in conn.execute(
+            select(
+                eligibility_requirements.c.evaluation_id,
+                func.count().filter(is_met),
+                func.count(),
+            )
+            .where(eligibility_requirements.c.evaluation_id.in_(chunk))
+            .group_by(eligibility_requirements.c.evaluation_id)
+        ):
+            counts[int(eval_id)] = (int(met), int(total) - int(met))
+    version_to_posting = _posting_by_version(conn, posting_version_ids)
+    return {
+        version_to_posting[vid]: counts.get(eval_id, (0, 0))
+        for vid, (eval_id, _) in evals.items()
+        if vid in version_to_posting
+    }
+
+
 def current_requirement_flags(
     conn: Connection,
     posting_version_ids: list[int],

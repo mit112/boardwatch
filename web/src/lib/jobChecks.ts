@@ -1,5 +1,4 @@
 import type { QueueDetail, RequirementView } from "../api/types";
-import { locateQuote } from "../components/DetailPane";
 import type { JobCheck } from "../components/desk/contracts";
 import { classifyRequirements, isEligibilityEntry, requirementState } from "./jobStatus";
 
@@ -13,6 +12,37 @@ import { classifyRequirements, isEligibilityEntry, requirementState } from "./jo
  * Words come from the posting's own requirement wording. Nothing a reader should not see is
  * printed: a rule name, a snake_case field, "rank 3 >= 3", or a value the profile never gave.
  */
+
+/**
+ * Where a quoted span sits in the description, as `[start, end)`, or null when it is not there.
+ * Exact first — the engine slices its quotes out of this same frozen body — and case-folded as the
+ * fallback. Never fuzzier than that: a highlight on text the rule did not read would be a claim
+ * about the evidence that is not true.
+ */
+export function locateQuote(
+  body: string,
+  quote: string,
+  /** Where the server says the quote starts, in characters. Of several exact matches, the nearest. */
+  near?: number | null,
+): [number, number] | null {
+  if (quote === "") return null;
+  let start = body.indexOf(quote);
+  if (start !== -1 && near != null && body.indexOf(quote, start + 1) !== -1) {
+    // The server counts characters and a string index counts UTF-16 units: an emoji is one and two.
+    const target = Array.from(body).slice(0, near).join("").length;
+    for (let at = start; at !== -1; at = body.indexOf(quote, at + 1)) {
+      if (Math.abs(at - target) < Math.abs(start - target)) start = at;
+    }
+  }
+  // Only where lower-casing keeps every length: "İ" lower-cases to two code units, and an offset
+  // found in the folded copy would then slice the wrong characters out of the original.
+  const folded = body.toLowerCase();
+  const foldedQuote = quote.toLowerCase();
+  if (start === -1 && folded.length === body.length && foldedQuote.length === quote.length) {
+    start = folded.indexOf(foldedQuote);
+  }
+  return start === -1 ? null : [start, start + quote.length];
+}
 
 const MAX_HEADLINE = 90;
 const MAX_DETAIL = 120;

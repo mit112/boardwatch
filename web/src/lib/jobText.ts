@@ -340,8 +340,3 @@ export function layoutRuns(blocks: readonly JobBlock[], marks: readonly TextMark
   }
   return out.map((runs) => runs.map(({ text, ids, ends }) => ({ text, ids, ends })));
 }
-
-/** What a block shows, as one string. */
-export function shownText(block: JobBlock): string {
-  return block.pieces.map((piece) => piece.text).join("");
-}

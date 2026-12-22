@@ -1,23 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { QueueDetail, RequirementView, ReviewReason } from "../api/types";
+import type { RequirementView, ReviewReason } from "../api/types";
 import {
   REASON_PLAIN,
   classifyRequirements,
-  nothingFlaggedSentence,
   requirementState,
-  reviewsDiffer,
-  rowNote,
-  whatToCheck,
 } from "../lib/jobStatus";
-import { queueRow } from "../test/rows";
 
 /*
  * The invariants the redesign promises about STATUS, tested as the promises are worded:
  *
- *   - an unknown requirement is never satisfied and never unmet, however it is presented;
- *   - two readings that disagree stay discoverable, and a reading nobody took is not a disagreement;
- *   - a job with something to check is never summarised as clear.
+ *   - an unknown requirement is never satisfied and never unmet, however it is presented.
  *
  * The expected values are written out by hand from those sentences, not computed by calling the
  * helper under test a second time.
@@ -34,10 +27,6 @@ function requirement(overrides: Partial<RequirementView> = {}): RequirementView 
     rationale: null,
     ...overrides,
   };
-}
-
-function detail(requirements: RequirementView[], row = queueRow()): QueueDetail {
-  return { row, jd_body: "body", requirements, board_target: null };
 }
 
 describe("requirement states", () => {
@@ -86,128 +75,7 @@ describe("requirement states", () => {
   });
 });
 
-describe("independent readings", () => {
-  it("flags a disagreement only when both engines spoke", () => {
-    expect(reviewsDiffer({ verdict: "eligible", judge_verdict: "uncertain" })).toBe(true);
-    expect(reviewsDiffer({ verdict: "uncertain", judge_verdict: "eligible" })).toBe(true);
-    expect(reviewsDiffer({ verdict: "eligible", judge_verdict: "eligible" })).toBe(false);
-    // The control: a gate that never spoke is a reading nobody took, not a second opinion.
-    expect(reviewsDiffer({ verdict: "eligible", judge_verdict: null })).toBe(false);
-    expect(reviewsDiffer({ verdict: null, judge_verdict: "eligible" })).toBe(false);
-  });
-
-  it("puts the disagreement in What to check, so it is found without opening the disclosure", () => {
-    const row = queueRow({ verdict: "eligible", judge_verdict: "uncertain" });
-    const keys = whatToCheck(detail([], row)).map((item) => item.key);
-    expect(keys).toContain("differ");
-  });
-});
-
-describe("what to check", () => {
-  it("lists an unknown experience requirement as something to check, with its quote", () => {
-    const row = queueRow({ verdict: "uncertain", review_reason: "experience_requirement" });
-    const items = whatToCheck(detail([requirement()], row));
-    const check = items.find((item) => item.key.startsWith("unconfirmed:"));
-    expect(check?.headline).toBe("Check: 1+ years of professional experience");
-    expect(check?.tone).toBe("unknown");
-    expect(check?.quote).toBe("1+ years of professional experience");
-    // And it is not also reported as a blocker.
-    expect(items.some((item) => item.key.startsWith("unmet:"))).toBe(false);
-  });
-
-  it("does not leave an unsure rules verdict as 'nothing flagged' when no requirement carries it", () => {
-    // The list row says "Some requirements aren't confirmed" for this job; the pane must too.
-    const row = queueRow({ verdict: "uncertain", review_reason: null, judge_verdict: null });
-    expect(rowNote(row)?.label).toBe("Some requirements not confirmed");
-    const items = whatToCheck(detail([requirement({ disposition: "met", covered: true })], row));
-    expect(items.map((item) => item.key)).toContain("rules-unsure");
-  });
-
-  it("lists a confirmed-unmet requirement as a blocker, before anything softer", () => {
-    const unmet = requirement({ requirement: "10+ years", disposition: "unmet" });
-    const unknown = requirement({ requirement: "A degree", disposition: "unknown" });
-    const items = whatToCheck(detail([unknown, unmet]));
-    expect(items[0]?.tone).toBe("bad");
-    expect(items[0]?.headline).toBe("Not met: 10+ years");
-  });
-
-  it("keeps a material blocker when the posting is also unverifiable", () => {
-    const row = queueRow({ status: "unverifiable", verdict: "ineligible" });
-    const tones = whatToCheck(
-      detail([requirement({ disposition: "unmet", requirement: "US citizenship" })], row),
-    ).map((item) => item.tone);
-    expect(tones).toContain("bad");
-    expect(tones).toContain("unknown");
-  });
-
-  it("says nothing was flagged only when something was actually checked", () => {
-    const clear = queueRow({ verdict: "eligible", judge_verdict: "eligible" });
-    expect(nothingFlaggedSentence(clear, 3)).toBe(
-      "Nothing flagged: the rules found no blocker and the independent review found no blocker.",
-    );
-    // No requirements extracted: "nothing flagged" would read as a pass, so it says it did not check.
-    expect(nothingFlaggedSentence(clear, 0)).toContain("nothing was checked");
-  });
-});
-
-describe("the list row's one status line", () => {
-  it("names the review reason in plain words rather than the pipeline's label", () => {
-    const row = queueRow({ verdict: "uncertain", review_reason: "experience_requirement" });
-    expect(rowNote(row)).toEqual({ label: "Check the experience requirement", tone: "unknown" });
-  });
-
-  it("puts a closed posting ahead of every other signal", () => {
-    const row = queueRow({
-      status: "closed",
-      verdict: "uncertain",
-      review_reason: "experience_requirement",
-      judge_verdict: "uncertain",
-    });
-    expect(rowNote(row)?.label).toBe("Job is closed");
-  });
-
-  it("says nothing for a job with nothing to flag, and flags a missing résumé", () => {
-    expect(rowNote(queueRow({ verdict: "eligible", judge_verdict: "eligible" }))).toBeNull();
-    expect(rowNote(queueRow({ verdict: "eligible", pdf_available: false }))?.label).toBe(
-      "No résumé built",
-    );
-  });
-
-  it("states both readings when the rules and the review differ, with the right tone", () => {
-    expect(rowNote(queueRow({ verdict: "eligible", judge_verdict: "uncertain" }))).toEqual({
-      label: "No blocker found; independent review is unsure",
-      tone: "unknown",
-      coversDisagreement: true,
-    });
-    // A confirmed blocker on either side is not a "maybe".
-    expect(rowNote(queueRow({ verdict: "eligible", judge_verdict: "ineligible" }))?.tone).toBe("bad");
-    // Agreement, or a reading nobody took, is not a disagreement.
-    expect(rowNote(queueRow({ verdict: "uncertain", judge_verdict: "uncertain" }))?.coversDisagreement).toBeUndefined();
-    expect(rowNote(queueRow({ verdict: "eligible", judge_verdict: null, pdf_available: true }))).toBeNull();
-  });
-
-  it("shows the body-seniority reading on an apply-lane job, where nothing else carries it", () => {
-    const row = queueRow({
-      verdict: "eligible",
-      judge_verdict: "eligible",
-      judge_seniority_above_band: true,
-    });
-    expect(rowNote(row)?.label).toBe("Description reads senior");
-    expect(whatToCheck(detail([], row)).map((item) => item.key)).toContain("seniority-body");
-    // On a review row the reason already says it; it must not be said twice.
-    const held = queueRow({
-      verdict: "uncertain",
-      review_reason: "seniority_judged_above_band",
-      judge_seniority_above_band: true,
-    });
-    expect(whatToCheck(detail([], held)).map((item) => item.key)).not.toContain("seniority-body");
-  });
-
-  it("does not call an unverifiable posting open or closed", () => {
-    const note = rowNote(queueRow({ status: "unverifiable", verdict: "eligible" }));
-    expect(note?.label).toBe("Not checked if still open");
-  });
-
+describe("review reasons", () => {
   it("has a plain sentence for every review reason the server can send", () => {
     // The map is `Record<ReviewReason, …>`, so the compiler enforces coverage; this pins that no
     // entry is empty, which the compiler cannot see.

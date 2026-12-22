@@ -13,8 +13,8 @@ import type { AppliedCounts, AppliedRow } from "../api/types";
 import { ApplicationHistory } from "../components/ApplicationHistory";
 import { ApplicationPace } from "../components/ApplicationPace";
 import { ApplyReadiness } from "../components/ApplyReadiness";
-import { DeskFrame, Panel } from "../components/desk/DeskFrame";
-import type { RailItem } from "../components/desk/JobRail";
+import { Panel } from "../components/desk/DeskFrame";
+import { Sleeve } from "../components/jobs/Sleeve";
 import { RecordList, type ListItem } from "../components/desk/RecordList";
 import { JD_CHANGES_ID, SentRecord, sentLine } from "../components/SentRecord";
 import { JdChanges } from "../components/JdChanges";
@@ -22,6 +22,7 @@ import { LeadAging } from "../components/LeadAging";
 import { OutcomesPanel } from "../components/OutcomesPanel";
 import { PostingLifetime } from "../components/PostingLifetime";
 import { Withdrawals } from "../components/Withdrawals";
+import { useHue } from "../hooks/useHue";
 import { useSettled } from "../hooks/useSettled";
 import type { ToastRequest } from "../hooks/useToasts";
 import { applicationSite } from "../lib/applicationSite";
@@ -51,7 +52,7 @@ import type { AppliedSortState } from "../lib/sort";
  * place the recorded applications can be read and corrected: what was applied to, when, whether the
  * job is still up, and which résumé went out.
  *
- * It is drawn on the same frame as the Jobs screen: the lists, the list, the record, and the panels
+ * It is drawn like the Jobs screen: one application at a time in its company's colour, with the list
  * beside it. An application is always selected and selecting writes nothing.
  *
  * Its writes: the unmark is the queue's EXISTING inverse route (`unapply` -> `mark_job_unapplied`);
@@ -78,8 +79,7 @@ const FIELD =
 /** A control on the list's toolbar: the field without its full width. */
 const TOOL =
   "h-8 rounded-sm border border-control bg-surface px-2 text-sm text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg";
-const BUTTON =
-  "inline-flex h-10 items-center justify-center rounded-sm border border-control px-4 text-sm font-medium text-fg hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg disabled:text-fg-3";
+const BUTTON = "alt disabled:text-fg-3";
 const LINK =
   "rounded-sm text-sm text-fg-2 underline underline-offset-4 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg";
 
@@ -106,7 +106,7 @@ function appliedOn(row: AppliedRow): string {
   if (row.status === "interested") return "Not applied yet";
   const stamp = row.submitted_at ?? row.created_at ?? null;
   const day = formatDateWithYear(stamp);
-  return day === EM_DASH ? "Not known" : day;
+  return day === EM_DASH ? "Application date not known" : `Applied ${day}`;
 }
 
 /** The job's standing, in words: closed carries its date, and `unverifiable` is never folded into
@@ -115,11 +115,11 @@ function jobWords(row: AppliedRow): string {
   const status = row.posting_status ?? null;
   if (status === "closed") {
     const when = row.closed_at ?? null;
-    return when == null ? "Closed" : `Closed ${formatDateWithYear(when)}`;
+    return when == null ? "Job closed" : `Job closed ${formatDateWithYear(when)}`;
   }
-  if (status === "open") return "Open";
-  if (status === "unverifiable") return "Not checked";
-  return "Not known";
+  if (status === "open") return "Job open";
+  if (status === "unverifiable") return "Job not checked";
+  return "Not known if the job is open";
 }
 
 /**
@@ -140,7 +140,7 @@ function TitleCell({ row }: { row: AppliedRow }) {
       target="_blank"
       rel="noopener noreferrer"
       title={`Open ${applicationSite(url) ?? "the application site"} for this job, in a new tab.`}
-      className="rounded-sm underline decoration-divider underline-offset-2 hover:text-fg hover:decoration-fg-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
+      className="rounded-sm decoration-2 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
     >
       {label}
     </a>
@@ -379,26 +379,6 @@ function FollowUpFields({
   );
 }
 
-/** The facts of the record as one framed strip, each its own word. */
-function Facts({ row }: { row: AppliedRow }) {
-  const items: [string, string][] = [
-    ["Applied", appliedOn(row)],
-    ["Status", statusWords(row.status)],
-    ["Job", jobWords(row)],
-    ["Recorded by", row.source == null || row.source === "" ? "Not known" : statusWords(row.source)],
-  ];
-  return (
-    <dl className="grid w-fit grid-cols-2 rounded-md border border-divider sm:grid-cols-4">
-      {items.map(([label, value], index) => (
-        <div key={label} className={`px-5 py-3 ${index > 0 ? "sm:border-l sm:border-divider" : ""}`}>
-          <dt className="text-xs text-fg-3">{label}</dt>
-          <dd className="text-sm font-medium text-fg">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 /** The opened application: what can be changed about it, and the actions. */
 function RecordPanel({
   row,
@@ -408,6 +388,7 @@ function RecordPanel({
   onClearFollowUp,
   onUnmark,
   onOpenPdf,
+  children,
 }: {
   row: AppliedRow;
   busy: boolean;
@@ -416,39 +397,35 @@ function RecordPanel({
   onClearFollowUp: (row: AppliedRow) => void;
   onUnmark: (row: AppliedRow) => void;
   onOpenPdf: (postingId: number) => void;
+  /** What was sent, and the history. */
+  children: React.ReactNode;
 }) {
   /* The absolute path behind the delivered PDF, which is what both the macOS and the Windows
      upload dialog accept pasted. `pathFromFileUri` guards `== null`, so a server that never
      learned to send `pdf_uri` costs the tooltip and nothing else. */
   const pdfPath = pathFromFileUri(row.pdf_uri ?? null);
   const postingId = row.posting_id ?? null;
+  const facts = [
+    appliedOn(row),
+    // The date already says it was applied to.
+    row.status === "applied" ? null : statusWords(row.status),
+    jobWords(row),
+    row.source == null || row.source === "" ? null : `Recorded by ${row.source}`,
+  ];
   return (
-    <section
-      aria-label="Application record"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-frame bg-surface"
-    >
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-auto px-8 py-6 min-[2100px]:px-12 min-[2100px]:py-8">
-        <header>
-          <h2 className="max-w-[44ch] text-lg leading-snug font-semibold text-balance text-fg">
+    <section aria-label="Application record">
+      <div className="hero">
+        <Sleeve company={text(row.company)} />
+        <div>
+          <p className="co">{text(row.company)}</p>
+          <h2 className="name">
             <TitleCell row={row} />
           </h2>
-          <p className="mt-1 text-sm text-fg-2">{metaOf(row)}</p>
-        </header>
-        <Facts row={row} />
-        <section aria-label="Update" className="flex flex-col gap-3">
-          <h3 className="text-sm font-semibold text-fg">Update</h3>
-          <UpdateFields row={row} busy={busy} onChange={onStatus} />
-        </section>
-        <section aria-label="Follow-up" className="flex flex-col gap-3">
-          <h3 className="text-sm font-semibold text-fg">Follow-up</h3>
-          <FollowUpFields row={row} onCommit={onFollowUp} onClear={onClearFollowUp} />
-        </section>
-      </div>
-      <div
-        role="group"
-        aria-label="Actions"
-        className="flex flex-none flex-wrap items-center gap-3 border-t border-frame bg-surface px-6 py-3"
-      >
+          <p className="facts">
+            {row.location == null || row.location === "" ? null : <span>{row.location}</span>}
+            {facts.map((fact) => (fact === null ? null : <span key={fact}>{fact}</span>))}
+          </p>
+          <div role="group" aria-label="Actions" className="acts items-center">
         {/* Offered exactly when `GET /api/pdf/<posting_id>` would serve it: the server probes the
             canonical artifact, and there is no posting id to ask with on a row the queue never
             delivered. */}
@@ -471,7 +448,7 @@ function RecordPanel({
         {postingId == null ? (
           /* No posting id, so there is nothing to act on. Said in words rather than left as a
              missing button the reader cannot account for. */
-          <span className="text-xs text-fg-3">Never delivered, so nothing to undo.</span>
+          <span className="note">Never delivered, so nothing to undo.</span>
         ) : row.can_unmark === true ? (
           <button
             type="button"
@@ -490,8 +467,23 @@ function RecordPanel({
              the control would act on a row the reader did not click. The server's own answer
              decides (`can_unmark`), and `=== true` withholds it for a server that never learned to
              send the field. */
-          <span className="text-xs text-fg-3">Only the latest attempt can be undone.</span>
+          <span className="note">Only the latest attempt can be undone.</span>
         )}
+          </div>
+        </div>
+      </div>
+      <div className="below">
+        <div>
+          <section aria-label="Update">
+            <h2>Update</h2>
+            <UpdateFields row={row} busy={busy} onChange={onStatus} />
+          </section>
+          <section aria-label="Follow-up" className="mt-8">
+            <h2>Follow-up</h2>
+            <FollowUpFields row={row} onCommit={onFollowUp} onClear={onClearFollowUp} />
+          </section>
+        </div>
+        <div>{children}</div>
       </div>
     </section>
   );
@@ -841,6 +833,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
   /* An application is always selected once the list has rows: the reader's choice, else the first. */
   const row = visible.find((entry) => entry.application_id === selectedId) ?? visible[0] ?? null;
   const rowId = row?.application_id ?? null;
+  useHue(chosen === "numbers" ? null : (row?.company ?? null));
   if (rowId !== null && listKey !== null && (shown?.id !== rowId || shown.list !== listKey)) {
     setShown({ id: rowId, list: listKey });
   }
@@ -920,14 +913,9 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
     );
   }
 
-  const items: RailItem<AppliedListId>[] = [
-    ...APPLIED_GROUPS.map(({ key, label }) => ({
-      id: key,
-      label,
-      group: "Applications",
-      count: all[key].length,
-    })),
-    { id: "numbers", label: "Numbers", group: "Look back", count: null },
+  const lists: { id: AppliedListId; label: string; count: number | null }[] = [
+    ...APPLIED_GROUPS.map(({ key, label }) => ({ id: key, label, count: all[key].length })),
+    { id: "numbers", label: "Numbers", count: null },
   ];
 
   const showClosed = listKey !== null && closedSetsApart(all[listKey]);
@@ -936,6 +924,7 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
     title: text(entry.title),
     meta: metaOf(entry),
     when: shortAppliedDate(entry),
+    art: text(entry.company),
     fact:
       listKey === null
         ? null
@@ -1050,59 +1039,59 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
     </div>
   );
 
+  const groups = (
+    <nav aria-label="Application lists" className="saved">
+      {lists.map(({ id, label, count }) => (
+        <button
+          key={id}
+          type="button"
+          aria-current={id === chosen ? "true" : undefined}
+          onClick={() => {
+            pickList(id);
+          }}
+        >
+          {label}
+          {count === null ? null : <i>{count.toLocaleString()}</i>}
+        </button>
+      ))}
+    </nav>
+  );
+  if (chosen === "numbers") {
+    return (
+      <div className="jobs solo applied">
+        <div className="stage">
+          <h1 className="sr-only">Applied</h1>
+          {groups}
+          {numbers}
+        </div>
+      </div>
+    );
+  }
   return (
-    <DeskFrame
-      title="Applied"
-      railLabel="Application lists"
-      items={items}
-      current={chosen}
-      onSelect={pickList}
-      list={
-        <RecordList
-          key={chosen}
-          label={APPLIED_GROUPS.find(({ key }) => key === listKey)?.label ?? "Applications"}
-          rows={visible}
-          itemOf={itemOf}
-          selectedId={rowId}
-          onSelect={select}
-          onEnter={focusRecord}
-          toolbar={toolbar}
-          {...(listKey === "quiet" ? { note: QUIET_NOTE } : {})}
-          empty={empty}
-        />
-      }
-      record={
-        row === null ? (
-          <p className="self-start p-6 text-sm text-fg-2">No application to show.</p>
+    <div className="jobs applied">
+      <div id={RECORD_ID} tabIndex={-1} onKeyDown={onRecordKey} className="stage">
+        <h1 className="sr-only">Applied</h1>
+        {groups}
+        {row === null ? (
+          <p className="note">No application to show.</p>
         ) : (
-          <div
-            id={RECORD_ID}
-            tabIndex={-1}
-            onKeyDown={onRecordKey}
-            className="flex min-h-0 flex-1 flex-col rounded-md focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
+          <RecordPanel
+            key={row.application_id}
+            row={row}
+            busy={busy.has(row.application_id)}
+            onStatus={onStatus}
+            onFollowUp={writeFollowUp}
+            onClearFollowUp={onClearFollowUp}
+            onUnmark={onUnmark}
+            onOpenPdf={onOpenPdf}
           >
-            <RecordPanel
-              key={row.application_id}
-              row={row}
-              busy={busy.has(row.application_id)}
-              onStatus={onStatus}
-              onFollowUp={writeFollowUp}
-              onClearFollowUp={onClearFollowUp}
-              onUnmark={onUnmark}
-              onOpenPdf={onOpenPdf}
-            />
-          </div>
-        )
-      }
-      side={
-        row === null ? null : (
-          <>
-            <Panel title="What was sent">
+            <section aria-label="What was sent">
+              <h2>What was sent</h2>
               {!sideReady ? null : settled.sent == null ? (
-                <p className="text-sm text-fg-2">No record of what was sent.</p>
+                <p className="note">No record of what was sent.</p>
               ) : (
                 <div className="flex flex-col gap-3">
-                  <p className="text-sm text-fg">{sentLine(settled.sent)}</p>
+                  <p>{sentLine(settled.sent)}</p>
                   <SentRecord
                     key={settled.application_id}
                     applicationId={settled.application_id}
@@ -1113,8 +1102,9 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
                   />
                 </div>
               )}
-            </Panel>
-            <Panel title="History">
+            </section>
+            <section aria-label="History" className="mt-8">
+              <h2>History</h2>
               {!sideReady ? null : (
                 <ApplicationHistory
                   key={settled.application_id}
@@ -1125,11 +1115,25 @@ export function AppliedPage({ push }: { push: (request: ToastRequest) => void })
                   onError={onHistoryError}
                 />
               )}
-            </Panel>
-          </>
-        )
-      }
-      {...(chosen === "numbers" ? { whole: numbers } : {})}
-    />
+            </section>
+          </RecordPanel>
+        )}
+      </div>
+      <aside aria-label="Applications">
+        <RecordList
+          key={chosen}
+          bare
+          label={APPLIED_GROUPS.find(({ key }) => key === listKey)?.label ?? "Applications"}
+          rows={visible}
+          itemOf={itemOf}
+          selectedId={rowId}
+          onSelect={select}
+          onEnter={focusRecord}
+          toolbar={toolbar}
+          {...(listKey === "quiet" ? { note: QUIET_NOTE } : {})}
+          empty={empty}
+        />
+      </aside>
+    </div>
   );
 }

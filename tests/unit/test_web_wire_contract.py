@@ -63,6 +63,8 @@ NEVER_SENT: dict[str, str] = {}
 # Interfaces this seed puts no object behind, each with its reason. One that gets compared fails.
 UNPOPULATED = {
     "SponsorSeen": "no row carries a sponsor record in this seed",
+    "CheckCounts": "the seed changes the profile last, so no listed row keeps a current evaluation; "
+    "test_api_sponsor_seen.py compares it with the detail",
     "NearMissRule": "no near-miss report is stored in this seed",
     "NearMissSample": "no near-miss report is stored in this seed",
     "RisingTerm": "the gaps comparison window holds no rising term in this seed",
@@ -752,6 +754,9 @@ def _seed_store(engine: Engine, ctx: ApiContext) -> dict[str, int]:
         ))
         conn.execute(update(companies).where(companies.c.id == apply_company).values(
             name="Acme Twin"
+        ))
+        conn.execute(update(postings).where(postings.c.id == ids["apply"]).values(
+            salary_min=90_000, salary_max=120_000, salary_currency="USD", salary_period="year"
         ))
         ids["review"], ids["review_job"] = h._deliver(
             conn, "review", body=h.JD_UNCERTAIN, pdf_uri=pdf("review")

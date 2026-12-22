@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 
-import type { JobGroup, RowFact } from "./contracts";
+import type { RowFact } from "./contracts";
+import { Sleeve } from "../jobs/Sleeve";
 import { Pager } from "./Pager";
 
 /** The DOM never holds more rows than this, whatever the length of the list. */
@@ -14,24 +15,8 @@ export interface ListItem {
   meta: string;
   when: string;
   fact: RowFact | null;
-}
-
-/**
- * Picking several rows, for a screen that acts on them together. Optional: a list without it has no
- * checkboxes, no extra keys and the markup it always had.
- *
- * Which row is picked and which row is the one current job are two facts. Once anything is picked
- * the listbox is `aria-multiselectable` and `aria-selected` means PICKED on every row; the current
- * job is `aria-current` and keeps its bar and ground. Before that, `aria-selected` is the current
- * job, as on every list.
- */
-export interface PickProps<T> {
-  picked: ReadonlySet<number>;
-  /** Cmd or Ctrl click, or `x`: pick the row, or let it go. */
-  onToggle: (row: T) => void;
-  /** Shift click, or Shift with an arrow: pick every row from where picking began to `row`.
-   *  `from` is the row the cursor stood on, which is where picking begins when it has not yet. */
-  onRange: (row: T, from: T) => void;
+  /** The company whose picture stands before the row. */
+  art?: string;
 }
 
 export interface RecordListProps<T> {
@@ -40,42 +25,18 @@ export interface RecordListProps<T> {
   /** Every row, in order. The list pages it itself, 50 at a time. */
   rows: T[];
   itemOf: (row: T) => ListItem;
-  groups?: JobGroup[];
   selectedId: number | null;
   onSelect: (row: T) => void;
   /** Enter on a row: move focus to the record itself. */
   onEnter: (row: T) => void;
-  /** Letter keys that act on the focused row. Never fire with a modifier or on auto-repeat. */
-  keys?: Record<string, (row: T) => void>;
-  pick?: PickProps<T>;
+  /** Drawn on the page ground, with no frame of its own. */
+  bare?: boolean;
   /** Search, filter and sort controls. */
   toolbar: ReactNode;
   /** One short sentence saying what this list is, when its name is not enough. */
   note?: string;
   /** Shown in place of rows when there are none. */
   empty: ReactNode;
-}
-
-interface Segment {
-  group: JobGroup | null;
-  from: number;
-  to: number;
-}
-
-/** The runs of one page: each group's part of it, and any rows no group names. */
-function segmentsOf(groups: JobGroup[], start: number, end: number): Segment[] {
-  const out: Segment[] = [];
-  let at = start;
-  for (const group of [...groups].sort((a, b) => a.start - b.start)) {
-    const from = Math.max(start, group.start, at);
-    const to = Math.min(end, group.start + group.count);
-    if (from >= to) continue;
-    if (from > at) out.push({ group: null, from: at, to: from });
-    out.push({ group, from, to });
-    at = to;
-  }
-  if (at < end) out.push({ group: null, from: at, to: end });
-  return out;
 }
 
 const sameIds = (a: number[], b: number[]): boolean =>
@@ -96,12 +57,10 @@ export function RecordList<T>({
   label,
   rows,
   itemOf,
-  groups = [],
   selectedId,
   onSelect,
   onEnter,
-  keys = {},
-  pick,
+  bare = false,
   toolbar,
   note,
   empty,
@@ -223,28 +182,13 @@ export function RecordList<T>({
     if (row === undefined) return;
     switch (event.key) {
       case "ArrowDown":
-      case "j": {
+      case "j":
         event.preventDefault();
-        const below = rows[index + 1];
-        if (event.shiftKey && event.key === "ArrowDown" && pick !== undefined && below !== undefined) {
-          pick.onRange(below, row);
-        }
         return go(index + 1);
-      }
       case "ArrowUp":
-      case "k": {
+      case "k":
         event.preventDefault();
-        const above = rows[index - 1];
-        if (event.shiftKey && event.key === "ArrowUp" && pick !== undefined && above !== undefined) {
-          pick.onRange(above, row);
-        }
         return go(index - 1);
-      }
-      case "x":
-        if (pick === undefined) return;
-        event.preventDefault();
-        if (event.repeat) return;
-        return pick.onToggle(row);
       case "Home":
         event.preventDefault();
         return go(0);
@@ -255,24 +199,13 @@ export function RecordList<T>({
         event.preventDefault();
         if (event.repeat) return;
         return onEnter(row);
-      default: {
-        const act = Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
-        if (act === undefined) return;
-        // The acting keys refuse auto-repeat: a held `a` would walk a write down the list.
-        event.preventDefault();
-        if (event.repeat) return;
-        return act(row);
-      }
     }
   };
 
-  const picking = pick !== undefined && pick.picked.size > 0;
-
   const optionOf = (row: T, at: number, size: number) => {
-    const { id, title, meta, when, fact } = itemOf(row);
+    const { id, title, meta, when, fact, art } = itemOf(row);
     const key = String(id);
     const selected = id === selectedId;
-    const isPicked = pick?.picked.has(id) === true;
     return (
       <div
         key={id}
@@ -280,8 +213,7 @@ export function RecordList<T>({
         id={`job-row-${key}`}
         data-row-id={key}
         tabIndex={id === stopId ? 0 : -1}
-        aria-selected={picking ? isPicked : selected}
-        {...(pick !== undefined && selected ? { "aria-current": "true" as const } : {})}
+        aria-selected={selected}
         aria-posinset={at + 1}
         aria-setsize={size}
         aria-labelledby={`job-title-${key}`}
@@ -289,42 +221,21 @@ export function RecordList<T>({
         onFocus={() => {
           focused.current = id;
         }}
-        onMouseDown={(event) => {
-          // Shift selects a run of text, and a click that picks must not.
-          if (pick !== undefined && event.shiftKey) event.preventDefault();
+        onClick={() => {
+          onSelect(row);
         }}
-        onClick={(event) => {
-          if (pick !== undefined && event.shiftKey) {
-            event.currentTarget.focus();
-            const from = rows.find((entry) => idOf(entry) === selectedId) ?? row;
-            pick.onRange(row, from);
-          } else if (pick !== undefined && (event.metaKey || event.ctrlKey)) {
-            event.currentTarget.focus();
-            pick.onToggle(row);
-          } else {
-            onSelect(row);
-          }
-        }}
-        className={`relative flex h-16 cursor-pointer flex-col justify-center gap-1 overflow-hidden border-b border-l-4 border-b-divider py-2 pr-6 ${
-          picking ? "pl-12" : "pl-5"
-        } focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
-          selected ? "border-l-fg bg-surface-3" : "border-l-transparent hover:bg-bg"
+        className={`flex min-h-16 cursor-pointer items-center gap-4 overflow-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${
+          bare ? "rounded-md px-3 py-2.5" : "border-b border-l-4 border-b-divider py-2 pr-6 pl-5"
+        } ${
+          selected ? `${bare ? "" : "border-l-accent"} bg-surface-3` : `${bare ? "hover:bg-surface" : "border-l-transparent hover:bg-bg"}`
         }`}
       >
-        {picking ? (
-          <span
-            aria-hidden="true"
-            className={`absolute top-1/2 left-4 flex size-4 -translate-y-1/2 items-center justify-center rounded-sm border ${
-              isPicked ? "border-fg bg-fg text-bg" : "border-control"
-            }`}
-          >
-            {isPicked ? (
-              <svg viewBox="0 0 12 12" className="size-3" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M2.5 6.5l2.5 2.5 4.5-5.5" />
-              </svg>
-            ) : null}
+        {art === undefined ? null : (
+          <span className="w-11 flex-none">
+            <Sleeve company={art} />
           </span>
-        ) : null}
+        )}
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
         {/* Two lines of their own, so a long note below never takes room from the title. */}
         <span className="flex items-center gap-4">
           <span
@@ -344,6 +255,7 @@ export function RecordList<T>({
             {fact?.text ?? ""}
           </span>
         </span>
+        </span>
       </div>
     );
   };
@@ -356,9 +268,9 @@ export function RecordList<T>({
       ref={panel}
       tabIndex={-1}
       aria-label={label}
-      className="flex min-h-0 flex-col overflow-hidden rounded-md border border-frame bg-surface focus:outline-none"
+      className={`flex min-h-0 flex-col overflow-hidden focus:outline-none ${bare ? "flex-1" : "rounded-md border border-frame bg-surface"}`}
     >
-      <div className="flex min-h-14 items-center gap-3 border-b border-frame px-6 py-3">{toolbar}</div>
+      <div className={`flex min-h-14 items-center gap-3 ${bare ? "px-1 pb-3" : "border-b border-frame px-6 py-3"}`}>{toolbar}</div>
       {note === undefined ? null : (
         <p className="border-b border-divider bg-bg px-6 py-4 text-sm text-fg-2">{note}</p>
       )}
@@ -371,7 +283,6 @@ export function RecordList<T>({
               ref={listbox}
               role="listbox"
               aria-label={label}
-              {...(picking ? { "aria-multiselectable": true } : {})}
               onKeyDown={onKeyDown}
               onBlur={(event) => {
                 // Focus went somewhere on purpose. A row that was removed under focus does not
@@ -381,26 +292,7 @@ export function RecordList<T>({
                 if (left) focused.current = null;
               }}
             >
-              {segmentsOf(groups, start, end).map((segment) =>
-                segment.group === null ? (
-                  options(segment.from, segment.to)
-                ) : (
-                  <div
-                    key={segment.group.label}
-                    role="group"
-                    aria-label={`${segment.group.label}, ${segment.group.count.toLocaleString()}`}
-                  >
-                    <div
-                      aria-hidden="true"
-                      className="flex justify-between px-6 pt-4 pb-2 text-xs text-fg-3"
-                    >
-                      <h3 className="font-semibold text-fg-2">{segment.group.label}</h3>
-                      <span className="tabular-nums">{segment.group.count.toLocaleString()}</span>
-                    </div>
-                    {options(segment.from, segment.to)}
-                  </div>
-                ),
-              )}
+              {options(start, end)}
             </div>
           </div>
           {rows.length <= PAGE_SIZE ? null : <Pager

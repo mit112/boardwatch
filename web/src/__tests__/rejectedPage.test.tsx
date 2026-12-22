@@ -330,7 +330,7 @@ describe("the filtered-out page", () => {
 
   it("offers the résumé preview under More", async () => {
     await renderRejected([rejectedRow()]);
-    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Actions" })).getByRole("button", { name: "More" }));
     expect(screen.getByRole("menuitem", { name: "Preview résumé" })).toBeTruthy();
   });
 

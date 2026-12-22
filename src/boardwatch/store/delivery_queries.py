@@ -63,6 +63,7 @@ from boardwatch.eligibility.preflight import current_identity, current_judge_inp
 from boardwatch.eligibility.read import (
     NO_REQUIREMENT_FLAGS,
     RequirementFlags,
+    current_check_counts,
     current_gate_seniority,
     current_gate_verdicts,
     current_requirement_flags,
@@ -186,6 +187,8 @@ class QueueRow:
     #: it had already resolved. Defaulted so a row built without it — every test fixture that
     #: predates the lane gates — behaves as before.
     requirement_flags: RequirementFlags = NO_REQUIREMENT_FLAGS
+    #: (met, not met or not known) over the same evaluation, or None with none. Display only.
+    checks: tuple[int, int] | None = None
     #: The FINAL GATE's verdict on this lead's current version, read in the same call and under
     #: the same identity as `verdict` and `requirement_flags` above (0-B, D-489). `review_gate`
     #: uses it to release the two requirement holds and nothing else. Defaulted to None -- with
@@ -588,6 +591,7 @@ def _queue_row(
     verdict: str | None,
     now: datetime,
     requirement_flags: RequirementFlags = NO_REQUIREMENT_FLAGS,
+    checks: tuple[int, int] | None = None,
     judge_verdict: str | None = None,
     judge_seniority_fit: str = "unclear",
     form_question_hit: str | None = None,
@@ -626,6 +630,7 @@ def _queue_row(
         target_flag=_target_flag(row.tags_json),
         role=taxonomy_role_verdict(str(row.title), role_taxonomy)[0],
         requirement_flags=requirement_flags,
+        checks=checks,
         judge_verdict=judge_verdict,
         judge_seniority_fit="unclear" if marked_not_senior else judge_seniority_fit,
         form_question_hit=form_question_hit,
@@ -1485,6 +1490,7 @@ def delivered_unapplied(
     # Same identity and same version list as the verdicts above, so each row's summary and its
     # verdict come from ONE evaluation. Absent posting -> the all-False default.
     flags = current_requirement_flags(conn, version_ids, profile_hash, rules_hash)
+    checks = current_check_counts(conn, version_ids, profile_hash, rules_hash)
     # The same version list, but NOT the same identity (T161): the judge's verdict is keyed on
     # what it was reached on (body, facts, judge, prompt), none of which a rules-only re-key moves.
     # The requirement summary it releases stays identity-scoped and is the CURRENT reading, so
@@ -1551,6 +1557,7 @@ def delivered_unapplied(
             verdict=verdicts.get(int(row.posting_id)),
             now=now,
             requirement_flags=flags.get(int(row.posting_id), NO_REQUIREMENT_FLAGS),
+            checks=checks.get(int(row.posting_id)),
             judge_verdict=gate.get(int(row.posting_id)),
             judge_seniority_fit=seniority.get(int(row.posting_id), "unclear"),
             form_question_hit=form_questions.get(int(row.posting_id)),
@@ -2041,6 +2048,7 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
     # on 2026-09-22, and ~345 before that day's re-judge, since a re-key strands every judge
     # `eligible` that releases the hold.
     flags = current_requirement_flags(conn, version_ids, profile_hash, rules_hash)
+    checks = current_check_counts(conn, version_ids, profile_hash, rules_hash)
     # The FINAL GATE's verdict, through the same read, on the same version, under the same facts,
     # judge and catalog as `delivered_unapplied`'s, so the pane and the list row for one lead
     # cannot report two different gate readings. Without it here the detail served `None` for a
@@ -2095,6 +2103,7 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
             verdict=verdicts.get(posting_id),
             now=utcnow(),
             requirement_flags=flags.get(posting_id, NO_REQUIREMENT_FLAGS),
+            checks=checks.get(posting_id),
             judge_verdict=gate.get(posting_id),
             judge_seniority_fit=seniority.get(posting_id, "unclear"),
             form_question_hit=form_questions.get(posting_id),

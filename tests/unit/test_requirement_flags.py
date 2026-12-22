@@ -37,7 +37,11 @@ from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.engine import engine_version, evaluate, write_evaluation
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.eligibility.hashing import build_identity
-from boardwatch.eligibility.read import NO_REQUIREMENT_FLAGS, current_requirement_flags
+from boardwatch.eligibility.read import (
+    NO_REQUIREMENT_FLAGS,
+    current_check_counts,
+    current_requirement_flags,
+)
 from boardwatch.eligibility.resolve import declared_fields
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.eligibility import RequirementItem, record_evaluation
@@ -431,3 +435,27 @@ def test_years_asked_is_None_when_there_is_no_experience_row(engine: Engine) -> 
         silent.eligibility_unconfirmed,
         silent.no_requirement_rows,
     ) == (False, False, True)
+
+
+# ----------------------------------------------------------------- the counts beside a list row
+
+
+def test_check_counts_hold_every_row_and_keep_not_read_apart_from_none(engine: Engine) -> None:
+    with engine.begin() as conn:
+        mixed, mixed_vid = _seed(
+            conn, "counts-mixed",
+            ("degree:any_degree_required", "required", "met"),
+            ("experience_years:total_years_minimum", "preferred", "unmet"),
+            ("work_auth:us_authorization_required", "required", "unknown"),
+        )
+        clean, clean_vid = _seed(
+            conn, "counts-clean", ("degree:any_degree_required", "required", "met")
+        )
+        none, none_vid = _seed(conn, "counts-none")
+        _, unread_vid = _version(conn, "counts-unread")
+    with engine.connect() as conn:
+        counts = current_check_counts(
+            conn, [mixed_vid, clean_vid, none_vid, unread_vid], PROFILE, RULES
+        )
+        assert counts == {mixed: (1, 2), clean: (1, 0), none: (0, 0)}
+        assert current_check_counts(conn, [mixed_vid], "other", RULES) == {}
