@@ -1,62 +1,61 @@
 ---
 name: boardwatch web
-description: Marked proof. Ink on a plain ground and one highlighter. The employer's words are serif, ours are sans. Dark first.
-colors-dark: {page: "#0f0f0f", panel: "#1d1d1d", deep: "#2d2d2d", ink: "#ececec", ink-2: "#c6c6c6", ink-3: "#a6a6a6", frame: "#5a5a5a", rule: "#383838", control: "#8a8a8a", met: "#8fd6a3", blocker: "#f2a49c", mark: "#ffe27a"}
-colors-light: {page: "#f1f1ed", panel: "#ffffff", deep: "#e9e9e6", ink: "#111111", ink-2: "#3d3d3d", ink-3: "#595959", frame: "#bdbdb8", rule: "#d4d4cf", control: "#7c7c78", met: "#14532d", blocker: "#9b1c1c", mark: "#e9f745"}
-type: {label: 12px, body: 14px, job-text: 17px serif, job-title: 20px}
-rounded: {controls: 2px, panels: 4px}
+description: One job at a time, in its company's colour. One shipped sans. Dark designed first.
+colors: "oklch(L C h); h is the company's hue, 250 with no job on screen"
+colors-dark: {bg: ".215 .042 h", surface: ".275 .05 h", surface-2: ".245 .046 h", surface-3: ".36 .07 h", fg: ".975 .008 h", fg-2: ".83 .025 h", fg-3: ".79 .03 h", control: ".66 .06 h", primary: ".87 .13 h", primary-strong: ".91 .10 h", on-primary: ".2 .05 h", ok: ".87 .12 150", bad: ".82 .10 25", mark: ".90 .14 100", on-mark: ".22 .04 100", divider: ".40 .05 h", frame: ".46 .055 h"}
+colors-light: {bg: ".955 .022 h", surface: ".99 .008 h", surface-2: ".93 .03 h", surface-3: ".885 .055 h", fg: ".22 .04 h", fg-2: ".42 .04 h", fg-3: ".45 .04 h", control: ".56 .06 h", primary: ".40 .13 h", primary-strong: ".34 .12 h", on-primary: ".985 .01 h", ok: ".38 .10 150", bad: ".42 .15 25", mark: ".90 .14 100", on-mark: ".22 .04 100", divider: ".86 .03 h", frame: ".76 .04 h"}
+type: {family: Schibsted Grotesk, xs: 14px, sm: 16px, base: 17px, lg: 22px}
+radius: {sm: 10px, md: 14px, lg: 18px}
 ---
-
 # Design System: boardwatch web
+Values live in `web/src/index.css` and `web/src/jobs.css`. Decision D-782.
 
-The values live in `web/src/index.css`; `contrastTokens.test.tsx` recomputes every text and surface pair from that file. This
-document says what they are for. Decision D-772.
+## Colour
 
-## The idea
+- Every neutral and the accent follow one hue, `--h`. `accent` equals `primary`; `warn` and `unknown` equal `fg-2`.
+- The hue and the picture come from a hash of the company name (`lib/artwork.ts`): same name, same result, and they say nothing about the company.
+  The picture is one of six patterns, hidden from screen readers. The name always stands beside it.
+- `ok` (one requirement confirmed met), `bad` (a confirmed blocker or a failure) and `mark` (the employer's words a check read) keep their own hue.
+  Unknown is quiet ink, never amber.
+- Follows the system's light or dark until the reader chooses in View. The choice is kept in this browser.
+- `__tests__/contrastTokens.test.tsx` recomputes, from `index.css`, both themes at all 360 hues: text 4.5:1 on all four surfaces, control edges and
+  focus 3:1, frame 1.4:1 on page and panel, words on the main button and the highlighter 4.5:1.
 
-A proof marked by hand. One highlighter, used only on the employer's words that a check read. Everything else is ink. **It is a tool to
-read and decide with, not a page of text:** when a screen feels busy, take words out before changing the layout.
+## Type and shape
 
-## Rules
-
-1. **Dark is designed first,** at 2560x1300, then 1440x900. Light is kept correct and to the same contrast.
-2. **Each panel has one purpose and says it in its title.** The Jobs screen is: the lists, the list, the job, "Check before you apply",
-   "Apply kit". A panel sits on the page ground with a 1 px frame, 4 px corners, 24 px inside and 24 px between.
-3. **Two line weights mean two things.** A frame says "another section". A rule says "another item". Nothing else draws a line.
-4. **At most 600 words in view on Jobs** for a job text of ordinary length, and 350 outside the text.
-5. **Only titles and section names are bold.** Four sizes: 12 for labels, 14 for the interface, 17 for the job text, 20 for the job title.
-6. **Say a thing once.** No sentence that repeats its label, no fact that is true of most rows, no keyboard letters in the layout (they are
-   in tooltips). A row fact that more than a third of the list would show is not shown.
-7. **Unknown is quiet ink and the words "Not known".** Never amber, never a warning. Green is one requirement confirmed met. Red is a
-   confirmed blocker or a failure. Nothing ever looks like an overall pass, and the four readings are never blended (D-617).
-8. **Serif is the employer's words.** Their text keeps every word; headings and lists that lost their shape get it back.
-9. **No large light blocks in dark.** Selected means the deep surface and a 4 px bar. The one filled control is the next real step.
-10. **Spacing steps:** 4, 8, 12, 16, 24, 32, 48 px. Controls are 32 px high (40 in the job's action bar), list rows 64 px.
+- One family, shipped with the page (OFL). Monospace only for paths and rule names. The four sizes above are for
+  the interface. The job's title, the filter sentence and the facts scale with the window (`jobs.css`).
+- No shadow scale: `shadow-card` is a 1 px edge. Only the hanging menus and the large artwork cast a shadow.
 
 ## The Jobs screen
 
-- From 1400 px the panels stand side by side; below 1700 px the lists become a menu above the list. Below 1400 px the one-column page is drawn.
-- A job is always selected and the rest follows it. Selecting records nothing. Opening the form records nothing, and only then does the
-  kit ask "Did you send it?".
-- Senior roles are their own list, never mixed into Next up (D-771).
-- `j` `k` move, Enter goes to the job, Escape returns, `o` opens the form, `a` records, `s` skips, `r` reports, `/` searches, `1` to `9` copy an answer. Every
-  write has one Undo. Focus never falls to the page body.
+- One job: company picture, company, title (three lines at most), pay, place, date, site, visa filings, warnings, then the actions.
+  Below: skills, "Check first", the work in the employer's words, and the full job on request. "Up next" stands at the right.
+- Apply opens the form and records nothing. Then the actions become "I applied", "Open the form again" and "Not yet", and the answers to copy appear.
+- The session is said in one line above the job. "f" opens it as a sentence whose parts are choices. "See all" lists it, 50 jobs a page, with checkboxes.
+- The More menu keeps apart: Senior roles, Set aside, Follow-ups due, Apply by hand, Auto-apply, then Filtered out, Needs you and Runs.
+- View turns parts of the screen on and off, and says where Apply opens the form. Jobs and Applied fill the window and scroll inside themselves.
+  Applied is drawn the same way: lists across the top, one application, the list at the right.
 
-- Several jobs: Shift or Cmd click, Shift with the arrows, or `x`. Checkboxes exist only while something is picked, and the list's bar then holds the
-  acts. The current job keeps its bar and ground: picked and current are never drawn alike.
+## Widths
 
-## The other screens
+- View remembers its parts apart for a full and a half window. Half is under 1500 px, or under 72% of the screen's width; "Up next" starts off there.
+- 1500 px and under: filters in one column, one column of job text, no skills column in "See all".
+- 1000 px and under: one column. "Up next" is gone; Applied puts its list above the record.
+- 700 px and under: tighter header and padding, small artwork over the title.
 
-- Same grid, same parts (`DeskFrame`, `ListRail`, `RecordList`, `Panel`): lists, list, record, side panels. A new screen starts from these.
-- The first row is selected on arrival, and a record stays on screen when a write moves it to another list. The page follows it there.
-- A list on the left replaces a filter chip. A search that finds nothing here says where it does.
-- Charts and tables that belong to no row take the whole width. One short sentence a panel; longer caveats wait in "How this is counted".
-- **An alarm that is true every day is not an alarm.** Runs compares a run with earlier ones of its sort and asks for something only when it is worse.
+## Motion
+- A change of job or screen is the browser's cross-fade, 0.22 s; the artwork moves over 0.42 s. The page colour changes over 0.45 s. Controls use 150 ms.
+  Reduced motion: no cross-fade, and only opacity transitions, at 100 ms.
 
-## Words
+## Keyboard
+- `j` `k` next and previous, `o` open the form, `a` record, `s` skip, `l` later, `d` full job, `u` Up next, `1` to `9` copy an answer while applying.
+  `f` or `/` filters, Escape back, `z` undo the last change.
+- In "See all": `j` `k` or arrows move, `x` picks, Shift click picks a range, Escape clears.
+- No key acts from a text field or an open menu, or with Cmd, Ctrl or Alt. A held key records and skips once.
+  A 3 px accent ring marks focus. A key that changes the job moves focus to its title.
 
-Job, never posting or lead. Next up, Apply by hand, Senior roles, Set aside. Met, Not met, Not known. Short: if a sentence can lose words, it does.
+## Pages with the older layout
 
-## Not here
-
-Goals, streaks, badges, score rings, stat tiles, traffic lights, a second app, a command palette, web fonts, any dependency beyond React.
+Filtered out, Runs and Needs you keep their framed panels, in the new colours at the home hue. Filtered out and Runs stand on the `DeskFrame` grid
+(breakpoints 1400, 1700, 2100 px).

@@ -8,6 +8,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The Jobs page shows one job at a time (T456).** It has the company's own colour and picture, what to check, the skills it names and the
+  work in the employer's words. You choose a session as a sentence (site, company, visa history, place, age, pay and more, in any mix, each
+  part with a "Not"), and can save it. Jobs a filter cannot read, such as one with no pay range, are counted and not dropped silently.
+  "See all" lists the session and skips or moves several at once.
+- **Apply can open the form beside the viewer (T456).** On a half-width window it opens a window on the other half of the screen. View also
+  offers one tab used again for each job, or a new tab each time. Nothing is recorded until you press "I applied".
+- **Each queue row carries pay, staffing and requirement counts (T456).** Pay is the range the board filed, else the first range in the job's
+  text, never converted. "Staffing" says the employer's visa filings read like a staffing or consulting firm's. The counts are the
+  requirements met and not met or not known. They are for reading and filtering only and change no verdict or rank. Run
+  `boardwatch sponsors build` again so firms that place half or more of their workers elsewhere are marked too.
+- **`sponsor-aliases.txt` joins two names of one employer (T456).** It is optional, lives in the config directory beside `sponsors.json`, and
+  takes one `posted name = filed name` a line (`#` for a comment). If a line cannot be read,
+  no visa record or staffing mark is shown.
 - **Old jobs on a board nobody uses are held for review (T452).** Some employers stopped using a job board years ago and it
   still serves their old jobs as open. A job is now held under Needs review, and takes no place on the slate, when it is older
   than `dormant_board_days` (default 730) and its board has posted, changed or gained nothing since. An old job on a board that
@@ -46,6 +59,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The new Jobs page and Applied replace the Jobs and Applied screens described below (T456).** They are one job, or one application, at a
+  time in the company's colour, at every width, with a new font shipped with the page. Parts of the Jobs page can be hidden in View, kept
+  apart for a half and a full window. Senior roles, Set aside and the other kept-apart lists are in the More menu. Filtered out, Runs and
+  Needs you keep their layout in the new colours.
 - **The shortlist takes the jobs the judge already cleared first (T449).** With `gate.seniority_hold` on, each rank tier now
   lists postings the judge read as eligible and at your level, then those it has not read or could not place, then those it
   read as above your level or did not clear. Before, only the score decided, so cleared jobs waited while jobs already read
@@ -93,6 +110,11 @@ All notable changes to this project are documented here. The format follows
   again within a minute of a run or any other change going quiet. On a list of 3,600 jobs the first open of the morning took
   about 20 seconds and now takes under a tenth of one, and an open tab no longer rebuilds the list every 30 seconds. A
   change is still shown by the next request. A résumé PDF deleted by hand can read as available for up to an hour.
+
+### Removed
+
+- **The old Jobs pages (T456):** the table and the four-panel screen, their filter rows, the "new since your last visit" mark and the
+  five-job apply session. Views saved on them are not carried over.
 
 ### Fixed
 
