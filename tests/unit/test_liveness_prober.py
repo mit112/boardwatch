@@ -20,10 +20,19 @@ import pytest
 import respx
 from linkedin_shape import job_posting_html, search_cards, top_card_html
 
+from boardwatch.core import politeness
 from boardwatch.core.settings import Settings
 from boardwatch.pipeline.liveness import BoardStatusLookup, build_prober
 
 URL = "https://boards.example.test/j/42"
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Every pause the client takes, recorded and not taken."""
+    slept: list[float] = []
+    monkeypatch.setattr(politeness.time, "sleep", slept.append)
+    return slept
 
 
 def _settings(tmp_path: Path, **overrides: object) -> Settings:
@@ -1706,3 +1715,111 @@ def test_any_other_ashby_shape_keeps_the_page_probe(tmp_path: Path, url: str) ->
 
     assert build_prober(_settings(tmp_path))(42, url).verdict == "dead"
     assert page.called
+
+
+@respx.mock
+def test_a_linkedin_refusal_is_waited_out_and_the_job_is_answered(
+    tmp_path: Path, waits: list[float]
+) -> None:
+    """T460. A 429 is the endpoint's answer to asking quickly; given up on, the closed job was
+    served as `unknown`."""
+    route = respx.get(LI_GUEST).mock(
+        side_effect=[
+            httpx.Response(429),
+            httpx.Response(429),
+            httpx.Response(200, content=_li_body(closed=True)),
+        ]
+    )
+
+    result = _li_prober(tmp_path)(42, LI_VIEW)
+
+    assert route.call_count == 3
+    assert (result.verdict, result.signal) == ("dead", "linkedin_closed")
+    assert len(waits) >= 2 and all(seconds >= 2.9 for seconds in waits[-2:])
+
+
+@respx.mock
+def test_linkedin_leads_are_asked_three_seconds_apart(tmp_path: Path, waits: list[float]) -> None:
+    respx.get(LI_GUEST).mock(return_value=httpx.Response(200, content=_li_body(closed=False)))
+    probe = _li_prober(tmp_path)
+    probe(41, LI_VIEW)
+    waits.clear()
+
+    probe(42, LI_VIEW)
+
+    assert len(waits) == 1 and 2.5 < waits[0] <= 3.0
+
+
+JOB_LD = {"@type": "JobPosting", "title": "Engineer", "description": "<p>Five years.</p>"}
+
+
+def _ld_page(*postings: dict[str, object]) -> bytes:
+    blocks = "".join(
+        f'<script type="application/ld+json">{json.dumps(p)}</script>' for p in postings
+    )
+    return f"<html>{blocks}</html>".encode()
+
+
+@respx.mock
+def test_a_live_page_hands_back_its_own_job_text(tmp_path: Path) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(200, content=_ld_page(JOB_LD)))
+
+    result = build_prober(_settings(tmp_path))(42, URL)
+
+    assert result.verdict == "alive"
+    assert result.ad_html == "<p>Five years.</p>"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"<html>no job data</html>", b"", _ld_page(JOB_LD, {**JOB_LD, "title": "Manager"})],
+    ids=["none", "empty", "two-jobs"],
+)
+@respx.mock
+def test_a_page_that_does_not_name_one_job_gives_no_text_and_stays_alive(
+    tmp_path: Path, content: bytes
+) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(200, content=content))
+
+    result = build_prober(_settings(tmp_path))(42, URL)
+
+    assert (result.verdict, result.ad_html) == ("alive", None)
+
+
+@respx.mock
+def test_the_text_of_a_page_the_url_redirects_to_is_not_this_jobs(tmp_path: Path) -> None:
+    other = "https://boards.example.test/j/7"
+    respx.get(URL).mock(return_value=httpx.Response(302, headers={"Location": other}))
+    respx.get(other).mock(return_value=httpx.Response(200, content=_ld_page(JOB_LD)))
+
+    result = build_prober(_settings(tmp_path))(42, URL)
+
+    assert (result.verdict, result.ad_html) == ("alive", None)
+
+
+@respx.mock
+def test_the_api_answers_hand_back_the_job_text_too(tmp_path: Path) -> None:
+    info = {"title": "Engineer", "canApply": True, "jobDescription": "<p>Workday ad.</p>"}
+    respx.get(WD_CXS).mock(return_value=httpx.Response(200, json={"jobPostingInfo": info}))
+    respx.get(GREENHOUSE_API).mock(
+        return_value=httpx.Response(
+            200, json={"id": 8201469003, "title": "Engineer", "content": "&lt;p&gt;GH ad.&lt;/p&gt;"}
+        )
+    )
+    respx.get(LI_GUEST).mock(
+        return_value=httpx.Response(200, content=_li_body(closed=False, description="LinkedIn ad."))
+    )
+    probe = _li_prober(tmp_path)
+
+    assert probe(1, WD_PAGE).ad_html == "<p>Workday ad.</p>"
+    assert probe(2, GREENHOUSE_PAGE).ad_html == "<p>GH ad.</p>"
+    assert "LinkedIn ad." in (probe(3, LI_VIEW).ad_html or "")
+
+
+@respx.mock
+def test_a_dead_job_gives_no_text(tmp_path: Path) -> None:
+    respx.get(LI_GUEST).mock(return_value=httpx.Response(200, content=_li_body(closed=True)))
+
+    result = _li_prober(tmp_path)(42, LI_VIEW)
+
+    assert (result.verdict, result.ad_html) == ("dead", None)

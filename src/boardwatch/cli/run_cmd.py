@@ -96,6 +96,9 @@ def _shortlist_line(summary: PipelineSummary) -> str:
     # exactly the same reason: it is the other clause that widened that guard.
     dead = (
         f", {len(summary.dead_lead_ids)} withheld as gone" if summary.dead_lead_ids else ""
+    ) + (
+        f", {len(summary.live_text_rejected_ids)} rejected on their live text"
+        if summary.live_text_rejected_ids else ""
     )
     # D-246. `over seniority` is a drop and belongs in the parenthesised accounting; `uncertain
     # band` is NOT — it counts postings inside `shortlisted` — so it is appended after the

@@ -90,7 +90,7 @@ def test_the_artifact_says_where_each_direct_and_other_lead_went(env: Path, tmp_
         "hidden_dormant_board",
         "hidden_requisition_twin", "hidden_slate_cap", "hidden_cluster_cap",
         "hidden_application_limit", "capped_by_top_n",
-        "withheld_not_live", "beyond_slate", "execution_deferred", "tailor_failed",
+        "withheld_not_live", "rejected_by_live_text", "beyond_slate", "execution_deferred", "tailor_failed",
     ]
     zero = {step: 0 for step in section["steps"]}  # type: ignore[attr-defined]
     totals = section["totals"]

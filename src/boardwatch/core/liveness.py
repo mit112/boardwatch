@@ -125,7 +125,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, unquote, urlsplit
 
 # Closed and ordered by confidence. `dead` is the only verdict that withholds a lead, and only
@@ -346,6 +346,9 @@ class Liveness:
     linkedin_guest: LinkedInGuestObservation | None = None
     #: A page that opens the job, set only when the probe learned the stored one does not.
     apply_url: str | None = None
+    #: The ad's HTML out of the page that answered `alive`, when it carries one (T453). Read by
+    #: `pipeline/live_text.py` in the run that asked, and never stored as a liveness.
+    ad_html: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if self.verdict not in VERDICTS:

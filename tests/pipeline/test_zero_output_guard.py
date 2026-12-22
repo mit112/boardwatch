@@ -95,4 +95,4 @@ def test_an_over_counted_gate_rejection_raises_rather_than_clamping() -> None:
     The guard must raise rather than clamp, and the message must name the new term."""
     with pytest.raises(ZeroOutputReconciliationError) as excinfo:
         _zero_output_guard(1, gate_rejected_this_run=2)
-    assert "+2)" in str(excinfo.value)
+    assert "+2+0)" in str(excinfo.value)

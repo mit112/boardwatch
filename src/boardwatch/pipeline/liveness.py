@@ -18,6 +18,7 @@ a funnel that reports the check as *unmeasured* rather than as zero dead (the D-
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from urllib.parse import unquote, urlsplit
@@ -25,6 +26,7 @@ from urllib.parse import unquote, urlsplit
 from rich.console import Console
 from sqlalchemy import Engine, func, select
 
+from boardwatch.core.html_text import unescape_html_field
 from boardwatch.core.liveness import (
     GONE_STATUSES,
     PAGE_CLOSED_MARKERS,
@@ -50,8 +52,9 @@ from boardwatch.core.liveness import (
 from boardwatch.core.politeness import Fetcher, FetchFailure, FetchResult
 from boardwatch.core.settings import Settings
 from boardwatch.lanes.dereference import unwrapped_redirect
+from boardwatch.lanes.jsonld import body_html, job_postings
 from boardwatch.lanes.linkedin import LANE_NAME as LINKEDIN_LANE
-from boardwatch.lanes.linkedin import guest_posting_url
+from boardwatch.lanes.linkedin import description_html, guest_posting_url
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.providers.adp import requisition_url_for_page
 from boardwatch.providers.apple import detail_position_id, hydration_data
@@ -88,6 +91,45 @@ from boardwatch.store.tables import board_scans, companies, postings
 # sighting), and no such posting or board falls through to the page probe unchanged.
 _DIRECT_PAGE_HOSTS = frozenset({"careers.rtx.com", "careers.chewy.com"})
 _DIRECT_PAGE_GONE = frozenset({410})
+
+
+# LinkedIn's guest endpoint answers about 5 requests a second apart, then 429 for 10 to 31 s. Asked
+# once at the default pace, 29 of the 36 LinkedIn leads of nightly 3092's slate read `unknown` and
+# were served. Of 45 leads that had read so, asked again, 36 were closed or removed (2026-12-22,
+# T460). At this pace with this many tries 25 of 25 answered.
+_LINKEDIN_GUEST_DELAY_SECONDS = 3.0
+_LINKEDIN_GUEST_ATTEMPTS = 4
+
+
+def _with_ad(
+    verdict: Liveness, content: bytes, read: Callable[[bytes], str | None]
+) -> Liveness:
+    """`verdict` with the ad's HTML when the job is live and the answer carries one (T453). A page
+    this cannot read costs the text and never the verdict."""
+    if verdict.verdict != "alive":
+        return verdict
+    try:
+        ad = read(content)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return verdict
+    return replace(verdict, ad_html=ad) if ad else verdict
+
+
+def _workday_ad(content: bytes) -> str:
+    return str(json.loads(content)["jobPostingInfo"]["jobDescription"] or "")
+
+
+def _greenhouse_ad(content: bytes) -> str:
+    return unescape_html_field(
+        str(json.loads(content)["content"] or ""), outer_encoded=True
+    )
+
+
+def _page_ad(content: bytes) -> str | None:
+    """The page's own `JobPosting`, only when it has exactly one: a page listing several does not
+    say which is the job asked about."""
+    found = list(job_postings(content.decode("utf-8", "replace")))
+    return body_html(found[0]) if len(found) == 1 else None
 
 
 # A probe of one posting. Injectable so tests never touch the network and so the pipeline does
@@ -190,7 +232,8 @@ def build_prober(
     blip, and wrong here: a liveness probe is a point-in-time question whose unknown answer is
     already safe, so a retry buys nothing and spends the operator's morning. With the Fetcher's
     30 s read timeout, one attempt bounds a shortlist of 20 at ten minutes in the pathological case
-    instead of thirty.
+    instead of thirty. LinkedIn's guest endpoint is the exception: its 429 is its ordinary answer to
+    a sixth quick request and clears in seconds, so it is asked slower and again (T460).
 
     GET, not HEAD: `Fetcher` exposes `get`/`post_json` only, and reusing it keeps the identifying
     user agent, the per-host serial pacing and the host locks that make repeated probing polite.
@@ -211,6 +254,9 @@ def build_prober(
     before and, when it carries the tenant's `pcsx-data` blob, its `position_details` is asked.
     """
     fetcher = Fetcher(settings.model_copy(update={"retry_attempts": 1}))
+    linkedin_fetcher = Fetcher(
+        settings.model_copy(update={"retry_attempts": _LINKEDIN_GUEST_ATTEMPTS})
+    )
     ask_linkedin_guest = asks_linkedin_guest(settings)
 
     def probe_workday(posting_id: int, cxs_url: str) -> Liveness:
@@ -224,7 +270,8 @@ def build_prober(
             )
         except Exception as exc:  # noqa: BLE001 - any transport fault is `unknown`, never `dead`
             return verdict_for_failure(posting_id, None, f"{type(exc).__name__}: {exc}")
-        return verdict_for_workday_cxs(posting_id, result.status_code, result.content)
+        verdict = verdict_for_workday_cxs(posting_id, result.status_code, result.content)
+        return _with_ad(verdict, result.content, _workday_ad)
 
     def probe_oracle(posting_id: int, details_url: str) -> Liveness:
         try:
@@ -256,7 +303,9 @@ def build_prober(
 
     def probe_linkedin(posting_id: int, guest_url: str) -> Liveness:
         try:
-            result = fetcher.get(guest_url)
+            result = linkedin_fetcher.get(
+                guest_url, min_host_delay=_LINKEDIN_GUEST_DELAY_SECONDS
+            )
         except FetchFailure as exc:
             if exc.status_code is None:
                 verdict = verdict_for_failure(posting_id, None, str(exc))
@@ -273,6 +322,8 @@ def build_prober(
         verdict = verdict_for_linkedin_guest(
             posting_id, result.status_code, result.content, redirected=moved
         )
+        if not moved:
+            verdict = _with_ad(verdict, result.content, description_html)
         return replace(verdict, linkedin_guest=LinkedInGuestObservation(result.status_code))
 
     def moved(final_url: str, asked: str) -> bool:
@@ -285,7 +336,10 @@ def build_prober(
         )
 
     def ask_json(
-        posting_id: int, resource_url: str, classify: Callable[..., Liveness]
+        posting_id: int,
+        resource_url: str,
+        classify: Callable[..., Liveness],
+        read_ad: Callable[[bytes], str | None] = lambda _content: None,
     ) -> Liveness:
         """One GET of a JSON resource, classified by `classify(posting_id, status, body,
         redirected=...)`. A transport fault is `unknown`; every non-200 reaches `classify` with its
@@ -298,12 +352,11 @@ def build_prober(
             return classify(posting_id, exc.status_code, exc.body, redirected=exc.redirected)
         except Exception as exc:  # noqa: BLE001 - any transport fault is `unknown`, never `dead`
             return verdict_for_failure(posting_id, None, f"{type(exc).__name__}: {exc}")
-        return classify(
-            posting_id,
-            result.status_code,
-            result.content,
-            redirected=moved(result.final_url, resource_url),
+        redirected = moved(result.final_url, resource_url)
+        verdict = classify(
+            posting_id, result.status_code, result.content, redirected=redirected
         )
+        return verdict if redirected else _with_ad(verdict, result.content, read_ad)
 
     def fetch_page(
         posting_id: int, url: str, *, gone: frozenset[int] = GONE_STATUSES
@@ -379,6 +432,7 @@ def build_prober(
                 lambda pid, status, body, *, redirected: verdict_for_greenhouse_job(
                     pid, status, body, job_id=job_id, redirected=redirected
                 ),
+                _greenhouse_ad,
             )
         requisition_url = requisition_url_for_page(url)
         if requisition_url is not None:
@@ -455,7 +509,11 @@ def build_prober(
             return verdict_for_marked_page(
                 posting_id, result.status_code, result.content, page, result.final_url, host=host
             )
-        return fetch_page(posting_id, url)[0]
+        verdict, result = fetch_page(posting_id, url)
+        # Another page's text is not this job's, so a redirected answer keeps its verdict only.
+        if result is None or moved(result.final_url, url):
+            return verdict
+        return _with_ad(verdict, result.content, _page_ad)
 
     return probe
 

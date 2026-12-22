@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A lead whose live page now fails your rules is withheld (T453).** A job found through a search site is read once, so a later edit by the
+  employer was not seen. The liveness check already downloads each page; the eligibility rules now read the job text on it, and a job they
+  reject on today's text is not delivered. The new text is stored, so the next run shows the rejection with its quote. Nothing else about the
+  job changes, watched boards are left to their own scan, and no extra request is made. The funnel counts it as `rejected_by_live_text`.
+- **LinkedIn jobs are checked slowly enough to get an answer (T460).** LinkedIn refuses the sixth quick request for some seconds, and the check
+  gave up on the first refusal, so most LinkedIn leads were delivered without knowing if they were open. They are now asked three seconds apart
+  and again after a refusal. A run with many LinkedIn leads takes some minutes longer.
 - **Projects on a resume can be chosen for what each one adds (T459).** With `coverage_order` in `projection.yaml`, a resume takes the
   projects you always keep, then the one that shows the most job skills not shown yet, and so on until the page is full. It reads the
   technology line printed beside a project's name, which the scorers do not. It is off until you declare it and approve the file again,

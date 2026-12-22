@@ -863,6 +863,10 @@ class LivenessCheck:
     struck: int | None = None
     closed: int | None = None
     strikes_cleared: int | None = None
+    # T453: live leads the rules rejected on the text their page carries today (a subset of
+    # `alive`), and the same among the death probe's pages, which were on no shortlist.
+    rejected_by_live_text: int | None = None
+    swept_by_live_text: int | None = None
 
     @property
     def instrumented(self) -> bool:
@@ -2412,6 +2416,12 @@ def _direct_share_cross_checks(
             "withheld_not_live", report.step_total("withheld_not_live"), liveness.dead or 0,
             "leads withheld as gone vs the liveness sweep's `dead`",
         ))
+    if "rejected_by_live_text" in report.steps:
+        checks.append(check(
+            "rejected_by_live_text", report.step_total("rejected_by_live_text"),
+            liveness.rejected_by_live_text or 0,
+            "leads the rules rejected on their live page vs the liveness block's count",
+        ))
     if "gate_rejected" in report.steps and gate is not None:
         checks.append(check(
             "gate_rejected", report.step_total("gate_rejected"), gate.ineligible,
@@ -2802,6 +2812,21 @@ def build_run_funnel(
             "third terminal state, which is why it is its own bucket"
         ),
     )
+    # T453. Moves with the chain as `withheld_drop` does. ABSENT when nothing was probed.
+    live_text_drops: tuple[Drop, ...] = (
+        ()
+        if liveness.rejected_by_live_text is None
+        else (
+            Drop(
+                reason="rejected_by_live_text",
+                count=liveness.rejected_by_live_text,
+                note=(
+                    "open, but the rules reject the text its page carries today, so it never "
+                    "entered the tailor loop; the next eligibility pass writes that verdict"
+                ),
+            ),
+        )
+    )
     deferred_before = () if execution_deferred == execution_deferred_after_projection else (Drop(
         reason="execution_deferred",
         count=execution_deferred - execution_deferred_after_projection,
@@ -2866,7 +2891,7 @@ def build_run_funnel(
             drops=(
                 ()
                 if shortlist is None
-                else (withheld_drop, *gate_drops, review_lane_drop,
+                else (withheld_drop, *live_text_drops, *gate_drops, review_lane_drop,
                       *deferred_before, *projection.drops)
             ),
             # NOT derived. Every drop is counted where the lead actually leaves — one increment at
@@ -3000,7 +3025,7 @@ def build_run_funnel(
                 # Only when there is no projection stage to hold them. Keeping them here as well
                 # would subtract those leads twice and report a healthy run as unbalanced.
                 *(deferred_after if projection_stage is not None
-                  else (withheld_drop, *gate_drops, *deferred_before)),
+                  else (withheld_drop, *live_text_drops, *gate_drops, *deferred_before)),
             ),
             note=(
                 ""
@@ -3467,6 +3492,10 @@ def funnel_to_dict(funnel: RunFunnel) -> dict[str, object]:
             "struck": funnel.liveness.struck,
             "closed": funnel.liveness.closed,
             "strikes_cleared": funnel.liveness.strikes_cleared,
+            # A subset of `alive`, and a count over the death probe's pages. Neither reconciles
+            # against the others.
+            "rejected_by_live_text": funnel.liveness.rejected_by_live_text,
+            "swept_by_live_text": funnel.liveness.swept_by_live_text,
         },
         # D-325. Its own section, NOT more keys under `liveness`: different population, and this
         # one WRITES. Summing the two probe counts would be summing two questions.
