@@ -333,14 +333,15 @@ def test_selection_is_one_query_and_does_not_scale_with_corpus(
     # anti-join scans it exactly once regardless of corpus size. Counting is the only
     # check that discriminates, because an N+1 also "runs eligibility".
     #
-    # FIVE such reads: three since the lane-body precondition shipped (D-406), and the count is the
+    # SIX such reads: three since the lane-body precondition shipped (D-406), and the count is the
     # point: the selection anti-join, the quarantine drain (bounded by the BUCKET), and the
     # body sweep (bounded by the versions the current detector has not judged yet, which is the
     # whole corpus once and nothing thereafter). None is per-posting, which is exactly what the
     # equality asserts — an N+1 in any of them shows up as 20 against 200.
     # The fourth finds the postings whose verdict read another country than their location names now.
-    # The fifth reads the pending bodies, BODY_READ_SIZE postings at a time.
-    assert small_scans == large_scans == 5
+    # The fifth reads the pending bodies, BODY_READ_SIZE postings at a time. The sixth is the sweep's
+    # own bodies, SWEEP_CHUNK at a time (T458).
+    assert small_scans == large_scans == 6
 
 
 @pytest.mark.parametrize("workers", [1, 2])
@@ -364,7 +365,7 @@ def test_bodies_are_read_in_batches_and_each_verdict_quotes_its_own_posting(
     )
 
     assert stats.evaluated == 20
-    assert body_reads == [7, 7, 6]
+    assert body_reads == [20, 7, 7, 6]  # the sweep's one batch, then the pending bodies
     inputs, evaluations = tables.eligibility_inputs.c, tables.eligibility_evaluations.c
     requirements = tables.eligibility_requirements.c
     with app_ctx.engine.connect() as conn:

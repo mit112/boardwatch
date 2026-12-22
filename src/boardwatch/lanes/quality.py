@@ -243,7 +243,7 @@ def assess_body(html: str, *, title: str) -> tuple[str, BodyRejection | None]:
 # body is the fingerprint (`catalog_fingerprint`, which moves on any marker edit) keying the
 # corpus re-sweep, and the drain re-running this current detector against each held body.
 
-FOREIGN_BODY_CATALOG_VERSION = 3
+FOREIGN_BODY_CATALOG_VERSION = 4
 
 # Page furniture and derived labels that only an aggregator's own UI emits. Every member is
 # measured against the live corpus (2026-09-01), not imagined: the first five are jobright's
@@ -306,9 +306,21 @@ MIN_FOREIGN_MARKERS = 2
 # doubled. Zero bodies parse as JSON. The threshold below sits at more than 3x the observed
 # maximum, so it holds nothing today and is headroom against the next machine-shaped body, not a
 # discriminator tuned to the corpus.
-MACHINE_SHAPED_DENSITY_THRESHOLD = 0.15
+#
+# LOWERED from 0.15 (T458): that headroom let the next ones through. Whole Eightfold settings pages
+# stored by the job-apps lane read 0.112 to 0.146 (Microsoft, PayPal, Qualcomm, NetApp), and each
+# reached the judge at up to 489,000 characters. Over all 680,380 open bodies (2026-12-22) 16 read
+# 0.10 or more and every one is a settings page; the densest body that is not reads 0.080.
+MACHINE_SHAPED_DENSITY_THRESHOLD = 0.10
 
 _MACHINE_SHAPED_MARKER = "structural:machine_shaped"
+
+# undecoded: the body is bytes nobody decompressed or decoded, so U+FFFD stands where text was. 20
+# Amazon bodies stored from gzip pages read 0.43 to 0.44 (T458); among the other
+# 680,000 open bodies the highest is 0.013, a real job with broken bullets.
+UNDECODED_RATIO_THRESHOLD = 0.05
+
+_UNDECODED_MARKER = "structural:undecoded"
 
 # A second structural class ("chrome-only": `count_section_markers(text) == 0` and the body
 # clears `MIN_BODY_CHARS` — `meets_body_floor` inverted) was measured and NOT shipped. Over the
@@ -326,8 +338,7 @@ _STRUCTURAL_CHARS = frozenset('{}[]":')
 def _structural_char_density(text: str) -> float:
     if not text:
         return 0.0
-    hits = sum(1 for ch in text if ch in _STRUCTURAL_CHARS)
-    return hits / len(text)
+    return sum(map(text.count, _STRUCTURAL_CHARS)) / len(text)
 
 
 def _parses_as_json(stripped_text: str) -> bool:
@@ -352,10 +363,12 @@ def _is_machine_shaped(text: str) -> bool:
 # The closed set of markers a structural (non-phrase) class may add to `foreign_body_markers`.
 # Each one condemns a body ALONE — unlike the phrase catalog, there is no two-marker floor,
 # because a structural class is not a short token a real JD could plausibly say once.
-_STRUCTURAL_MARKERS: tuple[str, ...] = (_MACHINE_SHAPED_MARKER,)
+_STRUCTURAL_MARKERS: tuple[str, ...] = (_MACHINE_SHAPED_MARKER, _UNDECODED_MARKER)
 
 
 def _structural_body_markers(text: str) -> tuple[str, ...]:
+    if text.count("\ufffd") > UNDECODED_RATIO_THRESHOLD * len(text):
+        return (_UNDECODED_MARKER,)
     return (_MACHINE_SHAPED_MARKER,) if _is_machine_shaped(text) else ()
 
 
@@ -405,6 +418,7 @@ def catalog_fingerprint() -> str:
             *sorted(_FOREIGN_BODY_MARKERS),
             *_STRUCTURAL_MARKERS,
             str(MACHINE_SHAPED_DENSITY_THRESHOLD),
+            str(UNDECODED_RATIO_THRESHOLD),
         )
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]

@@ -13,14 +13,24 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, insert, select
+from rich.console import Console
+from sqlalchemy import Engine, event, insert, select
 
+from boardwatch.cli import top_cmd
 from boardwatch.core.settings import Settings
-from boardwatch.eligibility.preflight import run_eligibility
+from boardwatch.eligibility import read
+from boardwatch.eligibility.catalog import load_rules
+from boardwatch.eligibility.facts import parse_policy
+from boardwatch.eligibility.final_gate import gate_effort_key, record_gate_verdict
+from boardwatch.eligibility.oracle import OracleVerdict
+from boardwatch.eligibility.preflight import engine_facts, run_eligibility
 from boardwatch.lanes import quality
-from boardwatch.store import tables
+from boardwatch.llm.gate_judge import GATE_PROVIDER
+from boardwatch.store import quarantine_queries, tables
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting, posting_body, posting_raw
+from boardwatch.store.queries import get_profile
+from tests.conftest import write_bundled_role_taxonomy
 from tests.unit.test_lane_body_precondition import JOBRIGHT_PAGE
 
 CLEAN_BODY = """About the role
@@ -61,7 +71,9 @@ def settings(tmp_path: Path) -> Settings:
     return Settings(data_dir=tmp_path / "data", config_dir=cfg)
 
 
-def _seed(engine: Engine, pid: str, body: str) -> tuple[int, int]:
+def _seed(
+    engine: Engine, pid: str, body: str, title: str = "Backend Engineer"
+) -> tuple[int, int]:
     """One posting and its first version. Returns (posting_id, posting_version_id)."""
     with engine.begin() as conn:
         job_id = int(
@@ -69,8 +81,8 @@ def _seed(engine: Engine, pid: str, body: str) -> tuple[int, int]:
         )
         posting_id = int(
             insert_posting(conn,
-                    company_id=1, job_id=job_id, provider_posting_id=pid, title="Backend Engineer",
-                    normalized_title="backend engineer", url="https://example.test/j",
+                    company_id=1, job_id=job_id, provider_posting_id=pid, title=title,
+                    normalized_title=title.lower(), url="https://example.test/j",
                     locations_json=["Remote"], remote_policy="remote", first_seen_at=_T0,
                     last_seen_at=_T0, status="open", consecutive_missing=0,
                     content_hash=f"h-{pid}", body_text=body,
@@ -299,3 +311,110 @@ def test_a_body_is_not_re_swept_when_the_catalog_has_not_moved(
         again = conn.execute(select(tables.body_precondition_checks)).all()
     assert len(again) == 1
     assert again[0].checked_at == stamp, "an unchanged catalog must not re-check a passed body"
+
+
+def test_a_sweep_reads_the_corpus_a_batch_at_a_time_and_judges_all_of_it(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a catalog edit the sweep is due the whole open corpus, several GB of text (T458)."""
+    monkeypatch.setattr(quarantine_queries, "SWEEP_CHUNK", 2)
+    foreign = {_seed(engine, f"foreign-{n}", JOBRIGHT_PAGE)[1] for n in range(3)}
+    clean = {_seed(engine, f"clean-{n}", CLEAN_BODY)[1] for n in range(2)}
+    bodies_per_read: list[int] = []
+
+    def count_bodies(conn, cursor, statement, parameters, context, executemany) -> None:  # type: ignore[no-untyped-def]
+        if statement.startswith("SELECT posting_versions.id, posting_versions.body_text"):
+            bodies_per_read.append(len(parameters))
+
+    event.listen(engine, "before_cursor_execute", count_bodies)
+    with engine.begin() as conn:
+        assert quarantine_queries.sweep_bodies(conn, now=_T0) == len(foreign)
+        assert quarantine_queries.unchecked_current_versions(conn) == []
+    assert bodies_per_read == [2, 2, 1]
+    assert set(_quarantine_rows(engine)) == foreign
+    assert not clean & set(_quarantine_rows(engine))
+
+
+@pytest.mark.parametrize("lane", ["rules", "judge"])
+def test_a_verdict_read_from_a_withheld_body_does_not_hide_the_posting(
+    engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch, lane: str
+) -> None:
+    """T458. The body was judged before the check learned to recognise it, so its stored
+    `ineligible` quotes the bad text. The other posting is the control: same verdict, still hidden."""
+    other_body = CLEAN_BODY.replace("We are hiring", "Come and join as")
+    withheld, bad_version = _seed(engine, "bad", CLEAN_BODY)
+    readable, good_version = _seed(engine, "good", other_body)
+    stats = run_eligibility(engine, settings)
+    assert stats.profile_hash is not None and stats.rules_hash is not None
+    with engine.connect() as conn:
+        profile = get_profile(conn)
+    assert profile is not None
+    facts = engine_facts(profile.eligibility_facts_json, settings.config_dir)
+    catalog = load_rules(settings.config_dir)
+    band = profile.target_seniority_band
+    with engine.begin() as conn:
+        if lane == "rules":  # rows are append-only, so the stored verdict is changed as it is read
+            stored = read.current_evaluations
+            monkeypatch.setattr(read, "current_evaluations", lambda *args: {
+                vid: (eid, "ineligible") for vid, (eid, _) in stored(*args).items()
+            })
+        else:
+            for version_id, body in ((bad_version, CLEAN_BODY), (good_version, other_body)):
+                record_gate_verdict(
+                    conn, posting_version_id=version_id, jd_text=body, facts=facts,
+                    policy=parse_policy(profile.eligibility_policy_json), catalog=catalog,
+                    verdict=OracleVerdict(str(version_id), "ineligible", "clearance",
+                                          "Experience operating production systems", "high",
+                                          seniority_fit="no"),
+                    provider=GATE_PROVIDER, model=settings.gate.model,
+                    effort=gate_effort_key(settings.gate.effort), target_band=band,
+                )
+
+    def verdicts() -> dict[int, str | None]:
+        ids = [bad_version, good_version]
+        with engine.connect() as conn:
+            if lane == "rules":
+                return read.current_verdicts(conn, ids, stats.profile_hash, stats.rules_hash)
+            return read.current_gate_verdicts(
+                conn, ids, facts, catalog, model=settings.gate.model,
+                effort=gate_effort_key(settings.gate.effort), target_band=band,
+            )
+
+    assert verdicts() == {withheld: "ineligible", readable: "ineligible"}
+    monkeypatch.setattr(
+        quality, "_FOREIGN_BODY_MARKERS",
+        ("we are hiring a backend engineer", "design and ship apis"),
+    )
+    with engine.begin() as conn:
+        assert quarantine_queries.sweep_bodies(conn, now=_T0) == 1
+    after = verdicts()
+    assert after.get(withheld) is None
+    assert after[readable] == "ineligible"
+    if lane == "judge":
+        with engine.connect() as conn:
+            assert read.current_gate_seniority(
+                conn, [bad_version, good_version], facts, model=settings.gate.model,
+                target_band=band,
+            ) == {readable: "no"}
+
+    ranked = top_cmd.rank_open_postings(engine, settings, output_console=Console(quiet=True))
+    assert [p.posting_id for p in ranked.visible] == [withheld]
+
+
+def test_a_withheld_body_counts_as_unread_and_not_as_naming_no_skill(
+    engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T458. An unclear title whose body names no skill is dropped, but only when a body was read."""
+    body = "Join our friendly team. You will help people every day and enjoy good company."
+    posting_id, _ = _seed(engine, "unclear", body, title="Gardener")
+    write_bundled_role_taxonomy(settings.config_dir)
+    quiet = Console(quiet=True)
+    before = top_cmd.rank_open_postings(engine, settings, output_console=quiet)
+    assert (before.hidden_zero_signal, before.visible) == (1, [])
+
+    monkeypatch.setattr(
+        quality, "_FOREIGN_BODY_MARKERS", ("join our friendly team", "enjoy good company")
+    )
+    after = top_cmd.rank_open_postings(engine, settings, output_console=quiet)
+    assert after.hidden_zero_signal == 0
+    assert [p.posting_id for p in after.visible] == [posting_id]

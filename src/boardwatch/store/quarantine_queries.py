@@ -252,11 +252,16 @@ def drain_quarantine(conn: Connection, *, now: datetime) -> int:
     return released
 
 
+#: Bodies held in memory at once by `sweep_bodies` (about 6 KB each).
+SWEEP_CHUNK = 1_000
+
+
 def unchecked_current_versions(
     conn: Connection, *, first_seen_since: datetime | None = None
-) -> list[tuple[int, int, str]]:
-    """`(posting_version_id, posting_id, body_text)` for every current body the CURRENT
-    detector has not judged yet.
+) -> list[tuple[int, int]]:
+    """`(posting_version_id, posting_id)` for every current body the CURRENT detector has not
+    judged yet. Ids only: after a catalog edit this is the whole open corpus, whose bodies are
+    several GB together.
 
     Deliberately NOT scoped to pending eligibility work, and that is the whole correction this
     function exists to make. `_pending` excludes anything already evaluated under the live
@@ -288,9 +293,7 @@ def unchecked_current_versions(
         .exists()
     )
     rows = conn.execute(
-        select(
-            posting_versions.c.id, posting_versions.c.posting_id, posting_versions.c.body_text
-        )
+        select(posting_versions.c.id, posting_versions.c.posting_id)
         .join(postings, posting_versions.c.posting_id == postings.c.id)
         .where(
             postings.c.status == "open", ~newer, ~checked,
@@ -299,7 +302,7 @@ def unchecked_current_versions(
         )
         .order_by(posting_versions.c.id)
     ).all()
-    return [(int(r.id), int(r.posting_id), str(r.body_text)) for r in rows]
+    return [(int(r.id), int(r.posting_id)) for r in rows]
 
 
 def record_check(conn: Connection, posting_version_id: int, *, now: datetime) -> None:
@@ -331,22 +334,31 @@ def sweep_bodies(
     and a later catalog edit is what re-opens it — never an unrelated profile or rules change.
     """
     held = 0
-    for posting_version_id, posting_id, body_text in unchecked_current_versions(
-        conn, first_seen_since=first_seen_since
-    ):
-        try:
-            require_employer_body(body_text)
-        except ForeignBodyText as violation:
-            record_quarantine(
-                conn,
-                posting_version_id=posting_version_id,
-                posting_id=posting_id,
-                markers=violation.markers,
-                now=now,
-                run_id=run_id,
+    due = unchecked_current_versions(conn, first_seen_since=first_seen_since)
+    for start in range(0, len(due), SWEEP_CHUNK):
+        chunk = due[start : start + SWEEP_CHUNK]
+        bodies = {
+            int(row.id): str(row.body_text)
+            for row in conn.execute(
+                select(posting_versions.c.id, posting_versions.c.body_text).where(
+                    posting_versions.c.id.in_([version_id for version_id, _ in chunk])
+                )
             )
-            held += 1
-        record_check(conn, posting_version_id, now=now)
+        }
+        for posting_version_id, posting_id in chunk:
+            try:
+                require_employer_body(bodies[posting_version_id])
+            except ForeignBodyText as violation:
+                record_quarantine(
+                    conn,
+                    posting_version_id=posting_version_id,
+                    posting_id=posting_id,
+                    markers=violation.markers,
+                    now=now,
+                    run_id=run_id,
+                )
+                held += 1
+            record_check(conn, posting_version_id, now=now)
     return held
 
 
