@@ -2461,6 +2461,36 @@ def test_the_backlog_runs_after_the_tailor_loop(
 
 
 @_needs_an_executable_fake
+def test_an_unread_new_grad_title_is_judged_in_run_one_and_delivered_in_run_two(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T473, end to end. The role gate cannot read the title, so it ranks last, and it is the oldest
+    of the three, so the backlog's own order would send it last too. At a budget of one it is the
+    one judged, and the next run delivers it ahead of the in-field posting still waiting."""
+    _ready(env)
+    ids = [_seed(env, slug=f"acme-unread-grad-{n}") for n in range(3)]
+    title = "Large Language Model Training System Engineer Graduate (Applied Machine Learning)"
+    with get_engine(env).begin() as conn:
+        conn.execute(
+            tables.postings.update().where(tables.postings.c.id == ids[0])
+            .values(title=title, normalized_title=title.lower())
+        )
+    _set_first_seen(env, {ids[0]: 60})
+    _entry_band(env)
+    _arm_gate(env, batch_size=1, backlog_budget=1)
+    monkeypatch.setenv("GATE_FAKE_MODE", "ok")
+
+    first = _depth_pipeline(env, tmp_path / "apps", top_n=1)
+    assert first.fatal is None, first.fatal
+    assert ids[0] not in {lead.posting_id for lead in first.tailored}
+    assert _gate_row_order(env)[-1] == ids[0]
+
+    second = _depth_pipeline(env, tmp_path / "apps", top_n=1)
+    assert second.fatal is None, second.fatal
+    assert [lead.posting_id for lead in second.tailored] == [ids[0]]
+
+
+@_needs_an_executable_fake
 def test_a_posting_the_backlog_clears_in_run_one_ranks_in_tier_one_in_run_two(
     env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

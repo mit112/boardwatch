@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A title that plainly says new grad beats a level word beside it (T471).** With a target band of `entry`, "Software Engineer II, Early
+  Career" and "AI Engineer (Junior/Senior)" are no longer hidden by an excluded "II", "Senior", "Sr", "Staff" or "Principal", nor by the level
+  gate. Plain markers are grad, graduate, early career, entry level, junior and jr. "Software Engineer II" and "Senior Software Engineer I"
+  stay hidden, a manager of an early-career programme stays hidden, and every other excluded title still wins. The scan's listing filter
+  follows the same rule, so boards are read in full once after the upgrade.
+- **"Jr", "Grads" and "Graduates" mark a title as entry-level (T472).** Such software titles now rank in the first tier.
+- **A new-grad software title that boardwatch cannot place gets judged first (T473).** "Large Language Model Inference System Engineer
+  Graduate" names no known role, so it ranked last and the judge never read it. The nightly backlog now sends such titles before all others,
+  and one the judge clears ranks in the first tier. It is still filed under Needs review, because the judge does not check the field.
+- **Three small title gaps (T477).** "Applications Development Specialist" reads as a software job, and an entry-level title that names
+  software ("Jr. Software Tester") is no longer hidden because its text lists no known skill.
 - **A lead whose live page now fails your rules is withheld (T453).** A job found through a search site is read once, so a later edit by the
   employer was not seen. The liveness check already downloads each page; the eligibility rules now read the job text on it, and a job they
   reject on today's text is not delivered. The new text is stored, and the rejection is then recorded with its quote. The job's title,
@@ -129,6 +140,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`show` names the excluded title that hides a job.** It read your profile without its excluded titles and target countries, so it said
+  such a job had cleared every hard filter.
 - **Unreadable job text no longer reaches the rules or the judge (T458).** A page stored as compressed bytes, or as a career site's
   settings, is now recognised. The job stays visible and its verdict waits for readable text.
 - **Running `boardwatch init` again keeps the eligibility settings it does not ask about (T450):** the near-miss years ceiling, the

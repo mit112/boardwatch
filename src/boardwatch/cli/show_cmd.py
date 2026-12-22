@@ -37,6 +37,7 @@ from boardwatch.rank.leveling import field_tier, load_leveling, resolve_schemes
 from boardwatch.rank.role_gate import taxonomy_role_verdict, zero_signal_verdict
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
 from boardwatch.rank.seniority_gate import TargetBand, seniority_verdict
+from boardwatch.rank.title_band import load_entry_tier
 from boardwatch.store.posting_blobs import posting_body
 from boardwatch.store.queries import get_profile
 from boardwatch.store.tables import companies, extractions, postings
@@ -163,7 +164,8 @@ def show(
             if profile_row is None:
                 out.print("no profile yet — run `boardwatch init` first")
                 raise typer.Exit(code=1)
-            profile = profile_view_from_row(profile_row)
+            entry_tier = load_entry_tier(settings.config_dir, profile_row)
+            profile = profile_view_from_row(profile_row, entry_tier)
             skill_taxonomy = load_taxonomy(settings.config_dir)
             version = skill_taxonomy.version
             extraction = conn.execute(
@@ -224,6 +226,7 @@ def show(
             role, extraction, title=row.title,
             body_empty=not (row.body_text or "").strip(" \t\n\r\f\v"),
             taxonomy_field=skill_taxonomy.field, role_field=declared_field(role_taxonomy),
+            entry_title=entry_tier is not None and entry_tier.states_entry(row.title),
         )
         if zero_signal != "pass":
             signal_note = (
@@ -250,7 +253,7 @@ def show(
         # non-US location has to be explainable by looking it up, or the bucket is unauditable.
         hard_veto = hard_filter_verdict(
             row.title, list(row.locations_json or []), row.remote_policy,
-            profile_view_from_row(profile), settings.location_filter_mode,
+            profile, settings.location_filter_mode,
         )
         hard_line = (
             f"{hard_veto.clause} ({hard_veto.detail}) "

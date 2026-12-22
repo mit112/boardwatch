@@ -32,7 +32,8 @@ PREFIX = "slate-cut-"
 
 def _group(row: dict[str, object]) -> int:
     decision, fit = row.get("decision"), row.get("seniority_fit")
-    role = cast("RoleVerdict | None", row.get("role"))  # absent before T425
+    # `role` is absent before T425; an unread new-grad title was grouped without it (T473).
+    role = None if row.get("unread_entry") else cast("RoleVerdict | None", row.get("role"))
     return cut_group(
         decision if isinstance(decision, str) else None, fit if isinstance(fit, str) else None, role
     )

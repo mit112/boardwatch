@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import cast
 
 from boardwatch.core.settings import Settings
@@ -30,6 +31,7 @@ from boardwatch.rank.leveling import (
     FieldTier,
     LevelingCatalog,
     LevelScheme,
+    entry_first_tier,
     field_tier,
     load_leveling,
     resolve_schemes,
@@ -84,6 +86,15 @@ def title_band_reader(settings: Settings, target_band: TargetBand) -> TitleBandR
     schemes, _binding_warning = resolve_schemes(catalog, settings.config_dir)
     tier = field_tier(catalog, declared_field(load_role_taxonomy(settings.config_dir)))
     return TitleBandReader(catalog=catalog, schemes=schemes, target_band=target_band, tier=tier)
+
+
+def load_entry_tier(config_dir: Path, profile: object) -> FieldTier | None:
+    """The tier whose entry markers this user's titles are read with (`leveling.entry_first_tier`),
+    from their config and `profile` row. One catalog parse; call it once per pass."""
+    return entry_first_tier(
+        profile_target_band(profile),
+        field_tier(load_leveling(config_dir), declared_field(load_role_taxonomy(config_dir))),
+    )
 
 
 def profile_target_band(profile: object) -> TargetBand:

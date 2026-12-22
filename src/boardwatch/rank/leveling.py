@@ -63,6 +63,17 @@ class FieldTier:
     entry_body_markers: tuple[str, ...] = ()
     entry_body_exclusions: tuple[str, ...] = ()
     entry_marker_vetoes: tuple[str, ...] = ()
+    #: The `entry_markers` that name the career stage in so many words; `load_leveling` puts them in
+    #: `entry_markers` too, so a file lists each phrase once.
+    plain_entry_markers: tuple[str, ...] = ()
+
+    def states_entry(self, title: str) -> bool:
+        """Whether `title` plainly says the job is for someone starting out ("New Grad", "Junior"),
+        which beats a seniority word beside it (T471). A rung ("Engineer I") does not say so:
+        "Senior Software Engineer I" is a senior job."""
+        return _has_phrase(_spaced(title), self.plain_entry_markers) and not self.has_entry_veto(
+            title
+        )
 
     def has_entry_veto(self, title: str) -> bool:
         """Whether `title` names a role no entry marker may lift — an internship is a student
@@ -182,9 +193,12 @@ def rank_tier(
     uncertain: bool,
     entry_tier: FieldTier | None,
     entry_body_marked: bool,
+    unread_entry_cleared: bool,
 ) -> int:
-    """Where a posting sorts before its score is read: 0 = entry-marked in-field title or body,
-    1 = decided `eligible` + in-field, 2 = `uncertain` + in-field, 3 = the rest.
+    """Where a posting sorts before its score is read: 0 = entry-marked in-field title or body, or
+    a new-grad software title the role gate could not read and the judge cleared (T473,
+    `slate_order.unread_entry_title`), 1 = decided `eligible` + in-field, 2 = `uncertain` +
+    in-field, 3 = the rest.
 
     One rule for the ranker and for every list that shows its result (D-688): a list ordered by
     score alone puts a new-grad role below an off-target one the ranker had placed under it.
@@ -192,6 +206,8 @@ def rank_tier(
     title carried no marker.
     """
     in_field = role == "in_field"
+    if unread_entry_cleared:
+        return 0
     if entry_tier is not None and in_field and not entry_tier.has_entry_veto(title):
         if entry_tier.has_entry_marker(title) or entry_body_marked:
             return 0
@@ -271,12 +287,13 @@ def load_leveling(config_dir: Path) -> LevelingCatalog:
             key: _phrases((body or {}).get(key), f"field {fname!r} {key}")
             for key in (
                 "entry_markers", "entry_body_markers", "entry_body_exclusions",
-                "entry_marker_vetoes",
+                "entry_marker_vetoes", "plain_entry_markers",
             )
         }
         fields[fname] = FieldTier(
             words=words, roman=roman,
-            entry_markers=phrases["entry_markers"],
+            entry_markers=phrases["plain_entry_markers"] + phrases["entry_markers"],
+            plain_entry_markers=phrases["plain_entry_markers"],
             entry_body_markers=phrases["entry_body_markers"],
             entry_body_exclusions=phrases["entry_body_exclusions"],
             entry_marker_vetoes=phrases["entry_marker_vetoes"],

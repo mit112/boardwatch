@@ -8,6 +8,7 @@ module's own sort.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -176,3 +177,42 @@ def test_a_scoring_failure_keeps_the_existing_order_and_says_why(
     assert _gate_row_order(env)[60:] == order[:3]
     assert report["backlog_order"] == {"applied": False, "reason": "RuntimeError: order probe"}
     assert "backlog order not applied (RuntimeError: order probe)" in str(report["summary_line"])
+
+
+@_needs_an_executable_fake
+@pytest.mark.parametrize("ordered", [True, False])
+def test_the_first_candidates_are_sent_before_every_other_whatever_orders_the_rest(
+    env: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch, ordered: bool
+) -> None:
+    """T473. The oldest posting is last by either order, and is never handed to the ordering."""
+    engine, order, junior = _backlog_world(env, monkeypatch)
+    unread = _post(engine, title=f"{BAD_TITLE} unread")
+    _set_first_seen(env, {unread: 99})
+    settings = _arm(env, share=0.0)
+    handed: list[int] = []
+
+    def junior_first(ids: Sequence[int], _ever: set[int]) -> list[int]:
+        handed.extend(ids)
+        return sorted(ids, key=lambda p: p != junior)
+
+    result = run_gate_backlog(
+        engine, settings, _candidates(env, order), run_id=None,
+        first=_candidates(env, [unread]), order=junior_first if ordered else None,
+    )
+
+    assert (result.candidates, result.sent) == (6, 3)
+    sent = _gate_row_order(env)[60:]  # the 60 history readings come first
+    assert sent == [unread, *([junior, order[0]] if ordered else order[:2])]
+    assert set(handed) == (set(order) if ordered else set())
+
+
+@_needs_an_executable_fake
+def test_first_candidates_alone_are_a_backlog(
+    env: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, _, junior = _backlog_world(env, monkeypatch)
+    result = run_gate_backlog(
+        engine, load_settings(data_dir=env), [], run_id=None, first=_candidates(env, [junior]),
+    )
+    assert result.sent == 1
+    assert _gate_row_order(env)[60:] == [junior]

@@ -28,6 +28,7 @@ from boardwatch.eligibility.facts import Facts, Policy, facts_payload
 from boardwatch.eligibility.preflight import run_eligibility
 from boardwatch.extract.preflight import run_preflight
 from boardwatch.rank.heuristic import profile_view_from_row
+from boardwatch.rank.title_band import load_entry_tier
 from boardwatch.reports.notify import select_new_matches
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.events import append_event
@@ -122,7 +123,7 @@ def test_select_new_matches_only_new_and_matching(tmp_path: Path) -> None:
     _, event_a = _seed_posting(engine, title="Backend Engineer", slug="a")
     _, event_b = _seed_posting(engine, title="Sales Lead", slug="b")
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(conn, 0, profile, settings)
     titles = [i.title for i in result.items]
     assert "Backend Engineer" in titles  # not excluded
@@ -138,7 +139,7 @@ def test_empty_window_returns_floor(tmp_path: Path) -> None:
     _, event_id = _seed_posting(engine, title="Backend Engineer", slug="a")
     floor = event_id + 100  # deliberately past every real event id
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(conn, floor, profile, settings)
     assert result.items == ()
     assert result.max_event_id == floor  # never rewinds below the supplied cursor
@@ -165,7 +166,7 @@ def test_ineligible_hidden_unevaluated_kept(tmp_path: Path) -> None:
         engine, title="Unevaluated Role", slug="unevaluated", body=PLAIN_BODY
     )
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(conn, 0, profile, settings)
     by_id = {i.posting_id: i for i in result.items}
     assert ineligible_id not in by_id  # persisted ineligible -> hidden
@@ -181,7 +182,7 @@ def test_reopened_revised_excluded(tmp_path: Path) -> None:
     _seed_posting(engine, title="Reopened Role", slug="reopened-role", kind="reopened")
     _seed_posting(engine, title="Revised Role", slug="revised-role", kind="revised")
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(conn, 0, profile, settings)
     titles = [i.title for i in result.items]
     assert "New Role" in titles
@@ -202,7 +203,7 @@ def test_nonnew_only_window_advances_max_floor(tmp_path: Path) -> None:
     _, reopened_event_id = _seed_posting(engine, title="Reopened Role", slug="reopened-only", kind="reopened")
     _, revised_event_id = _seed_posting(engine, title="Revised Role", slug="revised-only", kind="revised")
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(conn, seed_event_id, profile, settings)
     assert result.is_empty
     assert result.max_event_id == max(reopened_event_id, revised_event_id)
@@ -218,7 +219,7 @@ def test_items_sorted_by_score_descending(tmp_path: Path) -> None:
     _seed_posting(engine, title="Backend Engineer", slug="high-score")
     _seed_posting(engine, title="Marketing Intern", slug="low-score")
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(conn, 0, profile, settings)
     assert len(result.items) == 2
     scores = [i.score for i in result.items]
@@ -250,7 +251,7 @@ def test_selection_agrees_with_top_on_ineligible_hiding(tmp_path: Path) -> None:
     run_eligibility(engine, settings)  # same DB state for both reads below
 
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         notify_result = select_new_matches(conn, 0, profile, settings)
     notify_ids = {i.posting_id for i in notify_result.items}
 
@@ -272,7 +273,7 @@ def _band_titles(
     _seed_profile(engine, target_seniority_band="entry")
     _seed_posting(engine, title=title, slug="band")
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(
             conn, 0, profile, settings, include_over_seniority=include_over_seniority
         )
@@ -302,7 +303,7 @@ def test_notify_ignores_the_band_when_the_profile_targets_any(tmp_path: Path) ->
     _seed_profile(engine)  # target_seniority_band defaults to "any"
     _seed_posting(engine, title="Staff Software Engineer", slug="band")
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(conn, 0, profile, settings)
     assert [item.title for item in result.items] == ["Staff Software Engineer"]
 
@@ -358,7 +359,7 @@ def test_select_new_matches_survives_more_new_ids_than_the_bound_parameter_cap(
             for pid in all_ids
         ])
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(conn, 0, profile, settings, now=NOW)
     assert [item.posting_id for item in result.items] == [open_id]
 
@@ -379,7 +380,7 @@ def _zero_signal_titles(tmp_path: Path, *, include_zero_signal: bool = False) ->
     _seed_posting(engine, title="Backend Engineer", slug="ordinary", body=PLAIN_BODY)
     run_preflight(engine, settings)
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(
             conn, 0, profile, settings, include_zero_signal=include_zero_signal
         )
@@ -411,7 +412,7 @@ def test_notify_still_pushes_a_posting_whose_body_was_never_read(tmp_path: Path)
     _seed_profile(engine)
     _seed_posting(engine, title=ZERO_SIGNAL_TITLE, slug="zero", body=ZERO_SKILL_BODY)
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         result = select_new_matches(conn, 0, profile, settings)
     assert [item.title for item in result.items] == [ZERO_SIGNAL_TITLE]
 
@@ -434,7 +435,7 @@ def test_notify_agrees_with_top_on_zero_signal_hiding(tmp_path: Path) -> None:
     top_results = rank_open_postings(engine, settings, limit=10, record_surfaced=False)
     top_ids = {p.posting_id for p in top_results.visible}
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         notify_result = select_new_matches(conn, 0, profile, settings)
     notify_ids = {item.posting_id for item in notify_result.items}
 
@@ -466,7 +467,7 @@ def test_the_new_posting_read_seeks_each_id_by_primary_key(tmp_path: Path) -> No
             seen.append((statement, parameters))
 
     with engine.connect() as conn:
-        profile = profile_view_from_row(get_profile(conn))
+        profile = profile_view_from_row(get_profile(conn), None)
         assert len(select_new_matches(conn, 0, profile, settings).items) == 10
     event.remove(engine, "before_cursor_execute", _grab)
     assert seen
@@ -477,3 +478,24 @@ def test_the_new_posting_read_seeks_each_id_by_primary_key(tmp_path: Path) -> No
                 for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters)
             )
             assert "SEARCH postings USING INTEGER PRIMARY KEY" in plan, plan
+
+
+def test_a_plain_new_grad_title_is_a_match_though_it_carries_an_excluded_level_word(
+    tmp_path: Path,
+) -> None:
+    """T471 and T477: `notify` shows what `top` shows. The tester's body names no known skill."""
+    settings = _settings(tmp_path)
+    engine = _engine(settings)
+    _seed_profile(engine, exclude_titles=("II",), target_seniority_band="entry")
+    for slug, title in enumerate(
+        ("Software Engineer II, Early Career", "Software Engineer II", "Jr. Software Tester")
+    ):
+        _seed_posting(engine, title=title, slug=f"s{slug}")
+    run_preflight(engine, settings)
+    with engine.connect() as conn:
+        row = get_profile(conn)
+        profile = profile_view_from_row(row, load_entry_tier(settings.config_dir, row))
+        result = select_new_matches(conn, 0, profile, settings)
+    assert {i.title for i in result.items} == {
+        "Software Engineer II, Early Career", "Jr. Software Tester"
+    }

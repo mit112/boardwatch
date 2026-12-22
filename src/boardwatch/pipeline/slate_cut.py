@@ -114,6 +114,7 @@ class SlateCutRecord:
                     "shortlist_rank": shortlist_ranks.get(pid),
                     "tier": posting.tier,
                     "role": posting.role,
+                    "unread_entry": posting.unread_entry,
                     "decision": decisions.get(pid),
                     "seniority_fit": seniority.get(pid),
                     "reading": reading,

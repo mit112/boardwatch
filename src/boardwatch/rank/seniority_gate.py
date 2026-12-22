@@ -139,6 +139,22 @@ _ROLE_TOKEN = re.compile(
 )
 
 
+# Words that name who runs the work, not how senior the work is. An entry marker beside one of them
+# usually names a programme ("Engineering Manager, Early Careers"), so it does not beat them (T471).
+# `lead` is absent: it is a level word, and a team's name ("Graduate (Lead Ads)").
+_PEOPLE_HEADS = frozenset(
+    ["leader", "manager", "director", "head of", "chief", "vp", "vice president"]
+)
+
+
+def is_level_word(term: str, tier: FieldTier) -> bool:
+    """Whether `term`, one entry of a user's excluded titles, is only a level in this field
+    ("Senior", "Sr.", "II"), so an entry marker beats it. "Research Engineer" and "Manager" are
+    not."""
+    word = term.strip().rstrip(".").casefold()
+    return (word in tier.words and word not in _PEOPLE_HEADS) or word.upper() in tier.roman
+
+
 def _qualifies_as_management_seniority(title: str, pos: int) -> bool:
     """Does the management word at `pos` grade a role, rather than name a product noun?
 
@@ -248,6 +264,32 @@ def parse_seniority(
     return "entry", "no seniority signal in title"
 
 
+# The parts of a title: "Software Engineer II - Password Manager (New Grad)" has three.
+_SEGMENT = re.compile(r"[,:;|()\[\]]|\s[-\u2013\u2014/]\s")
+
+
+def entry_beats_level(title: str, tier: FieldTier) -> bool:
+    """Whether `title` plainly says entry level and so beats a level word it also carries (T471).
+
+    One rule for the level gate and for an excluded title. It does not beat a word for the person
+    who runs the work, which is one that opens its part of the title or shares it with a role or a
+    level: "Engineering Manager, Early Careers", "Senior Manager, Machine Learning - Early
+    Careers", "Director, Software - New Grad". A product's name does none of these ("Software
+    Engineer II - Password Manager (New Grad)").
+    """
+    if not tier.states_entry(title):
+        return False
+    people = "|".join(re.escape(word) for word in _PEOPLE_HEADS if word in tier.words)
+    for part in map(str.strip, _SEGMENT.split(title)):
+        if people and re.search(rf"\b(?:{people})\b", part, re.IGNORECASE) and (
+            re.match(rf"(?:{people})\b", part, re.IGNORECASE)
+            or _ROLE_TOKEN.search(part) is not None
+            or any(is_level_word(token, tier) for token in part.split())
+        ):
+            return False
+    return True
+
+
 def seniority_verdict(
     title: str,
     scheme: LevelScheme | None,
@@ -264,6 +306,9 @@ def seniority_verdict(
     (`leveling.field_tier`). The words, the roman numerals and the management and MTS
     readings (S2) are all a field's ladder, so none of them is read for another field: the
     title is `uncertain`, counted and never dropped (DESIGN-T183 S1/S2).
+
+    For a user targeting `entry`, a title that plainly says so (`entry_beats_level`) is in band
+    whatever level word it also carries: "Software Engineer II, Early Career" (T471).
     """
     if target_band == "any":
         return "in_band", "gate inert: target_seniority_band is `any`"
@@ -273,6 +318,8 @@ def seniority_verdict(
     if band is None:
         return "uncertain", reason
     if BAND_ORDER[band] > BAND_ORDER[target_band]:
+        if target_band == "entry" and entry_beats_level(title, tier):
+            return "in_band", f"the title says entry level, which beats {reason}"
         return "above_band", f"{band} above target {target_band} ({reason})"
     return "in_band", reason
 

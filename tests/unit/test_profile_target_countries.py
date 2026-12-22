@@ -69,7 +69,7 @@ def test_absent_target_countries_reads_as_empty() -> None:
     class Bare:
         pass
 
-    assert profile_view_from_row(Bare()).target_countries == ()
+    assert profile_view_from_row(Bare(), None).target_countries == ()
 
 
 def test_codes_are_normalized_deduplicated_and_sorted() -> None:
@@ -125,11 +125,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_profile_edit_writes_and_rereads_target_countries(env: Path) -> None:
     assert _invoke(env, ["init"], _INIT).exit_code == 0
     with get_engine(env).connect() as conn:
-        assert profile_view_from_row(get_profile(conn)).target_countries == ()
+        assert profile_view_from_row(get_profile(conn), None).target_countries == ()
     result = _invoke(env, ["profile", "edit"], _edit("usa"))
     assert result.exit_code == 0, result.output
     with get_engine(env).connect() as conn:
-        assert profile_view_from_row(get_profile(conn)).target_countries == ("USA",)
+        assert profile_view_from_row(get_profile(conn), None).target_countries == ("USA",)
     # A blank answer keeps the stored value; `profile show --json` reports it.
     assert _invoke(env, ["profile", "edit"], _edit("")).exit_code == 0
     shown = _invoke(env, ["profile", "show", "--json"], "")
@@ -142,7 +142,7 @@ def test_profile_edit_reprompts_on_an_unknown_code(env: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "'CANADA' is not an ISO-3166 alpha-3 country code" in result.output
     with get_engine(env).connect() as conn:
-        assert profile_view_from_row(get_profile(conn)).target_countries == ("CAN",)
+        assert profile_view_from_row(get_profile(conn), None).target_countries == ("CAN",)
 
 
 def test_init_on_an_existing_install_keeps_target_countries(env: Path) -> None:
@@ -154,4 +154,4 @@ def test_init_on_an_existing_install_keeps_target_countries(env: Path) -> None:
     assert _invoke(env, ["profile", "edit"], _edit("usa")).exit_code == 0
     assert _invoke(env, ["init"], _INIT).exit_code == 0
     with get_engine(env).connect() as conn:
-        assert profile_view_from_row(get_profile(conn)).target_countries == ("USA",)
+        assert profile_view_from_row(get_profile(conn), None).target_countries == ("USA",)

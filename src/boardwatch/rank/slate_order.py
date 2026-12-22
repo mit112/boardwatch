@@ -34,6 +34,12 @@ reads eligibility and level, not the field, so it calls a delivery driver's job 
 band. On run 3037 (a daytime pass, 40 slots) 24 such leads took slots while 17 eligible in-field
 leads waited beyond the cut. `unmeasured` is not demoted: with no role taxonomy every lead reads so.
 
+One kind of unread title is not demoted (T473): a title that plainly says new grad and carries a
+software word ("Large Language Model Inference System Engineer Graduate"). `unread_entry_title`
+picks it out. The gate backlog judges those first, and one the judge cleared ranks in the first tier
+and is grouped by the judge alone. The lane split still files it in `_review`, so a person reads the
+title before anything is sent.
+
 Only the slate's membership is chosen here. The size is `_slate_size`'s, and the delivered leads
 keep ranker order. Nothing here becomes, changes or counts as a verdict or an abstain: a lead that
 loses its slot is beyond the cut, gets no `seen` row, and ranks again next run with its readings.
@@ -43,11 +49,24 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from boardwatch.rank.role_gate import RoleVerdict
+from boardwatch.rank.leveling import FieldTier
+from boardwatch.rank.role_gate import RoleVerdict, has_software_word
 
 IN_BAND = 0
 OPEN = 1
 REST = 2
+
+
+def unread_entry_title(
+    role: RoleVerdict, title: str, entry_tier: FieldTier | None, field: str | None
+) -> bool:
+    """Whether this is a new-grad software title the role gate could not read (T473)."""
+    return (
+        role == "uncertain"
+        and entry_tier is not None
+        and entry_tier.states_entry(title)
+        and has_software_word(title, field)
+    )
 
 
 def cut_group(

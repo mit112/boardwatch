@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine, insert
@@ -73,7 +74,9 @@ MANY_SKILL_BODY = "Strong Python and SQL experience, with Docker in production."
 # SQLite's one-arg `trim` strips spaces only, so a space-only body would not discriminate.
 EMPTY_BODY = " \t\n\r "
 # The bundled taxonomy's field and the user's, matched: the rule is armed.
-SOFTWARE: dict[str, str | None] = {"taxonomy_field": "software", "role_field": "software"}
+SOFTWARE: dict[str, Any] = {
+    "taxonomy_field": "software", "role_field": "software", "entry_title": False
+}
 # DESIGN-T183 §3's second tenant, as onboarding would gather it: synthetic, written by the test.
 CLINICAL_FIELD: dict[str, object] = {
     "version": 1,
@@ -231,14 +234,16 @@ def test_a_plain_title_does_not_reach_the_abstains_or_a_decided_title() -> None:
     assert zero_signal_verdict("uncertain", one, title=plain, body_empty=True, **SOFTWARE)[0] == "unmeasured"
     assert zero_signal_verdict(
         "uncertain", one, title=plain, body_empty=False,
-        taxonomy_field="software", role_field="clinical_care",
+        taxonomy_field="software", role_field="clinical_care", entry_title=False,
     )[0] == "unmeasured"
 
 
 def test_the_plain_title_arm_is_for_a_software_user_only() -> None:
     """The list of technical words is a software list. A nurse with her own skill taxonomy keeps the
     zero threshold: to that list every clinical title is plain."""
-    clinical = {"taxonomy_field": "clinical_care", "role_field": "clinical_care"}
+    clinical: dict[str, Any] = {
+        "taxonomy_field": "clinical_care", "role_field": "clinical_care", "entry_title": False
+    }
     two = {"skills": ["Triage", "Wound care"]}
     assert zero_signal_verdict(
         "uncertain", two, title="Physiotherapist", body_empty=False, **clinical
@@ -515,18 +520,19 @@ def test_a_taxonomy_written_for_another_field_is_unmeasured_never_a_veto() -> No
     declines to fire and names both fields, so the abstain is auditable against its cause."""
     verdict, reason = zero_signal_verdict(
         "uncertain", {"skills": []}, body_empty=False, title=UNCERTAIN_NOISE,
-        taxonomy_field="software", role_field="clinical_care",
+        taxonomy_field="software", role_field="clinical_care", entry_title=False,
     )
     assert verdict == "unmeasured"
     assert "software" in reason and "clinical_care" in reason
     # An override taxonomy that declares no field is not assumed to be the user's either.
     assert zero_signal_verdict(
-        "uncertain", {"skills": []}, body_empty=False, title=UNCERTAIN_NOISE, taxonomy_field=None, role_field="software"
+        "uncertain", {"skills": []}, body_empty=False, title=UNCERTAIN_NOISE, taxonomy_field=None, role_field="software",
+        entry_title=False,
     )[0] == "unmeasured"
     # A title the role gate decided is still not this rule's population.
     assert zero_signal_verdict(
         "in_field", {"skills": []}, body_empty=False, title=UNCERTAIN_NOISE,
-        taxonomy_field="software", role_field="clinical_care",
+        taxonomy_field="software", role_field="clinical_care", entry_title=False,
     ) == ("pass", "")
 
 

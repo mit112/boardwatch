@@ -3366,7 +3366,8 @@ def _run_pipeline_leased(
         if rank_limit > top_n and settings.gate.seniority_hold and len(leads) > slate_size:
             survivor_ids = [posting.posting_id for posting in survivors]
             decisions, seniority, _ = gate_readings(engine, settings, survivor_ids)
-            roles = {posting.posting_id: posting.role for posting in survivors}
+            # An unread new-grad title carries no role here, so the judge alone groups it (T473).
+            roles = {p.posting_id: p.role for p in survivors if not p.unread_entry}
             kept = seniority_first_cut(survivor_ids, decisions, seniority, roles, slate_size)
             leads = [posting for posting in survivors if posting.posting_id in kept]
             beyond_slate = [posting for posting in survivors if posting.posting_id not in kept]
@@ -3942,6 +3943,7 @@ def _run_pipeline_leased(
             try:
                 backlog = run_gate_backlog(
                     engine, settings, ranked.below_cutoff_in_field, run_id=run_id, console=console,
+                    first=ranked.below_cutoff_unread_entry,
                     observe=value_shadow.observe_backlog if value_shadow else None,
                     observe_sent=value_shadow.sent_backlog if value_shadow else None,
                     order=value_shadow.order_backlog if value_shadow else None,

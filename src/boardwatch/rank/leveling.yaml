@@ -55,18 +55,27 @@ fields:
     # absent seniority word already reads `entry` — they RANK: for a profile targeting `entry`,
     # a software title carrying one sorts ahead of every other tier (`top_cmd._rank_tier`).
     # Matched case-insensitively on whole words, with any dash read as a space.
-    entry_markers: ["new grad", "new grads", "new graduate", "new graduates", "new college grad",
-                    "new college graduate", "university grad", "university graduate",
-                    "recent grad", "recent graduate", "early career", "early careers",
-                    "entry level", "junior", "engineer i", "engineer 1", "developer i",
-                    "developer 1", "sde i", "sde 1", "swe i", "swe 1",
-                    # Measured 2026-09-26 on 4,275 visible in_field postings: these mark 130 more,
-                    # every one a graduate/campus-hire role (the only flagged ones are PhD new-grad
-                    # roles). Store-wide they also mark 46 internships, which a profile's own
-                    # exclude titles hide. "Graduate Research Assistant" is not in_field, so tier
-                    # 0 never sees it. "associate" is absent: it names a mid rung at many firms.
-                    "college grad", "college graduate", "campus", "2026 start", "2027 start",
-                    "graduate"]
+    #
+    # `plain_entry_markers` are entry markers too, and the ones that name the career stage itself
+    # rather than a rung or a campaign. Only these beat a seniority word in the same title ("Software
+    # Engineer II, Early Career", D-786): measured 2026-12-22 on 681,394 open postings, letting
+    # "engineer i" do so would lift 299 "Senior" postings ("Senior Software Engineer I"), while these
+    # lift 67 postings, each one an entry-level job or one ad for several levels.
+    # Added the same day: "jr" marks 268 more in_field postings, 47 of them distinct jobs waiting
+    # below the slate, bare "grad" and "grads" ("Software Engineer Grad 2027") 29 and "graduates" 9.
+    # Bare "grad" and "graduate" cover every longer form ("new college grad", "university graduate").
+    # Left out: "associate" (1,438, a mid rung at many firms), "trainee", "apprentice" and bare
+    # "entry" ("Career Re-Entry").
+    plain_entry_markers: ["grad", "grads", "graduate", "graduates", "early career",
+                          "early careers", "entry level", "junior", "jr"]
+    entry_markers: ["engineer i", "engineer 1", "developer i", "developer 1", "sde i", "sde 1",
+                    "swe i", "swe 1",
+                    # Measured 2026-09-26 on 4,275 visible in_field postings: these and "graduate"
+                    # mark 130 more, every one a graduate/campus-hire role (the only flagged ones
+                    # are PhD new-grad roles). Store-wide they also mark 46 internships, which a
+                    # profile's own exclude titles hide. "Graduate Research Assistant" is not
+                    # in_field, so tier 0 never sees it.
+                    "campus", "2026 start", "2027 start"]
     # JD-body sentences that state the role is entry-level, for a posting whose title does not.
     # Same use and matching as `entry_markers`, per sentence, with every dash read as a space
     # (so "0 2 years" matches "0-2 years" and "0–2 years"). A sentence that also names an
