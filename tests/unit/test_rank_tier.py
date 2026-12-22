@@ -23,6 +23,7 @@ def tier_of(
     uncertain: bool = False,
     entry_tier: FieldTier | None = TIER,
     body_marked: bool = False,
+    unread_cleared: bool = False,
 ) -> int:
     return rank_tier(
         role=role,
@@ -31,6 +32,7 @@ def tier_of(
         uncertain=uncertain,
         entry_tier=entry_tier,
         entry_body_marked=body_marked,
+        unread_entry_cleared=unread_cleared,
     )
 
 
@@ -45,6 +47,11 @@ def test_an_entry_marker_lifts_nothing_out_of_field_or_vetoed() -> None:
     assert tier_of("Accounting Clerk, New Grad", role="uncertain") == 3
     assert tier_of("Software Engineer Intern, New Grad", eligible=True) == 1
     assert tier_of("Software Engineer Intern", body_marked=True) == 3
+
+
+def test_an_unread_new_grad_title_is_tier_zero_once_the_judge_cleared_it() -> None:
+    assert tier_of("AI Engineer Graduate", role="uncertain", unread_cleared=True) == 0
+    assert tier_of("AI Engineer Graduate", role="uncertain", eligible=True) == 3
 
 
 def test_without_an_entry_tier_the_verdict_alone_decides() -> None:

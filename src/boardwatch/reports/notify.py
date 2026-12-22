@@ -174,6 +174,8 @@ def select_new_matches(
         if not include_zero_signal and zero_signal_verdict(
             role, row.extraction_json, title=row.title, body_empty=bool(row.body_empty),
             taxonomy_field=skill_taxonomy.field, role_field=declared_field(role_taxonomy),
+            entry_title=profile.entry_tier is not None
+            and profile.entry_tier.states_entry(row.title),
         )[0] == "veto":
             continue
         # Same default as `top`: a title above the operator's target band is not a "new match"

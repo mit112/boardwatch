@@ -90,8 +90,9 @@ change a weight and the next `top` reflects it. `show <id>` prints the exact ari
 The score orders postings only within a tier. Tier 1 is a posting in your field that the
 eligibility audit decided `eligible`, tier 2 one in your field it left `uncertain`, and tier 3
 everything else still visible. With a target seniority band of `entry`, tier 0 comes first: an
-in-field posting whose title or description says in so many words that it is entry level. So a
-decided posting can list above an undecided one that scores higher.
+in-field posting whose title or description says in so many words that it is entry level, or a
+new-grad title with a software word that boardwatch could not place and the final judge cleared. So
+a decided posting can list above an undecided one that scores higher.
 
 ## The daily pipeline
 
@@ -263,6 +264,11 @@ is one of `entry`, `mid`, `senior` or `any`, it defaults to `any`, and on `any` 
 before reading a single title. Set it with `boardwatch profile edit`. Like the role gate it is loud:
 the count appears under the table, `stats` reports it, `show <id>` explains any posting, and
 `top --include-over-seniority` lists the hidden rows with the title text that decided each one.
+
+On `entry`, a title that plainly says new grad, early career, entry level or junior is never hidden
+for a level word beside it: "Software Engineer II, Early Career" stays, whether the "II" is one of
+your excluded titles or a level the gate reads. A rung is not enough ("Senior Software Engineer I"
+is a senior job), a manager's title stays hidden, and your other excluded titles always win.
 
 Only a confident hit hides a posting; an unresolved level token abstains rather than guessing.
 Level-aware gating is optional and documented in [configuration](https://github.com/mit112/boardwatch/blob/main/docs/configuration.md#level-aware-gating).

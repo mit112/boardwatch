@@ -36,12 +36,14 @@ from boardwatch.pipeline.progress import StageProgress
 from boardwatch.providers.base import Provider
 from boardwatch.providers.registry import build_providers
 from boardwatch.rank.heuristic import ProfileView, profile_view_from_row
+from boardwatch.rank.leveling import LevelingError
 from boardwatch.rank.listing_gate import (
     LISTING_GATE_OFF_KEY,
     build_listing_gate,
     listing_gate_key,
 )
 from boardwatch.rank.role_taxonomy import RoleTaxonomy, RoleTaxonomyError, load_role_taxonomy
+from boardwatch.rank.title_band import load_entry_tier
 from boardwatch.scan.apply import apply_board
 from boardwatch.scan.board_moves import DeadBoard, dead_boards_alert, dead_for_three_scans
 from boardwatch.scan.resume import (
@@ -270,11 +272,12 @@ def _listing_gate_inputs(
         return None
     try:
         taxonomy = load_role_taxonomy(settings.config_dir)
+        profile = profile_view_from_row(row, load_entry_tier(settings.config_dir, row))
         if fresh_audit:
             _gated_audit_path(settings).write_text("")
-    except (RoleTaxonomyError, OSError, UnicodeError):
-        return None  # the ranker reports a broken taxonomy; fetching everything loses nothing
-    return profile_view_from_row(row), taxonomy, settings.location_filter_mode
+    except (RoleTaxonomyError, LevelingError, OSError, UnicodeError):
+        return None  # the ranker reports a broken file; fetching everything loses nothing
+    return profile, taxonomy, settings.location_filter_mode
 
 
 def _armed_listing_gate(conn: Connection, settings: Settings) -> ListingGate | None:

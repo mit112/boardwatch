@@ -114,10 +114,12 @@ from boardwatch.rank.heuristic import (
     profile_view_from_row,
     score_posting,
 )
-from boardwatch.rank.leveling import entry_first_tier, field_tier, load_leveling, rank_tier
+from boardwatch.rank.leveling import rank_tier
 from boardwatch.rank.role_gate import taxonomy_role_verdict
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
+from boardwatch.rank.slate_order import REST, cut_group, unread_entry_title
 from boardwatch.rank.sponsors import facts_need_sponsorship, load_sponsor_index
+from boardwatch.rank.title_band import load_entry_tier
 from boardwatch.store.applications import (
     APPLIED_STATUSES,
     ApplicationStatus,
@@ -1014,11 +1016,10 @@ def _live_facts(
         _resume_digest(resume_skills),
     )
     profile_row = get_profile(conn)
-    profile = None if profile_row is None else profile_view_from_row(profile_row)
-    entry_tier = entry_first_tier(
-        None if profile_row is None else profile_row.target_seniority_band,
-        field_tier(load_leveling(settings.config_dir), declared_field(role_taxonomy)),
+    entry_tier = (
+        None if profile_row is None else load_entry_tier(settings.config_dir, profile_row)
     )
+    profile = None if profile_row is None else profile_view_from_row(profile_row, entry_tier)
     posting_ids = [row.posting_id for row in rows]
     inputs = _posting_inputs(conn, posting_ids, taxonomy_version)
     versions = current_posting_versions(conn, posting_ids)
@@ -1077,6 +1078,10 @@ def _live_facts(
                     and not entry_tier.has_entry_marker(row.title)
                     and not entry_tier.has_entry_veto(row.title)
                     and entry_tier.has_entry_body_marker(version.body_text)
+                ),
+                unread_entry_cleared=(
+                    unread_entry_title(role, row.title, entry_tier, declared_field(role_taxonomy))
+                    and cut_group(row.judge_verdict, row.judge_seniority_fit) != REST
                 ),
             ),
             pay=filed or (None if version is None else pay_in_text(version.body_text)),
@@ -2241,7 +2246,9 @@ def compute_near_miss_report(conn: Connection, settings: Settings) -> dict[str, 
             "gated_out": [],
             "rules": [],
         }
-    profile = profile_view_from_row(profile_row)
+    profile = profile_view_from_row(
+        profile_row, load_entry_tier(settings.config_dir, profile_row)
+    )
     role_taxonomy = load_role_taxonomy(settings.config_dir)
     blocking = frozenset(
         family

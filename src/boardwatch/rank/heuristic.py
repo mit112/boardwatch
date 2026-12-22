@@ -39,10 +39,15 @@ from rapidfuzz.utils import default_process
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.settings import RankWeights
 from boardwatch.rank.foreign_ad_gate import ad_marker_countries
+from boardwatch.rank.leveling import FieldTier
 from boardwatch.rank.location_data import BUNDLED_PACKS, CountryPack
 from boardwatch.rank.location_gate import location_target
 from boardwatch.rank.role_taxonomy import BUNDLED_FIELDS
-from boardwatch.rank.seniority_gate import mask_non_seniority_phrases
+from boardwatch.rank.seniority_gate import (
+    entry_beats_level,
+    is_level_word,
+    mask_non_seniority_phrases,
+)
 
 
 @dataclass(frozen=True)
@@ -58,9 +63,13 @@ class ProfileView:
     # DESIGN-T183. ISO-3166 alpha-3, uppercase; `()` is undeclared, which makes both hard
     # location clauses inert (Q2).
     target_countries: tuple[str, ...] = ()
+    #: T471. The user's entry tier (`title_band.load_entry_tier`), whose plain markers beat an
+    #: excluded level word. `None` (not targeting entry-level work, or no tier for the field) keeps
+    #: every exclusion absolute. On the view, so `listing_gate_key` covers it.
+    entry_tier: FieldTier | None = None
 
 
-def profile_view_from_row(row: object) -> ProfileView:
+def profile_view_from_row(row: object, entry_tier: FieldTier | None) -> ProfileView:
     return ProfileView(
         skills=frozenset(getattr(row, "skills_json", None) or []),
         target_titles=tuple(getattr(row, "target_titles_json", None) or []),
@@ -69,6 +78,7 @@ def profile_view_from_row(row: object) -> ProfileView:
         remote_only=bool(getattr(row, "remote_only", False)),
         target_seniority_band=str(getattr(row, "target_seniority_band", None) or "any"),
         target_countries=tuple(getattr(row, "target_countries_json", None) or ()),
+        entry_tier=entry_tier,
     )
 
 
@@ -283,10 +293,17 @@ def hard_filter_verdict(
     # user pointing at the phrase on purpose, so it is tested against the raw title (T448): the
     # masked one has blanked exactly the words it asks for. A word-bounded match on the raw
     # title is still a subset of containment, so the monotonic direction above holds.
+    #
+    # A title that plainly says it is entry-level gets past an exclusion that is only a level word
+    # ("II", "Senior"; T471, D-786). Every other exclusion still wins, in whatever order they are
+    # listed, so the loop goes on instead of clearing the title.
+    tier = profile.entry_tier
     masked_title = mask_non_seniority_phrases(posting_title)
     for excluded in profile.exclude_titles:
         haystack = posting_title if _names_masked_phrase(excluded) else masked_title
         if _exclusion_pattern(excluded).search(haystack):
+            if tier and is_level_word(excluded, tier) and entry_beats_level(posting_title, tier):
+                continue
             return HardFilterVeto("excluded_title", excluded)
     if location_filter_mode == "hard":
         # A remote-only profile keeps its non-remote veto (unchanged).

@@ -48,14 +48,14 @@ def test_band_round_trips_through_edit(engine) -> None:
 def test_profile_view_exposes_the_band(engine) -> None:
     with engine.begin() as conn:
         _save(conn, target_seniority_band="entry")
-        view = profile_view_from_row(get_profile(conn))
+        view = profile_view_from_row(get_profile(conn), None)
     assert view.target_seniority_band == "entry"
 
 
 def test_profile_view_falls_back_to_any_for_a_row_without_the_column() -> None:
     class Bare:
         pass
-    assert profile_view_from_row(Bare()).target_seniority_band == "any"
+    assert profile_view_from_row(Bare(), None).target_seniority_band == "any"
 
 
 def test_profile_row_hash_tracks_the_band() -> None:

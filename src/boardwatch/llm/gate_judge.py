@@ -910,6 +910,7 @@ def _backlog(
 def run_gate_backlog(
     engine: Engine, settings: Settings, candidates: Sequence[tuple[int, int]], *,
     run_id: int | None,
+    first: Sequence[tuple[int, int]] = (),
     console: Console | None = None,
     observe: Callable[[Sequence[int]], None] | None = None,
     observe_sent: Callable[[Sequence[int], int], None] | None = None,
@@ -927,6 +928,10 @@ def run_gate_backlog(
 
     Unlike the refresh, it stops after `BACKLOG_BREAKER` consecutive failed-open batches.
 
+    `first` (T473) are further candidates in the same shape, sent before all of `candidates` and
+    never handed to `order`: new-grad titles whose role the title gate could not read, a few a day,
+    which rank last until a judge has read them.
+
     `observe` and `observe_sent` are `run_gate_refresh`'s taps: the candidates' posting ids in
     the order they will be sent, then the ids each call actually sent.
 
@@ -935,14 +940,18 @@ def run_gate_backlog(
     value shadow's, the only one, falls back to the order it was given.
     """
     budget = settings.gate.backlog_budget
-    if not settings.gate.enabled or budget == 0 or not candidates:
+    if not settings.gate.enabled or budget == 0 or not (first or candidates):
         return GateBacklogResult()
-    backlog = _backlog(engine, settings, candidates)
+    backlog = _backlog(engine, settings, [*first, *candidates])
     if backlog is None:
         return GateBacklogResult()
     stale, once_eligible = backlog
+    first_ids = {posting_id for posting_id, _ in first}
+    ahead = [lead for lead in stale if lead.posting_id in first_ids]
+    stale = [lead for lead in stale if lead.posting_id not in first_ids]
     if order is not None:
         stale = [_Lead(p) for p in order([lead.posting_id for lead in stale], once_eligible)]
+    stale = ahead + stale
     if observe is not None:
         observe([lead.posting_id for lead in stale])
     results, errors, breaker_skipped = _send_in_batches(

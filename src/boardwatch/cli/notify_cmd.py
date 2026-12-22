@@ -24,6 +24,7 @@ from boardwatch.notify.desktop import DesktopChannel
 from boardwatch.notify.dispatch import dispatch
 from boardwatch.notify.webhook import WebhookChannel, build_payload
 from boardwatch.rank.heuristic import profile_view_from_row
+from boardwatch.rank.title_band import load_entry_tier
 from boardwatch.reports.notify import NotifyResult, select_new_matches
 from boardwatch.store.app_state import get_notify_cursor, set_notify_cursor
 from boardwatch.store.db import write_connection
@@ -75,7 +76,9 @@ def notify(
         if profile_row is None:
             console.print("no profile yet — run `boardwatch init` first")
             raise typer.Exit(code=1)
-        profile = profile_view_from_row(profile_row)
+        profile = profile_view_from_row(
+            profile_row, load_entry_tier(app_ctx.settings.config_dir, profile_row)
+        )
         since = get_notify_cursor(conn)
         result = select_new_matches(conn, since, profile, app_ctx.settings)
 

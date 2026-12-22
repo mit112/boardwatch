@@ -370,6 +370,45 @@ def test_a_lead_whose_title_the_role_gate_cannot_read_takes_no_slot_from_an_in_f
 
 
 @_needs_an_executable_fake
+def test_a_cleared_new_grad_lead_with_an_unread_title_keeps_its_slot(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T473. The same world as T425's test above, except that the unread title plainly says new
+    grad and carries a software word: read in band, it takes the first slot. It is still filed for
+    review, because nobody has read its title as a software job."""
+    from tools.slate_cut_replay import replay
+
+    _ready(env)
+    ids = [_seed(env, slug=f"acme-unread-{n}") for n in range(5)]
+    title = "Large Language Model Training System Engineer Graduate (Applied Machine Learning)"
+    with get_engine(env).begin() as conn:
+        conn.execute(
+            update(tables.postings).where(tables.postings.c.id == ids[0])
+            .values(title=title, normalized_title=title.lower())
+        )
+    _arm_gate_with_depth(env, depth=5)
+    config = load_settings(data_dir=env).config_dir / "config.toml"
+    config.write_text(config.read_text() + "seniority_hold = true\n", encoding="utf-8")
+    _entry_band(env)
+    monkeypatch.setenv("GATE_FAKE_MODE", "ok")
+    monkeypatch.setenv("GATE_FAKE_SENIORITY", "unclear")
+    monkeypatch.setenv("GATE_FAKE_SENIORITY_YES_LAST", "1")
+    summary = _depth_pipeline(env, tmp_path / "apps", top_n=2)
+    assert summary.fatal is None, summary.fatal
+
+    report = _file(tmp_path / "apps")
+    rows = report["survivors"]
+    order = _gate_row_order(env)
+    assert order[-1] == ids[0]  # unjudged when it was ranked, so last
+    assert [r["unread_entry"] for r in rows] == [False] * 4 + [True]  # type: ignore[index]
+    assert {lead.posting_id for lead in summary.tailored} == {order[0], ids[0]}
+    lanes = {r["posting_id"]: r["lane"] for r in rows}  # type: ignore[index]
+    assert (lanes[order[0]], lanes[ids[0]]) == ("apply", "review")
+    result = replay(report)
+    assert (result.swapped_in, result.swapped_out) == ((), ())
+
+
+@_needs_an_executable_fake
 def test_the_replay_of_a_run_made_with_the_hold_on_swaps_nothing(
     env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

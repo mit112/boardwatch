@@ -711,6 +711,9 @@ _TITLE_SWE_RESCUE = (
     # "HVAC Mobile Engineer" (77 open rows) is a field trade (T423).
     r"^(?!.*\bhvac\b).*?\b(ios|android|mobile)\s+(engineer|developer)\b|"
     r"\bweb\s+develop\w*\b|\bapplication\s+develop\w*\b|"
+    # T477. Not the bare plural: "Applications Development Engineer" is a process job at the chip
+    # equipment makers ("- Surfscan", "- eBeam"), 25 of the 84 jobs it would add.
+    r"\bapplications\s+development\s+specialist\b|"
     r"\b(devops|sre|site\s+reliability)\b"
 )
 
@@ -813,6 +816,26 @@ _PLAIN_TITLE_MIN_TERMS = 3
 _PLAIN_TITLE_RE = re.compile(_NOTECHWORD, re.IGNORECASE)
 
 
+# T473, T477. Words that say a title is about software without saying the job is a software one
+# ("Web Tester", "AI & Analytics Associate"), so they never decide a role. "Front end" is absent: it
+# is also a grocery checkout.
+_SOFTWARE_WORD = re.compile(
+    r"\b(?:software|web|ios|android|devops|swe|sde|ai|ml|llm|machine\s+learning|"
+    r"artificial\s+intelligence)\b",
+    re.IGNORECASE,
+)
+# Weaker: a "Business Developer" and a "Formulation Developer" are not software jobs.
+_DEVELOPER_WORD = re.compile(r"\b(?:developers?|programmers?)\b", re.IGNORECASE)
+
+
+def has_software_word(title: str, field: str | None) -> bool:
+    """Whether a title the gate read as `uncertain` still carries a software word. A software list,
+    so it says no for a user of any other field."""
+    return field in BUNDLED_FIELDS and (
+        _SOFTWARE_WORD.search(title) is not None or _DEVELOPER_WORD.search(title) is not None
+    )
+
+
 def zero_signal_verdict(
     role: RoleVerdict,
     extraction: Mapping[str, Any] | None,
@@ -821,6 +844,7 @@ def zero_signal_verdict(
     body_empty: bool,
     taxonomy_field: str | None,
     role_field: str | None,
+    entry_title: bool,
 ) -> tuple[ZeroSignalVerdict, str]:
     """Veto a posting whose TITLE carried no role signal and whose BODY carried none either.
 
@@ -941,6 +965,12 @@ def zero_signal_verdict(
     when the two are the same field, and abstains otherwise, naming both. Keyword-only and
     without defaults for the reason `body_empty` is.
 
+    **A plain entry-level title with a software word (T477).** `entry_title` is the caller's
+    `FieldTier.states_entry(title)`. "Jr. Software Tester" and "Web Tester (Entry level)" carry a
+    short body that names no tool, and the title itself is the signal, so neither arm vetoes them.
+    Measured on 681,394 open postings: 5 more jobs pass, 2 of them rejected by a rule anyway. A bare
+    "developer" is not enough ("Junior Business Developer").
+
     Returns the verdict and a one-line reason, so a veto is auditable against the posting it
     hid and an `unmeasured` abstain is auditable against the specific thing it could not read.
     """
@@ -978,6 +1008,8 @@ def zero_signal_verdict(
         # Same claim, different shape: a payload without a `skills` list is unreadable, not
         # empty. Typed at the read site rather than trusted, because the column is JSON.
         return "unmeasured", "extraction carries no skills list — body signal unreadable"
+    if entry_title and role_field in BUNDLED_FIELDS and _SOFTWARE_WORD.search(title):
+        return "pass", ""
     if not skills:
         return (
             "veto",

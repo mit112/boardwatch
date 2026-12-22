@@ -77,7 +77,13 @@ from boardwatch.rank.seniority_gate import (
     build_token_probe,
     seniority_verdict,
 )
-from boardwatch.rank.slate_order import OPEN, REST, judged_group
+from boardwatch.rank.slate_order import (
+    OPEN,
+    REST,
+    cut_group,
+    judged_group,
+    unread_entry_title,
+)
 from boardwatch.rank.sponsors import (
     SPONSORS_FILENAME,
     SponsorIndex,
@@ -85,6 +91,7 @@ from boardwatch.rank.sponsors import (
     load_sponsor_index,
 )
 from boardwatch.rank.tenant_assumptions import TenantAssumptionTally, ungrounded_reasons
+from boardwatch.rank.title_band import load_entry_tier, profile_target_band
 from boardwatch.store.app_state import get_digest_cursor
 from boardwatch.store.application_destinations import effective_apply_url, verified_application_url
 from boardwatch.store.application_limit_queries import SlateLimits
@@ -157,6 +164,9 @@ class RankedPosting:
     # readable per-row and not only as a count.
     zero_signal: ZeroSignalVerdict = "pass"
     zero_signal_reason: str = ""
+    # T473: a new-grad software title the role gate read as `uncertain` (`unread_entry_title`). The
+    # gate backlog judges it first, and once cleared it ranks in tier 0.
+    unread_entry: bool = False
     # Title seniority gate (D-246). "above_band" is hidden unless asked for; "uncertain" is
     # counted and passed through, so it reaches the shortlist carrying the text that abstained.
     band: SeniorityVerdict = "in_band"
@@ -336,6 +346,9 @@ class RankedResults:
     # second pass over the bodies. Threaded out, not counted — it is NOT part of the identity
     # above, whose bucket already counts every one of them.
     below_cutoff_in_field: tuple[tuple[int, int], ...] = ()
+    # The new-grad software titles among them whose role the gate could not read (T473), in the
+    # same shape: the backlog judges these before any other candidate.
+    below_cutoff_unread_entry: tuple[tuple[int, int], ...] = ()
     # Narrowed away by `--new`. A scoping choice rather than a rejection, kept as its own
     # bucket so the identity holds for `top --new` too instead of only for the pipeline.
     skipped_not_new: int = 0
@@ -735,7 +748,8 @@ def rank_open_postings(
         profile_row = get_profile(conn)
         if profile_row is None:
             raise NoProfileError
-        profile = profile_view_from_row(profile_row)
+        entry_tier = entry_first_tier(profile_target_band(profile_row), tier)
+        profile = profile_view_from_row(profile_row, entry_tier)
         # The zero-signal rule's third input, read from the index and never from `body_text`. A row
         # with an empty body has an extraction row like any other (the preflight backfills
         # unconditionally), so this is the only thing that separates "read the body, found
@@ -956,6 +970,7 @@ def rank_open_postings(
             role, row.extraction_json, title=row.title,
             body_empty=int(row.id) in empty_bodies or int(row.id) in held_postings,
             taxonomy_field=skill_taxonomy.field, role_field=declared_field(role_taxonomy),
+            entry_title=entry_tier is not None and entry_tier.states_entry(row.title),
         )
         tenant.observe(
             "zero_signal",
@@ -1046,6 +1061,9 @@ def rank_open_postings(
             verdict=verdicts.get(int(row.id)),
             role=role, role_reason=role_reason,
             zero_signal=zero_signal, zero_signal_reason=zero_signal_reason,
+            unread_entry=unread_entry_title(
+                role, row.title, entry_tier, declared_field(role_taxonomy)
+            ),
             band=band, band_reason=band_reason,
             hard_filter=veto.clause if veto is not None else None,
             hard_filter_reason=veto.detail if veto is not None else "",
@@ -1079,7 +1097,6 @@ def rank_open_postings(
     # marker, and never held: loading every open body here peaked the run at 11.9 GB. A title
     # naming one of the tier's `entry_marker_vetoes` ("intern", "co-op") earns tier 0 through no
     # marker: an internship is not a new-grad role.
-    entry_tier = entry_first_tier(target_band, tier)
     entry_body_marked = (
         _entry_body_marked(engine, scored, version_ids, entry_tier)
         if entry_tier is not None else set()
@@ -1096,6 +1113,9 @@ def rank_open_postings(
             uncertain=posting.verdict == "uncertain",
             entry_tier=entry_tier,
             entry_body_marked=posting.posting_id in entry_body_marked,
+            unread_entry_cleared=posting.unread_entry and cut_group(
+                gate_verdicts.get(posting.posting_id), gate_seniority.get(posting.posting_id)
+            ) != REST,
         )
 
     scored = [
@@ -1135,6 +1155,7 @@ def rank_open_postings(
     hidden = 0
     hidden_below_cutoff = 0
     below_cutoff_in_field: list[tuple[int, int]] = []
+    below_cutoff_unread_entry: list[tuple[int, int]] = []
     hidden_duplicate = 0
     # Dedup runs last, over the post-eligibility population (design §1.4): the survivor is
     # elected among postings that would otherwise have been visible, so a group can never be
@@ -1583,8 +1604,12 @@ def rank_open_postings(
             if trace is not None:
                 trace.drop("capped_by_top_n", posting.tier, posting.posting_id)
             version_id = version_ids.get(posting.posting_id)
-            if posting.role == "in_field" and version_id is not None:
+            if version_id is None:
+                continue
+            if posting.role == "in_field":
                 below_cutoff_in_field.append((posting.posting_id, version_id))
+            elif posting.unread_entry:
+                below_cutoff_unread_entry.append((posting.posting_id, version_id))
     # D-498 rule (a), and it sits HERE rather than inside the fill loop because the rule is not a
     # cap. A cap asks "has this key had its allowance?", which accumulates in slate order; this
     # asks "is the EMPLOYER's own copy of this job in front of the owner?", and on a slate ordered
@@ -1648,6 +1673,7 @@ def rank_open_postings(
         hidden_hard_filter=hidden_hard_filter,
         hidden_below_cutoff=hidden_below_cutoff,
         below_cutoff_in_field=tuple(below_cutoff_in_field),
+        below_cutoff_unread_entry=tuple(below_cutoff_unread_entry),
         skipped_not_new=skipped_not_new,
         hidden_duplicate=hidden_duplicate,
         hidden_slate_cap=hidden_slate_cap,
@@ -1952,7 +1978,9 @@ def count_filter_matches(engine: Engine, settings: Settings) -> int | None:
         profile_row = get_profile(conn)
         if profile_row is None:
             return None
-        profile = profile_view_from_row(profile_row)
+        profile = profile_view_from_row(
+            profile_row, load_entry_tier(settings.config_dir, profile_row)
+        )
         rows = conn.execute(
             select(
                 postings.c.title,
