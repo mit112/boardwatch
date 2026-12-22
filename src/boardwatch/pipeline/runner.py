@@ -140,7 +140,6 @@ from boardwatch.projection.run import (
     project_for_posting,
     resolve_projection_run,
 )
-from boardwatch.projection.scoring import DEFAULT_SCORER_ID
 from boardwatch.providers.ashby import embedded_job_url
 from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.direct_share import DirectShareTally, attribute
@@ -2906,7 +2905,6 @@ def _run_pipeline_leased(
                     settings,
                     bundle_root=resolve_bundle_root(settings.config_dir, None),
                     declaration_path=settings.config_dir / "projection.yaml",
-                    scorer_id=DEFAULT_SCORER_ID,
                     as_of=as_of,
                 )
                 summary.projection_availability = ProjectionAvailability.AVAILABLE

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Projects on a resume can be chosen for what each one adds (T459).** With `coverage_order` in `projection.yaml`, a resume takes the
+  projects you always keep, then the one that shows the most job skills not shown yet, and so on until the page is full. It reads the
+  technology line printed beside a project's name, which the scorers do not. It is off until you declare it and approve the file again,
+  and an approval you already have stays valid. See [the projection guide](docs/projection-rendering.md).
 - **The Jobs page shows one job at a time (T456).** It has the company's own colour and picture, what to check, the skills it names and the
   work in the employer's words. You choose a session as a sentence (site, company, visa history, place, age, pay and more, in any mix, each
   part with a "Not"), and can save it. Jobs a filter cannot read, such as one with no pay range, are counted and not dropped silently.

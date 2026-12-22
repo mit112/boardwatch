@@ -229,13 +229,14 @@ def test_the_default_scorer_id_is_a_registered_scorer() -> None:
     assert DEFAULT_SCORER_ID in SCORERS
 
 
-def test_the_cli_scorer_default_is_the_module_level_default() -> None:
-    """`cli/projection_cmd.py` cannot IMPORT `DEFAULT_SCORER_ID` at module level: its
-    `SCORER_OPTION` is evaluated at import time, `projection.scoring` reaches
-    `boardwatch.store.tables` through `extract.taxonomy`, and `profile_bundle_cmd` imports
-    `projection_cmd` — so that import would break
-    `tests/profile_bundle/test_profile_bundle_cli.py::test_the_command_module_imports_no_store_module`.
-    This assertion is the link instead: the option's default is READ here and compared, so the two
-    cannot drift even though the CLI still spells the value.
-    """
-    assert projection_cmd.SCORER_OPTION.default == DEFAULT_SCORER_ID
+def test_no_named_scorer_means_the_module_level_default(
+    projection_env: ProjectionEnv, tmp_path: Path
+) -> None:
+    """The CLI and the nightly both name no scorer, so `DEFAULT_SCORER_ID` is spelled in one place.
+    The option cannot import it (`projection.scoring` reaches `boardwatch.store` and
+    `test_the_command_module_imports_no_store_module` forbids that), and does not need to."""
+    assert projection_cmd.SCORER_OPTION.default is None
+    settings = _settings_over(projection_env, tmp_path)
+    ctx = _resolve(projection_env, _engine(settings), settings, scorer_id=None)
+    assert ctx.scorer_id == DEFAULT_SCORER_ID
+    assert ctx.scorer is SCORERS[DEFAULT_SCORER_ID]

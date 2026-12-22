@@ -137,6 +137,14 @@ def _prompt_text(candidate: ProjectionCandidate) -> str:
         lines.append("No entries declared; the stamp authorises the declaration itself.")
     # Rendered onto the résumé and now inside the approval's content digest, so it has to be on
     # screen: a gate that stales on text the owner was never shown is a gate they cannot act on.
+    if candidate.coverage_order is not None:
+        order = candidate.coverage_order
+        lines.append("")
+        lines.append("Projects are chosen by the job skills each one adds:")
+        lines.append(f"  always first: {', '.join(order.keep) or 'none'}")
+        lines.append(f"  order on a tie: {', '.join(order.order)}")
+        unless = ", ".join(sorted(order.unless_skills))
+        lines.append(f"  not used for jobs naming: {unless or 'none'}")
     if candidate.skill_groups:
         lines.append("")
         lines.append("Skills as they would render:")
@@ -185,6 +193,25 @@ def approve_projection(
     except (ProjectionError, ProfileBundleError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
+
+    # Refused here and not in the run: a mistyped skill never matches, so it would quietly send iOS
+    # jobs (say) through the other rule, but it is not worth a night with no leads.
+    if candidate.coverage_order is not None:
+        from boardwatch.extract.taxonomy import TaxonomyError, load_taxonomy
+
+        try:
+            known = load_taxonomy(config_dir).categories().keys()
+        except TaxonomyError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from exc
+        unknown = sorted(candidate.coverage_order.unless_skills - known)
+        if unknown:
+            typer.echo(
+                "coverage_order.unless_skills names skills the taxonomy does not have, so they "
+                f"would never match a job: {', '.join(unknown)}",
+                err=True,
+            )
+            raise typer.Exit(code=1)
 
     terminal.show(_prompt_text(candidate))
     if terminal.ask(f"Type {CONFIRMATION_WORD!r} to approve") != CONFIRMATION_WORD:
@@ -390,12 +417,15 @@ resume_app = typer.Typer(
 POSTING_OPTION = typer.Option(..., "--posting", help="Posting id (the # column of top).")  # noqa: B008
 # The default, mean_per_bullet, was adopted by the owner-labeled selection matrix (D-198): it had
 # the highest mean rank agreement with the matrix's ten postings. Agreement is weak in absolute
-# terms (mean Kendall tau-b <= 0.16), so the pick stays overridable rather than silent.
+# terms (mean Kendall tau-b <= 0.16), so the pick stays overridable rather than silent. The option
+# defaults to None, not to that name, so a declaration's `coverage_order` applies unless the caller
+# names a scorer (T459).
 SCORER_OPTION = typer.Option(  # noqa: B008
-    "mean_per_bullet",
+    None,
     "--scorer",
     help=(
-        "Entry scorer ranking candidates against the JD's skills. Defaults to mean_per_bullet, "
+        "Entry scorer ranking candidates against the JD's skills. Naming one overrides the "
+        "declaration's coverage_order; with neither, it is mean_per_bullet, "
         "which, being normalized per bullet, resists the bullet-count inflation that fools "
         "total_distinct. Choices: coverage_then_density, mean_per_bullet, mean_top_k, "
         "total_distinct. An unknown name is refused with the live list of registered choices."
@@ -410,7 +440,7 @@ RESUME_OUT_OPTION = typer.Option(  # noqa: B008
 def resume_project(
     ctx: typer.Context,
     posting_id: int = POSTING_OPTION,
-    scorer_name: str = SCORER_OPTION,
+    scorer_name: str | None = SCORER_OPTION,
     declaration: Path | None = DECLARATION_OPTION,
     bundle: Path | None = BUNDLE_OPTION,
     out: Path | None = RESUME_OUT_OPTION,
@@ -450,7 +480,7 @@ def resume_project(
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
 
-    if scorer_name not in SCORERS:
+    if scorer_name is not None and scorer_name not in SCORERS:
         typer.echo(
             f"unknown scorer {scorer_name!r}; choices: {', '.join(sorted(SCORERS))}",
             err=True,
@@ -540,7 +570,7 @@ def resume_project(
     typer.echo(f"wrote {result.manifest_path}")
     selected_count = len(selection.selected_candidate_ids)
     typer.echo(
-        f"posting {posting_id} scorer {scorer_name} "
+        f"posting {posting_id} scorer {result.lineage.scorer_id} "
         f"pinned {len(selection.pinned_entry_ids)} selected {selected_count} "
         f"filled {len(selection.fill_added_ids)} "
         f"fallback {selection.used_fallback} pages {selection.page_count}"
