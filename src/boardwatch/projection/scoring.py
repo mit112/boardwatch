@@ -21,11 +21,15 @@ for the other. `total_distinct` and `coverage_then_density` reward breadth (many
 each add a new skill) but a shallow entry can inflate that count without engaging deeply with
 any skill. `mean_per_bullet` and `mean_top_k` reward depth (skills demonstrated per bullet) but
 one unrelated bullet dilutes a genuinely comprehensive entry's average.
+
+`coverage_picks` is the one rule here that is not an `EntryScorer`. It chooses a SET, by what each
+entry adds to those already chosen, and runs only when a declaration asks for it (T459).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from decimal import Decimal
 from typing import Protocol
 
@@ -112,6 +116,46 @@ def total_distinct(
         union |= effective_skills(b.text, jd_skills, table, taxonomy) & jd_skills
     return Decimal(len(union))
 
+
+def shown_skills(
+    entry: Entry, jd_skills: set[str], table: EquivalenceTable, taxonomy: Taxonomy
+) -> set[str]:
+    """The job skills `entry` shows anywhere a reader sees them: its bullets AND its `subtitle`, the
+    technology line printed beside the name, which the four scorers above do not read. An entry
+    with no `title` renders its heading alone (`latex._subheading`), so its subtitle is not shown.
+    """
+    printed = [b.text for b in entry.bullets]
+    if entry.title is not None and entry.subtitle:
+        printed.append(entry.subtitle)
+    shown: set[str] = set()
+    for text in printed:
+        shown |= effective_skills(text, jd_skills, table, taxonomy) & jd_skills
+    return shown
+
+
+def coverage_picks(
+    shown: Mapping[str, set[str]], keep: Sequence[str], covered: AbstractSet[str] = frozenset()
+) -> list[str]:
+    """The entry ids to choose, in order: `keep`, then repeatedly the id whose skills add the most
+    to those already chosen, until nothing left adds any. `shown` maps each candidate id to its
+    `shown_skills`; its iteration order breaks ties. `covered` is what the page shows already.
+
+    Not an `EntryScorer`: an entry's worth here depends on what is already chosen, so no
+    entry-by-entry score can express it (T459).
+    """
+    picks = list(keep)
+    seen = set(covered).union(*(shown[entry_id] for entry_id in picks))
+    while True:
+        rest = [entry_id for entry_id in shown if entry_id not in picks]
+        best = max(rest, key=lambda entry_id: len(shown[entry_id] - seen), default=None)
+        if best is None or not shown[best] - seen:
+            return picks
+        picks.append(best)
+        seen |= shown[best]
+
+
+#: What a manifest records as `scorer_id` when `coverage_picks` chose the entries.
+COVERAGE_ORDER_ID = "coverage_order"
 
 #: Ordered alphabetically by key — carries no ranking. Task 22 picks; this module does not.
 SCORERS: Mapping[str, EntryScorer] = {

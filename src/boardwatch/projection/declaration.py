@@ -161,6 +161,25 @@ class EntryDeclaration(_Strict):
         return self
 
 
+class CoverageOrderDeclaration(_Strict):
+    """Choose candidates by what they ADD (T459): `keep` first, then, one at a time, the candidate
+    that shows the most job skills no chosen candidate shows yet, reading its bullets and its
+    printed `subtitle`. Every field is optional, so `coverage_order: {}` is a complete declaration:
+    nothing is kept and ties go to declaration order.
+    """
+
+    #: Candidates chosen first for every posting, in this order, whatever the job asks for. Unlike
+    #: `pinned`, a kept entry is still dropped if it does not fit the page, and it is not kept on a
+    #: posting that `unless_skills` sends back to the scorer.
+    keep: tuple[str, ...] = ()
+    #: Who wins a tie, and the order that fills leftover room. A candidate not named here comes
+    #: after the named ones, in declaration order.
+    tie_order: tuple[str, ...] = ()
+    #: Taxonomy skill names. A posting that names any of them is ranked by the scorer, exactly as
+    #: if `coverage_order` were absent.
+    unless_skills: tuple[str, ...] = ()
+
+
 class ProjectionDeclaration(_Strict):
     projection_version: int
     #: Declared here, unresolved. `load_declaration` performs no filesystem check on this path;
@@ -188,6 +207,10 @@ class ProjectionDeclaration(_Strict):
     #: structured start (a literal-string or absent `dates`, or an open-ended one with no start
     #: fact) sorts as most recent. Absent/false keeps declaration order unchanged.
     sort_projects_by_date: bool = False
+    #: Opt-in (default absent): choose candidates by marginal skill coverage instead of by the
+    #: per-entry scorer. `projection_digest` leaves an ABSENT value out of the hashed payload, so
+    #: approvals written before this field existed still match.
+    coverage_order: CoverageOrderDeclaration | None = None
 
     @property
     def pinned_ids(self) -> tuple[str, ...]:
@@ -253,6 +276,7 @@ def load_declaration(path: Path) -> ProjectionDeclaration:
     _reject_duplicate_entities(declaration, path)
     _reject_duplicate_bullet_predicates(declaration, path)
     _reject_bad_fallback(declaration, path)
+    _reject_bad_coverage_order(declaration, path)
     return declaration
 
 
@@ -329,6 +353,26 @@ def _reject_bad_fallback(declaration: ProjectionDeclaration, path: Path) -> None
             )
 
 
+def _reject_bad_coverage_order(declaration: ProjectionDeclaration, path: Path) -> None:
+    """Both lists name candidates, once each. A pinned or mistyped id would otherwise be a KeyError
+    in the middle of the first lead."""
+    if declaration.coverage_order is None:
+        return
+    candidates = set(declaration.candidate_ids)
+    for field, ids in (
+        ("keep", declaration.coverage_order.keep),
+        ("tie_order", declaration.coverage_order.tie_order),
+    ):
+        for position, entity_id in enumerate(ids):
+            if entity_id not in candidates or entity_id in ids[:position]:
+                raise_violation(
+                    ProjectionIssue.MALFORMED_DECLARATION,
+                    f"coverage_order.{field} must name declared candidate entries, once each: "
+                    f"{entity_id}",
+                    where=path.name,
+                )
+
+
 #: Named for the diagnostic `document_bytes` produces on failure, not a real filesystem path.
 _DIGEST_DOCUMENT = PurePosixPath("projection.yaml")
 
@@ -352,8 +396,13 @@ def projection_digest(declaration: ProjectionDeclaration) -> str:
     One consequence worth stating: a future change to this emitter's own output style would move
     every existing digest and reopen the owner-approval gate. That is the fail-safe direction —
     the owner re-approves rather than an approval silently surviving a format change it never saw.
+
+    An absent `coverage_order` is left out of the payload: a declaration that does not use it means
+    exactly what it meant before the field existed, so its approval must survive the upgrade.
     """
     payload = declaration.model_dump(mode="json")
+    if declaration.coverage_order is None:
+        del payload["coverage_order"]
     return (
         "sha256:"
         + hashlib.sha256(document_bytes(payload, logical_path=_DIGEST_DOCUMENT)).hexdigest()

@@ -35,8 +35,9 @@ import os
 import shutil
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
@@ -56,12 +57,18 @@ from boardwatch.projection.manifest import (
 from boardwatch.projection.persona_preflight import reject_entry_declaring_personas
 from boardwatch.projection.pool import ProjectionPool, project_pool
 from boardwatch.projection.posting import posting_context
-from boardwatch.projection.scoring import SCORERS, EntryScorer
+from boardwatch.projection.scoring import (
+    COVERAGE_ORDER_ID,
+    DEFAULT_SCORER_ID,
+    SCORERS,
+    EntryScorer,
+    shown_skills,
+)
 from boardwatch.projection.select import SelectionResult, select
 from boardwatch.projection.serialize import resume_document_bytes
 from boardwatch.reports.resume_gate import GateResult, evaluate_compile
 from boardwatch.tailor.equivalences import EquivalenceError, EquivalenceTable, load_equivalences
-from boardwatch.tailor.model import Resume
+from boardwatch.tailor.model import Entry, Resume
 from boardwatch.tailor.persona import PersonaError, load_personas
 from boardwatch.tailor.render.latex import LatexRenderer, TemplateArtifactError
 from boardwatch.tailor.render.outcome import CompileRunner
@@ -101,7 +108,7 @@ def resolve_projection_run(
     *,
     bundle_root: Path,
     declaration_path: Path,
-    scorer_id: str,
+    scorer_id: str | None = None,
     as_of: date,
 ) -> ProjectionRunContext:
     """Resolve one run's projection configuration, or raise.
@@ -111,6 +118,10 @@ def resolve_projection_run(
     caught here — a preflight that classifies its own failures cannot be reused by a caller that
     wants to classify them differently.
 
+    `scorer_id=None` leaves the choice of entries to the declaration: its `coverage_order` where it
+    declares one, `DEFAULT_SCORER_ID` otherwise. Naming a scorer overrides the declaration, so the
+    pool then carries no `coverage_order`.
+
     `scorer_id` is validated first, before anything on disk is read: it is the only input that can
     be judged without touching the bundle, the config dir or the database, and an operator whose
     config names a scorer that does not exist should learn that rather than a bundle diagnosis.
@@ -119,6 +130,8 @@ def resolve_projection_run(
     `posting_context(engine, settings, ...)`, so a caller resolves both halves of a run from one
     `(engine, settings)` pair rather than discovering later that only one of them needed a database.
     """
+    overridden = scorer_id is not None
+    scorer_id = scorer_id if scorer_id is not None else DEFAULT_SCORER_ID
     scorer = SCORERS.get(scorer_id)
     if scorer is None:
         raise_violation(
@@ -131,6 +144,8 @@ def resolve_projection_run(
     table = load_equivalences()
     personas = load_personas(settings.config_dir)
     pool = project_pool(bundle_root, declaration_path, config_dir=settings.config_dir, as_of=as_of)
+    if overridden:
+        pool = replace(pool, coverage_order=None)
     return ProjectionRunContext(
         pool=pool,
         scorer=scorer,
@@ -535,8 +550,17 @@ def project_for_posting(
     # cleared `ADMISSION_FLOOR`.
     entries_by_id = {entry.entry_id: entry for entry in ctx.pool.resume.entries}
     jd_skills_set = set(posting.jd_skills)
+    # Under `coverage_order` an entry has no fixed score, so what is recorded is how many job skills
+    # it shows by itself: the input the choice was made from.
+    scorer_id = COVERAGE_ORDER_ID if selection.by_coverage else ctx.scorer_id
+
+    def score(entry: Entry) -> Decimal:
+        if selection.by_coverage:
+            return Decimal(len(shown_skills(entry, jd_skills_set, ctx.table, ctx.taxonomy)))
+        return ctx.scorer(entry, jd_skills_set, ctx.table, ctx.taxonomy)
+
     scores = tuple(
-        (entry_id, str(ctx.scorer(entries_by_id[entry_id], jd_skills_set, ctx.table, ctx.taxonomy)))
+        (entry_id, str(score(entries_by_id[entry_id])))
         for entry_id in ctx.pool.candidate_entry_ids
     )
     # Each bullet's source id IS its `bullet_id`: `pool._build_entry` sets `bullet_id=claim_id` for
@@ -562,7 +586,7 @@ def project_for_posting(
         claim_to_bullet=claim_to_bullet,
         posting_version_id=posting.posting_version_id,
         as_of=ctx.as_of.isoformat(),
-        scorer_id=ctx.scorer_id,
+        scorer_id=scorer_id,
         taxonomy_version=ctx.taxonomy.version,
         equivalence_version=ctx.table.version,
         persona_registry_version=ctx.persona_registry_version,
@@ -576,7 +600,7 @@ def project_for_posting(
         projection_digest=ctx.pool.projection_digest,
         posting_version_id=posting.posting_version_id,
         as_of=ctx.as_of.isoformat(),
-        scorer_id=ctx.scorer_id,
+        scorer_id=scorer_id,
         taxonomy_version=ctx.taxonomy.version,
         equivalence_version=ctx.table.version,
         persona_registry_version=ctx.persona_registry_version,

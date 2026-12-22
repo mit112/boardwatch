@@ -92,6 +92,15 @@ honest.
   route to an entry with no bullets: an entry that merely resolves to zero bullets is still refused at
   the render gate, because an absence on its own cannot say whether it was meant. Useful when a role
   belongs on the page (it closes a gap in your timeline) but nothing has shipped under it yet.
+- `coverage_order` — optional. Chooses candidate entries by what each one **adds**: first the ones you always keep, then, one at a
+  time, the one that shows the most job skills not shown yet, reading its bullets and its `subtitle` line. Pinned
+  projects count as already shown; pinned experience does not. Every key is optional,
+  and `coverage_order: {}` is enough to turn it on:
+  - `keep` — candidates chosen first for every job. Unlike `pinned`, a kept entry still gives way to the page limit.
+  - `tie_order` — who wins a tie, and what fills leftover room with `fill_to_page`. Candidates you do not name come after, in
+    declaration order.
+  - `unless_skills` — skill names as the taxonomy spells them (`iOS/Swift (mobile)`, not `iOS`). A job naming any of them is ranked
+    by the scorer, as if `coverage_order` were absent. `approve-projection` refuses a name the taxonomy does not have.
 - `entries[].kind` — `experience` or `project`, declared not derived: it decides the page section, and
   an out-of-catalog value would silently drop the entry, so it is a closed catalog.
 
@@ -123,7 +132,12 @@ approval, and projection then refuses rather than emit text you never reviewed; 
 projection does not render (a fact it never cites, an unrelated revision promotion) does not. The
 bundle revision is still recorded on the stamp as provenance. Re-approve after reviewing.
 
-`--scorer` defaults to `mean_per_bullet`, adopted from the owner-labeled selection matrix (D-198): it
+Turning `coverage_order` on or changing it needs a new approval, like any edit to the file. To switch without a gap, write the new
+declaration beside the live one, approve it with `approve-projection --declaration <new file>`, then move it over `projection.yaml`:
+approvals are kept per content, so both stay valid. Each `projection-manifest.json` says which rule chose its entries (`scorer_id`).
+
+Without `--scorer`, the declaration's `coverage_order` decides; a named scorer overrides it. With neither, the scorer is
+`mean_per_bullet`, adopted from the owner-labeled selection matrix (D-198): it
 had the highest rank agreement with the matrix, though the margin over the alternatives is thin and all
 four scorers agree only weakly with a hand ranking. The pick stays overridable — pass another registered
 scorer (`total_distinct`, `coverage_then_density`, `mean_top_k`) to override it.

@@ -129,6 +129,28 @@ def _resolved_skill_groups(
 
 
 @dataclass(frozen=True)
+class CoverageOrder:
+    """`declaration.CoverageOrderDeclaration` in `Entry.entry_id` terms. `order` is EVERY candidate:
+    the declared `tie_order`, then the rest in declaration order."""
+
+    keep: tuple[str, ...]
+    order: tuple[str, ...]
+    unless_skills: frozenset[str]
+
+
+def _coverage_order(declaration: ProjectionDeclaration) -> CoverageOrder | None:
+    declared = declaration.coverage_order
+    if declared is None:
+        return None
+    unnamed = [cid for cid in declaration.candidate_ids if cid not in declared.tie_order]
+    return CoverageOrder(
+        keep=tuple(_entry_id(entity_id) for entity_id in declared.keep),
+        order=tuple(_entry_id(entity_id) for entity_id in (*declared.tie_order, *unnamed)),
+        unless_skills=frozenset(declared.unless_skills),
+    )
+
+
+@dataclass(frozen=True)
 class ProjectionPool:
     """The contract between Stage 1 and Stage 2.
 
@@ -156,6 +178,9 @@ class ProjectionPool:
     #: start FACTS are in scope, so `select` never re-reads the bundle. Empty for a pool with no
     #: project entries.
     project_order: tuple[str, ...] = ()
+    #: The declaration's opt-in marginal-coverage choice (T459). `None` leaves `select` ranking by
+    #: its scorer.
+    coverage_order: CoverageOrder | None = None
 
 
 def project_pool(
@@ -270,6 +295,7 @@ def project_pool(
         fill_to_page=declaration.fill_to_page,
         sort_projects_by_date=declaration.sort_projects_by_date,
         project_order=_project_order(declaration, ctx=ctx, as_of=as_of),
+        coverage_order=_coverage_order(declaration),
     )
 
 
@@ -355,6 +381,9 @@ class ProjectionCandidate:
     #: Carried on the candidate so the approving command binds the stamp to the very bytes it
     #: printed, rather than recomputing them from a second traversal that could drift.
     content_digest: str
+    #: How projects are chosen, when the declaration says so (T459). Not in `content_digest`, which
+    #: covers rendered text; `projection_digest` covers it, and the approval screen prints it.
+    coverage_order: CoverageOrder | None = None
 
 
 def projection_candidate(
@@ -416,6 +445,7 @@ def projection_candidate(
         header=header,
         education=education,
         content_digest=projection_content_digest(entries, skill_groups, header, education),
+        coverage_order=_coverage_order(declaration),
     )
 
 

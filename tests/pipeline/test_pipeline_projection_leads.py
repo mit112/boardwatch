@@ -28,6 +28,7 @@ itself resolves.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import Counter
 from pathlib import Path
 
@@ -265,6 +266,33 @@ def test_a_projected_lead_renders_from_the_projection(
     authored = _config_dir(env) / "resume.yaml"
     assert authored.is_file()
     assert hashlib.sha256(authored.read_bytes()).hexdigest() not in on_disk
+
+
+def test_the_run_chooses_projects_the_way_the_declaration_says(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The nightly names no scorer (T459). One that did would leave `coverage_order` declared,
+    approved and unused, and only the manifests on disk would show it."""
+    _ready(env, 2)
+    config_dir = _config_dir(env)
+    digest = _install_projection(config_dir)
+    declaration = config_dir / "projection.yaml"
+    declaration.write_text(
+        declaration.read_text(encoding="utf-8")
+        + "\ncoverage_order: {keep: [project.packet-pantry]}\n",
+        encoding="utf-8",
+    )
+    _approve(config_dir, digest)
+    _use(monkeypatch, _SelectRunner())
+
+    summary = _pipeline(env, tmp_path / "apps")
+
+    assert summary.fatal is None, summary.errors
+    chosen_by = [
+        json.loads((lead.out_dir / MANIFEST_FILENAME).read_bytes())["scorer_id"]
+        for lead in summary.tailored
+    ]
+    assert chosen_by == ["coverage_order", "coverage_order"]
 
 
 def test_one_pool_serves_every_lead(

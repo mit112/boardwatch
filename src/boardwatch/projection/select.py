@@ -46,6 +46,12 @@ in the ranked phase, yet the owner may still want it filling a page that would o
 half-blank. The ids it admits are recorded separately in `fill_added_ids`, never folded into
 `selected_candidate_ids`.
 
+**`pool.coverage_order` replaces the ranking, not the growth (T459).** When the declaration sets it
+and the posting names none of its `unless_skills`, the ranked phase grows `scoring.coverage_picks`
+instead of the scorer's order, and the fill phase uses its tie order instead of the declaration's.
+A `keep` entry is chosen by the owner, so it does not need to clear the floor; every other pick
+adds at least one job skill.
+
 **This module never compiles anything itself.** `compile_prefix` is supplied by the caller,
 closing over the real `LatexRenderer`, an output directory, and `context.page_budget` — nothing
 here shells out to tectonic or pdfinfo, so a test can stub the four-arm gate directly instead of
@@ -63,7 +69,12 @@ from boardwatch.extract.taxonomy import Taxonomy
 from boardwatch.projection.errors import ProjectionIssue, raise_violation
 from boardwatch.projection.pool import ProjectionPool
 from boardwatch.projection.posting import PostingContext
-from boardwatch.projection.scoring import EntryScorer, total_distinct
+from boardwatch.projection.scoring import (
+    EntryScorer,
+    coverage_picks,
+    shown_skills,
+    total_distinct,
+)
 from boardwatch.reports.resume_gate import GateReason, GateResult
 from boardwatch.tailor.equivalences import EquivalenceTable
 from boardwatch.tailor.model import Resume
@@ -100,6 +111,9 @@ class SelectionResult:
     #: the fields above sees identical values, and this field only ever grows the record, never
     #: changes it.
     fill_added_ids: tuple[str, ...] = ()
+    #: Whether `pool.coverage_order` chose the candidates for THIS posting, rather than the scorer.
+    #: False when the pool declares none, and when the posting names one of its `unless_skills`.
+    by_coverage: bool = False
 
 
 def _fatal_if_infrastructure(gate: GateResult, *, where: str, candidate: str | None) -> None:
@@ -299,7 +313,26 @@ def select(
     # of `set`, so `PostingContext.jd_skills` is converted once, here (mirrors agreement.py's
     # own note at its one call site).
     jd_skills = set(context.jd_skills)
-    ranked = _ranked_candidates(pool, jd_skills, scorer, table, taxonomy)
+    coverage = pool.coverage_order
+    if coverage is not None and coverage.unless_skills & jd_skills:
+        coverage = None
+    if coverage is None:
+        ranked = _ranked_candidates(pool, jd_skills, scorer, table, taxonomy)
+        fill_ids = pool.candidate_entry_ids
+    else:
+        entries = {entry.entry_id: entry for entry in pool.resume.entries}
+        shown = {
+            entry_id: shown_skills(entries[entry_id], jd_skills, table, taxonomy)
+            for entry_id in coverage.order
+        }
+        # A pinned PROJECT is one of the projects already chosen. Pinned experience is not counted:
+        # the rule was tested without it (D-784).
+        covered: set[str] = set()
+        for entry_id in pool.pinned_entry_ids:
+            if entries[entry_id].kind == "project":
+                covered |= shown_skills(entries[entry_id], jd_skills, table, taxonomy)
+        ranked = coverage_picks(shown, coverage.keep, covered)
+        fill_ids = coverage.order
     # Not simply `not ranked`: that would report `used_fallback=True` even when the declaration's
     # own `no_match_fallback` is empty, growing nothing from it — a run that used no fallback at
     # all. `used_fallback` means the fallback LIST was actually consulted, not merely that ranking
@@ -315,7 +348,8 @@ def select(
     # below is byte-for-byte the ranked-only selection, `fill_added_ids` an empty tuple. With
     # `fill_to_page`, top off any leftover page room from the candidates the ranked phase left
     # behind — those neither pinned nor already admitted (ranked or fallback) — in the
-    # declaration's own order (`candidate_entry_ids` preserves it). This reuses `_grow`, which
+    # declaration's own order (`candidate_entry_ids` preserves it), or in the coverage tie order
+    # when that chose the ranked phase. This reuses `_grow`, which
     # never consults the scorer, so the phase bypasses `ADMISSION_FLOOR` by construction: a
     # zero-overlap candidate the ranked phase could never admit fills space here, still one at a
     # time, still stopping at the first overflow. `already` is the phase's base set, and
@@ -324,7 +358,7 @@ def select(
     fill_added: list[str] = []
     if pool.fill_to_page:
         already = pinned | frozenset(admitted)
-        fill_order = [cid for cid in pool.candidate_entry_ids if cid not in already]
+        fill_order = [cid for cid in fill_ids if cid not in already]
         fill_added, last_gate = _grow(
             pool, already, fill_order, compile_prefix, base_gate=last_gate, where=where
         )
@@ -344,6 +378,7 @@ def select(
         used_fallback=used_fallback,
         page_count=last_gate.page_count,
         fill_added_ids=tuple(fill_added),
+        by_coverage=coverage is not None,
     )
 
 
