@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
   gate. Plain markers are grad, graduate, early career, entry level, junior and jr. "Software Engineer II" and "Senior Software Engineer I"
   stay hidden, a manager of an early-career programme stays hidden, and every other excluded title still wins. The scan's listing filter
   follows the same rule, so boards are read in full once after the upgrade.
+- **An ad for rung I and above is not hidden for the "II" in it (T480).** "Software Engineer I/II", "Web Developer I or II" and "Levels I, II, III" pass
+  for a target band of `entry`. "Sr Software Engineer I/II" and "Software Engineer II/III" stay hidden.
 - **"Jr", "Grads" and "Graduates" mark a title as entry-level (T472).** Such software titles now rank in the first tier.
 - **A new-grad software title that boardwatch cannot place gets judged first (T473).** "Large Language Model Inference System Engineer
   Graduate" names no known role, so it ranked last and the judge never read it. The nightly backlog now sends such titles before all others,

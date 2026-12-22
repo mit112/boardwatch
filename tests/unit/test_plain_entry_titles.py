@@ -1,4 +1,5 @@
 """T471, T472, T473, T477 (D-786): a title that plainly says new grad, early career or junior.
+T480 (D-787): a title that hires at rung I as well as above it.
 
 Every title below is one a real posting carried on 2026-12-22 unless a comment says otherwise. The
 expected answers come from the owner's ruling of that day: a plain entry marker beats "II",
@@ -57,6 +58,16 @@ BEATS_A_LEVEL_WORD = [
     "Software Engineer II - Password Manager (New Grad)",
     "Software Engineer II: Password Manager, New Grad",
     "Software Engineer II New College Grad- Master's (Chandler, AZ)",
+    "Software Engineer I/II",
+    "Software Engineer I / II — AWS & .NET",
+    "Software Quality Engineer I - II (Facets Application Services)",
+    "Web Developer I or II",
+    "Software Developer I, II",
+    "Automation Engineer I/II/III",
+    "DevOps Engineer (Level I, II, III) (6904)",
+    "Research Animal Technicians I, II, or III",
+    "Software Test Engineer, Levels I–III",
+    "Systems Engineer I/II OR Software Engineer 0/I/II",
 ]
 STAYS_HIDDEN = [
     "Software Engineer II",
@@ -83,6 +94,16 @@ STAYS_HIDDEN = [
     "Manager II, Data Science - Early Careers",
     "Manager II: Data Science - Early Careers",
     "Early Careers - Data Science Manager II",
+    # The first rung of a senior ladder, or no first rung at all.
+    "Sr Software Engineer I/II, Operational AI",
+    "Senior Machine Learning Engineer  I // II",
+    "Application Engineer I/II/Sr",
+    "Software Engineer II/III",
+    # Made up: the span is a trial's phase; a manager; an internship; another exclusion.
+    "Software Engineer II, Phase I/II Trials",
+    "Engineering Manager I/II",
+    "Software Engineering Intern I/II",
+    "Security Engineer I/II",
 ]
 
 
