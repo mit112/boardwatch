@@ -21,7 +21,7 @@ project-specific advice; this file remains the authoritative instruction source.
    claims is complete actually is. **If STATE and the repo disagree, the repo wins** — correct STATE and
    record the correction (`RECORDS.md` for a run-scoped fact, `DECISIONS.md` for a product one). A stale
    state file that is trusted is worse than none.
-3. **Pick the next task from `docs/program/PROGRAM.md`.** Work one phase at a time. **Do not start a phase
+3. **Pick the next task from the open tickets (below) and `docs/program/PROGRAM.md`.** Work one phase at a time. **Do not start a phase
    whose predecessor's gate has not been met.** A gate is met when its metric says so, not when the work
    feels done.
 4. **Work.** Run the tests (below). **Preserve dirty files and linked worktrees** — do not reset or clean
@@ -33,6 +33,20 @@ project-specific advice; this file remains the authoritative instruction source.
    **Write them ONCE, at the end.** Keep running notes in `.agent/` (gitignored) and do the real write at
    close. Live-editing `STATE.md` through a session is churn, not memory — one measured session rewrote it
    43 times — and it guarantees a conflict with any branch that rewrites the file wholesale.
+
+---
+
+## Tickets — every piece of pending work has one
+
+- **Anything found and not done in the same session becomes a ticket before the session ends.** A line in a handoff, a
+  review, a commit message or `STATE.md` is not a record of pending work; it points to a ticket.
+- **Product work: `T###`** in `docs/program/TICKETS-2026-09-22c.md`, the one open ticket file. **Private work** (the owner's
+  leads, accounts, machine, backups, or something only the owner can do): `O-##` in the private ops `TICKETS.md`. Nothing private goes in this repo.
+- **A ticket holds:** what is wrong with its measurement and date, what to do, and what would close it. "Measure first" is a
+  valid ticket. The heading carries the state: NOT BUILT, BUILT, LIVE, PARKED or CLOSED, with the decision number.
+- **Before starting work, find its ticket or file one.** Take the next free number from ops `STATE.md` and confirm it is unused.
+- **Closing:** when it ships, and again when the live check it names has been read. Not building is a close too: say what was measured.
+- A review's follow-ups are tickets only when they are worth doing. Do not mint one for each remark.
 
 ---
 
