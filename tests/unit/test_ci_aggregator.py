@@ -23,7 +23,9 @@ CI_YML = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml
 NEEDS = (
     "plan",
     "test-ubuntu",
-    "test-other-os",
+    "test-macos",
+    "test-macos-retry",
+    "test-windows",
     "lint",
     "type",
     "shard-audit",
@@ -35,6 +37,16 @@ NEEDS = (
     "web-e2e",
 )
 UBUNTU = {"test-ubuntu": "skipped", "shard-audit": "skipped", "coverage": "skipped"}
+# What a healthy run of each event skips by design.
+BY_DESIGN = {
+    "pull_request": {
+        "test-macos": "skipped", "test-macos-retry": "skipped", "test-windows": "skipped"
+    },
+    "push": {"test-macos-retry": "skipped", "test-windows": "skipped"},
+    "schedule": {"test-macos-retry": "skipped"},
+    "workflow_dispatch": {"test-macos-retry": "skipped"},
+}
+ABANDONED = {"test-macos": "abandoned", "test-macos-retry": "success"}
 
 
 def _jobs() -> Any:
@@ -53,7 +65,7 @@ def _script() -> str:
 
 
 def _aggregate(event: str, skip: str, **overrides: str) -> subprocess.CompletedProcess[str]:
-    results = {name: "success" for name in NEEDS} | overrides
+    results = {name: "success" for name in NEEDS} | BY_DESIGN[event] | overrides
     needs = {name: {"result": result, "outputs": {}} for name, result in results.items()}
     env = {
         **os.environ,
@@ -78,18 +90,31 @@ def test_the_skip_reaches_the_aggregate_from_the_plan_job() -> None:
 
 
 def test_macos_does_not_read_the_skip() -> None:
-    """`test-other-os` stays on every push: the platform boardwatch actually runs on."""
-    assert "skip_ubuntu_tests" not in yaml.safe_dump(_jobs()["test-other-os"])
+    """`test-macos` stays on every push: the platform boardwatch actually runs on."""
+    assert "skip_ubuntu_tests" not in yaml.safe_dump(_jobs()["test-macos"])
+
+
+def test_the_retry_runs_only_after_a_job_that_never_started_and_repeats_it_in_full() -> None:
+    jobs = _jobs()
+    retry, macos = jobs["test-macos-retry"], jobs["test-macos"]
+    assert retry["if"] == "${{ !cancelled() && needs.test-macos.result == 'abandoned' }}"
+    assert retry["needs"] == "test-macos"
+    for key in ("strategy", "runs-on", "steps"):
+        assert retry[key] == macos[key]
 
 
 @pytest.mark.parametrize(
     ("event", "skip", "overrides"),
     [
-        ("pull_request", "false", {"test-other-os": "skipped"}),
+        ("pull_request", "false", {}),
         ("push", "false", {}),
         ("push", "true", UBUNTU),
         ("schedule", "false", {}),
         ("workflow_dispatch", "false", {}),
+        # GitHub never gave a macOS job a machine, and the retry ran the suite.
+        ("push", "false", ABANDONED),
+        ("push", "true", {**UBUNTU, **ABANDONED}),
+        ("schedule", "false", ABANDONED),
     ],
 )
 def test_passes(event: str, skip: str, overrides: dict[str, str]) -> None:
@@ -101,8 +126,45 @@ def test_passes(event: str, skip: str, overrides: dict[str, str]) -> None:
     ("event", "skip", "overrides", "problem"),
     [
         # The pre-existing guarantees.
-        ("pull_request", "false", {}, "test-other-os: expected 'skipped'"),
-        ("push", "false", {"test-other-os": "skipped"}, "test-other-os: expected 'success'"),
+        ("pull_request", "false", {"test-macos": "success"}, "test-macos: expected 'skipped'"),
+        ("push", "false", {"test-macos": "skipped"}, "test-macos: expected 'success'"),
+        ("push", "false", {"test-macos": "failure"}, "test-macos: expected 'success'"),
+        ("schedule", "false", {"test-windows": "skipped"}, "test-windows: expected 'success'"),
+        # A job that never started passes only through its retry, and hides nothing else.
+        (
+            "push",
+            "false",
+            {**ABANDONED, "test-macos-retry": "abandoned"},
+            "test-macos-retry: expected 'success'",
+        ),
+        (
+            "push",
+            "false",
+            {**ABANDONED, "test-macos-retry": "failure"},
+            "test-macos-retry: expected 'success'",
+        ),
+        (
+            "push",
+            "false",
+            {**ABANDONED, "test-macos-retry": "skipped"},
+            "test-macos-retry: expected 'success'",
+        ),
+        (
+            "schedule",
+            "false",
+            {**ABANDONED, "test-windows": "failure"},
+            "test-windows: expected 'success'",
+        ),
+        ("schedule", "false", {"test-windows": "abandoned"}, "test-windows: expected 'success'"),
+        (
+            "push",
+            "false",
+            {"test-macos": "failure", "test-macos-retry": "success"},
+            "test-macos: expected 'success'",
+        ),
+        ("pull_request", "false", ABANDONED, "test-macos: expected 'skipped'"),
+        # A retry nobody asked for is not ignored.
+        ("push", "false", {"test-macos-retry": "failure"}, "test-macos-retry: expected 'skipped'"),
         ("push", "false", {"lint": "failure"}, "lint: expected 'success'"),
         ("push", "false", {"coverage": "cancelled"}, "coverage: expected 'success'"),
         # A skip the plan did not order is a failure, whatever the event.
@@ -113,13 +175,13 @@ def test_passes(event: str, skip: str, overrides: dict[str, str]) -> None:
         (
             "pull_request",
             "true",
-            {**UBUNTU, "test-other-os": "skipped"},
+            UBUNTU,
             "test-ubuntu: expected 'success'",
         ),
         ("schedule", "true", UBUNTU, "test-ubuntu: expected 'success'"),
         ("workflow_dispatch", "true", UBUNTU, "test-ubuntu: expected 'success'"),
         # The ordered skip covers exactly the three Ubuntu jobs, and only as skips.
-        ("push", "true", {**UBUNTU, "test-other-os": "skipped"}, "test-other-os: expected"),
+        ("push", "true", {**UBUNTU, "test-macos": "skipped"}, "test-macos: expected"),
         ("push", "true", {**UBUNTU, "lint": "failure"}, "lint: expected 'success'"),
         ("push", "true", {**UBUNTU, "plan": "failure"}, "plan: expected 'success'"),
         ("push", "true", {**UBUNTU, "test-ubuntu": "cancelled"}, "test-ubuntu: expected 'skipped'"),
