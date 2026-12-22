@@ -32,6 +32,7 @@ with `config show` — the file alone cannot tell a typo from success.
 | Key | Type / Range | Default | What it controls | Takes effect |
 |---|---|---|---|---|
 | `seen_ttl_days` | int, ≥ 1 | 7 | Days a surfaced-but-unbuilt lead stays suppressed | next top/run |
+| `dormant_board_days` | int, ≥ 1 | 730 | Hold a job for review when it is older than this many days and its board has posted or changed nothing since. A job with no date is never held, and neither is an old job on a board that still posts | next top/run |
 | `slate_ceiling` | int, ≥ 0 | 0 (exactly `--top`) | Most leads one run may deliver. The slate grows past `--top` only by tier 0–1 leads (entry-marked software titles for an entry-band profile, and decided-eligible software leads); above `gate.depth` the gate judges up to this many leads per run | next run |
 | `slate_direct_share` | float, 0.0–1.0 | 0.0 (off) | Share of each rank tier held for leads whose link goes straight to a form your fill tool handles (`auto_hosts` in `apply-routes.toml`). It only reorders within a tier: a shortage leaves the slots to other leads, and no verdict changes. Inert without `apply-routes.toml`. | next run |
 | `location_filter_mode` | `soft` \| `hard` | `soft` | `soft` ranks by location only; `hard` vetoes a mismatch | next top |

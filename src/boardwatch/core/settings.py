@@ -232,6 +232,9 @@ class Settings(BaseModel):
     # act on re-enters the shortlist after this, in case you missed it or the JD moved.
     # `built`/`skipped` are permanent and are not governed by this.
     seen_ttl_days: int = Field(default=7, ge=1)
+    # T452: how long a watched board may go without posting or changing a job before its old jobs
+    # are held for review instead of taking slate places (`store/dormant_boards.py`).
+    dormant_board_days: int = Field(default=730, ge=1)
     location_filter_mode: Literal["soft", "hard"] = "soft"
     # Coverage imputed when a posting has no recognized skills at all (§3.6). Dropping
     # the component instead redistributes its 0.50 weight to whatever else scored well,

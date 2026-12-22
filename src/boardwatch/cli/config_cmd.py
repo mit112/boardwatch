@@ -174,6 +174,9 @@ _SCALAR_KEYS: dict[str, tuple[Callable[[str], Any], str, str]] = {
     "seen_ttl_days": (
         int, "next top/run", "days a surfaced-but-unbuilt lead stays suppressed, ≥1"
     ),
+    "dormant_board_days": (
+        int, "next top/run", "days without a new job after which a board's old jobs are held, ≥1"
+    ),
     "reap_stale_after_hours": (
         int, "next run", "age at which an unfinished run row is treated as crashed, ≥1"
     ),

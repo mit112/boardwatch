@@ -216,6 +216,6 @@ describe("the list row's one status line", () => {
       expect(words.detail.length, reason).toBeGreaterThan(20);
     }
     const reasons = Object.keys(REASON_PLAIN) as ReviewReason[];
-    expect(reasons).toHaveLength(16);
+    expect(reasons).toHaveLength(17);
   });
 });

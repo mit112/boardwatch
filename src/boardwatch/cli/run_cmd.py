@@ -136,6 +136,7 @@ def _shortlist_line(summary: PipelineSummary) -> str:
         f"{counts.hidden_lane_copy} lane-copy, "
         f"{counts.hidden_requisition_twin} same-requisition, "
         f"{counts.hidden_application_limit} over an application limit, "
+        f"{counts.hidden_dormant_board} on a dormant board, "
         f"{counts.hidden_applied} already applied, "
         f"{counts.hidden_handled} already handled, "
         f"{counts.hidden_below_cutoff} below cutoff{dead}){uncertain}{unmeasured}{role_unmeasured}"

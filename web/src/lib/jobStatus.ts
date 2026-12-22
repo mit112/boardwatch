@@ -46,6 +46,11 @@ export interface Mark {
  * "failed". The two absences — nothing extracted, not evaluated — are worded as absences of ours.
  */
 export const REASON_PLAIN: Record<ReviewReason, { next: string; detail: string }> = {
+  dormant_board: {
+    next: "Old job on an unused board",
+    detail:
+      "This job is old and the employer's job board has not been used since, so nobody may be reading applications. Check the employer's own site first.",
+  },
   application_limit_reached: {
     next: "Employer's application limit reached",
     detail:

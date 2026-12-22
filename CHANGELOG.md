@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Old jobs on a board nobody uses are held for review (T452).** Some employers stopped using a job board years ago and it
+  still serves their old jobs as open. A job is now held under Needs review, and takes no place on the slate, when it is older
+  than `dormant_board_days` (default 730) and its board has posted, changed or gained nothing since. An old job on a board that
+  still posts is left alone, and so is a job with no date. A held job returns by itself when its board posts again.
 - **An employer's application limit is read from the job text (T451).** Some jobs say how many of the employer's jobs one
   person may apply to ("a maximum of two positions", "3 applications in any 90 days"). The best matches up to that number stay
   on your list; the others are held under Needs review with the sentence quoted, and new ones take no place on the slate.

@@ -110,6 +110,7 @@ def _review(locations: list[str], target: tuple[str, ...], **kw: object) -> Lane
         posting_closed=False, seniority_above_band=False, judge_verdict=None,
         judge_seniority_above_band=False, revised_since_build=False,
         application_limit_reached=False,
+        dormant_board=False,
         target_countries=target, **kw,
     )
 
