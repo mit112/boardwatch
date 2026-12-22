@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
 
 import type { Route } from "../hooks/useHashRoute";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { nice } from "../lib/jobWords";
 import { POOLS, type Pool } from "../lib/session";
 import { openPool } from "../lib/sessionStore";
-import { effectiveTheme, setTheme } from "../lib/theme";
+import { readTheme, setTheme } from "../lib/theme";
 import {
   APPLY_PLACES,
   SCREEN_PARTS,
@@ -42,7 +43,10 @@ function Hanging({ id, label, current = false, children }: { id: string; label: 
 
 function ViewMenu({ onJobs }: { onJobs: boolean }) {
   const view = useViewChoices();
-  const [theme, setShown] = useState(effectiveTheme);
+  // Until a theme is chosen, the switch follows the system, as the page does.
+  const system = useMediaQuery("(prefers-color-scheme: dark)") ? "dark" : "light";
+  const [chosen, setChosen] = useState(readTheme);
+  const theme = chosen ?? system;
   return (
     <>
       {onJobs ? (
@@ -91,7 +95,7 @@ function ViewMenu({ onJobs }: { onJobs: boolean }) {
         onClick={() => {
           const next = theme === "light" ? "dark" : "light";
           setTheme(next);
-          setShown(next);
+          setChosen(next);
         }}
       >
         <span>Light</span>

@@ -54,6 +54,46 @@ test("recording writes one application, survives a reload, and Undo withdraws it
   await expect(page.getByText("2 applied today")).toBeVisible();
 });
 
+/** Keys pressed faster than the browser draws: all of them before the first one's cross-fade starts. */
+const pressAtOnce = (page: Parameters<typeof api>[0], keys: string) =>
+  page.evaluate((all) => {
+    for (const key of all) window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  }, keys);
+
+test("keys pressed at once each act on the job the one before them left", async ({ page, viewer }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await openJobs(page, viewer);
+  // The control: with no cross-fade in this browser, these tests would prove nothing.
+  expect(await page.evaluate(() => typeof document.startViewTransition)).toBe("function");
+
+  await pressAtOnce(page, "jj");
+  await expect(title(page)).toHaveText(LONG_TITLE);
+  await pressAtOnce(page, "kk");
+  await expect(title(page)).toHaveText("ML Engineer");
+
+  // Past the first job, then skip: the second is the one skipped, never the one just left.
+  await pressAtOnce(page, "js");
+  await expect(title(page)).toHaveText(LONG_TITLE);
+  await expect.poll(() => queued(page, viewer)).toEqual(APPLY.filter((name) => name !== "Platform Engineer"));
+
+  // Two put off are both put off, in that order.
+  await pressAtOnce(page, "ll");
+  await expect(title(page)).toHaveText("Data Engineer");
+  expect(await wholeSession(page)).toEqual(["ML Engineer", "Data Engineer", LONG_TITLE, "Backend Engineer"]);
+  expect(errors).toEqual([]);
+});
+
+test("a press on a button straight after a key acts on the job the key went to", async ({ page, viewer }) => {
+  await openJobs(page, viewer);
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true }));
+    [...document.querySelectorAll<HTMLButtonElement>(".acts button")].find((button) => button.textContent?.startsWith("Skip"))?.click();
+  });
+  await expect(title(page)).toHaveText(LONG_TITLE);
+  await expect.poll(() => queued(page, viewer)).toEqual(APPLY.filter((name) => name !== "Platform Engineer"));
+});
+
 test("a refused write puts the job back, says so, and writes nothing", async ({ page, viewer }) => {
   await openJobs(page, viewer);
   await page.route("**/api/queue/*/applied", (route) => route.abort());
@@ -79,7 +119,8 @@ test("skipping, putting off and several at once, with the server agreeing each t
   await page.getByRole("checkbox", { name: /^Pick Data Engineer/ }).click({ modifiers: ["Shift"] });
   await page.getByRole("button", { name: "Skip 4 jobs" }).click();
   await expect.poll(() => queued(page, viewer)).toEqual(["ML Engineer"]);
-  await page.getByRole("button", { name: "Undo" }).click();
+  // The first skip's message may still be up, spent: the newest is the one meant.
+  await page.getByRole("button", { name: "Undo" }).last().click();
   await expect.poll(() => queued(page, viewer)).toEqual(APPLY);
   await expect(page.getByRole("checkbox")).toHaveCount(5);
 });
@@ -239,7 +280,13 @@ test("the page follows the system's theme until one is chosen, and a choice surv
   await page.getByRole("button", { name: "View" }).click();
   const light = page.getByRole("switch", { name: "Light" });
   await expect(light).toHaveAttribute("aria-checked", "false");
+  // The switch follows too, with the menu open.
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(light).toHaveAttribute("aria-checked", "true");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(light).toHaveAttribute("aria-checked", "false");
   await light.click();
+  await expect(light).toHaveAttribute("aria-checked", "true");
   await expect.poll(isDark).toBe(false);
   await page.reload();
   await expect(title(page)).toBeVisible();

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
 
 import {
   manualMany,
@@ -49,6 +48,7 @@ import {
   type Session,
 } from "../lib/session";
 import { backToJobs, movesOf, setMoves, setSaved, setSession, useSessionState } from "../lib/sessionStore";
+import { settleFirst, step } from "../lib/step";
 import { togglePart, useViewChoices } from "../lib/viewChoices";
 
 /*
@@ -72,17 +72,6 @@ const isField = (target: EventTarget | null): boolean =>
   (target.isContentEditable ||
     ["SELECT", "TEXTAREA"].includes(target.tagName) ||
     (target instanceof HTMLInputElement && target.type !== "checkbox"));
-
-/** Change the screen in one step, with the browser's own cross-fade where it has one. */
-function step(change: () => void): void {
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (still || typeof document.startViewTransition !== "function") flushSync(change);
-  else {
-    document.startViewTransition(() => {
-      flushSync(change);
-    });
-  }
-}
 
 export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => void; onFacts: (facts: JobsFacts) => void }) {
   const [, , params, setParams] = useHashRoute();
@@ -398,6 +387,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
 
   /* ------------------------------------------------------------------------------------- the keys */
 
+  useEffect(settleFirst, []);
   const onKey = useRef<(event: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
     onKey.current = (event) => {
