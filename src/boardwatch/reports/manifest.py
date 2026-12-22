@@ -42,7 +42,7 @@ taxonomy edit changes which postings are dropped while `skills` sits still.
   * **`routing_hash`** (T111) — the manifest's SIXTH value, and the only one that is not about
     which postings become LEADS. It covers which LANE a delivered lead lands in: the knobs
     `config_hash` deliberately classifies OUT that can still move a lead between the apply queue
-    and `_review`, plus the source of the eight modules that decide the lane. Flipping
+    and `_review`, plus the source of the nine modules that decide the lane. Flipping
     `seniority_hold` leaves all five existing hashes byte-identical (measured), so two runs could
     carry identical manifests and route every lead differently — and B8's 14-day evidence is read
     against those manifests. It is ADDED beside them and folded into none of them, so a permanent
@@ -174,6 +174,9 @@ _CONFIG_IRRELEVANT: frozenset[str] = frozenset(
         # delivered and never the verdict any posting receives. A lead it passes over carries no
         # disposition and ranks again. IN would stale every permanent disposition, at 0.0 too.
         "slate_direct_share",
+        # T452. OUT on `slate_ceiling`'s reasoning: a lead it holds carries no disposition and ranks
+        # again when its board posts, and no verdict moves. It routes, so `routing_hash` covers it.
+        "dormant_board_days",
     }
 )
 
@@ -298,7 +301,7 @@ def config_hash(settings: Settings) -> str:
 #: The modules that decide WHICH LANE a delivered lead lands in. Every one of them is outside
 #: `eligibility/engine.digested_modules()`, which is checked rather than assumed: that function
 #: returns `catalog.py`, `detect.py`, `resolve.py`, `engine.py`, all under `eligibility/`, and it
-#: is deliberately scoped to what can change a VERDICT. Nothing in the eight below can. They decide
+#: is deliberately scoped to what can change a VERDICT. Nothing in the nine below can. They decide
 #: where a lead with an unchanged verdict is put, and until now no value in the manifest covered
 #: them at all.
 #:
@@ -321,6 +324,8 @@ _ROUTING_MODULES: tuple[str, ...] = (
     # Which leads state an application limit, and how many places it leaves (T451).
     "rank/application_limit.py",
     "store/application_limit_queries.py",
+    # Which leads are old jobs on a board that stopped posting (T452).
+    "store/dormant_boards.py",
 )
 
 #: The knobs that move a DELIVERED lead between lanes, qualified by their tier so a name that
@@ -341,6 +346,8 @@ _ROUTING_RELEVANT: frozenset[str] = frozenset(
         # inputs, and nothing else — no verdict moves, which is exactly why `config_hash` is
         # right to leave it out and why it needs covering somewhere.
         "gate.seniority_hold",
+        # T452. The age at which a quiet board's old jobs are held: a `classify` input.
+        "dormant_board_days",
         # The three knobs that decide which delivered leads carry a GATE VERDICT when the lane
         # split runs, and `judge_verdict` is a `classify` input. A batch that fails open (D-074)
         # leaves its whole batch with no verdict, so batch composition and the timeout that
@@ -503,7 +510,7 @@ def routing_hash(settings: Settings) -> str:
     neither:
 
       * the knobs `config_hash` classifies OUT that can still move a lead between lanes, and
-      * the SOURCE of the eight modules that decide the lane (`_ROUTING_MODULES`), digested the
+      * the SOURCE of the nine modules that decide the lane (`_ROUTING_MODULES`), digested the
         same AST-canonical way `engine_version` digests its own four, so comments and formatting
         stay invisible and only a semantic edit moves it.
 

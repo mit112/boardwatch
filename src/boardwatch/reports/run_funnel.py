@@ -185,7 +185,8 @@ _TOP_MISSING = 10
 # **D-654's `shortlist.hidden_requisition_twin` does NOT bump it either**, on D-498's precedent just
 # above: a new reason `advanced` can be smaller, published as its own `Drop` in the same stage, so
 # the reconciliation identity a consumer checks still adds up from keys it can read. T451's
-# `shortlist.hidden_application_limit` is the same case.
+# `shortlist.hidden_application_limit` and T452's `shortlist.hidden_dormant_board` are the same
+# case.
 #
 # **T117's `scan.watched_never_complete` does NOT bump it either**, on the same `fetch_cost` /
 # `empty_complete_guarded` precedent. No new top-level section — `scan` has been here since v1 —
@@ -551,6 +552,9 @@ class ShortlistCounts:
     # T451: the job's own text limits applications to its employer, and every place is taken by an
     # application or a waiting lead. A DROP and part of the identity above.
     hidden_application_limit: int = 0
+    # T452: an old job on a board that has posted nothing for `dormant_board_days`. A DROP and part
+    # of the identity above.
+    hidden_dormant_board: int = 0
     # P6 slice 2: suppressed by a live ledger disposition — already built, already refused, or
     # surfaced recently enough to still be inside its `seen` TTL. Unlike `hidden_duplicate` this
     # is NOT gated on identity completeness, so 0 here means 0: no job the ranker considered
@@ -2699,6 +2703,15 @@ def build_run_funnel(
                         "apply to, and the owner's applications and waiting leads already use "
                         "every place. No `seen` row is written, so it ranks again when a waiting "
                         "lead is skipped or closes, or when the stated period passes"
+                    ),
+                ),
+                Drop(
+                    reason="hidden_dormant_board",
+                    count=shortlist.hidden_dormant_board,
+                    note=(
+                        "an old job on a watched board that has posted, changed or gained nothing "
+                        "for `dormant_board_days`. No `seen` row is written, so it ranks again "
+                        "when the board is used again; raise the setting to see them sooner"
                     ),
                 ),
                 Drop(

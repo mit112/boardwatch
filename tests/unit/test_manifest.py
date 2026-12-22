@@ -343,7 +343,7 @@ def test_routing_hash_fails_closed_on_an_unclassified_knob(
 
 def test_routing_hash_covers_the_modules_that_decide_the_lane(tmp_path: Path) -> None:
     """The second half: a routing change arrives through the CODE as often as through a knob, and
-    none of these eight modules is inside `engine_version`'s four.
+    none of these nine modules is inside `engine_version`'s four.
 
     Checked rather than asserted — `digested_modules()` is read here, so this fails if that list
     ever grows to cover a lane module and the two fingerprints start double-counting it.
@@ -432,3 +432,13 @@ def test_routing_hash_moves_with_the_employer_groups_file(tmp_path: Path) -> Non
     settings.config_dir.mkdir(parents=True, exist_ok=True)
     (settings.config_dir / "employer-groups.yaml").write_text("a: [One, Two]\n", encoding="utf-8")
     assert routing_hash(settings) != before
+
+
+def test_routing_hash_moves_with_the_dormant_board_age_and_config_hash_does_not(
+    tmp_path: Path,
+) -> None:
+    """T452: it moves leads between lanes and changes no verdict, so no disposition is re-keyed."""
+    settings = _settings(tmp_path)
+    moved = settings.model_copy(update={"dormant_board_days": 365})
+    assert routing_hash(moved) != routing_hash(settings)
+    assert config_hash(moved) == config_hash(settings)

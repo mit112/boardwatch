@@ -152,6 +152,11 @@ CLOSED_DIR = "_closed"
 #: applications have used every place. It is not a flaw in the lead, so it is never folded into a
 #: reason that says to read the job text: the reader's next action is to choose between leads. It
 #: stores nothing, so the lead returns by itself the moment a place opens.
+#:
+#: ``dormant_board`` (T452) is about the lead's BOARD: the job is years old and its employer has
+#: posted or changed nothing there since. Never folded into ``posting_closed``: the board still
+#: serves the job as open, and nothing proved otherwise. It stores nothing, so the lead returns by
+#: itself when the board posts again.
 ReviewReason = Literal[
     "form_question_hard_stop",
     "ineligible_verdict",
@@ -169,6 +174,7 @@ ReviewReason = Literal[
     "provider_employment_type",
     "revised_since_build",
     "application_limit_reached",
+    "dormant_board",
 ]
 
 
@@ -228,6 +234,7 @@ def classify(
     judge_seniority_above_band: bool,
     revised_since_build: bool,
     application_limit_reached: bool,
+    dormant_board: bool,
     target_countries: Sequence[str],
     form_question_hit: str | None = None,
     provider_employment_type: str | None = None,
@@ -278,6 +285,9 @@ def classify(
 
     ``application_limit_reached`` (T451) compares the lead with its employer's other leads, so it
     is derived over a whole read, once, in ``store.application_limit_queries.limit_standing``.
+
+    ``dormant_board`` (T452) is a fact about the lead's board, derived in
+    ``store.dormant_boards.dormant_board_posting_ids``.
 
     ``role`` is the role gate's verdict against the USER's role taxonomy
     (``rank.role_gate.taxonomy_role_verdict``), derived by the caller once per read — the verdict
@@ -489,6 +499,10 @@ def classify(
         return LaneDecision(REVIEW_DIR, "provider_employment_type")
     if revised_since_build:
         return LaneDecision(REVIEW_DIR, "revised_since_build")
+    # T452, above the `eligible` short-circuit for T451's reason below: a cleared job on a board
+    # nobody looks after is the case it exists for. Below the holds that name something in the job.
+    if dormant_board:
+        return LaneDecision(REVIEW_DIR, "dormant_board")
     # T451, and it must sit above the `eligible` short-circuit to reach the leads it is about. Its
     # place among the holds changes nothing: `limit_standing` sets it only on a lead this function
     # would otherwise send to the apply lane, so no other reason is ever hidden behind it.
@@ -578,6 +592,7 @@ def lane(
     judge_seniority_above_band: bool,
     revised_since_build: bool,
     application_limit_reached: bool,
+    dormant_board: bool,
     target_countries: Sequence[str],
     form_question_hit: str | None = None,
     provider_employment_type: str | None = None,
@@ -605,6 +620,7 @@ def lane(
         judge_seniority_above_band=judge_seniority_above_band,
         revised_since_build=revised_since_build,
         application_limit_reached=application_limit_reached,
+        dormant_board=dormant_board,
         target_countries=target_countries,
         form_question_hit=form_question_hit,
         provider_employment_type=provider_employment_type,

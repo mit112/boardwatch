@@ -94,6 +94,8 @@ export type ReviewReason =
    * choose between them, so the sentence travels with the row (`application_limit` below).
    */
   | "application_limit_reached"
+  /* The job is years old and its employer has posted nothing on that board since. */
+  | "dormant_board"
   /*
    * The only member that does not come from the job description at all. The Greenhouse
    * APPLICATION FORM states a citizenship or export-control requirement the JD never mentions —

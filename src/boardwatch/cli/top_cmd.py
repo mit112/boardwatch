@@ -97,6 +97,7 @@ from boardwatch.store.delivery_queries import (
     standing_board_cross_host_keys,
     standing_slate_keys,
 )
+from boardwatch.store.dormant_boards import dormant_board_posting_ids
 from boardwatch.store.identity_queries import (
     identities_complete,
     load_identities,
@@ -222,7 +223,7 @@ class RankedResults:
     hidden_zero_signal + hidden_over_seniority + hidden_ineligible + hidden_duplicate +
     hidden_applied + hidden_handled + hidden_slate_cap + hidden_cluster_cap +
     hidden_lane_copy + hidden_requisition_twin + hidden_application_limit +
-    hidden_below_cutoff`. Each is its own counter,
+    hidden_dormant_board + hidden_below_cutoff`. Each is its own counter,
     incremented where the posting actually leaves, never a remainder by subtraction —
     a remainder cannot catch a `continue` that forgot to count, which is the only way this
     identity realistically breaks (P0 item 3).
@@ -400,6 +401,9 @@ class RankedResults:
     # T451: the job's own text limits applications to its employer and every place is taken.
     # Like the caps above: no `seen` is written, so the lead ranks again when a place opens.
     hidden_application_limit: int = 0
+    # T452: an old job on a watched board with no sign of use for `dormant_board_days`. No `seen` is
+    # written, so it ranks again when the board posts.
+    hidden_dormant_board: int = 0
     # Whether the dedup gate was actually open. Defaults to False, the noisy direction: a
     # caller that forgets to set it gets "suppression disabled" rather than silently
     # claiming the subsystem ran. `hidden_duplicate == 0` on its own is ambiguous — it means
@@ -1215,6 +1219,9 @@ def rank_open_postings(
     handled: dict[int, LedgerRow] = {}
     eligible_ids = [p.posting_id for p in eligible]
     with engine.connect() as dedup_conn:
+        dormant = dormant_board_posting_ids(
+            dedup_conn, eligible_ids, days=settings.dormant_board_days, now=now
+        )
         # The run-scoped twins' membership test (B5). Empty when there is no run — `top`/gate
         # callers pass none and get zeros, matching every other run-scoped counter.
         judged_this_run: set[int] = (
@@ -1245,7 +1252,13 @@ def rank_open_postings(
             suppressions = {
                 s.posting_id: s
                 for s in resolve_duplicates(
-                    [inputs_by_id[i] for i in eligible_ids if i in inputs_by_id], identities
+                    # A held job (T452) is no survivor: electing it would hide its copy as well.
+                    [
+                        inputs_by_id[i]
+                        for i in eligible_ids
+                        if i in inputs_by_id and i not in dormant
+                    ],
+                    identities,
                 )
             }
         # The ledger (P6 slice 2 §5.1). Read in the same connection but OUTSIDE the completeness
@@ -1276,6 +1289,7 @@ def rank_open_postings(
     hidden_lane_copy_held = 0
     hidden_requisition_twin = 0
     hidden_application_limit = 0
+    hidden_dormant_board = 0
     slate_limits = SlateLimits(engine, settings, now=now)
     if slate_limits.problem is not None:
         output_console.print(
@@ -1403,6 +1417,13 @@ def rank_open_postings(
             hidden_lane_copy_held += 1
             if trace is not None:
                 trace.drop("hidden_lane_copy", posting.tier, posting.posting_id)
+            continue
+        if posting.posting_id in dormant:
+            # T452. Before `kept` for the lane copies' reason above: it depends on nothing else that
+            # ranks, so inside the cutoff it would take a slot, and a judge call, every night.
+            hidden_dormant_board += 1
+            if trace is not None:
+                trace.drop("hidden_dormant_board", posting.tier, posting.posting_id)
             continue
         if kept < limit:
             # The requisition-twin rule (D-654): the same employer requisition as a posting that
@@ -1631,6 +1652,7 @@ def rank_open_postings(
         hidden_lane_copy=hidden_lane_copy,
         hidden_requisition_twin=hidden_requisition_twin,
         hidden_application_limit=hidden_application_limit,
+        hidden_dormant_board=hidden_dormant_board,
         identities_are_complete=ids_complete,
         hidden_handled=hidden_handled,
         hidden_applied=hidden_applied,
@@ -2146,6 +2168,13 @@ def _print_hidden_notices(
             f"{results.hidden_application_limit} held because the job says how many of its "
             "employer's jobs you may apply to, and your applications and waiting leads already "
             "use every place. They return when you skip one of those leads or the period passes.",
+            markup=False,
+        )
+    if results.hidden_dormant_board:
+        target.print(
+            f"{results.hidden_dormant_board} held because the job is old and its board has posted "
+            "nothing since. They return when the board posts again; `dormant_board_days` sets the "
+            "age.",
             markup=False,
         )
     if results.hidden_lane_copy and not include_lane_copy:

@@ -77,7 +77,7 @@ describe("the plain-language review reasons", () => {
 
   it("gives every reason its OWN sentence, so no two holds read alike", () => {
     const reasons = Object.keys(REASON_PLAIN) as ReviewReason[];
-    expect(reasons).toHaveLength(16);
+    expect(reasons).toHaveLength(17);
     const lines = reasons.map((reason) => REASON_PLAIN[reason].next);
     expect(new Set(lines).size).toBe(lines.length);
     const details = reasons.map((reason) => REASON_PLAIN[reason].detail);

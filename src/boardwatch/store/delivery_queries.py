@@ -80,6 +80,7 @@ from boardwatch.rank.title_band import TitleBandReader, profile_target_band, tit
 from boardwatch.store.application_destinations import effective_apply_url, verified_application_url
 from boardwatch.store.application_limit_queries import limit_standing
 from boardwatch.store.applications import APPLIED_STATUSES, STATE_EVENTS, applied_job_ids
+from boardwatch.store.dormant_boards import dormant_board_posting_ids
 from boardwatch.store.lane_twins import evidence_for, proven_different
 from boardwatch.store.ledger_queries import live_dispositions
 from boardwatch.store.param_chunks import id_chunks
@@ -256,6 +257,8 @@ class QueueRow:
     #: `application_limit_queries.limit_standing`. A comparison between leads, so it is derived
     #: over a whole read and never from this row alone.
     application_limit_reached: bool = False
+    #: T452. Whether this is an old job on a board that stopped posting (`store/dormant_boards.py`).
+    dormant_board: bool = False
     #: DESIGN-T183 L6. The profile's `target_countries`, read ONCE per read beside the title band
     #: and for the same reason (D-332): `review_gate.classify` holds a lead confirmed outside it.
     #: A profile edit must re-route standing leads, so it is read live, never persisted per row.
@@ -593,6 +596,7 @@ def _queue_row(
     band: TitleBandReader | None = None,
     revised_since_build: bool = False,
     application_limit: ApplicationLimit | None = None,
+    dormant_board: bool = False,
     target_countries: tuple[str, ...] = (),
     employment_type_preference: str | None = None,
     internship_preference: str | None = None,
@@ -637,6 +641,7 @@ def _queue_row(
         marked_not_senior=marked_not_senior,
         revised_since_build=revised_since_build,
         application_limit=application_limit,
+        dormant_board=dormant_board,
         target_countries=target_countries,
         employment_type_preference=employment_type_preference,
         internship_preference=internship_preference,
@@ -695,6 +700,7 @@ def lane_decision(row: QueueRow) -> LaneDecision:
         judge_seniority_above_band=row.judge_seniority_fit == "no",
         revised_since_build=row.revised_since_build,
         application_limit_reached=row.application_limit_reached,
+        dormant_board=row.dormant_board,
         target_countries=row.target_countries,
         form_question_hit=row.form_question_hit,
         provider_employment_type=row.provider_employment_type,
@@ -1532,6 +1538,9 @@ def delivered_unapplied(
     revised = revised_since_build_ids(
         conn, {int(row.posting_id): int(row.job_id) for row in ordered}, now=now
     )
+    dormant = dormant_board_posting_ids(
+        conn, [int(row.posting_id) for row in ordered], days=settings.dormant_board_days, now=now
+    )
     # F8. `facts` (bound above, above the catalog load) is None exactly when there is no
     # profile -- the same condition every other identity-scoped read here already guards.
     employment_type_preference = None if facts is None else facts.employment_type_preference
@@ -1554,6 +1563,7 @@ def delivered_unapplied(
                 if (version := versions.get(int(row.posting_id))) is None
                 else read_application_limit(version.body_text)
             ),
+            dormant_board=int(row.posting_id) in dormant,
             target_countries=target_countries,
             employment_type_preference=employment_type_preference,
             internship_preference=internship_preference,
@@ -2105,6 +2115,9 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
             ),
             internship_preference=None if facts is None else facts.internship_preference,
             application_limit=limit,
+            dormant_board=bool(dormant_board_posting_ids(
+                conn, [posting_id], days=settings.dormant_board_days, now=utcnow()
+            )),
         ), application_limit_reached=(
             limit is not None and int(row.job_id) in _past_application_limit(conn)
         )),

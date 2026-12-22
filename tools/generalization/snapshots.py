@@ -39,6 +39,8 @@ EXPECTED_SETTINGS_DEFAULTS: dict[str, object] = {
     # is not re-served on Tuesday and is not withheld past the next weekly review. It encodes
     # no preference about roles, seniority, geography or field.
     "Settings.seen_ttl_days": 7,
+    # Neutral: an age read from the board itself. It names no site, employer, role or geography.
+    "Settings.dormant_board_days": 730,
     "Settings.location_filter_mode": "soft",
     "Settings.zero_skill_coverage_prior": 0.50,
     # Empty ships every lane OFF. Neutral by construction — a lane is an unproven network
@@ -225,6 +227,7 @@ SETTINGS_FIELD_CLASS: dict[str, str] = {
     "Settings.full_sweep_nights": "operational",
     "Settings.recency_half_life_days": "preference",
     "Settings.seen_ttl_days": "preference",
+    "Settings.dormant_board_days": "preference",
     "Settings.location_filter_mode": "preference",
     "Settings.zero_skill_coverage_prior": "preference",
     "Settings.lanes_enabled": "capability",
