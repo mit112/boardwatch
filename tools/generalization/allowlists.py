@@ -804,6 +804,27 @@ SHIPPED_DATA["tests/unit/synthetic_tenants/tenants.json"] = DataEntry(
     pin="sha256:aba7d72fa5bfb94138ce5f68213ba876a161f1f0497bfc865958cc5c206e2eff",
 )
 
+# T456: the web viewer ships its own font, and the font's licence must travel with every copy.
+SHIPPED_DATA.update(
+    {
+        path: DataEntry(
+            kind="template",
+            reason=(
+                "The licence of Schibsted Grotesk, the font the web viewer ships. The licence "
+                "requires its text beside every copy; the build copies it from web/public/."
+            ),
+            provenance="licensed",
+            source="https://github.com/schibsted/schibsted-grotesk",
+            license_="OFL-1.1",
+            pin="sha256:3b4f3063b6ac7c1e403e2c4a5e8ef3a58190ff83ed7b15af66511858699139ce",
+        )
+        for path in (
+            "web/public/SchibstedGrotesk-OFL.txt",
+            "src/boardwatch/web/static/SchibstedGrotesk-OFL.txt",
+        )
+    }
+)
+
 # The designation "the company registry" is bound to a literal path, not to a label a
 # contributor picks, so a second bulk list cannot inherit the designation by relabelling.
 # A second list CAN still be admitted under a different kind (a pinned first-party "corpus",
