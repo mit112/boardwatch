@@ -196,8 +196,10 @@ export const ORDERS: Record<Order, { label: string; by: ((a: Job, b: Job) => num
   spon: { label: "biggest sponsors first", by: (a, b) => b.filings - a.filings },
 };
 
-/** Kinds of job decided on this screen, each with the job that was decided. */
-export type Decided = ReadonlyMap<string, number>;
+/** Kinds of job decided on this screen, each with the jobs that were decided. */
+export type Decided = ReadonlyMap<string, readonly number[]>;
+/** Whether another copy of this job was decided. The job itself, back by Undo, is no repost of its own. */
+const isRepost = (job: Job, decided: Decided): boolean => decided.get(job.kind)?.some((id) => id !== job.id) ?? false;
 
 export interface Ask {
   jobs: readonly Job[];
@@ -219,8 +221,7 @@ export function pick({ jobs, session, decided, run = null }: Ask, without?: Part
   if (!session.repeats) return kept;
   const seen = new Set<string>();
   return kept.filter((job) => {
-    const first = decided.get(job.kind);
-    if (seen.has(job.kind) || (first !== undefined && first !== job.id)) return false;
+    if (seen.has(job.kind) || isRepost(job, decided)) return false;
     seen.add(job.kind);
     return true;
   });
@@ -232,8 +233,7 @@ export function tally(ask: Ask, part: Part | undefined, read: (job: Job) => stri
   const { session, decided } = ask;
   const found = new Map<string, Set<string | number>>();
   for (const job of pick({ ...ask, session: { ...session, repeats: false } }, part)) {
-    const first = decided.get(job.kind);
-    if (session.repeats && first !== undefined && first !== job.id) continue;
+    if (session.repeats && isRepost(job, decided)) continue;
     for (const key of read(job)) {
       const held = found.get(key) ?? new Set();
       found.set(key, held.add(session.repeats ? job.kind : job.id));
@@ -241,9 +241,6 @@ export function tally(ask: Ask, part: Part | undefined, read: (job: Job) => stri
   }
   return new Map([...found].map(([key, held]) => [key, held.size]));
 }
-
-/** Whether one job is what the session asks for, repeats aside. */
-export const fits = (job: Job, session: Session): boolean => PARTS.every((part) => TESTS[part](job, session));
 
 /* ---------------------------------------------------------------------------- what it left out */
 
@@ -284,17 +281,20 @@ export function blindSpots(ask: Ask): BlindSpot[] {
   if (s.found > 0) {
     add("found", unread("found", (job) => job.age === null), ["it has no date", "they have no date"]);
   }
-  if (s.clean) {
-    add("more", unread("more", (job) => job.row.checks == null || job.row.checks.met + job.row.checks.open === 0), [
-      "we could not read a requirement in it",
-      "we could not read a requirement in them",
-    ]);
-  } else if (s.match > 0) {
-    add("more", unread("more", (job) => job.row.coverage == null), [
-      "it names no skill we know",
-      "they name no skill we know",
-    ]);
-  }
+  // Two rules in one part. A job one of them read as a "no" is no blind spot of the other.
+  const noNeed = ({ row }: Job): boolean => s.clean && (row.checks == null || row.checks.met + row.checks.open === 0);
+  const noSkill = ({ row }: Job): boolean => s.match > 0 && row.coverage == null;
+  const saidNo = (job: Job): boolean =>
+    (s.clean && !noNeed(job) && !TESTS.more(job, { ...s, match: 0 })) ||
+    (s.match > 0 && !noSkill(job) && !TESTS.more(job, { ...s, clean: false }));
+  add("more", unread("more", (job) => !saidNo(job) && noNeed(job)), [
+    "we could not read a requirement in it",
+    "we could not read a requirement in them",
+  ]);
+  add("more", unread("more", (job) => !saidNo(job) && !noNeed(job) && noSkill(job)), [
+    "it names no skill we know",
+    "they name no skill we know",
+  ]);
   return spots;
 }
 

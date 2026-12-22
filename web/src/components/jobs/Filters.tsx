@@ -506,7 +506,7 @@ export function Filters({ ask, found, saved, hasVisa, visaProblem, sign, shown, 
       {blindSpots(ask).map((spot) => {
         const one = spot.count === 1;
         return (
-          <p key={spot.part} className="left" data-blind={spot.part}>
+          <p key={spot.because[0]} className="left" data-blind={spot.part}>
             {`${countOf(spot.count)} left out because ${spot.because[one ? 0 : 1]}. `}
             {spot.include === undefined ? null : (
               <button

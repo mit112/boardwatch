@@ -222,6 +222,101 @@ describe("the session is what comes up", () => {
     expect(screen.getByText("Undone. On Workday is back in your jobs, outside this session")).toBeTruthy();
   });
 
+  it("Undo takes back the last decision made, whichever answer comes first", async () => {
+    const { server, byId } = await openOn(["A", "B", "C", "D"].map((name) => queueRow({ title: `${name} job` })));
+    const undecided = () => queueOnScreen(byId).map((row) => row.title);
+    await press("s"); // A, saved
+    server.wait = (call) => (call === "write" ? 3_000 : 0);
+    await press("s"); // B, still on its way
+    await press("z");
+    expect(screen.getByText("Still saving the last change. Press z again in a moment")).toBeTruthy();
+    await pass(8_000);
+    expect(undecided()).toEqual(["C job", "D job"]);
+    server.wait = () => 0;
+    await press("z");
+    expect(undecided()).toEqual(["B job", "C job", "D job"]);
+
+    server.wait = (call) => (call === "write" ? 3_000 : 0);
+    await press("s"); // B, answered last
+    server.wait = () => 0;
+    await press("s"); // C, answered first
+    await pass(5_000);
+    await press("z");
+    expect(undecided()).toEqual(["C job", "D job"]);
+  });
+
+  it("Undo after Later brings that job back, and leaves the skip before it", async () => {
+    const { server, byId } = await openOn(["A", "B", "C"].map((name) => queueRow({ title: `${name} job` })));
+    await press("s");
+    await press("l");
+    expect(queueOnScreen(byId).map((row) => row.title)).toEqual(["C job", "B job"]);
+    await press("z");
+    expect(title()).toBe("B job");
+    expect(queueOnScreen(byId).map((row) => row.title)).toEqual(["B job", "C job"]);
+    expect(server.decided.size).toBe(1);
+  });
+
+  it.each(["One at a time", "Escape", "f"])("filters left through the full list, then %s, are applied too", async (way) => {
+    await openOn([
+      queueRow({ title: "On Workday", apply_url: workday }),
+      ...Array.from({ length: 40 }, (_, i) => queueRow({ title: `On Oracle ${String(i)}`, apply_url: oracle })),
+    ]);
+    await filters();
+    choose("Oracle");
+    fireEvent.click(screen.getByRole("button", { name: "See all 40" }));
+    await pass(700);
+    if (way === "One at a time") fireEvent.click(screen.getByRole("button", { name: way }));
+    else await press(way);
+    if (way === "f") await press("Escape");
+    await pass(700);
+    expect(title()).toBe("On Oracle 0");
+    expect(screen.queryByText(/outside your session/)).toBeNull();
+  });
+
+  describe("with repeats shown, then folded", () => {
+    const same = { company: "Tetra", title: "Engineer", locations: ["Austin, Texas"] };
+    const pay = (high: number) => ({ low: 50_000, high, period: "year", sign: "$" });
+    const shown = () => Number(new URLSearchParams(window.location.hash.split("?")[1]).get("lead"));
+    beforeEach(() => {
+      localStorage.setItem("boardwatch.jobs.session", JSON.stringify({ repeats: false }));
+    });
+    const fold = () => {
+      slot("more");
+      fireEvent.click(screen.getByRole("switch", { name: /repeat/i }));
+    };
+
+    it("Undo does not bring up the copy the session folds away", async () => {
+      const { byId } = await openOn([
+        queueRow({ ...same, posting_id: 921, pay: pay(90_000) }),
+        queueRow({ ...same, posting_id: 922, pay: pay(150_000) }),
+      ]);
+      await press("s");
+      await filters();
+      fold();
+      slot("order");
+      fireEvent.click(screen.getByRole("button", { name: "Highest pay first" }));
+      await press("Escape");
+      await press("z");
+      expect(shown()).toBe(922);
+      expect(queueOnScreen(byId).map((row) => row.posting_id)).toEqual([922]);
+    });
+
+    it("Undo of one copy leaves the other copy decided", async () => {
+      const { byId } = await openOn([
+        queueRow({ ...same, posting_id: 931 }),
+        queueRow({ ...same, posting_id: 932 }),
+        queueRow({ posting_id: 933, title: "Other" }),
+      ]);
+      await press("s");
+      await press("s");
+      await press("z");
+      await filters();
+      fold();
+      await press("Escape");
+      expect(queueOnScreen(byId).map((row) => row.posting_id)).toEqual([933]);
+    });
+  });
+
   it("counts aloud the jobs a filter cannot read, and the offer adds exactly that many", async () => {
     const pay = (high: number) => ({ low: 50_000, high, period: "year", sign: "$" });
     await openOn([

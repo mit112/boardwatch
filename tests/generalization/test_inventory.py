@@ -67,7 +67,8 @@ def test_scope_covers_data_files_repo_wide() -> None:
     # added the Claude Code plugin's manifest, MCP config and marketplace and the MCP registry's
     # server.json, 133 -> 137; T392 added the probed board catalog, 137 -> 138; the 2026-11-24
     # repository-leads research CSV, 138 -> 139; the synthetic tenant pack,
-    # 139 -> 140. The count is pinned so a data file cannot enter the wheel without
+    # 139 -> 140; T456 added the licence of the web viewer's font, in web/ and in the bundle,
+    # 140 -> 142. The count is pinned so a data file cannot enter the wheel without
     # someone acknowledging it here; bumping this line IS that acknowledgement, and an
     # addition must be paired with a SHIPPED_DATA entry in allowlists.py.
     assert "src/boardwatch/rank/leveling.yaml" in scope
@@ -88,7 +89,7 @@ def test_scope_covers_data_files_repo_wide() -> None:
     assert "tests/fixtures/apple/search_normal.json" in scope
     assert "docs/research/2026-11-24-job-search-repository-leads.csv" in scope
     assert "tests/unit/synthetic_tenants/tenants.json" in scope
-    assert len(scope) == 140
+    assert len(scope) == 142
 
 
 def test_every_bundle_example_file_is_pinned_and_synthetic() -> None:

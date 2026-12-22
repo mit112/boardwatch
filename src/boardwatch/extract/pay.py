@@ -34,12 +34,29 @@ _RANGE = re.compile(
     # Not after a letter, so CA$, A$ and HK$ are not read as US dollars.
     rf"(?<![A-Za-z$£€]){_CODE}([$£€])\s?{_AMOUNT}{_UNIT}"
     rf"\s*\\?(?:-{{1,2}}|–|—|\bto\b|\band\b)\s*{_CODE}[$£€]?\s?{_AMOUNT}"
-    r"(?!\s?(?:million|billion|[mMbB]\b)|[\d,]*\d|\s*(?:CAD|AUD|NZD|SGD|HKD|TWD|MXN|BRL)\b)"
+    r"(?!\s?(?:million|billion|[mMbB]\b)|[\d,]*\d|\s*(?:CAD|AUD|NZD|SGD|HKD|TWD|MXN|BRL)\b"
+    # A period we do not convert is not read as one we know.
+    r"|\s*(?:USD|GBP|EUR)?\s*(?:(?:/|per|an?|each)\s*(?:day|diem|week|wk|month|mo)\b|(?:daily|weekly|monthly)\b))"
 )
 #: What has to stand near two small figures before they are an hourly rate and not a price.
 _RATE_WORDS = re.compile(
     r"\b(?:hour|hourly|hrs?|pay|range|rate|wage|salary|compensation)\b", re.IGNORECASE
 )
+_HOUR_WORDS = re.compile(r"\b(?:hour|hourly|hrs?)\b", re.IGNORECASE)
+_OTHER_PERIOD = re.compile(
+    r"\b(?:per diem|day rate|(?:daily|weekly|monthly)\s+(?:base\s+)?"
+    r"(?:pay|rate|wage|salary|range|compensation))\b",
+    re.IGNORECASE,
+)
+#: Money that is an employer's and not a wage, when nothing in the same sentence speaks of pay.
+_OTHER_MONEY = re.compile(
+    r"\b(?:budgets?|revenues?|funding|grants?|loans?|donations?|invoices?)\b", re.IGNORECASE
+)
+_PAY_WORDS = re.compile(
+    r"\b(?:pay|paid|salary|salaries|wages?|compensation|base|annual(?:ly)?|OTE|year|yr|hour|hourly|hr)\b",
+    re.IGNORECASE,
+)
+_SENTENCE_END = re.compile(r"[.!?;]\s")
 
 _YEAR = (20_000.0, 900_000.0)
 _HOUR = (10.0, 300.0)
@@ -58,10 +75,17 @@ def pay_in_text(text: str) -> Pay | None:
         low, high = _figure(low_digits, low_k or shared), _figure(high_digits, high_k)
         if low > high:
             continue
+        before = text[max(0, match.start() - 80) : match.start()]
+        after = text[match.end() : match.end() + 40]
         if low >= _YEAR[0] and high <= _YEAR[1]:
+            own = _SENTENCE_END.split(before)[-1] + match[0] + _SENTENCE_END.split(after)[0]
+            if _OTHER_MONEY.search(own) and not _PAY_WORDS.search(own):
+                continue
             return Pay(low, high, "year", sign)
-        around = text[max(0, match.start() - 80) : match.end() + 40]
+        around = before + match[0] + after
         if low >= _HOUR[0] and high <= _HOUR[1] and _RATE_WORDS.search(around):
+            if _OTHER_PERIOD.search(around) and not _HOUR_WORDS.search(around):
+                continue
             return Pay(low, high, "hour", sign)
     return None
 

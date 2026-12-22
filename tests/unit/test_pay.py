@@ -29,6 +29,13 @@ from boardwatch.extract.pay import Pay, pay_in_columns, pay_in_text
         ("is $79,000 and $119,000", 79_000, 119_000, "year", "$"),
         # The first range that can be a wage, not the first range.
         ("We raised $20-$30 million. Pay is $120,000 - $150,000.", 120_000, 150_000, "year", "$"),
+        (
+            "Manage client budgets of $50,000–$100,000. Base salary is $120,000–$150,000.",
+            120_000, 150_000, "year", "$",
+        ),
+        ("Weekly Hours\n40\nExpected Starting Pay Range\n$16.75 - $20.27", 16.75, 20.27, "hour", "$"),
+        ("You own a budget. Pay: $90,000 - $110,000", 90_000, 110_000, "year", "$"),
+        ("Paid weekly. Rate: $25 - $30 per hour", 25, 30, "hour", "$"),
         ("CAN: $218,420—$302,840 CAD\nUS: $180,000—$250,000 USD", 180_000, 250_000, "year", "$"),
     ],
 )
@@ -47,6 +54,11 @@ def test_a_stated_range_is_read(text: str, low: float, high: float, period: str,
         "Salary: CA$120,000 - CA$150,000",
         "Salary: $150,000 - $120,000",
         "Our $401 to 900 people",
+        "Pay: $100–$150 per day",
+        "Pay: $100 - $150/day",
+        "Daily pay range: $200 - $250",
+        "Salary: $20,000 - $25,000 per month",
+        "Manage client budgets of $50,000–$100,000.",
         "",
     ],
 )

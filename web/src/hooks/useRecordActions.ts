@@ -23,6 +23,9 @@ export type Decision = Exclude<Removal, "moved">;
 
 export interface RecordActionsInput {
   push: (request: ToastRequest) => void;
+  /** Called as a change starts. What it answers says how the change ended, with its Undo: so the last
+   *  change is the last one STARTED, whichever answer comes first. */
+  begin: () => (request: ToastRequest) => void;
   queue: Pick<QueueData, "data" | "setData" | "setRemoved" | "refetch" | "startWrite">;
   /** The server has recorded, or taken back, an application. */
   onRecorded: (postingId: number, recorded: boolean) => void;
@@ -66,7 +69,7 @@ const ACTS: Record<
   reported: { write: (id) => report(id), inverse: (id) => unreport(id), undoFailed: "Could not un-report that job." },
 };
 
-export function useRecordActions({ push, queue, onRecorded, onBack }: RecordActionsInput): RecordActions {
+export function useRecordActions({ push, begin, queue, onRecorded, onBack }: RecordActionsInput): RecordActions {
   const { data, setData, setRemoved, refetch, startWrite } = queue;
   const lockedUntil = useRef(0);
   const unlocked = useCallback(() => {
@@ -116,6 +119,7 @@ export function useRecordActions({ push, queue, onRecorded, onBack }: RecordActi
     (row: QueueRow, kind: Decision) => {
       if (!unlocked()) return false;
       const { write, inverse, undoFailed } = ACTS[kind];
+      const say = begin();
       takeOff([row], kind);
       const wrote = startWrite();
 
@@ -146,34 +150,35 @@ export function useRecordActions({ push, queue, onRecorded, onBack }: RecordActi
             if ((response as { outcome?: string }).outcome === "unchanged") {
               // Recorded before this press, in another tab or by an import: there is nothing to
               // count, and an Undo here would withdraw that earlier record.
-              push({ message: `Already recorded for ${row.company}. Nothing changed.` });
+              say({ message: `Already recorded for ${row.company}. Nothing changed.` });
               return;
             }
             // Counted only now, after the server's yes.
             onRecorded(row.posting_id, true);
           }
           const said = { applied: "Applied", skipped: "Skipped", reported: "Reported" }[kind];
-          push({ message: `${said}: ${row.title}, ${row.company}`, undo });
+          say({ message: `${said}: ${row.title}, ${row.company}`, undo });
         })
         .catch((caught: unknown) => {
           wrote();
           putBack([row]);
           onBack([row], "failed");
           if (kind === "applied") {
-            push({
+            say({
               message: `Could not record the application for ${row.company}. Nothing was saved, and the job is back in your jobs. Try again in a moment.`,
               tone: "error",
             });
-          } else fail(caught, "That could not be saved. The job is back in your jobs.");
+          } else say({ message: errorMessage(caught, "That could not be saved. The job is back in your jobs."), tone: "error" });
         });
       return true;
     },
-    [unlocked, takeOff, putBack, startWrite, push, fail, onRecorded, onBack],
+    [unlocked, begin, takeOff, putBack, startWrite, fail, onRecorded, onBack],
   );
 
   const move = useCallback(
     ({ rows, kind, write, inverse, done }: Move) => {
       if (rows.length === 0 || !unlocked()) return false;
+      const say = begin();
       takeOff(rows, kind);
       const wrote = startWrite();
       void write()
@@ -188,7 +193,7 @@ export function useRecordActions({ push, queue, onRecorded, onBack }: RecordActi
           }
           if (kind === "moved" || refused.length > 0) refetch();
           if (ids.length === 0) {
-            push({
+            say({
               message: rows.length === 1 ? "Nothing moved. That job was already decided elsewhere." : `Nothing moved. ${refusedNote(refused)}`,
               tone: "error",
             });
@@ -196,7 +201,7 @@ export function useRecordActions({ push, queue, onRecorded, onBack }: RecordActi
           }
           const moved = rows.filter((row) => written.has(row.job_id));
           let undone = false;
-          push({
+          say({
             message: refused.length === 0 ? done(ids.length) : `${done(ids.length)}. ${refusedNote(refused)}`,
             // Exactly what was written, so Undo cannot reverse what another page decided.
             undo: () => {
@@ -222,11 +227,11 @@ export function useRecordActions({ push, queue, onRecorded, onBack }: RecordActi
           wrote();
           putBack(rows);
           onBack(rows, "failed");
-          fail(caught, "That could not be saved. The jobs are back where they were.");
+          say({ message: errorMessage(caught, "That could not be saved. The jobs are back where they were."), tone: "error" });
         });
       return true;
     },
-    [unlocked, takeOff, putBack, startWrite, refetch, push, fail, onBack],
+    [unlocked, takeOff, putBack, startWrite, refetch, begin, fail, onBack],
   );
 
   /*
@@ -255,13 +260,14 @@ export function useRecordActions({ push, queue, onRecorded, onBack }: RecordActi
         const landed = startWrite();
         return (value === null ? clearFollowUp(row.posting_id) : setFollowUp(row.posting_id, value)).finally(landed);
       };
+      const say = begin();
       show(next);
       void write(next)
         .then((response) => {
           // The echo is what was stored; `== null` because a server older than it omits the key.
           const stored = response.follow_up == null ? next : response.follow_up;
           if (stored !== next) show(stored);
-          push({
+          say({
             message:
               stored === null ? `No follow-up on ${row.title}` : `Follow up on ${stored}: ${row.title}, ${row.company}`,
             undo: () => {
@@ -275,10 +281,10 @@ export function useRecordActions({ push, queue, onRecorded, onBack }: RecordActi
         })
         .catch((caught: unknown) => {
           show(previous);
-          fail(caught, "That could not be saved, and the date is as it was.");
+          say({ message: errorMessage(caught, "That could not be saved, and the date is as it was."), tone: "error" });
         });
     },
-    [setData, startWrite, push, fail],
+    [setData, startWrite, begin, fail],
   );
 
   return { act, move, followUp };

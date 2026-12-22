@@ -34,7 +34,6 @@ import {
   POOLS,
   after,
   arrange,
-  fits,
   jobsOf,
   jumpTo,
   pick,
@@ -94,7 +93,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
     () => ({
       jobs: open,
       session,
-      decided: new Map([...decidedKinds].map(([kind, held]) => [kind, held.id])),
+      decided: new Map([...decidedKinds].map(([kind, held]) => [kind, held.map(({ id }) => id)])),
       run: params.run,
     }),
     [open, session, decidedKinds, params.run],
@@ -185,28 +184,36 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
 
   /* --------------------------------------------------------------------------- what can be undone */
 
-  /** The last Undo offered. `z` uses it even after its message has gone. */
-  const lastUndo = useRef<(() => void) | null>(null);
-  const say = useCallback(
-    (request: ToastRequest) => {
+  /** The last change started, and what `z` does about it, even after its message has gone. */
+  const last = useRef<{ undo: () => void } | null>(null);
+  const change = useCallback(() => {
+    const mine = {
+      undo: () => {
+        push({ message: "Still saving the last change. Press z again in a moment" });
+      },
+    };
+    last.current = mine;
+    const forget = () => {
+      if (last.current === mine) last.current = null;
+    };
+    return (request: ToastRequest) => {
       const { undo } = request;
       if (undo === undefined) {
+        forget();
         push(request);
         return;
       }
-      const once = () => {
-        if (lastUndo.current === once) lastUndo.current = null;
+      mine.undo = () => {
+        forget();
         undo();
       };
-      lastUndo.current = once;
-      push({ ...request, undo: once });
-    },
-    [push],
-  );
+      push({ ...request, undo: mine.undo });
+    };
+  }, [push]);
 
-  const now = useRef({ session, mode });
+  const now = useRef({ ask, mode });
   useEffect(() => {
-    now.current = { session, mode };
+    now.current = { ask, mode };
   });
   const onBack = useCallback(
     (rows: readonly QueueRow[], why: "undo" | "failed") => {
@@ -215,16 +222,23 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
       const [row] = rows;
       if (why === "failed" || rows.length !== 1 || row === undefined) return;
       const back = every.find((entry) => entry.id === row.posting_id);
+      // Asked of the whole session with the job in it, so that one of two repeats stays folded away.
+      const holds = ({ id }: Job): boolean => {
+        const { ask: asked } = now.current;
+        const here = new Set(asked.jobs.map((entry) => entry.id)).add(id);
+        const decided = new Map([...asked.decided].map(([kind, held]) => [kind, held.filter((other) => other !== id)]));
+        return pick({ ...asked, jobs: every.filter((entry) => here.has(entry.id)), decided }).some((entry) => entry.id === id);
+      };
       // The lists were read again since, so this job is on its way back with the next read.
       if (back === undefined) push({ message: `Undone. ${row.title} is back in your jobs` });
-      else if (fits(back, now.current.session)) {
+      else if (holds(back)) {
         // Back where it was, and back on screen, as long as the reader is looking at one job.
         if (now.current.mode === "now") goTo(back.id);
       } else push({ message: `Undone. ${row.title} is back in your jobs, outside this session` });
     },
     [every, goTo, push],
   );
-  const { act, move, followUp } = useRecordActions({ push: say, queue, onRecorded: noteRecorded, onBack });
+  const { act, move, followUp } = useRecordActions({ push, begin: change, queue, onRecorded: noteRecorded, onBack });
   const fail = (caught: unknown, fallback: string) => {
     push({ message: errorMessage(caught, fallback), tone: "error" });
   };
@@ -304,6 +318,16 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
   };
   const later = () => {
     if (job === null || visiting) return;
+    last.current = {
+      undo: () => {
+        last.current = null;
+        if (!same(now.current.ask.session, session)) return;
+        step(() => {
+          setMoves(moves);
+          if (now.current.mode === "now") goTo(job.id);
+        });
+      },
+    };
     step(() => {
       const next = after(list, job.id);
       setMoves(putOff(moves, job.id));
@@ -326,14 +350,18 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
     });
   };
 
+  /** Leaving the one job, for the filters or the list. Between those two the session stays the one left. */
+  const leaveJob = () => {
+    if (mode === "now") openedOn.current = session;
+  };
   const openFilters = () => {
-    openedOn.current = session;
+    leaveJob();
     step(() => {
       setMode("filters");
     });
   };
-  /** Any way out of the filters lands in the session they describe, at its first job. */
-  const leaveFilters = () => {
+  /** Back to one job, from the filters or the list: in another session, at its first job. */
+  const oneJob = () => {
     if (same(openedOn.current, session)) {
       step(() => {
         setMode("now");
@@ -352,14 +380,9 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
     });
   };
   const seeAll = () => {
+    leaveJob();
     step(() => {
       setMode("list");
-    });
-  };
-  const oneJob = () => {
-    step(() => {
-      setMode("now");
-      wantTitle.current = true;
     });
   };
 
@@ -377,7 +400,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
     if (gone === undefined) return;
     const rest = saved.filter((_, i) => i !== index);
     setSaved(rest);
-    say({
+    change()({
       message: `Deleted: ${gone.name}`,
       undo: () => {
         setSaved([...rest.slice(0, index), gone, ...rest.slice(index)]);
@@ -402,11 +425,11 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
       const { key } = event;
       if (key === "f" || key === "/") {
         event.preventDefault();
-        if (mode === "filters") leaveFilters();
+        if (mode === "filters") oneJob();
         else openFilters();
-      } else if (key === "z" && !event.repeat) lastUndo.current?.();
+      } else if (key === "z" && !event.repeat) last.current?.undo();
       else if (mode !== "now") {
-        if (key === "Escape") (mode === "filters" ? leaveFilters : oneJob)();
+        if (key === "Escape") oneJob();
       } else if (key === "j") walk(1);
       else if (key === "k") walk(-1);
       else if (key === "u") {

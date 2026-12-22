@@ -13,18 +13,20 @@ export interface DecidedKind {
   id: number;
   at: number;
 }
-export type DecidedKinds = ReadonlyMap<string, DecidedKind>;
+/** Every copy decided, not the last alone: Undo of one leaves the others decided. */
+export type DecidedKinds = ReadonlyMap<string, readonly DecidedKind[]>;
 
 export function readDecided(now: number): DecidedKinds {
   const raw = readKept("decided");
   if (typeof raw !== "object" || raw === null) return new Map();
-  return new Map(
-    Object.entries(raw as Record<string, Partial<DecidedKind> | null>).flatMap(([kind, held]) =>
-      typeof held?.id === "number" && typeof held.at === "number" && now - held.at < KEPT_MS
-        ? [[kind, { id: held.id, at: held.at }] as const]
-        : [],
-    ),
+  return filtered(
+    Object.entries(raw).map(([kind, held]) => [kind, Array.isArray(held) ? (held as (Partial<DecidedKind> | null)[]) : []]),
+    (held): held is DecidedKind => typeof held?.id === "number" && typeof held.at === "number" && now - held.at < KEPT_MS,
   );
+}
+
+function filtered<T>(kinds: Iterable<readonly [string, readonly T[]]>, keeps: (held: T) => held is T & DecidedKind): DecidedKinds {
+  return new Map([...kinds].map(([kind, held]) => [kind, held.filter(keeps)] as const).filter(([, held]) => held.length > 0));
 }
 
 const store = (kinds: DecidedKinds): DecidedKinds => {
@@ -32,8 +34,11 @@ const store = (kinds: DecidedKinds): DecidedKinds => {
   return kinds;
 };
 
-export const withDecided = (kinds: DecidedKinds, jobs: readonly Job[], at: number): DecidedKinds =>
-  store(new Map([...kinds, ...jobs.map((job) => [job.kind, { id: job.id, at }] as const)]));
+export function withDecided(kinds: DecidedKinds, jobs: readonly Job[], at: number): DecidedKinds {
+  const next = new Map(kinds);
+  for (const { kind, id } of jobs) next.set(kind, [...(next.get(kind) ?? []).filter((held) => held.id !== id), { id, at }]);
+  return store(next);
+}
 
 export const withoutDecided = (kinds: DecidedKinds, ids: ReadonlySet<number>): DecidedKinds =>
-  store(new Map([...kinds].filter(([, held]) => !ids.has(held.id))));
+  store(filtered(kinds, (held): held is DecidedKind => !ids.has(held.id)));

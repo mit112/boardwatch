@@ -7,7 +7,7 @@ import {
   TYPED,
   after,
   blindSpots,
-  fits,
+  jumpTo,
   jobsOf,
   pick,
   readSession,
@@ -75,6 +75,23 @@ describe("what a session asks for", () => {
     expect(blindSpots(asked).map((spot) => spot.count)).toEqual([2]);
   });
 
+  it("two rules at once still count every job one could not read and the other did not refuse", () => {
+    const rows = [
+      queueRow({ title: "Both", checks: { met: 2, open: 0 }, coverage: 0.9 }),
+      queueRow({ title: "Skills not read", checks: { met: 2, open: 0 }, coverage: null }),
+      queueRow({ title: "Needs not read", checks: null, coverage: 0.9 }),
+      queueRow({ title: "Nothing read", checks: null, coverage: null }),
+      queueRow({ title: "Open need, skills not read", checks: { met: 1, open: 1 }, coverage: null }),
+      queueRow({ title: "Few skills, needs not read", checks: null, coverage: 0.1 }),
+    ];
+    const asked = ask(rows, { clean: true, match: 50 });
+    expect(titles(pick(asked))).toEqual(["Both"]);
+    expect(blindSpots(asked).map((spot) => [spot.count, spot.because[0]])).toEqual([
+      [2, "we could not read a requirement in it"],
+      [1, "it names no skill we know"],
+    ]);
+  });
+
   it("finds a typed city, whatever the state list could read", () => {
     const rows = [queueRow({ title: "In", locations: ["Greater Oslo area"] }), queueRow({ title: "Out", locations: ["Austin, TX"] })];
     expect(titles(pick(ask(rows, { place: { [`${TYPED}oslo`]: 1 } })))).toEqual(["In"]);
@@ -104,7 +121,7 @@ describe("what a session asks for", () => {
     for (const repeats of [true, false]) {
       const asked = ask(rows, { repeats, words: "e" });
       const first = asked.jobs[0] as Job;
-      const held = { ...asked, decided: new Map([[first.kind, first.id]]) };
+      const held = { ...asked, decided: new Map([[first.kind, [first.id]]]) };
       const parts = { site: (job: Job) => [job.site], place: (job: Job) => job.places, co: (job: Job) => [job.row.company] };
       for (const [part, read] of Object.entries(parts) as ["site" | "place" | "co", (job: Job) => string[]][]) {
         const counts = tally(held, part, read);
@@ -150,13 +167,15 @@ describe("what storage may hold", () => {
 });
 
 describe("what comes after", () => {
+  it("a jump keeps the jobs jumped to before it and those put off", () => {
+    expect(jumpTo({ front: [1], later: [2, 3] }, 3)).toEqual({ front: [3, 1], later: [2] });
+  });
   it("is the next one down, else the first, and never one that is leaving", () => {
     const list = jobs([1, 2, 3, 4].map((n) => queueRow({ posting_id: 700 + n, title: String(n) })));
     expect(after(list, 702)).toBe(703);
     expect(after(list, 704)).toBe(701);
     expect(after(list, 702, new Set([702, 703]))).toBe(704);
     expect(after(list.slice(0, 1), 701)).toBeNull();
-    expect(fits(list[0] as Job, EMPTY)).toBe(true);
   });
 });
 

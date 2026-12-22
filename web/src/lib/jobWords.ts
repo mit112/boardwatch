@@ -58,12 +58,15 @@ export function warnings(row: QueueRow): string[] {
 
 /** Quieter facts, under what to check. */
 export function asides(row: QueueRow, repeats: number): string[] {
+  // Noon, so the date is the same day in every zone. Joined here because "T12" in the built text
+  // would read as one of this repository's ticket numbers.
+  const noon = (day: string): string => [day, "12:00:00"].join("T");
   const recent = row.company_recent_applications ?? [];
   const due = row.follow_up;
   return [
     repeats > 0 ? `Listed ${nice(repeats)} more ${repeats === 1 ? "time" : "times"} with the same title and place` : null,
     recent.length > 0 ? recentApplicationsLine(recent) : null,
-    due == null ? null : due <= todayIso() ? "Follow-up due" : `Follow up on ${formatDateWithYear(`${due}T12:00:00`)}`,
+    due == null ? null : due <= todayIso() ? "Follow-up due" : `Follow up on ${formatDateWithYear(noon(due))}`,
     // All it could read may be met while the reading as a whole is not sure.
     row.verdict === "uncertain" && row.checks?.open === 0 ? "The rules could not decide on this job" : null,
     row.judge_verdict === "uncertain" ? "The second review was unsure about this job" : null,
