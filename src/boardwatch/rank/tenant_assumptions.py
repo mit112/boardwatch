@@ -133,11 +133,13 @@ class TenantAssumptionTally:
 #: (T185 review). Kept beside the tally rather than inside `classify` so the gate stays
 #: decision-only; the review-gate test pins this list against the classifier's own order.
 _REVIEW_REASONS_BEFORE: dict[str, frozenset[str]] = {
-    "location": frozenset({"form_question_hard_stop", "ineligible_verdict"}),
-    "role": frozenset({"form_question_hard_stop", "ineligible_verdict", "non_us_location"}),
+    "location": frozenset({"form_question_hard_stop", "ineligible_verdict", "shared_ad"}),
+    "role": frozenset(
+        {"form_question_hard_stop", "ineligible_verdict", "shared_ad", "non_us_location"}
+    ),
     "judge_seniority": frozenset({
-        "form_question_hard_stop", "ineligible_verdict", "non_us_location", "role_vetoed",
-        "role_gate_unmeasured", "role_unconfirmed", "seniority_above_band",
+        "form_question_hard_stop", "ineligible_verdict", "shared_ad", "non_us_location",
+        "role_vetoed", "role_gate_unmeasured", "role_unconfirmed", "seniority_above_band",
         "judged_ineligible_verdict",
     }),
 }

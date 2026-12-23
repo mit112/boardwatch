@@ -2227,6 +2227,8 @@ def _lead_lanes(
             # The ranker already gave each lead here one of its employer's places
             # (`SlateLimits`, T451), so no lead on this slate is past its limit.
             application_limit_reached=False,
+            # Nor a shared ad: the ranker held those too.
+            shared_ad=False,
             # Nor is any an old job on a dormant board: the ranker held those (T452).
             dormant_board=False,
             posting_closed=False,
@@ -3192,6 +3194,7 @@ def _run_pipeline_leased(
             hidden_lane_copy=ranked.hidden_lane_copy,
             hidden_requisition_twin=ranked.hidden_requisition_twin,
             hidden_application_limit=ranked.hidden_application_limit,
+            hidden_shared_ad=ranked.hidden_shared_ad,
             hidden_dormant_board=ranked.hidden_dormant_board,
             hidden_handled=ranked.hidden_handled,
             hidden_applied=ranked.hidden_applied,

@@ -100,6 +100,7 @@ from boardwatch.store.queue_state import (
     skipped_job_ids,
 )
 from boardwatch.store.run_funnel_queries import TAILORED_KIND, Provenance, lead_provenance
+from boardwatch.store.shared_ads import shared_ad_posting_ids
 from boardwatch.store.tables import (
     application_events,
     applications,
@@ -262,6 +263,8 @@ class QueueRow:
     application_limit_reached: bool = False
     #: T452. Whether this is an old job on a board that stopped posting (`store/dormant_boards.py`).
     dormant_board: bool = False
+    #: Whether this ad's text is under many employer names (`store/shared_ads.py`).
+    shared_ad: bool = False
     #: DESIGN-T183 L6. The profile's `target_countries`, read ONCE per read beside the title band
     #: and for the same reason (D-332): `review_gate.classify` holds a lead confirmed outside it.
     #: A profile edit must re-route standing leads, so it is read live, never persisted per row.
@@ -601,6 +604,7 @@ def _queue_row(
     revised_since_build: bool = False,
     application_limit: ApplicationLimit | None = None,
     dormant_board: bool = False,
+    shared_ad: bool = False,
     target_countries: tuple[str, ...] = (),
     employment_type_preference: str | None = None,
     internship_preference: str | None = None,
@@ -647,6 +651,7 @@ def _queue_row(
         revised_since_build=revised_since_build,
         application_limit=application_limit,
         dormant_board=dormant_board,
+        shared_ad=shared_ad,
         target_countries=target_countries,
         employment_type_preference=employment_type_preference,
         internship_preference=internship_preference,
@@ -706,6 +711,7 @@ def lane_decision(row: QueueRow) -> LaneDecision:
         revised_since_build=row.revised_since_build,
         application_limit_reached=row.application_limit_reached,
         dormant_board=row.dormant_board,
+        shared_ad=row.shared_ad,
         target_countries=row.target_countries,
         form_question_hit=row.form_question_hit,
         provider_employment_type=row.provider_employment_type,
@@ -1548,6 +1554,7 @@ def delivered_unapplied(
     dormant = dormant_board_posting_ids(
         conn, [int(row.posting_id) for row in ordered], days=settings.dormant_board_days, now=now
     )
+    shared = shared_ad_posting_ids(conn, [int(row.posting_id) for row in ordered])
     # F8. `facts` (bound above, above the catalog load) is None exactly when there is no
     # profile -- the same condition every other identity-scoped read here already guards.
     employment_type_preference = None if facts is None else facts.employment_type_preference
@@ -1572,6 +1579,7 @@ def delivered_unapplied(
                 else read_application_limit(version.body_text)
             ),
             dormant_board=int(row.posting_id) in dormant,
+            shared_ad=int(row.posting_id) in shared,
             target_countries=target_countries,
             employment_type_preference=employment_type_preference,
             internship_preference=internship_preference,
@@ -2126,6 +2134,7 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
             ),
             internship_preference=None if facts is None else facts.internship_preference,
             application_limit=limit,
+            shared_ad=bool(shared_ad_posting_ids(conn, [posting_id])),
             dormant_board=bool(dormant_board_posting_ids(
                 conn, [posting_id], days=settings.dormant_board_days, now=utcnow()
             )),

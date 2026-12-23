@@ -476,6 +476,7 @@ def test_attribution_files_every_lead_under_its_tier_route_and_step(env: Path) -
     assert t2.direct.entered == 15 and t2.direct.delivered == 3
     assert dict(t2.direct.removed) == {
         "hidden_duplicate": 1, "hidden_handled": 2, "hidden_applied": 1, "hidden_lane_copy": 2,
+        "hidden_shared_ad": 0,
         "hidden_dormant_board": 0,
         "hidden_requisition_twin": 1, "hidden_slate_cap": 1, "hidden_cluster_cap": 1,
         "hidden_application_limit": 0, "capped_by_top_n": 0, "withheld_not_live": 1, "rejected_by_live_text": 0,
@@ -488,6 +489,7 @@ def test_attribution_files_every_lead_under_its_tier_route_and_step(env: Path) -
     assert t2.non_direct.delivered_review_lane == 1 and t2.direct.delivered_review_lane == 0
     assert dict(t2.non_direct.removed) == {
         "hidden_duplicate": 1, "hidden_handled": 3, "hidden_applied": 1, "hidden_lane_copy": 1,
+        "hidden_shared_ad": 0,
         "hidden_dormant_board": 0,
         "hidden_requisition_twin": 1, "hidden_slate_cap": 1, "hidden_cluster_cap": 1,
         "hidden_application_limit": 0, "capped_by_top_n": 0, "withheld_not_live": 0, "rejected_by_live_text": 0,
@@ -731,6 +733,7 @@ def test_the_funnel_cross_checks_every_step_against_its_own_counter(env: Path) -
         "direct_share:hidden_handled": (6, 6),
         "direct_share:hidden_applied": (3, 3),
         "direct_share:hidden_lane_copy": (3, 3),
+        "direct_share:hidden_shared_ad": (0, 0),
         "direct_share:hidden_dormant_board": (0, 0),
         "direct_share:hidden_requisition_twin": (2, 2),
         "direct_share:hidden_slate_cap": (2, 2),
@@ -766,6 +769,7 @@ def test_a_regression_in_any_counter_shows_as_a_named_disagreement(env: Path) ->
     )
     for field in (
         "hidden_duplicate", "hidden_handled", "hidden_applied", "hidden_lane_copy",
+        "hidden_shared_ad",
         "hidden_dormant_board",
         "hidden_requisition_twin", "hidden_slate_cap", "hidden_cluster_cap",
         "hidden_application_limit",
@@ -841,7 +845,7 @@ def test_the_json_section_and_the_markdown_for_the_fixture(env: Path) -> None:
             "entered": 20,
             "removed": {
                 "hidden_duplicate": 1, "hidden_handled": 3, "hidden_applied": 1,
-                "hidden_lane_copy": 2, "hidden_dormant_board": 0, "hidden_requisition_twin": 1, "hidden_slate_cap": 1,
+                "hidden_lane_copy": 2, "hidden_shared_ad": 0, "hidden_dormant_board": 0, "hidden_requisition_twin": 1, "hidden_slate_cap": 1,
                 "hidden_cluster_cap": 1, "hidden_application_limit": 0, "capped_by_top_n": 2,
                 "withheld_not_live": 1, "rejected_by_live_text": 0,
                 "gate_rejected": 1, "beyond_slate": 1, "execution_deferred": 1,
@@ -853,7 +857,7 @@ def test_the_json_section_and_the_markdown_for_the_fixture(env: Path) -> None:
             "entered": 22,
             "removed": {
                 "hidden_duplicate": 1, "hidden_handled": 3, "hidden_applied": 2,
-                "hidden_lane_copy": 1, "hidden_dormant_board": 0, "hidden_requisition_twin": 1, "hidden_slate_cap": 1,
+                "hidden_lane_copy": 1, "hidden_shared_ad": 0, "hidden_dormant_board": 0, "hidden_requisition_twin": 1, "hidden_slate_cap": 1,
                 "hidden_cluster_cap": 1, "hidden_application_limit": 0, "capped_by_top_n": 2,
                 "withheld_not_live": 1, "rejected_by_live_text": 0,
                 "gate_rejected": 0, "beyond_slate": 1, "execution_deferred": 0,

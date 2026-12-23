@@ -326,6 +326,8 @@ _ROUTING_MODULES: tuple[str, ...] = (
     "store/application_limit_queries.py",
     # Which leads are old jobs on a board that stopped posting (T452).
     "store/dormant_boards.py",
+    # Which aggregator ads are one text under many employer names.
+    "store/shared_ads.py",
 )
 
 #: The knobs that move a DELIVERED lead between lanes, qualified by their tier so a name that

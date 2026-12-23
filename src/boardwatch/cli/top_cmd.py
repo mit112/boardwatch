@@ -136,6 +136,7 @@ from boardwatch.store.queries import (
 from boardwatch.store.queue_state import skipped_job_ids
 from boardwatch.store.regroup import job_anchors
 from boardwatch.store.run_funnel_queries import posting_ids_judged_this_run
+from boardwatch.store.shared_ads import shared_ad_posting_ids
 from boardwatch.store.tables import (
     companies,
     extractions,
@@ -243,7 +244,7 @@ class RankedResults:
     hidden_zero_signal + hidden_over_seniority + hidden_ineligible + hidden_duplicate +
     hidden_applied + hidden_handled + hidden_slate_cap + hidden_cluster_cap +
     hidden_lane_copy + hidden_requisition_twin + hidden_application_limit +
-    hidden_dormant_board + hidden_below_cutoff`. Each is its own counter,
+    hidden_shared_ad + hidden_dormant_board + hidden_below_cutoff`. Each is its own counter,
     incremented where the posting actually leaves, never a remainder by subtraction —
     a remainder cannot catch a `continue` that forgot to count, which is the only way this
     identity realistically breaks (P0 item 3).
@@ -428,6 +429,9 @@ class RankedResults:
     # T451: the job's own text limits applications to its employer and every place is taken.
     # Like the caps above: no `seen` is written, so the lead ranks again when a place opens.
     hidden_application_limit: int = 0
+    # An aggregator ad whose text is under many employer names (`store/shared_ads.py`). No `seen`
+    # is written, so it ranks again when that stops being true.
+    hidden_shared_ad: int = 0
     # T452: an old job on a watched board with no sign of use for `dormant_board_days`. No `seen` is
     # written, so it ranks again when the board posts.
     hidden_dormant_board: int = 0
@@ -1274,6 +1278,7 @@ def rank_open_postings(
     handled: dict[int, LedgerRow] = {}
     eligible_ids = [p.posting_id for p in eligible]
     with engine.connect() as dedup_conn:
+        shared_ad = shared_ad_posting_ids(dedup_conn, eligible_ids)
         dormant = dormant_board_posting_ids(
             dedup_conn, eligible_ids, days=settings.dormant_board_days, now=now
         )
@@ -1307,11 +1312,12 @@ def rank_open_postings(
             suppressions = {
                 s.posting_id: s
                 for s in resolve_duplicates(
-                    # A held job (T452) is no survivor: electing it would hide its copy as well.
+                    # A held job (T452, shared ad) is no survivor: electing it would hide its copy
+                    # as well.
                     [
                         inputs_by_id[i]
                         for i in eligible_ids
-                        if i in inputs_by_id and i not in dormant
+                        if i in inputs_by_id and i not in dormant and i not in shared_ad
                     ],
                     identities,
                 )
@@ -1344,6 +1350,7 @@ def rank_open_postings(
     hidden_lane_copy_held = 0
     hidden_requisition_twin = 0
     hidden_application_limit = 0
+    hidden_shared_ad = 0
     hidden_dormant_board = 0
     slate_limits = SlateLimits(engine, settings, now=now)
     if slate_limits.problem is not None:
@@ -1472,6 +1479,13 @@ def rank_open_postings(
             hidden_lane_copy_held += 1
             if trace is not None:
                 trace.drop("hidden_lane_copy", posting.tier, posting.posting_id)
+            continue
+        if posting.posting_id in shared_ad:
+            # Before `kept` for the lane copies' reason above, and ahead of the dormant board
+            # because a likely fake employer is the stronger claim.
+            hidden_shared_ad += 1
+            if trace is not None:
+                trace.drop("hidden_shared_ad", posting.tier, posting.posting_id)
             continue
         if posting.posting_id in dormant:
             # T452. Before `kept` for the lane copies' reason above: it depends on nothing else that
@@ -1744,6 +1758,7 @@ def rank_open_postings(
         hidden_lane_copy=hidden_lane_copy,
         hidden_requisition_twin=hidden_requisition_twin,
         hidden_application_limit=hidden_application_limit,
+        hidden_shared_ad=hidden_shared_ad,
         hidden_dormant_board=hidden_dormant_board,
         identities_are_complete=ids_complete,
         hidden_handled=hidden_handled,
@@ -2262,6 +2277,12 @@ def _print_hidden_notices(
             f"{results.hidden_application_limit} held because the job says how many of its "
             "employer's jobs you may apply to, and your applications and waiting leads already "
             "use every place. They return when you skip one of those leads or the period passes.",
+            markup=False,
+        )
+    if results.hidden_shared_ad:
+        target.print(
+            f"{results.hidden_shared_ad} held as possible fake ads: the same text was posted under "
+            "five or more company names. Do not send personal details.",
             markup=False,
         )
     if results.hidden_dormant_board:

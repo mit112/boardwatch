@@ -11,6 +11,11 @@ import type { RequirementView, ReviewReason } from "../api/types";
  * "failed". The two absences — nothing extracted, not evaluated — are worded as absences of ours.
  */
 export const REASON_PLAIN: Record<ReviewReason, { next: string; detail: string }> = {
+  shared_ad: {
+    next: "Possible fake ad",
+    detail:
+      "The same ad was posted under five or more company names. Do not send personal details.",
+  },
   dormant_board: {
     next: "Old job on an unused board",
     detail:
