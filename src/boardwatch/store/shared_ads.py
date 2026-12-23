@@ -14,8 +14,9 @@ A lead is held when all of this is true:
 * its text is carried (`postings.content_hash`) by postings IN THE SAME CITY under at least
   `MIN_EMPLOYERS` different employer names, compared by `normalize_company` so that one employer
   written two ways counts once. Five branches of one franchise may honestly share a text, each in
-  a city of its own; a lead that names no city is never held. A name that normalizes to nothing names nobody and is not counted. Closed postings
-  count, because a ring's older names are taken down as new ones appear;
+  a city of its own; a lead that names no city is never held. A name that normalizes to nothing
+  names nobody and is not counted. Closed postings count, because a ring's older names are taken
+  down as new ones appear;
 * its current text is at least `MIN_TEXT` characters. A short placeholder such as "description not
   available" is shared by hundreds of real jobs.
 

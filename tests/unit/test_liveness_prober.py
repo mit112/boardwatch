@@ -13,6 +13,7 @@ respx + a real `Fetcher` is the repo's standard network seam (see `tests/contrac
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import httpx
@@ -22,8 +23,14 @@ from linkedin_shape import job_posting_html, search_cards, top_card_html
 
 from boardwatch.core import politeness
 from boardwatch.core.html_text import html_to_text
+from boardwatch.core.liveness import Liveness
 from boardwatch.core.settings import Settings
-from boardwatch.pipeline.liveness import BoardStatusLookup, build_prober
+from boardwatch.pipeline.liveness import (
+    BoardStatusLookup,
+    ask_side_by_side,
+    build_prober,
+    check_leads,
+)
 
 URL = "https://boards.example.test/j/42"
 
@@ -62,26 +69,27 @@ def test_a_410_from_the_real_fetcher_is_read_as_GONE(tmp_path: Path) -> None:  #
     assert build_prober(_settings(tmp_path))(42, URL).verdict == "dead"
 
 
+@pytest.mark.parametrize("status", [404, 410])
 @respx.mock
-def test_a_404_reached_THROUGH_A_REDIRECT_is_served(tmp_path: Path) -> None:  # noqa: N802
-    """The client is built with `follow_redirects=True`, so this arrives as a bare `FetchFailure`
-    with `status_code=404` and nothing in the message about the hop — indistinguishable, from the
-    status alone, from the posting itself answering gone. An employer moving ATS whose old links
-    redirect to a host with a dead deep-link path would have every live requisition withheld.
+def test_a_gone_status_reached_through_a_redirect_is_DEAD_for_an_ordinary_page(  # noqa: N802
+    tmp_path: Path, status: int
+) -> None:
+    """D-800: the user who follows the stored link ends at the 404, and all 15 of 15 measured were
+    dead in a browser. Two strikes in different runs are still needed to close the posting. A
+    provider's API answered from elsewhere stays `unknown` (the Workday, Oracle and LinkedIn
+    tests below).
 
-    Only the real client can prove this: the fake probers elsewhere never redirect, and reading
-    `verdict_for_failure` alone shows a `redirected` flag with no evidence anything sets it."""
+    Only the real client can prove this: the fake probers elsewhere never redirect."""
     respx.get(URL).mock(
         return_value=httpx.Response(302, headers={"Location": "https://new.example/careers"})
     )
-    moved = respx.get("https://new.example/careers").mock(return_value=httpx.Response(404))
+    moved = respx.get("https://new.example/careers").mock(return_value=httpx.Response(status))
 
     result = build_prober(_settings(tmp_path))(42, URL)
 
     assert moved.called  # the chain really was followed, or this test proves nothing
-    assert result.verdict == "unknown"
-    assert result.signal == "refetch_gone_after_redirect"
-    assert result.withholds is False
+    assert result.verdict == "dead"
+    assert result.signal == "page_gone_after_redirect"
 
 
 @respx.mock
@@ -1615,7 +1623,6 @@ def test_case_variant_duplicate_board_postings_answer_unknown_not_a_pick(tmp_pat
     case, holding the same id closed+open. More than one matching board posting -> `unknown`
     (fail open; never pick one). Before the fix the lookup raised `MultipleResultsFound` out of
     the prober and `check_leads` aborted the run."""
-    from boardwatch.pipeline.liveness import check_leads  # noqa: PLC0415
 
     page = respx.get(NORTHROP_PAGE).mock(return_value=httpx.Response(200))
     lookup = _store_lookup_duplicate_slugs(tmp_path)
@@ -1964,3 +1971,349 @@ def test_a_night_linkedin_refuses_stops_waiting_until_it_answers(tmp_path: Path)
     route.mock(side_effect=[answer, refused, answer])
     assert probe(5, LI_VIEW).verdict == "alive"
     assert probe(6, LI_VIEW).verdict == "alive"  # patient again: the refusal is waited out
+
+
+# --- D-800: an ordinary careers page is read for its own answer ------------------------------
+
+JOB_URL = "https://careers.example.test/jobs/12345-engineer"
+
+
+def _ordinary(tmp_path: Path, html: str) -> Liveness:
+    respx.get(JOB_URL).mock(return_value=httpx.Response(200, content=html.encode()))
+    return build_prober(_settings(tmp_path))(42, JOB_URL)
+
+
+def _page(line: str, extra: str = "") -> str:
+    return f"<html><body><h1>Acme</h1><p>{line}</p>{extra}</body></html>"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Sorry, this position has been filled.",
+        "This job is no longer available.",
+        "THIS POSITION HAS BEEN CLOSED!",
+        "This posting is not available",
+        "This vacancy has now expired.",
+        "Sorry, the job you're looking for is not available",
+        "This job opportunity is no longer available.",
+        "We are no longer accepting applications.",
+        "Sorry, This Job is currently unavailable.",
+    ],
+)
+@respx.mock
+def test_a_page_line_that_says_the_job_is_closed_is_DEAD(  # noqa: N802
+    tmp_path: Path, line: str
+) -> None:
+    result = _ordinary(tmp_path, _page(line))
+
+    assert (result.verdict, result.signal) == ("dead", "page_says_closed")
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        _page(
+            "This job is no longer available.",
+            '<script type="application/ld+json">{"@type": "JobPosting"}</script>',
+        ),
+        _page("This job is no longer available.", "<script>var phApp = {};</script>"),
+        _page("We are hiring.", "<script>\nThis job is no longer available.\n</script>"),
+        _page("We accept applications until the position is filled."),
+        _page("This role is not a remote job"),
+        _page("This position is open until filled"),
+    ],
+    ids=["job-data", "phenom", "script-only", "until-filled", "not-remote", "open-until"],
+)
+@respx.mock
+def test_a_page_that_does_not_say_the_job_is_closed_stays_ALIVE(  # noqa: N802
+    tmp_path: Path, html: str
+) -> None:
+    result = _ordinary(tmp_path, html)
+
+    assert (result.verdict, result.signal) == ("alive", "refetch_ok")
+
+
+def _sent_to(tmp_path: Path, asked: str, final: str) -> Liveness:
+    respx.get(url__eq=asked).mock(return_value=httpx.Response(302, headers={"Location": final}))
+    landed = respx.get(url__eq=final).mock(
+        return_value=httpx.Response(200, content=_page("Join Acme.").encode())
+    )
+    result = build_prober(_settings(tmp_path))(42, asked)
+    assert landed.called
+    return result
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "/job-not-found/?jobid=1",
+        "/Recruiting/Jobs/JobNotFound",
+        "/jobs/position-not-available/",
+        "/search?error=true",
+        "/errorpage/?errortype=404",
+        "/search?rr_message=job_not_found",
+    ],
+)
+@respx.mock
+def test_a_redirect_to_a_not_found_address_is_DEAD(tmp_path: Path, tail: str) -> None:  # noqa: N802
+    result = _sent_to(tmp_path, JOB_URL, f"https://careers.example.test{tail}")
+
+    assert (result.verdict, result.signal) == ("dead", "page_not_found_url")
+
+
+@respx.mock
+def test_a_redirect_to_an_exception_page_is_not_a_death(tmp_path: Path) -> None:
+    result = _sent_to(
+        tmp_path, JOB_URL, "https://careers.example.test/errorpage/?errortype=Exception"
+    )
+
+    assert result.verdict == "alive"
+
+
+@pytest.mark.parametrize(
+    ("asked", "final"),
+    [
+        (JOB_URL, "https://careers.example.test/jobs"),
+        ("https://careers.example.test/postings/283889", "https://careers.example.test/postings"),
+        (JOB_URL, "https://careers.example.test/"),
+        ("https://www.example.test/jobs/12345", "https://example.test/jobs"),
+    ],
+)
+@respx.mock
+def test_a_redirect_up_to_the_list_of_jobs_is_DEAD(  # noqa: N802
+    tmp_path: Path, asked: str, final: str
+) -> None:
+    result = _sent_to(tmp_path, asked, final)
+
+    assert (result.verdict, result.signal) == ("dead", "page_sent_to_list")
+
+
+@pytest.mark.parametrize(
+    "final",
+    [
+        "https://careers.example.test/jobs?id=12345",
+        "https://other.example.test/jobs",
+        "https://careers.example.test/candidate/next",
+    ],
+    ids=["number-kept", "other-host", "not-a-parent"],
+)
+@respx.mock
+def test_a_redirect_that_may_still_show_the_job_is_ALIVE(  # noqa: N802
+    tmp_path: Path, final: str
+) -> None:
+    result = _sent_to(tmp_path, "https://careers.example.test/jobs/12345", final)
+
+    assert result.verdict == "alive"
+
+
+# --- D-800: hosts asked side by side ----------------------------------------------------------
+
+
+def _answer(posting_id: int) -> Liveness:
+    return Liveness(posting_id, "alive", "refetch_ok", "HTTP 200")
+
+
+def test_two_hosts_are_in_flight_at_the_same_time() -> None:
+    barrier = threading.Barrier(2, timeout=5)
+
+    def prober(posting_id: int, url: str) -> Liveness:
+        barrier.wait()  # raises BrokenBarrierError unless both are inside at once
+        return _answer(posting_id)
+
+    questions = [(1, "https://a.example.test/j/1"), (2, "https://b.example.test/j/2")]
+
+    landed = list(ask_side_by_side(questions, prober, workers=2))
+
+    assert sorted(posting_id for posting_id, *_ in landed) == [1, 2]
+
+
+def test_one_hosts_pages_are_never_in_flight_together_and_keep_their_order() -> None:
+    lock = threading.Lock()
+    inside_a: list[int] = []
+    second_of_a = threading.Event()
+    overlaps: list[int] = []
+    asked: list[int] = []
+
+    def prober(posting_id: int, url: str) -> Liveness:
+        if posting_id == 100:
+            return _answer(posting_id)
+        with lock:
+            if inside_a:
+                overlaps.append(posting_id)
+                second_of_a.set()
+            inside_a.append(posting_id)
+            asked.append(posting_id)
+        if posting_id == 1:
+            # Stays in flight to give a second page of the same host every chance to start.
+            second_of_a.wait(0.3)
+        with lock:
+            inside_a.remove(posting_id)
+        return _answer(posting_id)
+
+    a_pages = [(n, f"https://a.example.test/j/{n}") for n in range(1, 9)]
+    a_pages[3] = (4, "https://A.Example.test/j/4")  # one host, however it is spelled
+
+    landed = list(
+        ask_side_by_side(
+            [*a_pages, (100, "https://b.example.test/j/100")], prober, workers=4
+        )
+    )
+
+    assert overlaps == []
+    assert asked == list(range(1, 9))
+    assert sorted(posting_id for posting_id, *_ in landed) == [*range(1, 9), 100]
+
+
+def test_one_worker_yields_in_the_order_given() -> None:
+    questions = [
+        (3, "https://a.example.test/j/3"),
+        (1, "https://b.example.test/j/1"),
+        (2, "https://a.example.test/j/2"),
+    ]
+
+    landed = list(ask_side_by_side(questions, lambda pid, url: _answer(pid), workers=1))
+
+    assert [(posting_id, url) for posting_id, url, *_ in landed] == questions
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_a_prober_that_raises_reaches_the_caller_and_earlier_answers_stand(workers: int) -> None:
+    seen: list[int] = []
+
+    def prober(posting_id: int, url: str) -> Liveness:
+        if posting_id == 3:
+            raise RuntimeError("boom")
+        return _answer(posting_id)
+
+    questions = [(n, f"https://a.example.test/j/{n}") for n in range(1, 6)]
+
+    raised: list[BaseException] = []
+
+    def consume() -> None:
+        try:
+            for posting_id, *_ in ask_side_by_side(questions, prober, workers=workers):
+                seen.append(posting_id)
+        except RuntimeError as exc:
+            raised.append(exc)
+
+    # A lost exception leaves the caller waiting for ever: fail here instead of hanging.
+    caller = threading.Thread(target=consume, daemon=True)
+    caller.start()
+    caller.join(5)
+
+    assert not caller.is_alive()
+    assert [str(exc) for exc in raised] == ["boom"]
+    assert seen == [1, 2]
+
+
+def test_check_leads_asks_an_indeed_ad_by_its_key_and_never_opens_its_page(tmp_path: Path) -> None:
+    """A new Indeed lead was delivered without an answer, because its page refuses this client."""
+    from sqlalchemy import insert  # noqa: PLC0415
+
+    from boardwatch.core.clock import utcnow  # noqa: PLC0415
+    from boardwatch.core.liveness import Liveness  # noqa: PLC0415
+    from boardwatch.pipeline.liveness import check_leads  # noqa: PLC0415
+    from boardwatch.store import tables  # noqa: PLC0415
+    from boardwatch.store.db import ensure_schema, get_engine  # noqa: PLC0415
+    from boardwatch.store.posting_blobs import insert_posting  # noqa: PLC0415
+
+    engine = get_engine(tmp_path / "data")
+    ensure_schema(engine)
+    gone, opened, page = "a" * 16, "b" * 16, "https://a.example.test/j/1"
+    urls = [f"https://www.indeed.com/viewjob?jk={gone}", page,
+            f"http://www.indeed.com/job/engineer-{opened}"]
+    ids: list[int] = []
+    with engine.begin() as conn:
+        company = conn.execute(
+            insert(tables.companies).values(
+                name="Acme", provider="indeed", slug="acme", source="lane", watched=False
+            )
+        ).inserted_primary_key[0]
+        for n, url in enumerate(urls):
+            job = conn.execute(insert(tables.jobs).values(created_at=utcnow())).inserted_primary_key
+            ids.append(int(insert_posting(
+                conn, company_id=company, job_id=job[0], provider_posting_id=str(n),
+                title="Engineer", normalized_title="engineer", url=url, locations_json=["Remote"],
+                remote_policy="remote", first_seen_at=utcnow(), last_seen_at=utcnow(),
+                status="open", consecutive_missing=0, content_hash="x", body_text="x",
+            )))
+    opened_pages: list[str] = []
+
+    def prober(posting_id: int, url: str) -> Liveness:
+        opened_pages.append(url)
+        return Liveness(posting_id, "alive", "refetch_ok", "HTTP 200")
+
+    asked: list[list[str]] = []
+
+    def indeed(keys):  # type: ignore[no-untyped-def]
+        asked.append(list(keys))
+        return {gone: True, opened: False}
+
+    answers = check_leads(engine, ids, prober=prober, indeed_prober=indeed)
+
+    assert [(a.verdict, a.signal) for a in answers.values()] == [
+        ("dead", "indeed_expired"), ("alive", "refetch_ok"), ("alive", "refetch_ok")
+    ]
+    assert asked == [[gone, opened]]
+    assert opened_pages == [page]
+    check_leads(engine, ids, prober=prober)
+    assert len(opened_pages) == 4  # without the key check an ad is a page like any other
+
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_check_leads_answers_in_the_order_of_the_ids_given(tmp_path: Path, workers: int) -> None:
+    from sqlalchemy import insert  # noqa: PLC0415
+
+    from boardwatch.core.clock import utcnow  # noqa: PLC0415
+    from boardwatch.store import tables  # noqa: PLC0415
+    from boardwatch.store.db import ensure_schema, get_engine  # noqa: PLC0415
+    from boardwatch.store.posting_blobs import insert_posting  # noqa: PLC0415
+
+    engine = get_engine(tmp_path / "data")
+    ensure_schema(engine)
+    urls = [
+        "https://a.example.test/j/1",
+        None,
+        "https://b.example.test/j/3",
+        "https://a.example.test/j/4",
+    ]
+    ids: list[int] = []
+    with engine.begin() as conn:
+        company = conn.execute(
+            insert(tables.companies).values(
+                name="Acme", provider="jobapps", slug="acme", source="lane", watched=False
+            )
+        ).inserted_primary_key[0]
+        for n, url in enumerate(urls):
+            job = conn.execute(insert(tables.jobs).values(created_at=utcnow())).inserted_primary_key
+            ids.append(
+                int(
+                    insert_posting(
+                        conn, company_id=company, job_id=job[0], provider_posting_id=str(n),
+                        title="Engineer", normalized_title="engineer", url=url,
+                        locations_json=["Remote"], remote_policy="remote",
+                        first_seen_at=utcnow(), last_seen_at=utcnow(), status="open",
+                        consecutive_missing=0, content_hash=f"h{n}", body_text="Body",
+                    )
+                )
+            )
+    given = ids[::-1]
+
+    results = check_leads(engine, given, prober=lambda pid, url: _answer(pid), workers=workers)
+
+    assert list(results) == given
+    assert results[ids[1]].signal == "no_url"
+    assert [results[i].signal for i in (ids[0], ids[2], ids[3])] == ["refetch_ok"] * 3
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_a_url_that_does_not_parse_is_still_asked_side_by_side(workers: int) -> None:
+    """Every question is answered exactly once. The production prober answers such a URL
+    `unknown` itself, so grouping the questions by host must not raise on it."""
+    questions = [(1, "https://[broken/j/1"), (2, "https://a.example.test/j/2")]
+
+    landed = list(ask_side_by_side(questions, lambda pid, url: _answer(pid), workers=workers))
+
+    assert sorted(posting_id for posting_id, *_ in landed) == [1, 2]

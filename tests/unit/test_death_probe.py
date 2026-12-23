@@ -48,9 +48,10 @@ from boardwatch.scan.apply import apply_board
 from boardwatch.store import tables
 from boardwatch.store.application_destinations import record_application_destination
 from boardwatch.store.db import ensure_schema, get_engine
-from boardwatch.store.delivery_queries import delivered_unapplied, standing_lead_job_ids
+from boardwatch.store.delivery_queries import delivered_unapplied, leads_in_view
 from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.queries import insert_run
+from boardwatch.store.queue_state import mark_job_skipped
 from boardwatch.store.run_funnel_queries import TAILORED_KIND
 
 BODY = "We are hiring a backend engineer to work on Python and PostgreSQL services."
@@ -219,6 +220,8 @@ def _sweep(
     ttl_hours: int = 24,
     linkedin_can_close: bool = False,
     last_hosts: tuple[str, ...] = (),
+    indeed_prober=None,
+    workers: int = 1,
 ):
     """One sweep under its OWN `runs` row — `posting_events.run_id` is a real foreign key, so a
     synthetic id would make the `closed` event unwritable and the close silently fail.
@@ -237,6 +240,8 @@ def _sweep(
         ttl_hours=ttl_hours,
         linkedin_can_close=linkedin_can_close,
         last_hosts=last_hosts,
+        indeed_prober=indeed_prober,
+        workers=workers,
     )
 
 
@@ -1483,7 +1488,8 @@ def test_the_seeded_lead_is_a_standing_lead_by_the_queues_own_reader(tmp_path: P
         assert {row.posting_id for row in delivered_unapplied(conn, skipped=set())} == {
             posting_id
         }
-        assert standing_lead_job_ids(conn) == {_job_id(engine, posting_id)}
+        on_the_list, set_aside = leads_in_view(conn)
+        assert on_the_list | set_aside == {_job_id(engine, posting_id)}
 
 
 def test_a_standing_lead_is_url_probed_before_an_older_row_nobody_holds(tmp_path: Path) -> None:
@@ -1694,14 +1700,14 @@ def test_a_fifth_of_the_budget_reaches_the_never_asked_tail(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("linkedin_can_close", [False, True])
-def test_a_linkedin_tail_row_takes_the_reserve_only_when_it_can_close(
+def test_a_linkedin_tail_row_never_takes_the_never_asked_reserve(
     tmp_path: Path, linkedin_can_close: bool
 ) -> None:
-    """T284. A LinkedIn job-view row cannot close without the guest check, so the reserved slot
-    skips it for the next never-asked row; with the guest check on, it is an ordinary tail row and
-    its lower id wins the slot."""
+    """D-800. A LinkedIn job-view row no lead holds takes no reserve slot, even when the guest
+    check could close it: LinkedIn's queue alone would set how long the sweep takes. The slot
+    goes to the next never-asked row, though the LinkedIn one has the lower id."""
     engine = _store(tmp_path)
-    linkedin_row = _posting(
+    _posting(
         engine,
         _company(engine, slug="jobapps:acme", watched=False, provider="linkedin"),
         pid="4458214586",
@@ -1714,8 +1720,33 @@ def test_a_linkedin_tail_row_takes_the_reserve_only_when_it_can_close(
     url = _url_prober_that_records(_error)
     _sweep(engine, url, budget=5, linkedin_can_close=linkedin_can_close)
 
-    expected_tail = linkedin_row if linkedin_can_close else other
-    assert url.asked == [*held[:4], expected_tail]  # type: ignore[attr-defined]
+    assert url.asked == [*held[:4], other]  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("linkedin_can_close", [False, True])
+def test_a_struck_linkedin_row_nobody_holds_takes_no_struck_reserve_slot(
+    tmp_path: Path, linkedin_can_close: bool
+) -> None:
+    """D-800. Budget 4 holds one struck slot. The LinkedIn row has a strike, the older probe and
+    the lower id, so only the exclusion can give the slot to the other struck row."""
+    engine = _store(tmp_path)
+    linkedin_row = _posting(
+        engine,
+        _company(engine, slug="jobapps:acme", watched=False, provider="linkedin"),
+        pid="4458214586",
+        url="https://www.linkedin.com/jobs/view/4458214586",
+    )
+    company_id = _company(engine, slug="acme", watched=False)
+    other = _posting(engine, company_id, pid="other", url="https://boards.example.test/j/other")
+    _held_rows(engine, company_id, 6)
+    _struck(engine, linkedin_row, hours=50)
+    _struck(engine, other, hours=25)
+
+    url = _url_prober_that_records(_error)
+    _sweep(engine, url, budget=4, linkedin_can_close=linkedin_can_close)
+
+    assert other in url.asked  # type: ignore[attr-defined]
+    assert linkedin_row not in url.asked  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("last_hosts", [(), ("www.indeed.com",)])
@@ -1891,10 +1922,12 @@ def test_the_sweep_times_each_probe_and_files_it_under_its_kind_and_host(
     hold exactly its own probes' time; asked and closed are checked against the probers' own
     call logs and the store, not against the tally that produced them."""
     from boardwatch.core.liveness import LinkedInGuestObservation
-    from boardwatch.pipeline import death_probe
+    from boardwatch.pipeline import death_probe, liveness
 
     clock = [100.0]
+    # The sweep times the listing half; `ask_side_by_side` times each posting's probe.
     monkeypatch.setattr(death_probe, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(liveness, "monotonic", lambda: clock[0])
     cost_of = {"a.example": 2.0, "b.example": 0.5, "www.linkedin.com": 3.0}
     asked_hosts: list[str] = []
 
@@ -2010,3 +2043,239 @@ def test_the_mass_death_alert_names_each_host_and_what_struck_it() -> None:
     assert alert.index("careers.saic.com") < alert.index("jobs.apple.com")
     assert "quiet.example" not in alert
     assert mass_death_alert([]) is None
+
+
+# --- D-800: the order of the sweep, Indeed's ads by key, and hosts side by side ------------------
+
+
+def test_the_apply_list_is_asked_first_then_the_leads_set_aside_then_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The queue's reader is stubbed: what it puts in each set is pinned in
+    `test_delivery_queries.py`; this is the order the sweep asks in."""
+    from boardwatch.pipeline import death_probe  # noqa: PLC0415
+
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    unheld, aside, listed = [
+        _posting(engine, company_id, pid=f"p-{n}", url=f"https://boards.example.test/j/{n}")
+        for n in range(3)
+    ]
+    monkeypatch.setattr(
+        death_probe,
+        "leads_in_view",
+        lambda conn: ({_job_id(engine, listed)}, {_job_id(engine, aside)}),
+    )
+
+    url = _url_prober_that_records(_error)
+    _sweep(engine, url, budget=3)
+
+    assert url.asked == [listed, aside, unheld]  # type: ignore[attr-defined]
+
+
+def test_a_skipped_job_gets_no_priority(tmp_path: Path) -> None:
+    """The skipped lead was never asked and has the lower id; the lead on the list was asked two
+    days ago. With one place, the lead on the list takes it."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    skipped = _posting(engine, company_id, pid="skipped", url="https://boards.example.test/j/1")
+    listed = _posting(engine, company_id, pid="listed", url="https://boards.example.test/j/2")
+    _deliver_lead(engine, skipped)
+    _deliver_lead(engine, listed)
+    with engine.begin() as conn:
+        conn.execute(
+            update(tables.postings)
+            .where(tables.postings.c.id == listed)
+            .values(last_death_probe_at=utcnow() - timedelta(hours=48))
+        )
+    with engine.begin() as conn:
+        mark_job_skipped(conn, job_id=_job_id(engine, skipped), at=utcnow())
+
+    url = _url_prober_that_records(_error)
+    _sweep(engine, url, budget=1)
+
+    assert url.asked == [listed]  # type: ignore[attr-defined]
+
+
+def _key(n: int) -> str:
+    return f"{n:016x}"
+
+
+def _ad(engine: Engine, company_id: int, n: int, *, death_strikes: int = 0) -> int:
+    return _posting(
+        engine,
+        company_id,
+        pid=f"ad-{n}",
+        url=f"https://www.indeed.com/viewjob?jk={_key(n)}",
+        death_strikes=death_strikes,
+    )
+
+
+def _indeed(answer: dict[str, bool]):  # type: ignore[no-untyped-def]
+    requests: list[list[str]] = []
+
+    def ask(keys):  # type: ignore[no-untyped-def]
+        requests.append(list(keys))
+        return answer
+
+    ask.requests = requests  # type: ignore[attr-defined]
+    return ask
+
+
+def test_an_expired_indeed_ad_closes_on_its_second_day(tmp_path: Path) -> None:
+    engine = _store(tmp_path)
+    posting_id = _ad(engine, _company(engine, slug="acme", watched=False), 1)
+    indeed = _indeed({_key(1): True})
+    url = _url_prober_that_records(_alive)
+
+    first = _sweep(engine, url, indeed_prober=indeed)
+    assert (first.gone, first.closed) == (1, 0)
+    assert _row(engine, posting_id) == ("open", 1, None)
+    _age_the_probe(engine)
+    second = _sweep(engine, url, indeed_prober=indeed)
+
+    assert (second.closed, second.closed_by_url) == (1, 1)
+    assert _row(engine, posting_id)[:2] == ("closed", 2)
+    assert _events(engine, posting_id) == ["closed"]
+    assert indeed.requests == [[_key(1)], [_key(1)]]  # type: ignore[attr-defined]
+    assert url.asked == []  # type: ignore[attr-defined]
+
+
+def test_indeeds_answer_clears_strikes_and_counts_a_dropped_ad(tmp_path: Path) -> None:
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    still_open = _ad(engine, company_id, 1, death_strikes=1)
+    dropped = _ad(engine, company_id, 2)
+
+    report = _sweep(
+        engine, _url_prober_that_records(_error), indeed_prober=_indeed({_key(1): False})
+    )
+
+    assert _row(engine, still_open)[:2] == ("open", 0)
+    assert _row(engine, dropped)[:2] == ("open", 1)
+    assert (report.due, report.attempted, report.budget_refused) == (2, 2, 0)
+    assert (report.gone, report.alive, report.unknown, report.strikes_cleared) == (1, 1, 0, 1)
+    assert report.cost is not None
+    assert [(c.kind, c.asked, c.gone, c.alive) for c in report.cost] == [("indeed", 2, 1, 1)]
+
+
+@pytest.mark.parametrize("fault", ["empty", "raises"])
+def test_an_indeed_fault_strikes_nothing(tmp_path: Path, fault: str) -> None:
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    ids = [_ad(engine, company_id, 1, death_strikes=1), _ad(engine, company_id, 2)]
+
+    def ask(keys):  # type: ignore[no-untyped-def]
+        if fault == "raises":
+            raise RuntimeError("blocked")
+        return {}
+
+    report = _sweep(engine, _url_prober_that_records(_gone), indeed_prober=ask)
+
+    assert [_row(engine, i)[:2] for i in ids] == [("open", 1), ("open", 0)]
+    assert (report.gone, report.unknown, report.closed) == (0, 2, 0)
+
+
+def test_an_ad_with_an_employer_page_is_asked_there_and_never_by_key(tmp_path: Path) -> None:
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    resolved = _ad(engine, company_id, 1)
+    plain = _ad(engine, company_id, 2)
+    with engine.begin() as conn:
+        record_application_destination(
+            conn,
+            posting_id=resolved,
+            url="https://careers.example.test/jobs/1",
+            source_url=f"https://www.indeed.com/viewjob?jk={_key(1)}",
+            evidence_ref="ledger.json#1",
+            verified_at=utcnow(),
+        )
+    indeed = _indeed({_key(2): False})
+    asked: list[tuple[int, str]] = []
+
+    def prober(posting_id: int, url: str) -> Liveness:
+        asked.append((posting_id, url))
+        return _alive(posting_id, url)
+
+    report = _sweep(engine, prober, indeed_prober=indeed)
+
+    assert asked == [(resolved, "https://careers.example.test/jobs/1")]
+    assert indeed.requests == [[_key(2)]]  # type: ignore[attr-defined]
+    assert _row(engine, plain)[:2] == ("open", 0)
+    assert (report.due, report.attempted) == (2, 2)
+
+
+def test_without_an_indeed_prober_an_ad_is_asked_as_a_page(tmp_path: Path) -> None:
+    engine = _store(tmp_path)
+    posting_id = _ad(engine, _company(engine, slug="acme", watched=False), 1)
+
+    url = _url_prober_that_records(_alive)
+    report = _sweep(engine, url)
+
+    assert url.asked == [posting_id]  # type: ignore[attr-defined]
+    assert report.cost is not None
+    assert [c.kind for c in report.cost] == ["url"]
+
+
+def test_one_night_asks_indeed_at_most_thirteen_times_about_a_hundred_ads(
+    tmp_path: Path,
+) -> None:
+    """1,301 ads due: 13 requests of 100 keys (the shortlist's own check needs the other two of the
+    15 approved for a night), and the one left over is reported refused. The URL
+    budget of zero shows the ads are outside it."""
+    engine = _store(tmp_path)
+    company_id = _company(engine, slug="acme", watched=False)
+    now = utcnow()
+    with engine.begin() as conn:
+        for n in range(1301):
+            job_id = conn.execute(
+                insert(tables.jobs).values(created_at=now)
+            ).inserted_primary_key[0]
+            insert_posting(
+                conn, company_id=company_id, job_id=job_id, provider_posting_id=f"ad-{n}",
+                title="Engineer", normalized_title="engineer",
+                url=f"https://www.indeed.com/viewjob?jk={_key(n)}", locations_json=["Remote"],
+                remote_policy="remote", first_seen_at=now, last_seen_at=now, status="open",
+                consecutive_missing=0, content_hash=content_hash(BODY), body_text=BODY,
+            )
+    indeed = _indeed({_key(n): False for n in range(1301)})
+
+    report = _sweep(engine, _error, budget=0, indeed_prober=indeed)
+
+    assert [len(keys) for keys in indeed.requests] == [100] * 13  # type: ignore[attr-defined]
+    assert (report.due, report.attempted, report.budget_refused) == (1301, 1300, 1)
+
+
+def test_four_workers_give_the_result_one_worker_gives(tmp_path: Path) -> None:
+    def outcome(workers: int) -> tuple[object, ...]:
+        engine = _store(tmp_path / str(workers))
+        company_id = _company(engine, slug="acme", watched=False)
+        ids = [
+            _posting(
+                engine,
+                company_id,
+                pid=f"p-{n}",
+                url=f"https://{'abc'[n % 3]}.example.test/j/{n}",
+                death_strikes=n % 2,
+            )
+            for n in range(12)
+        ]
+
+        def prober(posting_id: int, url: str) -> Liveness:
+            n = int(url.rsplit("/", 1)[1])
+            return [_gone, _alive, _error, _gone][n % 4](posting_id, url)
+
+        report = _sweep(engine, prober, budget=12, workers=workers)
+        assert report.cost is not None
+        return (
+            (report.due, report.attempted, report.gone, report.alive, report.unknown,
+             report.closed, report.strikes_cleared),
+            [_row(engine, i)[:2] for i in ids],
+            sorted((c.host, c.asked, c.gone, c.closed) for c in report.cost),
+        )
+
+    one = outcome(1)
+    four = outcome(4)
+
+    assert four == one
+    assert one[0] == (12, 12, 6, 3, 3, 3, 3)

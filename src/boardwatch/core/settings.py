@@ -430,10 +430,11 @@ class Settings(BaseModel):
     # Floor of 0, and 0 is a real setting for the same reason the budget above has one: it
     # disarms this half while still reporting the whole due company set as `companies_refused`.
     death_probe_company_budget: int = Field(default=100, ge=0)
-    # How long a probed row is left alone. 24 h means a posting is asked about once a day
-    # whatever the run cadence, which is what keeps the budget spread across the class instead
-    # of re-asking the same head every three hours.
-    death_probe_ttl_hours: int = Field(default=24, ge=1)
+    # How long a probed row is left alone, so a posting is asked about once a day whatever the run
+    # cadence, and the budget spreads across the class instead of re-asking the same head every
+    # three hours. 20 h and not 24 (D-800): the sweep starts at another minute every night, and at
+    # 24 h a row asked at 04:45 is not due at 04:40, so it was asked every second night.
+    death_probe_ttl_hours: int = Field(default=20, ge=1)
     # T344 (D-718) — hosts whose answer has never closed a posting, named as the funnel's
     # `death_probe.cost` rows name them (`www.indeed.com`, not a URL). Their due rows are asked
     # after every other due row and take no never-asked reserve slot, so the budget goes to rows

@@ -893,11 +893,12 @@ class DeathProbeCost:
     """T344: what one (kind, host) of the death-probe sweep cost and what it found.
 
     `kind` is `url` (a posting's own URL), `linkedin_guest` (a LinkedIn job view asked through the
-    guest endpoint) or `listing` (a company's list endpoint). `host` is the host that answered for
+    guest endpoint), `indeed` (an ad asked by key, a hundred a request) or `listing` (a company's
+    list endpoint). `host` is the host that answered for
     the first two (`politeness.host_key`, the key the Fetcher paces on) and the provider for
-    `listing`. `seconds` is wall time inside the prober call, pacing waits included, because the
-    sweep is serial and that is what it costs the run. The unit of `asked` is the posting for
-    `url`/`linkedin_guest` and the COMPANY for `listing`; `gone`/`alive`/`unknown`/`closed` count
+    `listing`. `seconds` is time inside the prober calls, pacing waits included. Hosts are asked
+    side by side, so the rows add up to more than the sweep took. The unit of `asked` is the posting
+    and, for `listing`, the COMPANY; `gone`/`alive`/`unknown`/`closed` count
     postings on all three (for `listing`: rows absent, present and unknown in the list).
     """
 

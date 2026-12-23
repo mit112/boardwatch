@@ -128,7 +128,12 @@ from boardwatch.pipeline.funnel_writer import (
     read_run_identity,
 )
 from boardwatch.pipeline.live_text import reject_by_live_text
-from boardwatch.pipeline.liveness import LivenessProber, asks_linkedin_guest, check_leads
+from boardwatch.pipeline.liveness import (
+    IndeedStatusProber,
+    LivenessProber,
+    asks_linkedin_guest,
+    check_leads,
+)
 from boardwatch.pipeline.local_twin import find_closed_twin_wrappers, record_local_twins
 from boardwatch.pipeline.on_disk_links import drain_grnh_seeds, record_on_disk_links
 from boardwatch.pipeline.policy import run_policy_version
@@ -2619,6 +2624,7 @@ def run_pipeline(
     project: bool = False,
     liveness_prober: LivenessProber | None = None,
     listing_prober: ListingProber | None = None,
+    indeed_prober: IndeedStatusProber | None = None,
     form_fetcher: Fetcher | None = None,
     seed_fetcher: Fetcher | None = None,
     queue_root: Path | None = None,
@@ -2653,6 +2659,7 @@ def run_pipeline(
             project=project,
             liveness_prober=liveness_prober,
             listing_prober=listing_prober,
+            indeed_prober=indeed_prober,
             form_fetcher=form_fetcher,
             seed_fetcher=seed_fetcher,
             queue_root=queue_root,
@@ -2676,6 +2683,7 @@ def _run_pipeline_leased(
     project: bool = False,
     liveness_prober: LivenessProber | None = None,
     listing_prober: ListingProber | None = None,
+    indeed_prober: IndeedStatusProber | None = None,
     form_fetcher: Fetcher | None = None,
     seed_fetcher: Fetcher | None = None,
     queue_root: Path | None = None,
@@ -2699,6 +2707,7 @@ def _run_pipeline_leased(
     because it answers a different question with a different unit — membership of a whole board,
     one GET per company — and because defaulting it to a real network client would let any test
     that supplies only a URL prober reach three live ATS APIs. `run_cmd` supplies both together.
+    `indeed_prober=None` asks Indeed nothing by key, on the same reasoning (D-800).
     `form_fetcher=None` skips the Greenhouse application-form sweep (T91) and reports it as
     UNMEASURED, on exactly the reasoning `liveness_prober` below carries: it is passed in rather
     than built here so that WHICH HOSTS get asked is the caller's decision, and so that a caller
@@ -3079,6 +3088,8 @@ def _run_pipeline_leased(
                     linkedin_can_close=asks_linkedin_guest(settings),
                     priority_ids=priority_ids,
                     last_hosts=settings.death_probe_last_hosts,
+                    indeed_prober=indeed_prober,
+                    workers=settings.scan_workers,
                     console=console,
                 )
             except Exception as exc:  # noqa: BLE001 - never mask the run's own outcome
@@ -3263,7 +3274,13 @@ def _run_pipeline_leased(
         live_text_job_ids: set[int] = set()
         if liveness_prober is not None:
             results = check_leads(
-                engine, [p.posting_id for p in leads], prober=liveness_prober, console=console
+                engine,
+                [p.posting_id for p in leads],
+                prober=liveness_prober,
+                # A daytime pass delivers jobs found within hours, so it does not ask.
+                indeed_prober=indeed_prober if fresh_hours is None else None,
+                workers=settings.scan_workers,
+                console=console,
             )
             link_errors, probed_links = _record_probed_links(engine, results, console)
             summary.relinked_urls.update(probed_links)

@@ -19,7 +19,11 @@ from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import load_settings
 from boardwatch.delivery.queue import DEFAULT_QUEUE_ROOT
 from boardwatch.pipeline.death_probe import GUARD_DRAIN_NIGHTS, build_listing_prober
-from boardwatch.pipeline.liveness import build_prober, engine_board_status
+from boardwatch.pipeline.liveness import (
+    build_indeed_prober,
+    build_prober,
+    engine_board_status,
+)
 from boardwatch.pipeline.runner import DEFAULT_TOP_N, PipelineSummary, run_pipeline
 from boardwatch.scan.coordinator import ScanLockHeldError
 from boardwatch.scan.resume import ScanResumeRefusedError
@@ -280,6 +284,8 @@ def run(
             # network liveness, so `--no-check-liveness` disarms it too. Separate from the
             # prober above because its unit is the company, not the posting.
             listing_prober=build_listing_prober(settings) if check_liveness else None,
+            # D-800's Indeed half, on the same switch: a hundred ads a request.
+            indeed_prober=build_indeed_prober(settings) if check_liveness else None,
             # T91's Greenhouse application-form sweep, built here for the same reason the prober
             # above is: which hosts get asked is the CLI's decision, and a pipeline that builds
             # its own client would make the test suite's own fixtures reach the network. Not

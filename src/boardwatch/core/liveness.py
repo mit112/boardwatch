@@ -109,6 +109,14 @@ against that host's own open and closed pages, and never touches `body_text`. Ea
 markup a closed page carries, markup only an open page carries (its presence vetoes), and the
 not-found page an unknown id is redirected to.
 
+**An ordinary careers page is read for its own answer too (D-800).** Read by status alone, a page
+that says "this position has been filled" with a 200 was `alive` and cleared earned strikes. Of 867
+pages behind the standing leads (2026-12-23), the four rules in `verdict_for_job_page` and
+`verdict_for_moved_page` found 45 dead that the status alone served; a browser opened 44 of them
+and showed none as an open job. A page that carries `JobPosting` data is open whatever its words
+are: 22 open pages held a "has been filled" line in their template. Phenom sites hold it with no
+data in the raw page, so their words are never read; they answer a closed job 410.
+
 **One stored-board exception (T382): a watched board's own row.** `jobs.northropgrumman.com`
 answers the same 200 shell for a closed job, an unknown id and a live one, so its page can
 never answer; it is a watched Eightfold board that closes its own postings through its listing.
@@ -125,8 +133,10 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import parse_qs, unquote, urlsplit
+
+from boardwatch.core.html_text import html_to_text
 
 # Closed and ordered by confidence. `dead` is the only verdict that withholds a lead, and only
 # an explicit gone-status produces it (see SIGNALS). Adding a verdict is a catalog edit, never a
@@ -150,6 +160,12 @@ SIGNALS: tuple[str, ...] = (
     "apple_unposted",  # a jobs.apple.com detail page with no `jobDetails` data — yields `dead`
     "greenhouse_unposted",  # Greenhouse's job resource 404 `Job not found` — yields `dead`
     "board_closed",  # a watched board's stored row for this posting is closed — yields `dead`
+    # The next five are an ordinary careers page's (or Indeed's) own answer (D-800) — all `dead`.
+    "page_gone_after_redirect",  # a 404/410 from where the job page sent us
+    "page_not_found_url",  # sent to an address that names itself the site's not-found page
+    "page_says_closed",  # a line of the page says the job is closed, and it carries no job data
+    "page_sent_to_list",  # sent up to the site's list of jobs, or its front page
+    "indeed_expired",  # Indeed's API answers `expired` for the ad, or no longer knows it
     "refetch_gone_after_redirect",  # gone, but a different URL said so — served
     "refetch_ok",
     "refetch_error",
@@ -173,6 +189,11 @@ SIGNAL_VERDICTS: dict[str, str] = {
     "apple_unposted": "dead",
     "greenhouse_unposted": "dead",
     "board_closed": "dead",
+    "page_gone_after_redirect": "dead",
+    "page_not_found_url": "dead",
+    "page_says_closed": "dead",
+    "page_sent_to_list": "dead",
+    "indeed_expired": "dead",
     "refetch_gone_after_redirect": "unknown",
     "refetch_ok": "alive",
     "refetch_error": "unknown",
@@ -864,6 +885,92 @@ def verdict_for_marked_page(
     return verdict_for_status(posting_id, status_code)
 
 
+_JOB = r"(?:job|position|posting|role|requisition|opening|vacancy|opportunity|listing)"
+# A line that OPENS with the statement. "We accept applications until the position is filled" is an
+# open ad's sentence, and it is the reason the match may not start in the middle of a line.
+_SAYS_CLOSED = re.compile(
+    rf"""(?imx)^\W*
+    (?:(?:we\s+are|we.re)?\s*(?:sorry|unfortunately)\b[\s,.!:;\u2026-]*(?:but\s+)?)?
+    (?:
+      (?:this|the|that)\s+(?:\w+\s+){{0,2}}{_JOB}(?:\s+(?:you|that|which)\b[^.!?\n]{{1,50}}?)?
+      \s+(?:is|was|has)\s+(?:now\s+|currently\s+|already\s+)?(?:been\s+)?
+      (?:no\s+longer\s+(?:available|open|active|accepting|posted)|not\s+(?:currently\s+)?
+         (?:available|open|accepting)|unavailable|filled|closed|expired|removed|inactive)
+    | (?:we\s+are\s+|we.re\s+)?no\s+longer\s+accepting\s+applications
+    )\b"""
+)
+_NOT_FOUND_PATH = re.compile(
+    r"(?i)(?:^|[/_-])(?:job|page|posting|position)?[-_]?not[-_]?(?:found|available)(?:$|[/._-])"
+    r"|/404(?:$|[/.])"
+)
+_NOT_FOUND_QUERY = re.compile(r"(?i)(?:^|&)(?:error=true|errortype=404|\w+=job_not_found)(?:&|$)")
+_JOB_DATA = re.compile(rb"""["']JobPosting["']|schema\.org/JobPosting""")
+# On a Phenom page the closed sentence is in the template of every job, open ones included.
+_PHENOM = b"phApp"
+_ID_TOKEN = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d{4,}", re.IGNORECASE)
+
+
+def _bare(host: str | None) -> str:
+    return (host or "").lower().removeprefix("www.")
+
+
+def _sent_up(asked_url: str, final_url: str) -> bool:
+    """Whether the site answered a job's address with a page above it: `/jobs/123` with `/jobs`.
+    Not when the job's own number is still in the address (`/jobs?id=123` shows the job)."""
+    asked, final = urlsplit(asked_url), urlsplit(final_url)
+    was, now = asked.path.rstrip("/").lower(), final.path.rstrip("/").lower()
+    if _bare(asked.hostname) != _bare(final.hostname) or not was.startswith(now + "/"):
+        return False
+    rest = f"{final.query}#{final.fragment}".lower()
+    return not any(token.lower() in rest for token in _ID_TOKEN.findall(asked_url))
+
+
+def verdict_for_job_page(
+    posting_id: int, body: bytes, asked_url: str, final_url: str
+) -> Liveness:
+    """Classify a 200 from an ordinary careers page by what the page itself answers (D-800). `dead`
+    needs one of three statements and no `JobPosting` data; anything else keeps the plain page's
+    reading, `alive`, because a page this cannot read is no evidence against the job."""
+    alive = verdict_for_status(posting_id, 200)
+    if _JOB_DATA.search(body):
+        return alive
+
+    def dead(signal: str, detail: str) -> Liveness:
+        return Liveness(posting_id=posting_id, verdict="dead", signal=signal, detail=detail)
+
+    if final_url and final_url != asked_url:
+        final = urlsplit(final_url)
+        if _NOT_FOUND_PATH.search(final.path) or _NOT_FOUND_QUERY.search(final.query):
+            return dead("page_not_found_url", f"sent to {final_url}")
+        if _sent_up(asked_url, final_url):
+            return dead("page_sent_to_list", f"sent to {final_url}")
+    if _PHENOM not in body:
+        said = _SAYS_CLOSED.search(html_to_text(body.decode("utf-8", "replace")))
+        if said is not None:
+            return dead("page_says_closed", " ".join(said.group(0).split()))
+    return alive
+
+
+def verdict_for_moved_page(verdict: Liveness) -> Liveness:
+    """A careers page's gone-status that a redirect reached counts as the job's own (D-800): the
+    link the user would follow ends there. All 15 measured were dead in a browser. Only for a page:
+    a provider's API answered from elsewhere is still no evidence (`refetch_gone_after_redirect`),
+    and two strikes in different runs still close nothing on one answer."""
+    if not verdict.gone_but_redirected:
+        return verdict
+    return replace(verdict, verdict="dead", signal="page_gone_after_redirect")
+
+
+def verdict_for_indeed_status(posting_id: int, expired: bool | None) -> Liveness:
+    """Classify Indeed's own answer about one of its ads. None is an ad the answer leaves out while
+    it answers for others: Indeed has dropped it (22 of 50 ads seen closed, 0 of 50 seen open)."""
+    if expired is False:
+        return Liveness(posting_id, "alive", "refetch_ok", "Indeed: open")
+    return Liveness(
+        posting_id, "dead", "indeed_expired", "Indeed: expired" if expired else "Indeed: ad gone"
+    )
+
+
 def verdict_for_board_status(posting_id: int, status: str, host: str, posting_ref: str) -> Liveness:
     """Classify a watched board's stored row for a posting named by its own URL (T382).
 
@@ -901,7 +1008,10 @@ __all__ = [
     "Liveness",
     "UnknownLivenessVerdict",
     "verdict_for_failure",
+    "verdict_for_indeed_status",
+    "verdict_for_job_page",
     "verdict_for_linkedin_guest",
+    "verdict_for_moved_page",
     "verdict_for_status",
     "verdict_for_workday_cxs",
     "verdict_without_url",
