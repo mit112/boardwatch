@@ -91,13 +91,19 @@ def is_remote(remote_policy: str, locations: object) -> bool:
 
 def _pieces(location: str) -> list[str]:
     """The string cut into names. A hyphen between letters is part of a name ("Winston-Salem"),
-    unless a code stands beside one: "US-IA-Cedar Rapids"."""
+    unless a code stands beside one: "US-MA-ANDOVER-AN1 ~ 350 Lowell St". With no space at all,
+    "US-FL-Miami-Beach" may write one as a hyphen, so all that is no code is one name."""
     found: list[str] = []
-    for piece in _MARKS.split(_SILENT.sub("", location.lower())):
-        parts = [part.strip() for part in piece.split("-")]
-        whole = " ".join(" ".join(parts).split())
-        cut = whole not in POLICY_ONLY and not _CODES.isdisjoint(parts)
-        found += [_AROUND.sub("", name) for name in (parts if cut else [whole])]
+    for segment in _SILENT.sub("", location.lower()).split(","):
+        for piece in _MARKS.split(segment):
+            parts = [part.strip() for part in piece.split("-")]
+            whole = " ".join(" ".join(parts).split())
+            if whole in POLICY_ONLY or _CODES.isdisjoint(parts):
+                parts = [whole]
+            elif " " not in segment.strip():
+                codes = [part for part in parts if part in _CODES]
+                parts = [*codes, " ".join(part for part in parts if part not in _CODES)]
+            found += [_AROUND.sub("", part) for part in parts]
     return found
 
 

@@ -891,7 +891,8 @@ _THIS_JOB_IS = (
     r"\s+(?:is|was|has)\s+(?:now\s+|currently\s+|already\s+)?(?:been\s+)?"
 )
 _BY_NOW = r"(?:\s+(?:any\s?more|at\s+(?:this|the)\s+(?:time|moment)))?"
-_ENDS = r"\s*(?:$|[.!;:\u2026\u2013\u2014]|-(?!\w))"
+# A line's end is no end when the next one goes on in lower case ("applications / from agencies").
+_ENDS = r"\s*(?:$(?!\s*(?-i:[a-z]))|[.!;:\u2026\u2013\u2014]|-(?!\w))"
 # A line that OPENS with the statement, and a statement that ENDS there. "We accept applications
 # until the position is filled" is an open ad's sentence, and so is "This position is not open to
 # candidates requiring sponsorship". A closed job may go on ("has been filled, but"), and what is
