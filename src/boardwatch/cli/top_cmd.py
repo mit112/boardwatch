@@ -121,6 +121,7 @@ from boardwatch.store.lane_twins import (
     lane_postings,
     open_copies,
     proven_different,
+    text_copies,
 )
 from boardwatch.store.ledger_queries import live_dispositions, record_disposition
 from boardwatch.store.owner_holds import owner_holds
@@ -1831,6 +1832,12 @@ def _suppress_lane_copies(
     **A copy with no location joins by its text.** With no location on one side there is no
     `cross_host` key, so two lane rows with one company and one title are the same job when their
     bodies nearly coincide (`store/lane_twins.is_copy`). Lane rows only, on either side.
+
+    **Last, a copy under another employer name joins by its text too** (D-802,
+    `store/lane_twins.text_copies`): "HPE" on the board and "Hewlett Packard Enterprise | HPE" on a
+    lane, or one insurer's ad under three of its brands. It is held by an employer-board posting on
+    this slate, a higher-ranked lane copy on it, or, when never delivered itself, a delivered
+    posting that is still open.
     """
     if not visible:
         return visible, 0, set()
@@ -1889,6 +1896,9 @@ def _suppress_lane_copies(
         evidence = evidence_for(
             conn, {pid: (*twins.get(pid, ()), *copies[pid]) for pid in lanes}
         )
+        holding, _delivered = delivered_open_posting_ids(conn)
+        same_text = text_copies(conn, lanes, {*ids, *holding})
+    boards_here = set(ids) - lanes.keys()
     kept: list[RankedPosting] = []
     dropped: set[int] = set()
     hidden = 0
@@ -1926,6 +1936,14 @@ def _suppress_lane_copies(
                 held
                 for held in copies[pid]
                 if held in lane_kept and is_copy(evidence[pid], evidence[held])
+            ]
+        if not holders:
+            holders = [
+                held
+                for held in same_text.get(pid, ())
+                if held in boards_here
+                or held in lane_kept
+                or (held in holding and pid not in delivered_ids)
             ]
         if not holders:
             lane_kept.add(pid)
