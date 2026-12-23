@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Windows runs here rather than on every push (D-151). 07:00 UTC is ~03:00 ET.
+  # macOS and Windows run here rather than on every push (D-151, D-788). 07:00 UTC is ~03:00 ET.
   schedule:
     - cron: "0 7 * * *"
   workflow_dispatch:
@@ -80,8 +80,7 @@ jobs:
       #
       # Speed-only, so it fails SAFE: tools/ci_skip.py prints `true` only when every check holds,
       # and anything else — a crash, an API error, output that is not exactly `true` — runs the
-      # tests. macOS still runs on every push; the `ci` job accepts these skips only on a push
-      # whose plan said `true`.
+      # tests. The `ci` job accepts these skips only on a push whose plan said `true`.
       - if: ${{ github.event_name == 'push' }}
         uses: actions/checkout@v4
       - id: skip
@@ -168,13 +167,13 @@ jobs:
   # platform defaults follow the machine it runs on — hoisting it to a single Ubuntu job would
   # silently drop the macOS and Windows type-checking axes that exist today.
   #
-  # Consequence worth stating plainly: this change targets PULL REQUEST latency. Pushes and the
-  # nightly are still bounded by these full-suite jobs, and Windows remains the slowest of them.
-  #
-  # macOS stays on push: it is the platform boardwatch is actually run on.
+  # Both run nightly and on demand only. macOS left the push path because GitHub often has no
+  # machine for it: it gives up after 15 minutes, and one job that never started fails the whole
+  # run, whatever a retry then does (D-788). So a red `main` said nothing about the code. A night
+  # when macOS never starts fails that night's run, and `nightly-watch` names the jobs.
   test-macos:
     name: test (${{ matrix.python }}, macos-latest)
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
@@ -191,29 +190,14 @@ jobs:
       - run: uv run mypy --strict src tools
       - run: uv run pytest -n auto --dist worksteal --no-cov
 
-  # GitHub gives up on a macOS job that waited 15 minutes for a machine, and reports the job group
-  # as `abandoned` (D-781). That failed 19 of 96 runs in December 2026 with no code at fault. This
-  # asks once more. It runs all three versions, not only the missing ones, because `abandoned`
-  # also hides a real failure beside it. `!cancelled()` lets it start after a failed dependency.
-  test-macos-retry:
-    name: retry (${{ matrix.python }}, macos-latest)
-    needs: test-macos
-    if: ${{ !cancelled() && needs.test-macos.result == 'abandoned' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.11", "3.12", "3.13"]
-    runs-on: macos-latest
-    steps: *full-suite
-
   # Windows is OFF the per-push path (D-151): it is the slowest job by far, so it set the
   # wall clock of every push while serving no current user. It runs nightly and on demand
   # instead, which caps a Windows regression at ~24h of drift rather than the ~180 commits
   # that accumulated ~130 failures in D-145. Do NOT drop it entirely — that is the rot this
   # cadence exists to prevent, and re-greening it is expensive.
   #
-  # Its own job, not a row of the macOS matrix: a macOS job that never started would report the
-  # whole group as `abandoned`, and the retry would then pass over a Windows failure.
+  # Its own job, not a row of the macOS matrix: a macOS job that never started reports its whole
+  # group as `abandoned`, which would hide what Windows did.
   test-windows:
     name: test (${{ matrix.python }}, windows-latest)
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
@@ -477,7 +461,6 @@ jobs:
       - plan
       - test-ubuntu
       - test-macos
-      - test-macos-retry
       - test-windows
       - lint
       - type
@@ -504,19 +487,11 @@ jobs:
           results = {name: body["result"] for name, body in json.loads(os.environ["RESULTS"]).items()}
           event = os.environ["EVENT"]
 
-          # macOS does not run on pull_request, and Windows runs only nightly and on demand, by
-          # design (D-151 and the jobs' own comments). Everything else must run on every event.
+          # macOS and Windows run only nightly and on demand, by design (D-151, D-788 and the
+          # jobs' own comments). Everything else must run on every event.
           expected_skipped = set()
-          if event == "pull_request":
-              expected_skipped |= {"test-macos"}
           if event in ("pull_request", "push"):
-              expected_skipped |= {"test-windows"}
-          # A macOS job GitHub never gave a machine is not a pass: its retry must then succeed.
-          # In every other case the retry must not have run.
-          if event != "pull_request" and results["test-macos"] == "abandoned":
-              del results["test-macos"]
-          else:
-              expected_skipped |= {"test-macos-retry"}
+              expected_skipped |= {"test-macos", "test-windows"}
           # A push whose plan found a green PR run on the same tree skips the Ubuntu shards and the
           # two jobs that read their artifacts (tools/ci_skip.py). Only then, and only as skips.
           if event == "push" and os.environ["SKIP_UBUNTU_TESTS"] == "true":
@@ -539,11 +514,11 @@ jobs:
           print(f"All {len(results)} gates passed for {event}.")
           PY
 
-  # The nightly is the ONLY build whose matrix contains Windows (D-151), and for three consecutive
-  # days nothing read its result — so a deliberate CADENCE decision had quietly become an unnoticed
+  # The nightly is the ONLY build whose matrix contains macOS and Windows (D-151, D-788), and for
+  # three consecutive days nothing read its result — so a deliberate CADENCE decision had quietly become an unnoticed
   # COVERAGE decision (D-211/D-212). This job is what reads it. Without a consumer, "CI is green"
-  # kept meaning the push matrix, which by construction contains zero Windows jobs and can
-  # never be evidence about them.
+  # kept meaning the push matrix, which by construction contains zero macOS and zero Windows jobs
+  # and can never be evidence about them.
   #
   # It depends on `ci` rather than on the individual jobs, for two reasons: `ci` already names
   # every gate, so this cannot drift out of date when a job is added; and because this job reads
@@ -576,9 +551,16 @@ jobs:
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               owner, repo, run_id: context.runId, per_page: 100,
             });
+
+            // A job GitHub never gave a machine is `cancelled` with no steps. It did not fail, but it
+            // did not pass either, so it is listed with the failures and says which it was. This job
+            // is itself in the list, still running, so its conclusion is null.
             const failed = jobs
-              .filter((job) => job.conclusion === 'failure')
-              .map((job) => job.name)
+              .filter((job) => job.conclusion && !['success', 'skipped'].includes(job.conclusion))
+              .map((job) => {
+                const neverStarted = job.conclusion === 'cancelled' && !job.steps?.length;
+                return `\`${job.name}\`: ${neverStarted ? 'never started, not tested' : job.conclusion}`;
+              })
               .sort();
 
             const issues = await github.paginate(github.rest.issues.listForRepo, {
@@ -603,16 +585,15 @@ jobs:
 
             const body = [
               marker,
-              '## The nightly build is failing',
+              '## The nightly build did not pass',
               '',
               `Run: ${runUrl} (commit \`${context.sha.slice(0, 7)}\`)`,
               '',
-              'Failed jobs:',
-              ...failed.map((name) => `- \`${name}\``),
+              'Jobs that did not pass:',
+              ...failed.map((line) => `- ${line}`),
               '',
-              '**A pull request run cannot see this.** `ci.yml` runs macOS only for `push`,',
-              '`schedule` and `workflow_dispatch`, and Windows only for the latter two (D-151),',
-              'so a PR carries zero macOS and zero Windows jobs. Reproduce on demand with',
+              '**A pull request or push run cannot see this.** `ci.yml` runs macOS and Windows only',
+              'for `schedule` and `workflow_dispatch` (D-151, D-788). Reproduce on demand with',
               '`gh workflow run ci.yml --ref main` — budget ~1h05m for a Windows job.',
             ].join('\n');
 
