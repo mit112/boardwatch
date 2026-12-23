@@ -18,6 +18,7 @@ import { OneJob } from "../components/jobs/OneJob";
 import { Sleeve } from "../components/jobs/Sleeve";
 import { useAppliedToday } from "../hooks/useAppliedToday";
 import { useHashRoute } from "../hooks/useHashRoute";
+import { useHour } from "../hooks/useHour";
 import { useHue } from "../hooks/useHue";
 import { useJobDetail } from "../hooks/useJobDetail";
 import { useQueueData } from "../hooks/useQueueData";
@@ -33,6 +34,7 @@ import { openForm, readyForms } from "../lib/openForm";
 import {
   POOLS,
   after,
+  aged,
   arrange,
   jobsOf,
   jumpTo,
@@ -82,11 +84,13 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
 
   const queue = useQueueData();
   const { data, loadError, removed, newCount, refetch } = queue;
+  const hour = useHour();
   const { today, noteRecorded } = useAppliedToday(queue.tokenNonce);
 
   /* ---------------------------------------------------------------- the jobs, and the one shown */
 
-  const every = useMemo(() => (data === null ? [] : jobsOf(data, new Date())), [data]);
+  const listed = useMemo(() => (data === null ? [] : jobsOf(data, new Date())), [data]);
+  const every = useMemo(() => aged(listed, hour), [listed, hour]);
   const open = useMemo(() => every.filter((job) => !removed.has(job.id)), [every, removed]);
   const [decidedKinds, setDecidedKinds] = useState(() => readDecided(Date.now()));
   const ask: Ask = useMemo(
@@ -278,7 +282,8 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
     moveJobs(moving, {
       kind: "skipped",
       write: () => skipMany(moving.map((entry) => entry.row.job_id)).then((response) => response.skipped ?? []),
-      inverse: unskipMany,
+      // A server older than the page names no failure.
+      inverse: (ids) => unskipMany(ids).then((response) => response.failed ?? []),
       done,
     });
   const allByHand = (entries: readonly Job[]): boolean => entries.length > 0 && entries.every((entry) => entry.home === "hand");
@@ -290,7 +295,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
     return moveJobs(moving, {
       kind: "moved",
       write: () => (out ? unmanualMany : manualMany)(ids).then((response) => response.manual ?? []),
-      inverse: out ? manualMany : unmanualMany,
+      inverse: (back) => (out ? manualMany : unmanualMany)(back).then((response) => response.failed ?? []),
       done: (count) => (out ? `Moved ${countOf(count)} out of Apply by hand` : `Moved ${countOf(count)} to Apply by hand`),
     });
   };
@@ -299,7 +304,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
     moveJobs([target], {
       kind: "moved",
       write: () => (mark ? markNotSenior : unmarkNotSenior)(id).then(() => [jobKey]),
-      inverse: () => (mark ? unmarkNotSenior : markNotSenior)(id),
+      inverse: () => (mark ? unmarkNotSenior : markNotSenior)(id).then(() => []),
       done: () => (mark ? `Not above your level: ${name}` : `Back to Senior roles: ${name}`),
     });
   };

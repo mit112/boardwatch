@@ -125,6 +125,25 @@ test("skipping, putting off and several at once, with the server agreeing each t
   await expect(page.getByRole("checkbox")).toHaveCount(5);
 });
 
+test("Undo of several leaves out a job applied to in another window since, and names it", async ({ page, viewer }) => {
+  await openJobs(page, viewer);
+  const { rows } = await api<{ rows: { posting_id: number; title: string }[] }>(page, viewer, "/api/queue");
+  const backend = rows.find((row) => row.title === "Backend Engineer")?.posting_id ?? 0;
+  await page.getByRole("button", { name: "See all", exact: true }).click();
+  await page.getByRole("checkbox", { name: /^Pick Platform Engineer/ }).check();
+  await page.getByRole("checkbox", { name: /^Pick Data Engineer/ }).click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "Skip 4 jobs" }).click();
+  await expect.poll(() => queued(page, viewer)).toEqual(["ML Engineer"]);
+  const elsewhere = await page.request.post(`${viewer.origin}/api/queue/${String(backend)}/applied`, {
+    headers: { Authorization: `Bearer ${viewer.token}`, Origin: viewer.origin },
+  });
+  expect(elsewhere.ok()).toBe(true);
+  await page.getByRole("button", { name: "Undo" }).last().click();
+  await expect(page.getByText("Could not bring back 1 job, decided elsewhere or closed since: Backend Engineer.")).toBeVisible();
+  expect(await queued(page, viewer)).toEqual(APPLY.filter((name) => name !== "Backend Engineer"));
+  await expect(page.getByRole("checkbox")).toHaveCount(4);
+});
+
 test("a session in any mix holds exactly what it says, over a reload too", async ({ page, viewer }) => {
   const pay = (high: number) => ({ pay: { low: 50_000, high, period: "year", sign: "$" } });
   await alter(page, (name) =>

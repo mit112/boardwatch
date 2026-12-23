@@ -3838,7 +3838,8 @@ def test_every_queue_timestamp_carries_an_explicit_utc_offset(live: Live, engine
 
     payload = call(live, "/api/queue", bearer=live.token).json()
 
-    stamps = [payload["counts"]["last_run_finished"], payload["rows"][0]["first_seen"]]
+    row = payload["rows"][0]
+    stamps = [payload["counts"]["last_run_finished"], row["first_seen"], row["posted_at"]]
     assert all(stamp is not None for stamp in stamps), payload["counts"]
     for stamp in stamps:
         assert stamp.endswith("+00:00"), stamp
@@ -3846,6 +3847,8 @@ def test_every_queue_timestamp_carries_an_explicit_utc_offset(live: Live, engine
     # The instant is unchanged: the offset is attached to the stored naive value, never shifted.
     assert datetime.fromisoformat(payload["counts"]["last_run_finished"]) == NOW.replace(tzinfo=UTC)
     assert datetime.fromisoformat(payload["rows"][0]["first_seen"]) == NOW.replace(tzinfo=UTC)
+    posted = (NOW - timedelta(days=3)).replace(tzinfo=UTC)  # as `_posting` stores it
+    assert datetime.fromisoformat(row["posted_at"]) == posted
 
 
 def test_every_run_timestamp_carries_an_explicit_utc_offset(live: Live, engine: Engine) -> None:

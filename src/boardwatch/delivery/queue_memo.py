@@ -103,13 +103,22 @@ class QueueMemo:
             return answer
 
 
-def keep_queue_warm(memo: QueueMemo, *, sleep: Callable[[float], object] = time.sleep) -> None:
+def keep_queue_warm(
+    memo: QueueMemo,
+    *,
+    sleep: Callable[[float], object] = time.sleep,
+    first_built: Callable[[], object] = lambda: None,
+) -> None:
     """Build the answer now, then again each time its inputs have changed and gone quiet.
 
     Runs for the life of the viewer, on a daemon thread. A failure is dropped: the request that
     meets the same one answers it by name, and this only ever saves that request time.
+
+    `first_built` is called once, after the first build, whether it worked or not: the start-up work
+    that would slow that build waits for it.
     """
     seen: Stamp | None = None
+    first = True
     while True:
         try:
             stamp, _settled = memo.stamp()
@@ -118,4 +127,7 @@ def keep_queue_warm(memo: QueueMemo, *, sleep: Callable[[float], object] = time.
             seen = stamp
         except Exception:  # noqa: BLE001 - see the docstring
             pass
+        if first:
+            first = False
+            first_built()
         sleep(WARM_INTERVAL_S)

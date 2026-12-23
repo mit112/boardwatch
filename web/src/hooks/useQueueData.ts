@@ -67,18 +67,27 @@ export function useQueueData(): QueueData {
     setRemoved(new Map());
   }, []);
 
+  /** Read the lists until an answer may be believed. `live` says whether anybody still waits for it. */
+  const read = useCallback(
+    (live: () => boolean): Promise<void> => {
+      const once = (): Promise<void> =>
+        ask().then(({ response, good }) => {
+          if (!live()) return;
+          if (good()) adopt(response);
+          else if (pending.current > 0) wanted.current = true; // the write under way asks when it lands
+          else return once();
+        });
+      return once();
+    },
+    [ask, adopt],
+  );
+
   /* The jobs may land in another list, and only the server knows which, so the queue is read again. */
   const refetch = useCallback(() => {
-    const read = (): Promise<void> =>
-      ask().then(({ response, good }) => {
-        if (good()) adopt(response);
-        else if (pending.current > 0) wanted.current = true; // the write under way asks when it lands
-        else return read();
-      });
-    void read().catch(() => {
+    void read(() => true).catch(() => {
       /* The write landed; the jobs stay hidden until the next read. */
     });
-  }, [ask, adopt]);
+  }, [read]);
 
   const startWrite = useCallback(() => {
     pending.current += 1;
@@ -110,19 +119,13 @@ export function useQueueData(): QueueData {
 
   useEffect(() => {
     let live = true;
-    void ask()
-      .then(({ response }) => {
-        if (!live) return;
-        setLoadError(null);
-        adopt(response);
-      })
-      .catch((caught: unknown) => {
-        if (live) setLoadError(errorMessage(caught, "Could not load the queue."));
-      });
+    void read(() => live).catch((caught: unknown) => {
+      if (live) setLoadError(errorMessage(caught, "Could not load the queue."));
+    });
     return () => {
       live = false;
     };
-  }, [ask, adopt, tokenNonce]);
+  }, [read, tokenNonce]);
 
   /* The poll never changes the list. It counts what is new, and the reader decides when to see it. */
   useEffect(() => {

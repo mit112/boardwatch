@@ -148,6 +148,8 @@ export interface QueueRow {
   remote_policy: string | null;
   /** From the nullable `postings.posted_at`. `null` renders as an em dash, NEVER as `0d`. */
   posted_days: number | null;
+  /** When it was posted. Absent from a server older than the page. */
+  posted_at?: string | null;
   first_seen: string;
   status: PostingStatus;
   verdict: Verdict | null;

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { QueueRow } from "../api/types";
+import { TOKEN_EVENT } from "../api/token";
 import { serveJobs, type JobsServer } from "../test/jobsServer";
 import { appliedResponse, queueRow } from "../test/rows";
 
@@ -391,6 +392,58 @@ describe("the session is what comes up", () => {
     await pass(8_000);
     expect(left()).toBe(3);
     expect(title()).toBe("B job");
+  });
+
+  it("nor does the answer a new credential asked for before it", async () => {
+    const { server } = await openOn(["A", "B", "C"].map((name) => queueRow({ title: `${name} job` })));
+    server.wait = (call) => (call === "read" ? 3_000 : 10);
+    window.dispatchEvent(new Event(TOKEN_EVENT)); // asked now, answered in 3 s
+    await press("s");
+    await pass(8_000);
+    expect(left()).toBe(2);
+    expect(title()).toBe("B job");
+  });
+
+  it("time alone moves no job and swaps no copy, and a job too old for the session leaves it", async () => {
+    // Read at 15:00 on the 21st. The older copy turns 2 days old at 16:00, the newer one at 20:00.
+    const at = (text: string, days: number) => ({ posted_days: days, posted_at: new Date(text).toISOString() });
+    const copies = [
+      queueRow({ company: "Acme", title: "Engineer", locations: ["Austin, Texas"], ...at("2026-12-19T16:00:00", 1) }),
+      queueRow({ company: "Acme", title: "Engineer", locations: ["Austin, Texas"], ...at("2026-12-19T20:00:00", 1) }),
+    ];
+    const other = queueRow({ company: "Bolt", title: "Designer", ...at("2026-12-19T21:00:00", 1) });
+    const { byId } = await openOn([...copies, other]);
+    await filters();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Newest first/ })[0] as HTMLElement);
+    await press("Escape");
+    const before = queueOnScreen(byId).map((row) => row.posting_id);
+    expect(before).toEqual([copies[0]?.posting_id, other.posting_id]);
+    await pass(2 * 3_600_000); // 17:00
+    expect(queueOnScreen(byId).map((row) => row.posting_id)).toEqual(before);
+    await filters();
+    slot("found");
+    fireEvent.click(screen.getByRole("button", { name: /^Since yesterday/ }));
+    await press("Escape");
+    expect(queueOnScreen(byId).map((row) => row.posting_id)).toEqual([copies[1]?.posting_id, other.posting_id]);
+    await pass(4 * 3_600_000); // 21:00
+    expect(queueOnScreen(byId)).toEqual([]);
+  });
+
+  it("a tab left open counts the days as the server does, and a job is never younger after a reload", async () => {
+    // Posted at 9:00 on the 18th, and it is 15:00 on the 21st: the third period of 24 hours is over.
+    await openOn([
+      queueRow({ title: "Posted", posted_days: 3, posted_at: new Date("2026-12-18T09:00:00").toISOString(), first_seen: daysAgo(3) }),
+      queueRow({ title: "Found", posted_days: null, first_seen: daysAgo(0) }),
+    ]);
+    const said = () => document.body.textContent;
+    expect(said()).toContain("Posted 3 days ago");
+    await pass(10 * 3_600_000); // 1:00 on the 22nd: another date, not yet another 24 hours
+    expect(said()).toContain("Posted 3 days ago");
+    await pass(9 * 3_600_000); // 10:00 on the 22nd
+    expect(said()).toContain("Posted 4 days ago");
+    await pass(DAY);
+    await press("j");
+    expect(said()).toContain("Found 2 days ago");
   });
 });
 

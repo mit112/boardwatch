@@ -51,6 +51,10 @@ describe("where a job is", () => {
     expect(key("Austin, TX")).toBe(key("Austin, Texas, United States"));
     expect(key("Austin, TX", "Dallas, TX")).toBe(key("Dallas, Texas", "Austin, Texas"));
     expect(key("Austin, TX")).not.toBe(key("Dallas, TX"));
+    expect(key("San Francisco")).toBe(key("San Francisco, CA"));
+    expect(key("San Francisco, United States")).toBe(key("San Francisco, California"));
+    expect(key("San Francisco")).not.toBe(key("Palo Alto"));
+    expect(key("San Jose, Costa Rica")).not.toBe(key("San Jose, CA"));
     expect(key("Charleston, West Virginia")).not.toBe(key("Charleston, Virginia"));
   });
 });

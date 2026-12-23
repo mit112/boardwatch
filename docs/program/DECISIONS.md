@@ -828,6 +828,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-796 | DECISIONS.md | New jobs come first on the page, in the slate, at the cut and in the backlog judge; the older cleared ones have a list of their own (owner, T489, amends D-778) |
 | D-797 | DECISIONS.md | A master's counts as two years where an ad accepts a combination of education and experience; degree items that state their own years are routes without an OR (owner, T483, T482, extends D-790) |
 | D-798 | DECISIONS.md | A hiring.cafe hit is keyed on the board its own fields name when its link names none; a lane that finds 50 jobs and keeps none is an alert (T492) |
+| D-799 | DECISIONS.md | No startups filter: the lists that may be used find 4% of the apply list's employers; a city printed alone is the same place as the city with its state (T478, T457) |
 
 ---
 
@@ -39074,3 +39075,22 @@ to be. Every hit was therefore keyed on the lane's placeholder provider, and cou
 13 of 120 runs, with at most 26 to try, and no other lane found fewer than 50 on any run. The alert would have fired on the 13 hiring.cafe runs and on nothing else. The rules identity does not move.
 
 **Alternatives.** Following the click-through (refused, above). Taking the lane out of the armed set: only if the fields go too. `workable` from the fields: refused, its hits carry a UUID and a Workable job is keyed on its shortcode; 2 of the 123. Counting `not_attemptable` in `is_silent_outage`: refused, D-397 took it out because it cried wolf.
+
+## D-799 — No startups filter: the lists that may be used find 4% of the apply list's employers; a city printed alone is the same place as the city with its state (T478, T457)
+
+**Context.** The owner asked for a startups filter "in the future" (2026-12-21), and wants filters he can fully trust. T478 asked for a list with a licence that allows it, and for its count before any code. T457 held five findings of the one-job screen's review.
+
+**Choice.**
+- **The startups filter is parked.** Measured 2026-12-23 on the live apply list, 915 employer names, matched exactly as `sponsors.json` is. Wikidata (CC0), founded 2016 or later: 22, with Cisco, Stellantis and Trane among them, because a merger or a spin-off has a new founding date. SBIR awards since 2016
+  (public): 19. Together 40, or 4%. Such a filter would hide 96% of the employers as "not known".
+- **The YC directory is not used.** Its terms of use forbid scraping and copying ("data mining, robots, scraping or similar"), and the `yc-oss` mirror of it states no licence. The group the screen has, jobs posted on Y Combinator's own site, reads the job's link and stays.
+- **A city printed alone gets its state in `placeKey`,** from the short list of cities the place filter already reads one way. So a repeat is folded when one copy says "San Francisco" and the other "San Francisco, CA". Two cities of one state stay two places (D-782).
+- **Undo of several jobs believes the server's answer:** a job it names in `failed` stays away and is named to the reader. `already` counts as back.
+- **A job's age moves on by the hour in an open tab,** counted from `posted_at` in whole periods of 24 hours, as the server counts `posted_days`. Adding calendar days to the server's count was built first and refused by the review: a job
+  became a day older at midnight and younger again after a reload. The order stays as it was when the list was read, so time alone moves no job and swaps
+  no copy (the review's second finding). A job that grows too old for the date the session asks for leaves it: the filter must stay true. The job on screen stays on screen.
+- **The folder sync at start-up waits for the first job list.** On fresh clones of the live store, two of each: 24.7 and 24.1 s with both at once, 21.0 and 21.1 s one after the other. The rest is cold disk reads (15 s with nothing else running, 5 s warm); the résumé parse is under 2 s of it.
+
+**Alternatives.** The SEC's Form D filings: public domain and the most promising, but not measured, because sec.gov refuses an automated client that names no contact address; no address was sent and no other client was imitated. Reading the list again at midnight: it would move jobs under the reader.
+
+**Consequence.** A kind of job decided before this change under a bare city name is kept under the old key, so a repost of it can come up once more. A company list stays out of the code (rule R8).

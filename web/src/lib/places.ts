@@ -30,6 +30,9 @@ const CITIES: Record<string, string> = {
   "palo alto": "California", "mountain view": "California", cupertino: "California", seattle: "Washington",
   chicago: "Illinois", austin: "Texas", boston: "Massachusetts", nyc: "New York", "new york city": "New York",
 };
+/** The parts of a place, each without its ZIP code: "MA 02139" and "Michigan 48226" name their state. */
+const partsOf = (text: string): string[] =>
+  text.split(/[,;/|·()\-–]/).map((part) => part.trim().replace(/\s+\d{5}$/, ""));
 const DC = /washington,?\s*d\.?\s?c\b/i;
 
 type Placed = Pick<QueueRow, "locations" | "location" | "remote_policy">;
@@ -48,9 +51,7 @@ export function placesOf(row: Placed): string[] {
     if (/remote/i.test(text)) out.add(REMOTE);
     const isDc = DC.test(text);
     if (isDc) out.add("District of Columbia");
-    for (const part of text.split(/[,;/|·()\-–]/)) {
-      // "MA 02139" and "Michigan 48226" name their state.
-      const bit = part.trim().replace(/\s+\d{5}$/, "");
+    for (const bit of partsOf(text)) {
       const state = BY_LOWER.get(bit.toLowerCase()) ?? NAME_OF.get(bit) ?? CITIES[bit.toLowerCase()];
       if (state !== undefined && !(isDc && state === "Washington")) out.add(state);
     }
@@ -64,11 +65,16 @@ const STATE_WORDS = Object.entries(STATES)
   .sort((a, b) => b[0].length - a[0].length)
   .map(([name, code]) => [new RegExp(`\\b${name.toLowerCase()}\\b`, "g"), code.toLowerCase()] as const);
 
-/** One string for the set of places, the same for "Austin, TX" and "Austin, Texas, United States". */
+/** One string for the set of places, the same for "Austin, TX", "Austin, Texas, United States" and "Austin". */
 export function placeKey(row: Placed): string {
   const keys = placeTexts(row).map((text) => {
     let plain = text.toLowerCase().replace(COUNTRY, " ");
     for (const [name, code] of STATE_WORDS) plain = plain.replace(name, code);
+    // A city that is printed alone gets its state; where the state is there too, this adds nothing.
+    for (const bit of partsOf(text)) {
+      const state = CITIES[bit.toLowerCase()];
+      if (state !== undefined) plain += ` ${(STATES[state] ?? "").toLowerCase()}`;
+    }
     return [...new Set(plain.replace(/[^\p{L}]+/gu, " ").trim().split(" "))].sort().join(" ");
   });
   return [...new Set(keys)].sort().join("|");
