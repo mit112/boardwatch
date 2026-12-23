@@ -33,7 +33,7 @@ from sqlalchemy import Connection, select
 
 from boardwatch.core.normalize import normalize_company
 from boardwatch.providers.registry import PROVIDER_NAMES
-from boardwatch.rank.same_place import shares_city
+from boardwatch.rank.same_place import same_city
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.tables import companies, postings
 
@@ -77,6 +77,6 @@ def shared_ad_posting_ids(conn: Connection, posting_ids: Collection[int]) -> set
     return {
         posting_id
         for posting_id, (text, place) in leads.items()
-        if len({name for name, other in crowded.get(text, ()) if shares_city(place, other)})
+        if len({name for name, other in crowded.get(text, ()) if same_city(place, other)})
         >= MIN_EMPLOYERS
     }

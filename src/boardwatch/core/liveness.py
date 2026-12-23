@@ -112,7 +112,7 @@ not-found page an unknown id is redirected to.
 **An ordinary careers page is read for its own answer too (D-800).** Read by status alone, a page
 that says "this position has been filled" with a 200 was `alive` and cleared earned strikes. Of 867
 pages behind the standing leads (2026-12-23), the four rules in `verdict_for_job_page` and
-`verdict_for_moved_page` found 44 dead that the status alone served; a browser showed none of them
+`verdict_for_moved_page` found 43 dead that the status alone served; a browser showed none of them
 as an open job. A page that carries `JobPosting` data is open whatever its words
 are: 22 open pages held a "has been filled" line in their template. Phenom sites hold it with no
 data in the raw page, so their words are never read; they answer a closed job 410.
@@ -886,21 +886,29 @@ def verdict_for_marked_page(
 
 
 _JOB = r"(?:job|position|posting|role|requisition|opening|vacancy|opportunity|listing)"
+_THIS_JOB_IS = (
+    rf"(?:this|the|that)\s+(?:\w+\s+){{0,2}}{_JOB}(?:\s+(?:you|that|which)\b[^.!?\n]{{1,50}}?)?"
+    r"\s+(?:is|was|has)\s+(?:now\s+|currently\s+|already\s+)?(?:been\s+)?"
+)
+_BY_NOW = r"(?:\s+(?:any\s?more|at\s+(?:this|the)\s+(?:time|moment)))?"
+_ENDS = r"\s*(?:$|[.!;:\u2026\u2013\u2014]|-(?!\w))"
 # A line that OPENS with the statement, and a statement that ENDS there. "We accept applications
 # until the position is filled" is an open ad's sentence, and so is "This position is not open to
-# candidates requiring sponsorship".
+# candidates requiring sponsorship". A closed job may go on ("has been filled, but"), and what is
+# only "not available" or "accepting applications" may not: "or resumes from agencies" follows.
 _SAYS_CLOSED = re.compile(
     rf"""(?imx)^\W*
     (?:(?:we\s+are|we.re)?\s*(?:sorry|unfortunately)\b[\s,.!:;\u2026-]*(?:but\s+)?)?
     (?:
-      (?:this|the|that)\s+(?:\w+\s+){{0,2}}{_JOB}(?:\s+(?:you|that|which)\b[^.!?\n]{{1,50}}?)?
-      \s+(?:is|was|has)\s+(?:now\s+|currently\s+|already\s+)?(?:been\s+)?
-      (?:no\s+longer\s+(?:available|open|active|accepting|posted)|not\s+(?:currently\s+)?
-         (?:available|open|accepting)|unavailable|filled|closed|expired|removed|inactive)
-    | (?:we\s+are\s+|we.re\s+)?no\s+longer\s+accepting\s+applications
-    )\b
-    (?=\s*(?:$|[.!,;:\u2026\u2013\u2014-]|(?:applications|and|or|please|any\s?more|anymore)\b
-        |at\s+(?:this|the)\s+(?:time|moment)\b))"""
+      {_THIS_JOB_IS}
+      (?:no\s+longer\s+(?:available|open|active|posted)
+         |unavailable|filled|closed|expired|removed|inactive){_BY_NOW}\b
+      (?={_ENDS}|\s*(?:,|(?:and|or|please)\b))
+    | (?:{_THIS_JOB_IS}(?:no\s+longer\s+accepting(?:\s+applications)?
+         |not\s+(?:currently\s+)?(?:available|open|accepting(?:\s+applications)?))
+       |(?:we\s+are\s+|we.re\s+)?no\s+longer\s+accepting\s+applications){_BY_NOW}\b
+      (?={_ENDS})
+    )"""
 )
 _NOT_FOUND_PATH = re.compile(
     r"(?i)(?:^|[/_-])(?:job|page|posting|position)?[-_]?not[-_]?(?:found|available)(?:$|[/._-])"
@@ -911,21 +919,41 @@ _JOB_DATA = re.compile(rb"""["']JobPosting["']|schema\.org/JobPosting""")
 # On a Phenom page the closed sentence is in the template of every job, open ones included.
 _PHENOM = b"phApp"
 _ID_TOKEN = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d+")
+_NOT_ALNUM = re.compile(r"[\W_]+")
+# The last part of an address that lists jobs. None at all, or a language, is a front page.
+_LIST_PAGE = re.compile(
+    r"(?:[a-z]{2}(?:[-_][a-z]{2})?|(?:[a-z_-]*[_-])?(?:jobs?|careers?|postings?|openings?"
+    r"|positions?|opportunities|vacancies|employment|search))?"
+)
 
 
 def _bare(host: str | None) -> str:
     return (host or "").lower().removeprefix("www.")
 
 
+def _numbers(text: str) -> set[str]:
+    return {token.lstrip("0") for token in _ID_TOKEN.findall(text)}
+
+
 def _sent_up(asked_url: str, final_url: str) -> bool:
-    """Whether the site answered a job's address with a page above it: `/jobs/123` with `/jobs`.
-    Not when the job's own number is still in the address (`/jobs?id=123` shows the job)."""
-    asked, final = urlsplit(asked_url), urlsplit(final_url)
-    was, now = asked.path.rstrip("/").lower(), final.path.rstrip("/").lower()
+    """Whether the site answered a job's address with the list above it: `/jobs/123` with `/jobs`.
+    Only an address known to be a list counts, because `/jobs/123/engineer` is shortened to the
+    job's own `/jobs/123`; and not when what the address adds names a job: a long number, the job's
+    own number (`/jobs?id=0123`) or its own words (`/careers?job=Software+Engineer`)."""
+    asked, final = urlsplit(asked_url.lower()), urlsplit(final_url.lower())
+    was, now = asked.path.rstrip("/"), final.path.rstrip("/")
     if _bare(asked.hostname) != _bare(final.hostname) or not was.startswith(now + "/"):
         return False
-    kept = _ID_TOKEN.findall(f"{final.query}#{final.fragment}".lower())
-    return not set(kept) & set(_ID_TOKEN.findall(f"{asked.path}?{asked.query}".lower()))
+    if not _LIST_PAGE.fullmatch(now.rpartition("/")[2]):
+        return False
+    added = unquote(f"{final.query}#{final.fragment}")
+    numbers = _numbers(added)
+    if any(len(number) > 3 for number in numbers) or numbers & _numbers(
+        f"{asked.path}?{asked.query}"
+    ):
+        return False
+    dropped = (_NOT_ALNUM.sub("", unquote(part)) for part in was[len(now) :].split("/"))
+    return not any(part and part in _NOT_ALNUM.sub("", added) for part in dropped)
 
 
 def verdict_for_job_page(
@@ -942,8 +970,10 @@ def verdict_for_job_page(
         return Liveness(posting_id=posting_id, verdict="dead", signal=signal, detail=detail)
 
     if final_url and final_url != asked_url:
-        final = urlsplit(final_url)
-        if _NOT_FOUND_PATH.search(final.path) or _NOT_FOUND_QUERY.search(final.query):
+        asked, final = urlsplit(asked_url), urlsplit(final_url)
+        # Not when the job's own address reads so: one job's number is 404 (`/careers/404`).
+        lost = _NOT_FOUND_PATH.search(final.path) and not _NOT_FOUND_PATH.search(asked.path)
+        if lost or _NOT_FOUND_QUERY.search(final.query):
             return dead("page_not_found_url", f"sent to {final_url}")
         if _sent_up(asked_url, final_url):
             return dead("page_sent_to_list", f"sent to {final_url}")

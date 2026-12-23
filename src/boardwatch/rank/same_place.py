@@ -3,26 +3,35 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from boardwatch.core.normalize import canonical_location
-from boardwatch.rank.location_data import US_COUNTRY_SEGMENTS, US_STATE_ABBREVS, US_STATE_NAMES
+from boardwatch.rank.location_data import (
+    NON_US_COUNTRIES,
+    POLICY_ONLY,
+    US_COUNTRY_SEGMENTS,
+    US_STATE_ABBREVS,
+    US_STATE_NAME_TO_ABBREV,
+    US_STATE_NAMES,
+)
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]")
 _WS = re.compile(r"\s+")
 _REMOTE = re.compile(r"\bremote\b")
 _NOT_A_CITY = US_COUNTRY_SEGMENTS | US_STATE_ABBREVS | {"remote", ""}
 
-
-# A city inside a longer name is another city: "Kansas City" is not "North Kansas City", "York" is
-# not "New York", and "Palm Beach" is not "Palm Beach Gardens".
-_NOT_AFTER = "".join(
-    rf"(?<!\b{word} )" for word in (
-        "north", "south", "east", "west", "new", "old", "upper", "lower", "fort", "port", "lake",
-        "mount", "saint", "st", "san", "santa", "el", "los", "las", "little", "grand",
-    )
-)
-_NOT_BEFORE = (
-    r"(?! (?:park|gardens|beach|heights|hills|springs|falls|village|valley|grove|shores|harbor)\b)"
+# Every mark ends a name, but a space, a dot, an apostrophe and a hyphen between two letters.
+_MARKS = re.compile(r"(?:[^\w\s.'\u2019-]|[\d_]|(?<![^\W\d_])-|-(?![^\W\d_]))+")
+_SILENT = re.compile(r"[.'\u2019]")
+# What a name for a city with its surroundings adds to the city's own: "Greater Houston".
+_AROUND = re.compile(r"^greater | (?:bay |metro |metropolitan )?area$")
+_NEW_YORK = frozenset({"new york city", "nyc"})
+_STATES = US_STATE_NAME_TO_ABBREV | {"puerto rico": "pr"}
+_ABBREVS = frozenset(_STATES.values())
+_CODES = _ABBREVS | US_COUNTRY_SEGMENTS
+# "Irving Texas United States", with no mark between the city and its state.
+_UNMARKED = re.compile(
+    rf"(.+?) ({'|'.join([*_STATES, *_ABBREVS])})(?: (?:us|usa|united states))?"
 )
 
 
@@ -58,7 +67,7 @@ def shares_city(lane_locations: object, board_locations: object) -> bool:
         if city in _NOT_A_CITY or (len(segments) == 1 and city in US_STATE_NAMES):
             continue
         state = segments[1] if len(segments) > 1 and segments[1] in US_STATE_ABBREVS else None
-        pattern = re.compile(rf"{_NOT_AFTER}\b{re.escape(_words(city))}\b{_NOT_BEFORE}")
+        pattern = re.compile(rf"\b{re.escape(_words(city))}\b")
         if not _words(city):
             continue
         for other in board:
@@ -80,20 +89,69 @@ def is_remote(remote_policy: str, locations: object) -> bool:
     )
 
 
-def names_a_city(locations: object) -> bool:
-    """Whether any location names a city, and not only a state, a country or "Remote". Boards also
-    write the city last ("US,TX,Austin")."""
-    for item in _strings(locations):
-        first, *rest = _segments(item)
-        if first not in _NOT_A_CITY and (rest or first not in US_STATE_NAMES):
-            return True
-        if any(part not in _NOT_A_CITY and part not in US_STATE_NAMES for part in rest):
-            return True
-    return False
+def _pieces(location: str) -> list[str]:
+    """The string cut into names. A hyphen between letters is part of a name ("Winston-Salem"),
+    unless a code stands beside one: "US-IA-Cedar Rapids"."""
+    found: list[str] = []
+    for piece in _MARKS.split(_SILENT.sub("", location.lower())):
+        parts = [part.strip() for part in piece.split("-")]
+        whole = " ".join(" ".join(parts).split())
+        cut = whole not in POLICY_ONLY and not _CODES.isdisjoint(parts)
+        found += [_AROUND.sub("", name) for name in (parts if cut else [whole])]
+    return found
+
+
+@lru_cache(maxsize=65_536)
+def _read(location: str) -> tuple[frozenset[str], frozenset[str]]:
+    """The whole names in one location string, and the states it gives, or else the countries.
+
+    A state's name written out is the state, not a city, except the first of two: "New York, New
+    York" is the city. A country counts only where no state does: "Lebanon, PA" is a city, and
+    "United States & Canada" is every state."""
+    pieces = _pieces(location)
+    regions = _ABBREVS.intersection(pieces)
+    names = [piece for piece in pieces if piece not in _CODES and piece not in POLICY_ONLY]
+    if not regions and (spelled := [name for name in names if name in _STATES]):
+        city = names[:1] if len(spelled) > 1 and names[0] == spelled[0] else []
+        regions = frozenset(_STATES[name] for name in spelled[len(city) :])
+        names = city + [name for name in names if name not in _STATES]
+    if not regions:
+        marks = [_UNMARKED.fullmatch(name) for name in names]
+        regions = frozenset(_STATES.get(mark[2], mark[2]) for mark in marks if mark)
+        names = [mark[1] if mark else name for mark, name in zip(marks, names, strict=True)]
+    if not regions and US_COUNTRY_SEGMENTS.isdisjoint(pieces):
+        regions = NON_US_COUNTRIES.intersection(names)
+        names = [name for name in names if name not in regions]
+    names = ["new york" if name in _NEW_YORK else name for name in names]
+    return frozenset(names) - POLICY_ONLY, regions
+
+
+def same_city(a: object, b: object) -> bool:
+    """Whether the two name one city by its WHOLE name: "Miami" is not "Miami Lakes".
+
+    All the names in one location string must be in the other ("HQ - New York City" holds more than
+    "New York, NY"), and their states must not differ. A word this does not know makes another
+    place, and that is the safe side: an ad shown twice costs a glance, a job held as another's copy
+    is never seen. `shares_city` finds a city inside longer names, and only the D-689 rule, which
+    asks for the employer and the title too, reads it.
+    """
+    return any(
+        here and there and (here <= there or there <= here) and _agree(ours, theirs)
+        for here, ours in map(_read, _strings(a))
+        for there, theirs in map(_read, _strings(b))
+    )
 
 
 def may_be_same_place(a: object, b: object) -> bool:
-    """The two share a city, or one of them does not name one."""
-    if not names_a_city(a) or not names_a_city(b):
-        return True
-    return shares_city(a, b) or shares_city(b, a)
+    """The two name one city; or one of them names none, and their states do not differ."""
+    left, right = [_read(item) for item in _strings(a)], [_read(item) for item in _strings(b)]
+    if any(names for names, _ in left) and any(names for names, _ in right):
+        return same_city(a, b)
+    ours, theirs = (
+        frozenset(region for _, regions in side for region in regions) for side in (left, right)
+    )
+    return _agree(ours, theirs)
+
+
+def _agree(ours: frozenset[str], theirs: frozenset[str]) -> bool:
+    return not ours or not theirs or not ours.isdisjoint(theirs)
