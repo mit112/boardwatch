@@ -210,6 +210,11 @@ class FamilySpec:
         default_factory=dict
     )
     season_months: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+    # T474. How a posting NAMES each degree, by the choice the profile's `highest_degree` holds, and
+    # how it labels a level (group `rung`). Read only by `other_paths`, for a bar that would reject:
+    # empty/None on a family that declares neither, which then behaves exactly as before.
+    route_degrees: Mapping[str, re.Pattern[str]] = field(default_factory=dict)
+    ladder_label: re.Pattern[str] | None = None
 
     @property
     def ranks(self) -> dict[str, int]:
@@ -239,6 +244,11 @@ class RulesCatalog:
         drift out of step with the family's own.
         """
         return tuple(spec for family in self.families for spec in family.fields_of_study)
+
+    @property
+    def degree_ranks(self) -> dict[str, int]:
+        """The rank map of the family that reads `highest_degree`, or empty without one."""
+        return next((f.ranks for f in self.families if f.fact == "highest_degree"), {})
 
     def family(self, family_id: str) -> FamilySpec:
         for candidate in self.families:
@@ -431,6 +441,11 @@ def _parse_rules(text: str, source: str, origin: str) -> RulesCatalog:
             outside = ", ".join(sorted(family.applies_to - career_fields))
             raise CatalogError(
                 f"{origin}: family {family.id!r} applies_to values not in career_fields: {outside}"
+            )
+        if unranked := sorted(set(family.route_degrees) - set(catalog.degree_ranks)):
+            raise CatalogError(
+                f"{origin}: family {family.id!r} route_degrees names {', '.join(unranked)}, which "
+                "no 'highest_degree' field ranks"
             )
     return catalog
 
@@ -663,7 +678,28 @@ def _family(
         # absent or unresolvable hemisphere alike. A family that declares no table parses this
         # to `{}`, exactly the `near_miss_years_ceiling`-style "absent behaves as before" rule.
         season_months=season_months_by_hemisphere.get("northern", {}),
+        route_degrees=_route_degrees(raw.get("route_degrees"), where),
+        ladder_label=_ladder_label(raw.get("ladder_label"), where),
     )
+
+
+def _route_degrees(raw: object, where: str) -> dict[str, re.Pattern[str]]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not raw:
+        raise CatalogError(f"{where}: 'route_degrees' must map a degree choice to a regex")
+    return {
+        str(choice): _regex_list([body], where, "route_degrees")[0] for choice, body in raw.items()
+    }
+
+
+def _ladder_label(raw: object, where: str) -> re.Pattern[str] | None:
+    if raw is None:
+        return None
+    label = _regex_list([raw], where, "ladder_label")[0]
+    if "rung" not in label.groupindex:
+        raise CatalogError(f"{where}: 'ladder_label' must capture the level in a group 'rung'")
+    return label
 
 
 #: F9's closed hemisphere vocabulary. A `season_months` table under any other key is a catalog

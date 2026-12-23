@@ -482,7 +482,8 @@ def _bar(need: float) -> str:
     return str(int(need)) if need == int(need) else f"{need:g}"
 
 
-@resolver("experience_years", inputs=("total_years_experience",))
+# `highest_degree` is read by `engine._other_path` (T474), for a bar this resolver would reject.
+@resolver("experience_years", inputs=("total_years_experience", "highest_degree"))
 def _resolve_experience_years(
     detection: Detection, facts: Facts, family: FamilySpec
 ) -> Resolution:
