@@ -1896,7 +1896,9 @@ def _suppress_lane_copies(
         evidence = evidence_for(
             conn, {pid: (*twins.get(pid, ()), *copies[pid]) for pid in lanes}
         )
-        holding, _delivered = delivered_open_posting_ids(conn)
+        # `delivered_ids` knows only the postings with a `cross_host` key, so a delivered one that
+        # names no place is missing from it; two such copies would hold each other and both vanish.
+        holding, delivered_open = delivered_open_posting_ids(conn)
         same_text = text_copies(conn, lanes, {*ids, *holding})
     boards_here = set(ids) - lanes.keys()
     kept: list[RankedPosting] = []
@@ -1943,7 +1945,7 @@ def _suppress_lane_copies(
                 for held in same_text.get(pid, ())
                 if held in boards_here
                 or held in lane_kept
-                or (held in holding and pid not in delivered_ids)
+                or (held in holding and pid not in delivered_open)
             ]
         if not holders:
             lane_kept.add(pid)
