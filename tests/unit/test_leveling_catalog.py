@@ -280,7 +280,7 @@ def test_an_ad_that_says_it_takes_a_starter_asks_for_entry(
 
 @pytest.mark.parametrize(("title", "body"), [
     # Real sentences from ads the judge read above level (2026-12-22), none about the person hired.
-    ("Software Engineer", "nationally recognized in the \"On the Rise: 0\u20134 Years in Business\" category"),
+    ("Software Engineer", "one of 10 companies in the \"On the Rise: 0\u20134 Years in Business\" category"),
     ("Web Engineer", "gold badges in Growth and Early Career from Where You Work Matters"),
     ("Software Engineer", "still studying? please apply to our Campus/New Grad opportunities"),
     ("Founding Engineer", "this role is not intended for new graduates with no experience"),

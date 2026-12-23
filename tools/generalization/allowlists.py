@@ -108,7 +108,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         "contains no company names at all, because a company's ladder is not a fact "
         "boardwatch can ship. The company binding is user config in "
         "{config_dir}/leveling-bindings.yaml (D-246)",
-        pin="sha256:4faa940a1d0089aa05de36c2c982e6fbed63ab60bad0ff33f29cbbe81067ecc1",
+        pin="sha256:ef408b5ab012898607f28b85a0c05a76d568e1499881a439835bf3db39585f49",
     ),
     "src/boardwatch/registry/catalog.json.gz": DataEntry(
         kind="company_enumeration",
