@@ -359,8 +359,10 @@ def _posting_url(source: str, board_token: str, object_id: str) -> str:
     prefix = f"{source}___{board_token}___"
     if template is None or not board_token or not object_id.startswith(prefix):
         return ""
+    # `replace`: JSON may hold half a surrogate pair, and one such row must not cost the lane.
     return template.format(
-        token=quote(board_token, safe=""), ref=quote(object_id.removeprefix(prefix), safe="")
+        token=quote(board_token, safe="", errors="replace"),
+        ref=quote(object_id.removeprefix(prefix), safe="", errors="replace"),
     )
 
 

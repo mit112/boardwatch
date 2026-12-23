@@ -787,7 +787,8 @@ def test_a_search_of_click_through_hits_still_brings_the_employers_jobs(tmp_path
     """T492 end to end. The click-through itself is unmocked, so requesting it fails the test."""
     before = _reachable("acme-one", range(3))
     _mock_search([clickthrough(hit, hit["apply_url"].rsplit("/", 1)[-1]) for hit in before])
-    _mock_boards(before)
+    # The board lists a fourth job the search did not return, and it is not this lane's to store.
+    _mock_boards([*before, *_reachable("acme-one", [3])])
 
     result = HiringCafeLane().collect(_fetcher(tmp_path), lambda provider, slug: True)
 
@@ -796,6 +797,23 @@ def test_a_search_of_click_through_hits_still_brings_the_employers_jobs(tmp_path
         "6100000", "6100001", "6100002",
     }
     assert result.tally.resolved == 3
+
+
+@respx.mock
+def test_a_hit_with_broken_text_in_its_id_does_not_cost_the_lane_the_others(tmp_path):
+    good, bad = _reachable("acme-one", range(2))
+    _mock_search([
+        clickthrough(bad, "123\ud800"),
+        dict(clickthrough(bad, "123"), board_token="acme\ud800", objectID="grnhse___acme\ud800___1"),
+        clickthrough(good, "6100000"),
+    ])
+    _mock_boards([good])
+    respx.get(url__startswith="https://boards-api.greenhouse.io/v1/boards/acme%3F/").respond(404)
+
+    result = HiringCafeLane().collect(_fetcher(tmp_path), lambda provider, slug: True)
+
+    assert result.tally.resolved == 1
+    assert result.tally.counts["fetch_gone"] == 2
 
 
 @respx.mock
