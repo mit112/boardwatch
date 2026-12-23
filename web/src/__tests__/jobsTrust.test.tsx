@@ -404,15 +404,19 @@ describe("the session is what comes up", () => {
     expect(title()).toBe("B job");
   });
 
-  it("a tab left open past midnight counts the days again", async () => {
+  it("a tab left open counts the days as the server does, and a job is never younger after a reload", async () => {
+    // Posted at 9:00 on the 18th, and it is 15:00 on the 21st: the third period of 24 hours is over.
     await openOn([
-      queueRow({ title: "Posted", posted_days: 3, first_seen: daysAgo(3) }),
+      queueRow({ title: "Posted", posted_days: 3, posted_at: new Date("2026-12-18T09:00:00").toISOString(), first_seen: daysAgo(3) }),
       queueRow({ title: "Found", posted_days: null, first_seen: daysAgo(0) }),
     ]);
     const said = () => document.body.textContent;
     expect(said()).toContain("Posted 3 days ago");
-    await pass(2 * DAY + 60_000);
-    expect(said()).toContain("Posted 5 days ago");
+    await pass(10 * 3_600_000); // 1:00 on the 22nd: another date, not yet another 24 hours
+    expect(said()).toContain("Posted 3 days ago");
+    await pass(9 * 3_600_000); // 10:00 on the 22nd
+    expect(said()).toContain("Posted 4 days ago");
+    await pass(DAY);
     await press("j");
     expect(said()).toContain("Found 2 days ago");
   });

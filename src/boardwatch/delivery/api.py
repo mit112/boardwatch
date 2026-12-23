@@ -790,6 +790,8 @@ def _row_json(
         "locations": locations,
         "remote_policy": row.remote_policy,
         "posted_days": row.posted_days,
+        # The page counts `posted_days` on from this while its tab stays open (T457).
+        "posted_at": _iso_utc(row.posted_at),
         "first_seen": _iso_utc(row.first_seen),
         "status": row.status,
         "verdict": row.verdict,

@@ -12,8 +12,6 @@ export type Removal = "applied" | "skipped" | "reported" | "moved";
 
 export interface QueueData {
   data: QueueResponse | null;
-  /** When `data` was read. The server counts a job's days since posting at that moment. */
-  readAt: Date;
   setData: React.Dispatch<React.SetStateAction<QueueResponse | null>>;
   loadError: string | null;
   /** Load again after a failure. */
@@ -35,7 +33,6 @@ const listed = (queue: QueueResponse): number[] =>
 
 export function useQueueData(): QueueData {
   const [data, setData] = useState<QueueResponse | null>(null);
-  const [readAt, setReadAt] = useState(() => new Date());
   const [loadError, setLoadError] = useState<string | null>(null);
   const [removed, setRemoved] = useState<ReadonlyMap<number, Removal>>(new Map());
   const [newCount, setNewCount] = useState(0);
@@ -66,7 +63,6 @@ export function useQueueData(): QueueData {
     const whole = { ...response, review: response.review ?? [], manual: response.manual ?? [] };
     knownIds.current = new Set(listed(whole));
     setData(whole);
-    setReadAt(new Date());
     setNewCount(0);
     setRemoved(new Map());
   }, []);
@@ -150,7 +146,7 @@ export function useQueueData(): QueueData {
   }, [ask]);
 
   return useMemo(
-    () => ({ data, readAt, setData, loadError, retry, removed, setRemoved, newCount, tokenNonce, refetch, startWrite }),
-    [data, readAt, loadError, retry, removed, newCount, tokenNonce, refetch, startWrite],
+    () => ({ data, setData, loadError, retry, removed, setRemoved, newCount, tokenNonce, refetch, startWrite }),
+    [data, loadError, retry, removed, newCount, tokenNonce, refetch, startWrite],
   );
 }
