@@ -222,6 +222,8 @@ def test_a_graduate_title_outside_the_field_cannot_reach_tier_zero(tmp_path: Pat
     "Requirements:\n0-2 years of professional experience.",
     "You bring 0\u20131 years of experience, internships count.",
     "0 to 2 years of experience with Python",
+    # What cancels an entry STATEMENT (T475) does not cancel a marker.
+    "0-2 years in business intelligence; a degree is not required.",
     "New grads are welcome to apply!",
     "This is an early-career role on a small team.",
     "Graduating class of 2027.",
@@ -257,6 +259,51 @@ def test_a_body_without_a_clean_marker_sentence_is_not_entry_marked(
     tmp_path: Path, body: str
 ) -> None:
     assert not load_leveling(tmp_path).fields["software"].has_entry_body_marker(body)
+
+
+@pytest.mark.parametrize(("title", "body"), [
+    ("Full-Stack Software Engineer", "- 0 to 4 years of relevant engineering experience"),
+    ("Founding Engineer", "0 to 5 years of experience, obsessed with product"),
+    ("Engineer", "* 0\u20133 years of total professional experience."),
+    ("Systems Software Engineer (Master's)", "a motivated Systems Software Engineer - New College Grad"),
+    ("Software Engineer, Video", "strong new graduates with substantial projects are welcome."),
+    ("ML Engineer", "Open to new graduates with strong internships"),
+    ("Junior Back-End Software Engineer", "You have 1+ years of experience"),
+    ("Software Engineer, New Grads", "We build payments."),
+])
+def test_an_ad_that_says_it_takes_a_starter_asks_for_entry(
+    tmp_path: Path, title: str, body: str
+) -> None:
+    tier = load_leveling(tmp_path).fields["software"]
+    assert tier.asks_for_entry(title, "We build payments.\n" + body + "\nCome join us.")
+
+
+@pytest.mark.parametrize(("title", "body"), [
+    # Real sentences from ads the judge read above level (2026-12-22), none about the person hired.
+    ("Software Engineer", "one of 10 companies in the \"On the Rise: 0\u20134 Years in Business\" category"),
+    ("Web Engineer", "gold badges in Growth and Early Career from Where You Work Matters"),
+    ("Software Engineer", "still studying? please apply to our Campus/New Grad opportunities"),
+    ("Founding Engineer", "this role is not intended for new graduates with no experience"),
+    ("Engineer", "from new graduates to domain experts"),
+    ("Engineer", "This position is not open to new graduates."),
+    ("Engineer", "This role isn't open to new graduates"),
+    ("Engineer", "This role isn\u2019t open to new graduates"),
+    ("Engineer", "Whether you're new graduates with ideas or not, apply"),
+    ("Runtime Engineer", "Early Career - $120,000 - $250,000 + equity"),
+    ("AI Research Engineer", "we are not currently looking for new grad folks"),
+    # A year or more is a bar, not an entry statement: the judge weighs it.
+    ("Software Engineer", "1+ years of experience"),
+    ("Software Engineer", "10-4 years of experience"),
+    # A rung in the title does not say it either.
+    ("Software Engineer I", "We build payments."),
+    # A student job, whatever its text says.
+    ("Software Engineer Intern", "0 to 2 years of experience"),
+])
+def test_an_ad_that_does_not_say_so_keeps_the_judges_reading(
+    tmp_path: Path, title: str, body: str
+) -> None:
+    tier = load_leveling(tmp_path).fields["software"]
+    assert not tier.asks_for_entry(title, "We build payments.\n" + body + "\nCome join us.")
 
 
 def test_an_exclusion_cancels_only_its_own_sentence(tmp_path: Path) -> None:

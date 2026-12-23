@@ -482,7 +482,8 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
 def _rank_key(
     row: QueueRow, fact: LiveFacts, routes: ApplyRoutes
 ) -> tuple[int, bool, bool, float]:
-    # A `last_hosts` lead goes after every other lead in its tier, as on the slate (D-716).
+    # A `last_hosts` lead goes after every other lead in its tier (D-716). No judged group here, as
+    # on the slate (T468): the leads read above level are not in this list.
     return (fact.tier, routes.is_last(row.apply_url), fact.score is None, -(fact.score or 0.0))
 
 

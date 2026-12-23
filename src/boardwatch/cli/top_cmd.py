@@ -35,8 +35,8 @@ from boardwatch.eligibility.facts import Facts, ProfileRowInvalid
 from boardwatch.eligibility.final_gate import gate_effort_key
 from boardwatch.eligibility.preflight import engine_facts, run_eligibility
 from boardwatch.eligibility.read import (
-    current_gate_seniority,
     current_gate_verdicts,
+    current_level_readings,
     current_verdicts,
 )
 from boardwatch.extract.preflight import run_preflight
@@ -78,6 +78,7 @@ from boardwatch.rank.seniority_gate import (
     seniority_verdict,
 )
 from boardwatch.rank.slate_order import (
+    IN_BAND,
     OPEN,
     REST,
     cut_group,
@@ -643,10 +644,13 @@ def interleave_direct(
 def move_last(
     ranked: Sequence[RankedPosting], is_last: Callable[[RankedPosting], bool]
 ) -> list[RankedPosting]:
-    """Move the `is_last` leads to the end of their own tier, by REORDERING only (D-716).
+    """Move the `is_last` leads of each tier and judged group behind the last other lead of that
+    group, by REORDERING only (D-716, T468).
 
-    Each part keeps its order, so the direct share's interleave survives among the rest. Like
-    `interleave_direct`, it never moves a lead across a tier and never drops one.
+    By group and not by tier: a lead the judge cleared must not wait behind one it read above level
+    because of the site it is on. The other leads keep their order, so the direct share's
+    interleave survives among them. Like `interleave_direct`, it never moves a lead across a tier
+    and never drops one.
     """
     out: list[RankedPosting] = []
     start = 0
@@ -654,8 +658,15 @@ def move_last(
         stop = start
         while stop < len(ranked) and ranked[stop].tier == ranked[start].tier:
             stop += 1
-        tier = ranked[start:stop]
-        out += [r for r in tier if not is_last(r)] + [r for r in tier if is_last(r)]
+        others = [r for r in ranked[start:stop] if not is_last(r)]
+        done = 0
+        for group in (IN_BAND, OPEN, REST):
+            # The share lifts open direct leads in among the cleared ones, so a group's others are
+            # not one block: its listed hosts go behind the last of them.
+            end = max((i + 1 for i, r in enumerate(others) if r.judged <= group), default=0)
+            out += others[done:end]
+            out += [r for r in ranked[start:stop] if is_last(r) and r.judged == group]
+            done = end
         start = stop
     return out
 
@@ -833,9 +844,9 @@ def rank_open_postings(
         # marked "not above my level" (D-771) is a delivered one, which the ledger hides below.
         judged_first = settings.gate.enabled and settings.gate.seniority_hold
         gate_seniority = (
-            current_gate_seniority(
+            current_level_readings(
                 conn, list(version_ids.values()), facts, model=settings.gate.model,
-                target_band=profile_row.target_seniority_band,
+                target_band=profile_row.target_seniority_band, config_dir=settings.config_dir,
             )
             if judged_first else {}
         )
@@ -1211,8 +1222,9 @@ def rank_open_postings(
                 markup=False,
             )
     # After the share, on the list it produced: leads on a `last_hosts` host go after every other
-    # lead in their tier, so a board the owner fills one job at a time never takes a direct lead's
-    # place on the slate (D-716). The file is read once when the share already read it.
+    # lead of their tier and judged group, so a board the owner fills one job at a time never takes
+    # the place of a direct lead that is as good (D-716, T468). The file is read once when the share
+    # already read it.
     last_routes = direct_routes or load_apply_routes(settings.config_dir)
     last_ids = frozenset(
         r.posting_id for r in eligible if last_routes.is_last(application_urls[r.posting_id])
@@ -1221,7 +1233,7 @@ def rank_open_postings(
         reordered = move_last(eligible, lambda r: r.posting_id in last_ids)
         moved = sum(a is not b for a, b in zip(eligible, reordered, strict=True))
         output_console.print(
-            f"last_hosts: {len(last_ids)} lead(s) last in their tier, {moved} of {len(eligible)} "
+            f"last_hosts: {len(last_ids)} lead(s) last in their group, {moved} of {len(eligible)} "
             "positions moved",
             markup=False,
         )

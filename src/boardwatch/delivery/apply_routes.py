@@ -54,9 +54,10 @@ class ApplyRoutesConfig(BaseModel):
     link_ledgers: tuple[Path, ...] = ()
     # The `company_status` values meaning the check finished and found no employer link.
     no_employer_statuses: tuple[str, ...] = ()
-    # Hosts whose leads rank after every other lead in their rank tier, in the slate and on the
-    # queue page: a board whose own form the owner can only fill one job at a time (D-716). Once
-    # a lead's link moves to the employer's site it is ranked like any other.
+    # Hosts whose leads rank last: after every other lead of their rank tier on the queue page, and
+    # of their tier and judged group on the slate (D-716, D-794). For a board whose own form the
+    # owner can only fill one job at a time; once a lead's link moves to the employer's site it is
+    # ranked like any other.
     last_hosts: tuple[str, ...] = ()
 
     @model_validator(mode="after")

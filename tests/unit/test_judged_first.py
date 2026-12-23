@@ -9,19 +9,27 @@ from pathlib import Path
 
 import pytest
 from rich.console import Console
-from sqlalchemy import Engine
+from sqlalchemy import Engine, update
 
-from boardwatch.cli.top_cmd import RankedPosting, interleave_direct, rank_open_postings
+from boardwatch.cli.top_cmd import (
+    RankedPosting,
+    interleave_direct,
+    move_last,
+    rank_open_postings,
+)
 from boardwatch.core.settings import load_settings
 from boardwatch.eligibility import final_gate
 from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.facts import Policy
 from boardwatch.eligibility.oracle import OracleVerdict
 from boardwatch.eligibility.preflight import current_judge_inputs
+from boardwatch.pipeline.slate_cut import gate_readings
 from boardwatch.rank.heuristic import Score
 from boardwatch.rank.slate_order import IN_BAND, OPEN, REST
+from boardwatch.store import tables
 from boardwatch.store.db import get_engine
 from boardwatch.store.queries import current_posting_versions
+from tests.unit import test_slate_direct_share as direct_share
 from tests.unit import test_sponsor_tiebreak as sponsors
 from tests.unit.test_slate_direct_share import _ROUTES_TOML, _reconciles, _seed
 
@@ -125,6 +133,83 @@ def test_the_share_runs_over_cleared_and_open_leads_together_and_the_rest_apart(
     # Cleared and open: D1 at 0 (0 < 0.5), O1, D2 at 2 (1 < 1.5), then O2, O3. The rest: D3, O4.
     assert [r.title for r in out] == ["D1", "O1", "D2", "O2", "O3", "D3", "O4"]
     assert reserved == {1: 3}
+
+
+def _lead(name: str, judged: int) -> RankedPosting:
+    return RankedPosting(
+        posting_id=0, title=name, company="c", score=Score(0.0, {}, 0, 0), why="", tier=1,
+        judged=judged,
+    )
+
+
+def test_a_last_host_goes_last_in_its_judged_group_and_not_in_its_tier() -> None:
+    """T468. `I` names are on a listed host, `D` names are direct, `O` names are neither."""
+    rows = [_lead(n, g) for n, g in [
+        ("I1", IN_BAND), ("O1", IN_BAND), ("O2", IN_BAND),
+        ("D1", OPEN), ("I2", OPEN), ("O3", OPEN), ("I3", REST), ("O4", REST),
+    ]]
+    # The owner's share lifts D1, not judged yet, to the top. I1 then goes behind O2, the last
+    # other cleared lead, and stays ahead of O3; no other lead changes places.
+    shared = interleave_direct(rows, lambda r: r.title.startswith("D"), 0.5)
+    assert [r.title for r in shared] == ["D1", "I1", "O1", "O2", "I2", "O3", "I3", "O4"]
+    last = move_last(shared, lambda r: r.title.startswith("I"))
+    assert [r.title for r in last] == ["D1", "O1", "O2", "I1", "O3", "I2", "O4", "I3"]
+
+
+def test_a_group_with_only_last_hosts_keeps_its_place() -> None:
+    rows = [_lead(n, g) for n, g in [("I1", IN_BAND), ("O1", OPEN), ("I2", REST)]]
+    last = move_last(rows, lambda r: r.title.startswith("I"))
+    assert [r.title for r in last] == ["I1", "O1", "I2"]
+
+
+def test_a_cleared_lead_on_a_last_host_takes_the_slot_of_one_read_above_level(env: Path) -> None:
+    ids = _seed(env)
+    (env.parent / "cfg").mkdir(exist_ok=True)
+    (env.parent / "cfg" / "apply-routes.toml").write_text(
+        _ROUTES_TOML + 'last_hosts = ["linkedin.com"]\n'
+    )
+    engine = get_engine(env)
+    _read(engine, env, ids["agg1"], "eligible", "yes")
+    _read(engine, env, ids["dir1"], "eligible", "yes")
+    _read(engine, env, ids["dir2"], "eligible", "no")
+    order = [i for i in _order(env, hold=True, share=0.5) if i != ids["agg2"]]
+    assert order == [ids["dir1"], ids["agg1"], ids["dir2"]]
+
+
+def test_an_entry_statement_lifts_a_lead_read_above_level_out_of_the_last_group(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T475, at the ranker and at the slate cut. Both ads are read above level; agg1 scores higher
+    and says nothing, dir1 says who it is for."""
+    monkeypatch.setattr(direct_share, "WEAK", direct_share.WEAK + "\n0 to 4 years of experience.")
+    ids = _seed(env)
+    engine = get_engine(env)
+    with engine.begin() as conn:
+        conn.execute(update(tables.profile).values(target_seniority_band="entry"))
+    _read(engine, env, ids["agg1"], "eligible", "no")
+    _read(engine, env, ids["dir1"], "eligible", "no")
+    order = [i for i in _order(env, hold=True) if i in (ids["agg1"], ids["dir1"])]
+    assert order == [ids["dir1"], ids["agg1"]]
+    _decisions, levels, band = gate_readings(
+        engine, load_settings(data_dir=env), [ids["agg1"], ids["dir1"]]
+    )
+    assert (band, levels) == ("entry", {ids["agg1"]: "no", ids["dir1"]: "unclear"})
+
+
+@pytest.mark.parametrize(("band", "fit"), [("entry", "yes"), ("mid", "no")])
+def test_only_a_no_is_released_and_only_for_an_entry_target(
+    env: Path, monkeypatch: pytest.MonkeyPatch, band: str, fit: str
+) -> None:
+    """T475. dir1's ad carries the entry statement; agg1's `no` makes the release pass run."""
+    monkeypatch.setattr(direct_share, "WEAK", direct_share.WEAK + "\n0 to 4 years of experience.")
+    ids = _seed(env)
+    engine = get_engine(env)
+    with engine.begin() as conn:
+        conn.execute(update(tables.profile).values(target_seniority_band=band))
+    _read(engine, env, ids["dir1"], "eligible", fit)
+    _read(engine, env, ids["agg1"], "eligible", "no")
+    levels = gate_readings(engine, load_settings(data_dir=env), [ids["dir1"], ids["agg1"]])[1]
+    assert levels == {ids["dir1"]: fit, ids["agg1"]: "no"}
 
 
 @pytest.mark.parametrize("sponsor_index", [False, True])

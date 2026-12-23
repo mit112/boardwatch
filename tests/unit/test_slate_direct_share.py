@@ -368,7 +368,7 @@ def test_at_zero_the_routes_file_is_read_once_for_last_hosts(
 
 
 # ---------------------------------------------------------------------------------------------
-# last_hosts (D-716): leads on a listed host go after every other lead in their tier
+# last_hosts (D-716, T468): leads on a listed host go last in their tier and judged group
 # ---------------------------------------------------------------------------------------------
 
 
@@ -414,9 +414,20 @@ def test_last_hosts_give_the_slate_to_the_other_leads_at_any_share(env: Path, sh
     (env.parent / "cfg" / "apply-routes.toml").write_text(_ROUTES_TOML + 'last_hosts = ["linkedin.com"]\n')
     ranked, out = _rank(env, share, limit=2)
     assert {p.posting_id for p in ranked.visible} == {ids["dir1"], ids["dir2"]}
-    assert "last_hosts: 2 lead(s) last in their tier" in out
+    assert "last_hosts: 2 lead(s) last in their group" in out
     assert ranked.considered == 4
     assert _reconciles(ranked)
+
+
+def test_a_host_listed_as_direct_and_as_last_is_still_last(env: Path) -> None:
+    """`last_hosts` runs after the share, so the share cannot lift the host back up."""
+    ids = _seed(env)
+    (env.parent / "cfg").mkdir(exist_ok=True)
+    (env.parent / "cfg" / "apply-routes.toml").write_text(
+        'auto_hosts = ["linkedin.com"]\nunresolved_hosts = []\nlast_hosts = ["linkedin.com"]\n'
+    )
+    ranked, _out = _rank(env, 1.0, limit=2)
+    assert {p.posting_id for p in ranked.visible} == {ids["dir1"], ids["dir2"]}
 
 
 def test_the_share_does_not_move_config_hash_so_no_disposition_goes_stale(tmp_path: Path) -> None:

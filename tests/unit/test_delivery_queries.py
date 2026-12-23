@@ -1245,7 +1245,7 @@ def test_a_disarmed_hold_never_reads_the_seniority_table(
         called = True
         return {}
 
-    monkeypatch.setattr(dq, "current_gate_seniority", _spy)
+    monkeypatch.setattr(dq, "current_level_readings", _spy)
     engine = get_engine(Path(tempfile.mkdtemp()) / "data")
     ensure_schema(engine)
     with engine.connect() as conn:

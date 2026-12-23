@@ -4678,6 +4678,8 @@ def _judge(
     reason: str = "work_auth",
     jd: str = JUDGE_JD,
     evidence: str = JUDGE_EVIDENCE,
+    seniority: str = "unclear",
+    target_band: str = "any",
 ) -> None:
     """Persist one FINAL-GATE verdict against this lead's current version, as the daily stage
     writes it: the stored facts, the configured judge, the live identity."""
@@ -4695,9 +4697,9 @@ def _judge(
             catalog=load_rules(load_settings().config_dir),
             verdict=OracleVerdict(
                 label=str(posting_id), decision=decision, reason=reason,
-                evidence=evidence, confidence="high",
+                evidence=evidence, confidence="high", seniority_fit=seniority,
             ),
-            model=load_settings().gate.model, target_band="any",
+            model=load_settings().gate.model, target_band=target_band,
         )
 
 
@@ -4803,11 +4805,49 @@ def test_the_run_drops_the_judges_senior_reading_for_a_job_marked_not_senior(
         update={"gate": settings.gate.model_copy(update={"seniority_hold": True})}
     )
     monkeypatch.setattr(
-        runner, "current_gate_seniority", lambda *_a, **_k: {one: "no", other: "no"}
+        runner, "current_level_readings", lambda *_a, **_k: {one: "no", other: "no"}
     )
     leads = [SimpleNamespace(posting_id=pid, title="Software Engineer") for pid in (one, other)]
     lanes = runner._lead_lanes(engine, settings, leads)[0]  # type: ignore[arg-type]
     assert {pid: lane for pid, (lane, _version) in lanes.items()} == {one: "", other: REVIEW_DIR}
+
+
+def test_an_entry_statement_in_the_ad_releases_the_judges_level_hold_in_every_reader(
+    engine: Engine, root: Path, apps: Path
+) -> None:
+    """T475. The judge read all three as above level. The ad that asks for "0 to 4 years" and the one
+    titled "New Grad" go to the apply lane; the one that says neither stays held. The run's own
+    split agrees with the queue on each."""
+    bodies = {
+        "years": ("Software Engineer", JUDGE_JD + "\n0 to 4 years of relevant engineering experience"),
+        "title": ("New Grad Software Engineer", JUDGE_JD),
+        "silent": ("Software Engineer", JUDGE_JD + "\nYou will mentor early-career engineers."),
+    }
+    with engine.begin() as conn:
+        leads = {
+            key: _deliver(conn, apps, key, title=title, body=body)
+            for key, (title, body) in bodies.items()
+        }
+    _narrow_the_target_band(engine)
+    config = load_settings().config_dir / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("[gate]\nseniority_hold = true\n", encoding="utf-8")
+    for key, (posting_id, _job) in leads.items():
+        _judge(engine, posting_id, decision="eligible", jd=bodies[key][1], seniority="no",
+               target_band="entry")
+
+    released = _Standing(
+        band_bit=False, folder="", review_reason=None, detail_reason=None,
+        in_review_ids=False, in_apply_lane=True,
+    )
+    held = _Standing(
+        band_bit=False, folder=REVIEW_DIR, review_reason="seniority_judged_above_band",
+        # True for the run and not the lead: the other two, of the same run, are in the apply lane.
+        detail_reason="seniority_judged_above_band", in_review_ids=True, in_apply_lane=True,
+    )
+    for key, expected in (("years", released), ("title", released), ("silent", held)):
+        assert _read_standing(engine, root, apps, *leads[key]) == expected, key
+        assert _run_lane(engine, _row_of(engine, leads[key][0]))[0] == expected.folder, key
 
 
 def test_a_current_judge_ineligible_HOLDS_a_standing_lead_in_every_reader(

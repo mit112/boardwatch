@@ -66,6 +66,10 @@ class FieldTier:
     #: The `entry_markers` that name the career stage in so many words; `load_leveling` puts them in
     #: `entry_markers` too, so a file lists each phrase once.
     plain_entry_markers: tuple[str, ...] = ()
+    #: Body phrases that state who the job is for, which release the judge's level hold (T475).
+    entry_statements: tuple[str, ...] = ()
+    #: What cancels an `entry_statements` sentence, on top of `entry_body_exclusions`.
+    entry_statement_exclusions: tuple[str, ...] = ()
 
     def states_entry(self, title: str) -> bool:
         """Whether `title` plainly says the job is for someone starting out ("New Grad", "Junior"),
@@ -88,10 +92,27 @@ class FieldTier:
         """Whether a sentence of `body` states the role is entry-level in one of this field's
         body phrases, and that same sentence names none of the exclusions — "0-2 years for
         junior, 5+ for senior" is a posting hiring across levels, not an entry-level one."""
+        return self._body_states(body, self.entry_body_markers, self.entry_body_exclusions)
+
+    def asks_for_entry(self, title: str, body: str) -> bool:
+        """Whether the ad itself says it takes someone starting out: a plain entry title, or a
+        body sentence such as "0 to 4 years of experience". Stricter than
+        `has_entry_body_marker`, which also reads "Growth and Early Career" in a list of awards:
+        that one orders leads, this one overrules a judge that read the whole ad (T475)."""
+        return not self.has_entry_veto(title) and (
+            self.states_entry(title)
+            or self._body_states(
+                body, self.entry_statements,
+                self.entry_body_exclusions + self.entry_statement_exclusions,
+            )
+        )
+
+    @staticmethod
+    def _body_states(body: str, phrases: tuple[str, ...], exclusions: tuple[str, ...]) -> bool:
         # Whole-body screen first: most JDs carry no marker at all, and the ranker scans ~20k.
-        return _has_phrase(_spaced(body), self.entry_body_markers) and any(
-            _has_phrase(spaced, self.entry_body_markers)
-            and not _has_phrase(spaced, self.entry_body_exclusions)
+        return _has_phrase(_spaced(body), phrases) and any(
+            _has_phrase(spaced, phrases)
+            and not _has_phrase(spaced, exclusions)
             for spaced in map(_spaced, _SENTENCE_BREAK.split(body))
         )
 
@@ -287,7 +308,8 @@ def load_leveling(config_dir: Path) -> LevelingCatalog:
             key: _phrases((body or {}).get(key), f"field {fname!r} {key}")
             for key in (
                 "entry_markers", "entry_body_markers", "entry_body_exclusions",
-                "entry_marker_vetoes", "plain_entry_markers",
+                "entry_marker_vetoes", "plain_entry_markers", "entry_statements",
+                "entry_statement_exclusions",
             )
         }
         fields[fname] = FieldTier(
@@ -297,6 +319,8 @@ def load_leveling(config_dir: Path) -> LevelingCatalog:
             entry_body_markers=phrases["entry_body_markers"],
             entry_body_exclusions=phrases["entry_body_exclusions"],
             entry_marker_vetoes=phrases["entry_marker_vetoes"],
+            entry_statements=phrases["entry_statements"],
+            entry_statement_exclusions=phrases["entry_statement_exclusions"],
         )
 
     # Hash the PARSED document, not the file: the consumer reads the parsed object, so a
