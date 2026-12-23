@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A years bar that is not yours no longer rejects a job (T474).** Three forms. "3 years of experience; or Master's degree and 1 year": another
+  route you meet leaves the bar undecided, across lines and sentences, when an explicit "or" joins the two and the route states its own years.
+  "Level 1 ... Level 2: 5+ years": a bar of a higher level than the lowest one the ad describes is that level's. "With 40+ years of experience
+  in the industry, we ...": the employer's age is no longer read as a bar in more of its wordings. A bar you miss with no such route, the
+  lowest level's own bar, and "A minimum of 20 years" still reject. The upper end of "6 - 18 months" is no longer read as an 18-month minimum.
 - **A title that plainly says new grad beats a level word beside it (T471).** With a target band of `entry`, "Software Engineer II, Early
   Career" and "AI Engineer (Junior/Senior)" are no longer hidden by an excluded "II", "Senior", "Sr", "Staff" or "Principal", nor by the level
   gate. Plain markers are grad, graduate, early career, entry level, junior and jr. "Software Engineer II" and "Senior Software Engineer I"

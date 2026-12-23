@@ -101,7 +101,7 @@ def test_canonical_allows_string_keyed_nesting_inside_lists() -> None:
 # reads it (D-P2-23).
 DECLARED = {
     "work_auth": ("work_authorization",),
-    "experience_years": ("total_years_experience",),
+    "experience_years": ("total_years_experience", "highest_degree"),
     "clearance": ("security_clearance",),
     "degree": ("highest_degree", "total_years_experience", "field_of_study"),
     "contract_not_fte": ("employment_type_preference",),

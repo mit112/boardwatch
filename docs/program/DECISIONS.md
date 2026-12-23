@@ -819,6 +819,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-787 | DECISIONS.md | An ad for rung I and above gets past an excluded "II" (T480) |
 | D-788 | DECISIONS.md | macOS tests run nightly and on demand only, as Windows does; the retry is removed (T461) |
 | D-789 | DECISIONS.md | The index of the program logs holds no line numbers; the lookup finds the heading (T464) |
+| D-790 | DECISIONS.md | A years bar abstains when another stated route is met or it belongs to a higher level of the ad; a route needs an explicit OR and its own years (T474) |
 
 ---
 
@@ -38917,3 +38918,23 @@ needs both to succeed. A night when macOS never starts therefore fails that nigh
 line numbers were all it repaired. A row in the old format fails the check, so an older branch cannot bring the numbers back. This amends D-108 and D-109.
 
 **Alternatives.** Keeping the numbers and computing them at merge (refused: the conflict is in the file). Generating the whole index (refused: most rows say more than their heading, so they are written by hand).
+
+## D-790 — A years bar abstains when another stated route is met or it belongs to a higher level of the ad; a route needs an explicit OR and its own years (T474)
+
+**Context.** All five wrong rule rejections in the T462 sample were years bars: a second route after a semicolon or a full stop, a ladder of levels in one ad, and the employer's own age. The escape regexes of the family see one sentence and at most 40 characters around the `or`, and they compare nothing, so widening
+them would also have waived "5 years; or 3 years with a Master's degree" for a person with one year.
+
+**Choice.** `eligibility/other_paths.py` is read only for a bar that would reject. It joins the lines an explicit OR (or "Alternatively") links, cuts them into routes, and abstains when ANOTHER route names a degree the profile holds and asks for no more years than it has. So `experience_years` now declares
+`highest_degree` as an input, and a missing one abstains by name. A bar inside a higher rung of a numbered ladder than the lowest rung described abstains too; the lowest rung's own bars stand. Both give `unknown`, never `met`. The degree words and the level label are catalog data. Two more frames of
+the employer's age join `company_tenure_after_bar`.
+
+**Bounds, from the review.** A few words may sit between the OR and the degree, but no comma, coordinator or sentence end ("Python or Java, a Bachelor's degree"). The lowest rung may be unlabelled only when the list above the first label and that label's own list each state a degree and a duration, so a prerequisite shared by the levels is no
+rung. A line that addresses all applicants belongs to no rung. Only the family that reads `total_years_experience` may declare the two catalog keys: on another family a changed degree would change a verdict under the same input identity.
+
+**This keeps D-449.** A degree in another sentence with no OR waives nothing. A route that states NO years is not read either: measured over the 127,822 open in-field postings, 78 more would move, and about half are run-on lists where the OR joins skills ("Python or Go BS or MS in Computer Science").
+
+**Measured** on those 127,822 postings, old rules against new, every changed verdict read: 197 leave `ineligible` (192 to `uncertain`, 5 to `eligible`), 2 go from `uncertain` to `eligible`, and none becomes stricter. By form: 141 routes, 17 ladders (one posting has both), the rest the employer's age and the months range.
+80 of the 197 are entry-marked US jobs that a rule was the first to stop. A new sample of 60 of the 448 distinct entry-titled software jobs that only a years rule still rejects, read by the lead and not blind: 7 wrong (12%, 95% range 6 to 23%), so about 50 jobs, against about 250 before. T483 has their forms.
+
+**Alternatives.** Reading a met route as `met`: refused, its field and skill are not compared. Ladders of words (junior, senior, staff): refused, in this population they labelled pay tables. "With over 40 years of experience, chipmakers rely on KLA": built, measured and removed, because without that row 18 KLA jobs read `eligible` on a doctorate's
+"0 years" while the master's route asks for three in words no pattern reads (T482).

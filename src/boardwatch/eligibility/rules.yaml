@@ -745,6 +745,21 @@ families:
     fields:
       - name: total_years_experience
         type: int
+    # T474. A years bar that is not this person's bar abstains instead of rejecting
+    # (`other_paths.py`). `route_degrees` is how a posting names the degree of ANOTHER route of the
+    # same alternative ("3 years of related experience; or Master's degree and 1 year"), keyed by
+    # the `highest_degree` choice that meets it. A bare `MS`/`BS` counts only before a word that
+    # makes it a degree, so "MS Office" and "BS&T" name none. `ladder_label` is a level label that
+    # opens its own item ("Level 2:", "Software Developer II"), its level in the group `rung`. The
+    # word levels (junior, senior, staff) are left out on purpose: measured over the open in-field
+    # postings they labelled pay tables and org charts, not requirement lists.
+    route_degrees:
+      none: '(?<!\w)(?:high\s+school|GED)(?!\w)'
+      associate: '(?<!\w)associate(?:[''’]?s\s+degree|\s+degree|[''’]s)(?!\w)'
+      bachelor: '(?<![\w.])(?:bachelor(?:[''’]?s)?|b\.?s\.?c?\.?(?=\s+(?:degree|in|or|and|with|plus|\+)|\s*[/+,])|b\.?a\.?(?=\s+(?:degree|in|or|and|with|plus|\+)|\s*[/+,])|undergraduate\s+degree)(?!\w)'
+      master: '(?<![\w.])(?:master[''’]s|masters?(?=\s+(?:degree|of|in|or|and|with|plus|level|\+)|\s*[/+,(])|m\.?s\.?c?\.?(?=\s+(?:degree|in|or|and|with|plus|\+)|\s*[/+,])|m\.?eng\.?|(?:graduate|advanced)\s+degree)(?!\w)'
+      doctorate: '(?<![\w.])(?:ph\.?\s?d\.?|doctorate|doctoral|doctor\s+of)(?!\w)'
+    ladder_label: '[\s•‣●\-*#(]*(?:for\s+(?:an?\s+|the\s+)?)?(?:(?:[\w/&.,''’+-]+[ \t]+){0,5}?(?:engineer|developer|scientist|analyst|architect|administrator|technician|specialist|consultant|programmer|designer)s?[ \t,\-–—(]*(?:(?:level|lvl|grade)[ \t]*)?|(?:level|lvl|grade)[ \t]*)(?P<rung>i{1,3}|iv|v|[1-5])(?!\w)(?![ \t]*[-–—/&][ \t]*(?:i|v|\d))[\s)]*(?:[*:\-–—(]|$)'
     implies_vocabulary:
       - total_years_minimum
       - range_years_minimum
@@ -882,6 +897,17 @@ families:
         # `Senior Software Engineer is expected ...` is a candidate bar, not a company.
         suppressed_by_sentence:
           - &company_tenure_after_bar "^(?![^\\n]*?(?:\\d{1,3}|\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\\s*\\(\\s*\\d{1,2}\\s*\\))?)\\s*\\+?\\s*(?:years?|yrs?|months?|mos?)(?!\\w)[^\\n]*?(?:\\d{1,3}|\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\\s*\\(\\s*\\d{1,2}\\s*\\))?)\\s*\\+?\\s*(?:years?|yrs?|months?|mos?)(?!\\w))(?:\\W*with\\s+(?:over\\s+|more\\s+than\\s+|nearly\\s+|almost\\s+|about\\s+|close\\s+to\\s+|some\\s+)?(?=(?:\\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\\s*\\(\\s*\\d{1,2}\\s*\\))?)\\s*\\+?\\s*(?:years?|yrs?)(?!\\w)[^;:]{0,160}?,\\s*(?:our\\s+(?:\\w+\\s+){0,2}(?:team|teams|firm|company|people|experts|engineers|staff|organization)\\s+(?:is|are|has|have|brings?)(?!\\s+(?:looking|seeking|hiring|searching)\\b)|we\\s+(?:have\\s+built|(?:have\\s+)?(?:earned|established|grown|delivered|served|helped|developed)|['’]ve\\s+built|offer|bring|deliver|provide|pride)\\b|(?-i:(?!(?:You|Your|The|This|That|These|Those|Our|We|Candidates?|Applicants?|Individuals?|Successful|Ideal|Engineers?|Developers?|Students?|Graduates?)\\b)(?!(?:[A-Z][A-Za-z0-9&'’.-]*\\s+){0,3}(?i:Engineers?|Developers?|Managers?|Analysts?|Scientists?|Architects?|Designers?|Specialists?|Consultants?|Associates?|Interns?|Leads?|Senior|Junior|Staff|Principal|Directors?|Technicians?|Administrators?|Coordinators?|Representatives?|Officers?|Programmers?)\\b)[A-Z][A-Za-z0-9&'’.-]*(?:\\s+[A-Z][A-Za-z0-9&'’.-]*){0,3})\\s+(?:combines|is|has|brings|offers|delivers|provides|helps|serves|continues|remains|operates|supports|partners)\\b(?!\\s+(?:looking|seeking|hiring|searching)\\b))))|(?<=\\bexperience)\\s+is\\s+what\\s+(?:our\\s+(?:\\w+\\s+){0,2}(?:team|teams|firm|company|people|experts|engineers|staff|organization)|we)\\s+(?:brings?|offers?|delivers?|provides?)\\b(?![^\\n]*?(?:\\d{1,3}|\\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\\s*\\(\\s*\\d{1,2}\\s*\\))?)\\s*\\+?\\s*(?:years?|yrs?|months?|mos?)(?!\\w))"
+        # T474. The same boast in the frames the two above do not read, each ending AT the count so a
+        # later clause cannot supply it. `opening`: the sentence opens on the count and its own
+        # subject after a comma is `we` (never `we need|are hiring ...`) or a named company with a
+        # verb ("With 40+ years of experience in the Insurtech game, we're ..."). `frame`: a company noun `with` the count, or a company verb before it
+        # ("a global asset manager with over 65 years", "Tapestry, a Boeing company, brings over 30
+        # years", "Backed by 30 years"), in a sentence that names no candidate, degree or need
+        # before the count. The bare verbs need a count of 20 or more, because a person `brings`
+        # and `has` years too. "A minimum of 20 years", "Have 20+ years" and a seniority leader
+        # "with 15+ years" are bars and stay. Both stand down on a second duration, as above.
+          - &company_tenure_opening "^(?![^\\n]*?\\d{1,3}\\s*\\+?\\s*(?:years?|yrs?|months?|mos?)(?!\\w)[^\\n]*?\\d{1,3}\\s*\\+?\\s*(?:years?|yrs?|months?|mos?)(?!\\w))\\W*(?:with|leveraging|despite)\\s+(?:our\\s+|its\\s+)?(?:(?:(?:over|more\\s+than|nearly|almost|approximately|close\\s+to)\\s+(?=[1-9]\\d\\s*\\+?\\s*(?:years?|yrs?)(?!\\w))|(?=[2-9]\\d\\s*\\+?\\s*(?:years?|yrs?)(?!\\w)))(?=[^\\n]*?,\\s*(?:we(?!\\w)(?!(?:(?:\\s+are|['’]re)\\s+(?:currently\\s+|actively\\s+)?(?:looking|seeking|hiring|searching|recruiting)|\\s+(?:need|want|require|expect|seek|ask|look)(?!\\w)))))|(?:(?:over|more\\s+than|nearly|almost|approximately|close\\s+to)\\s+)?(?=[2-9]\\d\\s*\\+?\\s*(?:years?|yrs?)(?!\\w))(?![^\\n]*?(?<!\\w)(?:you|your|candidates?|applicants?|must|requir\\w*)(?!\\w))(?=[^\\n]*?,\\s*(?-i:[A-Z][\\w&'’.-]*(?:\\s+[A-Z][\\w&'’.-]*){0,3}\\s+(?:[a-z]+s)\\s)))"
+          - &company_tenure_frame "^(?![^\\n]*?\\d{1,3}\\s*\\+?\\s*(?:years?|yrs?|months?|mos?)(?!\\w)[^\\n]*?\\d{1,3}\\s*\\+?\\s*(?:years?|yrs?|months?|mos?)(?!\\w))(?:(?!(?<!\\w)(?:you|your|candidates?|applicants?|individuals?|must|minimum|requir\\w*|qualif\\w*|seek\\w*|looking|need\\w*|hir\\w+|recruit\\w*|ideal\\w*|successful|degree|bachelor\\w*|master\\w*|someone|professionals?|who|experience)(?!\\w))[^\\n])*?(?:(?<!\\w)(?:compan(?:y|ies)|firms?)(?!\\w)[^.;\\n]{0,60}?(?<!\\w)with\\s+(?:(?:over|more\\s+than|nearly|almost|approximately|close\\s+to)\\s+(?=[1-9]\\d\\s*\\+?\\s*(?:years?|yrs?)(?!\\w))|(?=[2-9]\\d\\s*\\+?\\s*(?:years?|yrs?)(?!\\w)))|(?<!\\w)(?:an?|the|our)\\s+(?!independent)(?:[\\w-]+\\s+){0,4}?(?:contractor|corporation|consultancy|agency|(?:global|world|industry|market)\\s+(?:\\w+\\s+)?(?:leader|manager)|solutions?\\s+(?:partner|provider))(?!\\w)[^.;\\n]{0,60}?(?<!\\w)with\\s+(?:(?:over|more\\s+than|nearly|almost|approximately|close\\s+to)\\s+)?(?=[2-9]\\d\\s*\\+?\\s*(?:years?|yrs?)(?!\\w))|(?<=[\\w,]\\s)(?:brings?|offers|has|have)\\s+(?:(?:over|more\\s+than|nearly|almost|approximately|close\\s+to)\\s+)?(?=[2-9]\\d\\s*\\+?\\s*(?:years?|yrs?)(?!\\w))|(?<!\\w)(?:backed\\s+by|built\\s+on|builds?\\s+on|team\\s+with)\\s+(?:(?:over|more\\s+than|nearly|almost|approximately|close\\s+to)\\s+)?(?=[2-9]\\d\\s*\\+?\\s*(?:years?|yrs?)(?!\\w)))"
         # T201. A CREDIT or SUBSTITUTION rule is not a bar: "The first 5 years of experience will be
         # credited at the following rate", "One year of acceptable experience will be credited for
         # each year of ...", "Four (4) years of additional experience may be substituted for a
@@ -1005,6 +1031,8 @@ families:
       # to 2 years of experience" wrote no row, and "6 months - 2 years of experience in X" read its
       # high end as a scoped years bar, which every digit site's `(?<!months\s[-–—]\s)` now blocks.
       # A low end under 36 months sits in the near-miss band, so like any months bar it cannot reject.
+      # A months-only range writes no row (m1218), and T474 made that hold for every spelling: the HIGH
+      # end of `6 - 18 months` and, on the scoped pattern, `6 to 18 months` was read as an 18-month floor.
       # `count(s) as` is a CONVERSION NOTE, not a bar. Measured: 10 postings say "(i.e., 24-week
       # JCAC course may count as 6 months of experience)" and the months pattern read the
       # conversion as the requirement. That is not merely a spurious row -- these patterns imply
@@ -1018,9 +1046,9 @@ families:
         scope: sentence
         capture: months
         requirement_text: "At least {months} months of total experience"
-        pattern: '(?<![-–—\d])(?<!to\s)\b(?P<months>\d{1,3})\s*\+?\s*(?:or\s+more\s+)?months?\b(?:(?:\s+to\s+|\s*[-–—]\s*)\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?)?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)'
+        pattern: '(?<![-–—\d])(?<!to\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)\b(?P<months>\d{1,3})\s*\+?\s*(?:or\s+more\s+)?months?\b(?:(?:\s+to\s+|\s*[-–—]\s*)\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?)?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)'
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges, &months_conversion "counts?\\s+(?:as|toward|towards)"]
         hedged_by_tail: [*bar_hedges]
@@ -1033,9 +1061,9 @@ families:
         scope: sentence
         capture: months
         requirement_text: "Months of experience scoped to a specific skill or domain"
-        pattern: '(?<![-–—\d])\b(?P<months>\d{1,3})\s*\+?\s*(?:or\s+more\s+)?months?\b(?:(?:\s+to\s+|\s*[-–—]\s*)\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?)?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?:experience\s+(?:with|in|using|on|of|building|developing|designing|as|leading|managing|supporting)\b|(?!(?:professional|relevant|industry|work|hands-on|total|overall|full-time|experience|equivalent|of|in|with|the|a|an|and|or|to|for|as|on|at|age|old)\b)[A-Za-z][\w.+#/\u2011-]*(?:\s+[\w.+#/\u2011-]+){0,3}\s+experience\b)'
+        pattern: '(?<![-–—\d])(?<!to\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)\b(?P<months>\d{1,3})\s*\+?\s*(?:or\s+more\s+)?months?\b(?:(?:\s+to\s+|\s*[-–—]\s*)\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?)?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+(?:experience\s+(?:with|in|using|on|of|building|developing|designing|as|leading|managing|supporting)\b|(?!(?:professional|relevant|industry|work|hands-on|total|overall|full-time|experience|equivalent|of|in|with|the|a|an|and|or|to|for|as|on|at|age|old)\b)[A-Za-z][\w.+#/\u2011-]*(?:\s+[\w.+#/\u2011-]+){0,3}\s+experience\b)'
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges, *months_conversion]
         hedged_by_tail: [*bar_hedges]
@@ -1058,7 +1086,7 @@ families:
         requirement_text: "At least {years} years of total experience"
         pattern: '(?<!\d[.,])\b(?P<years>\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)(?:[.,]\d)?(?:(?<=\d)\s*\+?\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}|(?<!\d)\s+to\s+(?:\d{1,2}|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)|(?:(?<=between\s\d)|(?<=between\s\d\d))\sand\s\d{1,2})\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?:\s+or\s+more)?[''’]?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time|demonstrated|proven|solid|extensive|significant|progressively|progressive|responsible|prior|recent|direct|applied|practical|dedicated)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)'
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1093,7 +1121,7 @@ families:
         implies: scoped_years_minimum
         scope: sentence
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1167,7 +1195,7 @@ families:
         implies: activity_years_minimum
         scope: sentence
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1203,7 +1231,7 @@ families:
         implies: scoped_years_minimum
         scope: sentence
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1219,7 +1247,7 @@ families:
         implies: activity_years_minimum
         scope: sentence
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1260,7 +1288,7 @@ families:
         implies: activity_years_minimum
         scope: sentence
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1292,7 +1320,7 @@ families:
         implies: activity_years_minimum
         scope: sentence
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1391,7 +1419,7 @@ families:
         # it counts years of service, employment or tenure, and the noun ends there. So "with 5+ years of service desk
         # support", "with 5 years of service at the agency" and "5 years of service in a related position" keep their bar.
         subject_suppressors: [*company_side_years, "increased\\s+pto\\s+at|pto\\s+at\\s+(?=\\d)", "frequent\\s+job\\s+hopping|time\\s+off\\s*:", &tenure_benefit_intro '\b(?:after|every|each|following|upon|at|(?:increas\w+|accru\w+|vest\w+|retire\w+|hours?|days?|weeks?|leave|pto|vacation|holidays?|sabbatical|bonus|contribution)\b[^.,;\n]{0,40}?\b(?:for|with|from|up\s+to|during\s+the\s+first))\s+(?:the\s+)?(?:first\s+)?(?=\d{1,2}(?:\s*[-–]\s*\d{1,2})?\+?\s*(?:years?|yrs?)\s+of\s+(?:(?:continuous|continued|credited|state|company|consecutive|full[- ]time|uninterrupted|qualifying|active)\s+){0,2}(?:service|employment|tenure)(?:\s*(?:[.,;:!?)\]|*•\n]|$)|\s+(?:that|which|to|pto|you|we|then|is|are|increas\w+|and\s+(?:is|are|then|up)|(?:at|with)\s+(?:the|our)\s+(?:company|firm|organi[sz]ation))\b))']
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1420,7 +1448,7 @@ families:
         implies: activity_years_minimum
         scope: sentence
         subject_suppressors: [*company_side_years, *tenure_benefit_intro]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1462,7 +1490,7 @@ families:
         requirement_text: "At least {years} years of total experience"
         pattern: '\bexperience(?:\s+(?:required|requirements?|needed|level|range))?\s*[:\-–—]+\s*(?:(?:at\s+least|a\s+minimum\s+of|minimum\s+of|min\.?)\s+)?(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:(?:[-–—]|\s+to\s+)\s*\d{1,2})?\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?:\s+or\s+more)?'
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
         suppressed_by_unit: [*bar_hedges]
         hedged_by_tail: [*bar_hedges]
@@ -1485,7 +1513,7 @@ families:
         requirement_text: "{years} years of total experience is preferred"
         pattern: '(?:(?<![-–—\d])(?<!to\s)\b(?P<years>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?:\s+or\s+more)?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)(?:\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)|(?:(?<=with\s\d\syear)|(?<=with\s\d\syears)|(?<=with\s\d\sor\smore\syear)|(?<=with\s\d\sor\smore\syears)|(?<=with\s\d\+\syear)|(?<=with\s\d\+\syears)|(?<=with\s\d\+\sor\smore\syear)|(?<=with\s\d\+\sor\smore\syears)|(?<=with\s\d\d\syear)|(?<=with\s\d\d\syears)|(?<=with\s\d\d\sor\smore\syear)|(?<=with\s\d\d\sor\smore\syears)|(?<=with\s\d\d\+\syear)|(?<=with\s\d\d\+\syears)|(?<=with\s\d\d\+\sor\smore\syear)|(?<=with\s\d\d\+\sor\smore\syears)|(?<=^))(?=\s*(?:preferred|desirable|\ba\s+plus\b|nice|ideally|bonus)(?![^.;]{0,60}?\b(?:required|mandatory|necessary|essential)\b)))(?:(?![,;:]|(?<!\w)(?:and|but|while|whereas)(?!\w))[^.]){0,25}?(?:preferred|desirable|\b(?:a|an)\s+(?:(?:big|strong|major|huge|definite|real|great|extra)\s+)?plus\b|nice(?:\s+|-)to(?:\s+|-)have|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|(?:nice(?:\s+|-)to(?:\s+|-)have|ideally|preferred|desirable|bonus|advantageous|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)|we\s+(?:would\s+)?prefer|preference\s+for)\s*[:,]?\s*(?:(?:at\s+least|a\s+minimum\s+of|minimum\s+of)\s+)?(?<![-–—\d])\b(?P<years_alt>(?<!between\s\d\sand\s)(?<!between\s\d\d\sand\s)(?<!\d\s[-–—]\s)(?<!\d[-–—]\s)(?<!months\s[-–—]\s)\d{1,2}|(?<!to\s)(?<!between\s\w{1}\sand\s)(?<!between\s\w{2}\sand\s)(?<!between\s\w{3}\sand\s)(?<!between\s\w{4}\sand\s)(?<!between\s\w{5}\sand\s)(?<!between\s\w{6}\sand\s)(?<!between\s\w{7}\sand\s)(?<!between\s\w{8}\sand\s)(?<!between\s\w{9}\sand\s)(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*\(\s*\d{1,2}\s*\))?)\s*(?:\+\s*|plus\s+)?(?:or\s+more\s+)?(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?:\s+or\s+more)?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b))'
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
       - id: range_years_preferred
         requiredness: preferred
@@ -1495,7 +1523,7 @@ families:
         requirement_text: "{years} years of total experience is preferred"
         pattern: '(?:\b(?P<years>\d{1,2})\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?:\s+or\s+more)?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b)(?:(?![,;:]|(?<!\w)(?:and|but|while|whereas)(?!\w))[^.]){0,25}?(?:preferred|desirable|\b(?:a|an)\s+(?:(?:big|strong|major|huge|definite|real|great|extra)\s+)?plus\b|nice(?:\s+|-)to(?:\s+|-)have|bonus|advantageous|an\s+advantage|would\s+be\s+nice|if\s+possible|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*))|(?:nice(?:\s+|-)to(?:\s+|-)have|ideally|preferred|desirable|bonus|advantageous|desired\b(?!\s+(?:candidate|applicant|profile|skill|qualification|attribute|trait|background|characteristic|competenc|experience|expertise)\w*)|we\s+(?:would\s+)?prefer|preference\s+for)\s*[:,]?\s*(?:(?:at\s+least|a\s+minimum\s+of|minimum\s+of)\s+)?\b(?P<years_alt>\d{1,2})\s*(?:[-–—]|\s+to\s+)\s*\d{1,2}\s*\+?\s*(?:years?(?:\(\s*s\s*\))?|yrs?)(?!\w)\.?(?:\s+or\s+more)?(?>\s+of)?(?>(?:\s+(?:professional|relevant|industry|work|hands-on|total|overall|full-time)(?:\s*,)?)*)\s+experience\b(?!\s+(?:with|in|using|of|on|building|developing|designing|as|leading|managing|supporting)\b))'
         subject_suppressors: [*company_side_years]
-        suppressed_by_sentence: [*company_tenure_after_bar]
+        suppressed_by_sentence: [*company_tenure_after_bar, *company_tenure_opening, *company_tenure_frame]
         suppressed_by_predicate: [*credit_predicate]
       # T173. A hedged scoped, activity or domain bar has no preferred wording of its own: eight
       # retyped regexes would be needed to give it one. `carrier` declares a preferred pattern

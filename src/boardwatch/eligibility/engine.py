@@ -26,9 +26,10 @@ from pathlib import Path
 from sqlalchemy import Connection, select
 
 from boardwatch.eligibility.catalog import FamilySpec, RulesCatalog
-from boardwatch.eligibility.detect import Detection, detect, jd_locator
+from boardwatch.eligibility.detect import Detection, detect, jd_locator, split_units
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.eligibility.hashing import InputIdentity, verify_identity
+from boardwatch.eligibility.other_paths import higher_rung, second_route
 from boardwatch.eligibility.resolve import MET, POSTING_LOCATION, UNKNOWN, UNMET, resolve
 from boardwatch.store.eligibility import RequirementItem, SupportItem, record_evaluation
 from boardwatch.store.tables import eligibility_evaluations, eligibility_inputs
@@ -55,7 +56,9 @@ def digested_modules() -> tuple[str, ...]:
     all stay byte-identical. The deterministic anti-join would then return the old verdict
     forever, which is the exact failure D-P2-22 exists to prevent.
     """
-    return ("catalog.py", "detect.py", "literals.py", "resolve.py", "engine.py")
+    return (
+        "catalog.py", "detect.py", "literals.py", "other_paths.py", "resolve.py", "engine.py",
+    )
 
 
 def source_of(filename: str) -> str:
@@ -189,6 +192,34 @@ def _no_evaluable_requirement(
     return not detect(body_text, catalog, enabled_families=excluded)
 
 
+def _other_path(
+    body_text: str,
+    units: list[tuple[int, str]],
+    detection: Detection,
+    family: FamilySpec,
+    facts: Facts,
+    ranks: dict[str, int],
+) -> str | None:
+    """Why a years bar the profile misses may not be ITS bar (T474), or None: another route of the
+    same alternative that it meets, or a higher rung of the posting's level ladder."""
+    degrees = {ranks[choice]: rx for choice, rx in family.route_degrees.items()}
+    if degrees and facts.total_years_experience is not None:
+        route = second_route(
+            body_text, units, detection.span, degrees, facts.total_years_experience
+        )
+        if route is not None:
+            attained = ranks.get(facts.highest_degree or "")
+            if attained is None:
+                return "missing_profile_field:highest_degree"
+            if attained >= route[0]:
+                return f"the posting offers another route: {route[1]}"
+    if family.ladder_label is not None:
+        rung = higher_rung(body_text, units, detection.span, family.ladder_label, degrees)
+        if rung is not None:
+            return f"the bar belongs to a higher level of this posting: {rung}"
+    return None
+
+
 def evaluate(
     body_text: str,
     facts: Facts,
@@ -217,6 +248,7 @@ def evaluate(
     # is undecidable rather than resolved. Abstain rather than drop: dropping returns
     # `eligible` by silence, the worse direction (proto.evaluate, detect.abstained).
     staged: list[_Staged] = []
+    units: list[tuple[int, str]] | None = None
     for detection in detections:
         if detection.family in field_abstain:
             staged.append(
@@ -264,6 +296,17 @@ def evaluate(
                     )
                 )
                 continue
+            family = catalog.family(detection.family)
+            if resolution.disposition == UNMET and (family.route_degrees or family.ladder_label):
+                units = units or [
+                    unit for unit in split_units(body_text, "sentence") if unit[1].strip()
+                ]
+                other = _other_path(
+                    body_text, units, detection, family, facts, catalog.degree_ranks
+                )
+                if other is not None:
+                    staged.append(_Staged(detection, UNKNOWN, other, ()))
+                    continue
             staged.append(
                 _Staged(
                     detection, resolution.disposition, resolution.rationale, resolution.support
