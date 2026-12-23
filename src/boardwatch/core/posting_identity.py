@@ -116,9 +116,8 @@ def compute_identities(inp: IdentityInputs) -> tuple[PostingIdentity, ...]:
                 PostingIdentity("exact_quad", _key(company, title, locations, inp.content_hash))
             )
         out.append(PostingIdentity("company_title_location", _key(company, title, locations)))
-        out.append(
-            PostingIdentity(
-                "cross_host", _key(normalize_company(inp.company_name), title, locations)
-            )
-        )
+        # A name can normalize to "" (no ASCII letter or digit). Every such employer would share
+        # one key, so, like a missing location, it is no evidence and no `cross_host` row.
+        if company_name := normalize_company(inp.company_name):
+            out.append(PostingIdentity("cross_host", _key(company_name, title, locations)))
     return tuple(out)

@@ -1,5 +1,6 @@
 """Storing and loading identities (design §1.2, §2.2, §6.3)."""
 
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -269,3 +270,15 @@ def test_completeness_ignores_identities_at_another_version(seed_dedup):
     _stale_row(seed.engine, seed.posting_ids[0])
     with seed.engine.connect() as conn:
         assert identities_complete(conn) is False
+
+
+def test_a_rebuild_removes_the_cross_host_row_of_a_name_that_normalizes_to_nothing(seed_dedup):
+    seed = seed_dedup(count=1)
+    with seed.engine.begin() as conn:
+        (row,) = load_identity_inputs(conn)
+        write_identities(conn, row.posting_id, compute_identities(row), now=seed.now)
+        assert "cross_host" in {i.kind for i in load_identities(conn)[row.posting_id]}
+        unnamed = replace(row, company_name="\u682a\u5f0f\u4f1a\u793e")
+        write_identities(conn, row.posting_id, compute_identities(unnamed), now=seed.now)
+        assert "cross_host" not in {i.kind for i in load_identities(conn)[row.posting_id]}
+        assert identities_complete(conn)

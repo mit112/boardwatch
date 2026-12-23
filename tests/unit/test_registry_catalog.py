@@ -189,7 +189,7 @@ def test_eightfold_title_must_name_the_board_that_was_requested(
     title: str, final_url: str, expected: str | None
 ) -> None:
     class CareersPage:
-        def get(self, url: str) -> FetchResult:
+        def get(self, url: str, **_kwargs: object) -> FetchResult:
             assert url == "https://northwindtools.eightfold.ai/careers"
             return FetchResult(200, f"<title>{title}</title>".encode(), False, None, final_url)
 

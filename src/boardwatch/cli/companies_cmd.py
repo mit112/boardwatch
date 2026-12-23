@@ -363,13 +363,22 @@ def names(
         )
         return
 
-    with write_connection(app_ctx.engine) as conn, conn.begin():  # T134: read-then-write
-        written = 0
-        for row, new in changing:
+    written = moved = 0
+    for row, new in changing:
+        # One transaction per company: the write lock is never held across the whole list, and a
+        # failure keeps the companies already done.
+        with write_connection(app_ctx.engine) as conn, conn.begin():  # T134: read-then-write
+            current = conn.execute(
+                sql_select(companies.c.name).where(companies.c.id == row.id)
+            ).scalar_one_or_none()
+            if current != row.name:  # renamed or removed since it was listed
+                moved += 1
+                continue
             written += set_company_name(conn, company_id=row.id, name=new)
             _rebuild_identities(conn, row.id)
     console.print(
         f"names: rewrote {written} row(s) and rebuilt their posting identities, "
+        f"{moved} changed meanwhile and skipped, "
         f"{unchanged} already correct, {undecidable} not derivable and left as they were."
     )
 

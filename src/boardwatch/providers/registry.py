@@ -203,9 +203,9 @@ def has_name(text: str) -> bool:
 
 
 def slug_label(provider: str, slug: str) -> str:
-    """A readable stand-in for an employer nothing else names, so no company is stored nameless
-    (every nameless one shares one `cross_host` identity key). A provider with its own deriver is
-    read through it, since its slug is a host or a composite; any other slug is percent-decoded."""
+    """A readable stand-in for an employer nothing else names, so no company is stored nameless.
+    A provider with its own deriver is read through it, since its slug is a host or a composite;
+    any other slug is percent-decoded."""
     derived = derive_employer_name(provider, slug) if provider in employer_name_map() else None
     label = derived or unquote(slug).strip()
     return label if has_name(label) else slug

@@ -348,18 +348,28 @@ def _same_board(final_url: str, requested: str) -> bool:
 
 
 def employer_name(
-    provider: str, slug: str, postings: Sequence[RawPosting], fetcher: Fetcher
+    provider: str,
+    slug: str,
+    postings: Sequence[RawPosting],
+    fetcher: Fetcher,
+    *,
+    headers: Mapping[str, str] | None = None,
 ) -> str | None:
     """`stated_employer_name`, with any failure read as no name: the name is a convenience for
     `discover-crawl`'s reviewer, and the slug fallback is what the file held before."""
     try:
-        return stated_employer_name(provider, slug, postings, fetcher)
+        return stated_employer_name(provider, slug, postings, fetcher, headers=headers)
     except Exception:
         return None
 
 
 def stated_employer_name(
-    provider: str, slug: str, postings: Sequence[RawPosting], fetcher: Fetcher
+    provider: str,
+    slug: str,
+    postings: Sequence[RawPosting],
+    fetcher: Fetcher,
+    *,
+    headers: Mapping[str, str] | None = None,
 ) -> str | None:
     """The employer's name as its own board states it, so a proposed board is named like the
     lane rows for the same employer and its postings can group with them (D-711). A slug name
@@ -370,7 +380,8 @@ def stated_employer_name(
     Workable states it on the account, and Ashby, Lever and Eightfold in their board page's
     title, so those cost one GET, and only for an admitted board. A title is kept when the page is
     the board asked for and its title names the slug's employer (`title_names_slug`), so a
-    challenge page or another tenant never names a board.
+    challenge page or another tenant never names a board. A JSON answer is likewise kept only from
+    the board asked for. `headers` goes on every request made here.
 
     None is an answer with no usable name. A lookup that could not be made (`FetchFailure`:
     throttled, refused, unreachable) raises, so a caller that can ask again tells the two apart.
@@ -382,7 +393,7 @@ def stated_employer_name(
             return stated
         # A slug read off an apply URL is already percent-encoded; decode so it is encoded once.
         url = f"https://boards-api.greenhouse.io/v1/boards/{quote(unquote(slug), safe='')}"
-        return _json_name(fetcher.get(url).content)
+        return _json_name(fetcher, url, headers)
     if provider == "jibe":
         organizations: dict[str, str] = {}
         for posting in postings:
@@ -399,7 +410,7 @@ def stated_employer_name(
         return None
     if provider == "workable":
         url = f"https://apply.workable.com/api/v1/widget/accounts/{slug}"
-        return _json_name(fetcher.get(url).content)
+        return _json_name(fetcher, url, headers)
     if provider in TITLE_PAGES or provider == "eightfold":
         if provider == "eightfold":
             identity = derive_employer_name(provider, slug)
@@ -409,7 +420,7 @@ def stated_employer_name(
         else:
             identity = slug
             url = TITLE_PAGES[provider].format(slug=slug)
-        page = fetcher.get(url)
+        page = fetcher.get(url, headers=headers)
         if not _same_board(page.final_url, url):
             return None
         found = _TITLE.search(page.content.decode("utf-8", "replace"))
@@ -425,10 +436,14 @@ def stated_employer_name(
     return None
 
 
-def _json_name(body: bytes) -> str | None:
-    """The `name` of a JSON account or board document, or None when it states none."""
+def _json_name(fetcher: Fetcher, url: str, headers: Mapping[str, str] | None) -> str | None:
+    """The `name` of a JSON account or board document, or None when it states none or a redirect
+    answered from another board."""
+    result = fetcher.get(url, headers=headers)
+    if not _same_board(result.final_url, url):
+        return None
     try:
-        payload = json.loads(body)
+        payload = json.loads(result.content)
     except ValueError:
         return None
     return _clean_name(payload.get("name")) if isinstance(payload, dict) else None

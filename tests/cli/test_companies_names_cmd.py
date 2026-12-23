@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 from typer.testing import CliRunner
 
 from boardwatch.cli.app import app
@@ -291,7 +291,7 @@ def _board(provider: str, slug: str, name: str) -> dict[str, object]:
     return {"name": name, "provider": provider, "slug": slug, "source": "lane", "watched": False}
 
 
-def _cross_host(tmp_path: Path) -> dict[str, tuple[str, str]]:
+def _cross_host(tmp_path: Path) -> dict[str, tuple[str | None, str | None]]:
     """slug -> (stored `cross_host` key, the key `compute_identities` gives the stored row)."""
     engine = get_engine(_data_dir(tmp_path))
     with engine.connect() as conn:
@@ -303,7 +303,7 @@ def _cross_host(tmp_path: Path) -> dict[str, tuple[str, str]]:
             ).scalar_one()
             keys = {i.kind: i.identity_key for i in stored[row.posting_id]}
             expected = {i.kind: i.identity_key for i in compute_identities(row)}
-            out[slug] = (keys["cross_host"], expected["cross_host"])
+            out[slug] = (keys.get("cross_host"), expected.get("cross_host"))
     engine.dispose()
     return out
 
@@ -376,13 +376,67 @@ def test_a_rename_rebuilds_only_that_companys_identities(
     _seed_with_postings(tmp_path, [
         _board("greenhouse", "acme", ""), _board("lever", "beta", "Beta Robotics"),
     ])
+    # Deliberately stale, so a rebuild that reaches the other company would repair it.
+    engine = get_engine(_data_dir(tmp_path))
+    with engine.begin() as conn:
+        beta = select(tables.postings.c.id).join(
+            tables.companies, tables.companies.c.id == tables.postings.c.company_id
+        ).where(tables.companies.c.slug == "beta")
+        conn.execute(
+            update(tables.posting_identities)
+            .where(
+                tables.posting_identities.c.kind == "cross_host",
+                tables.posting_identities.c.posting_id.in_(beta),
+            )
+            .values(identity_key="stale")
+        )
+    engine.dispose()
     before = _cross_host(tmp_path)
     result = _cli(tmp_path, args)
     assert result.exit_code == 0, result.output
     after = _cross_host(tmp_path)
+    assert after["acme"][0] is not None
     assert after["acme"][0] == after["acme"][1]
     assert after["acme"][0] != before["acme"][0]
-    assert after["beta"] == before["beta"]
+    assert after["beta"][0] == "stale"
+
+
+def test_names_keeps_a_rename_made_after_the_rows_were_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(tmp_path, [_board("greenhouse", "acme", "acme"), _board("greenhouse", "beta", "")])
+
+    def lookup(provider: str, slug: str, postings: object, fetcher: object) -> str | None:
+        if slug == "acme":  # someone renames it while the boards are being asked
+            assert _cli(tmp_path, ["rename", "greenhouse:acme", "Acme By Hand"]).exit_code == 0
+        return f"{slug.title()} Stated"
+
+    monkeypatch.setattr("boardwatch.cli.companies_cmd.employer_name", lookup)
+    result = _cli(tmp_path, ["names", "--ask-boards", "--apply"])
+    assert result.exit_code == 0, result.output
+    assert _names(tmp_path) == {
+        "greenhouse:acme": "Acme By Hand",
+        "greenhouse:beta": "Beta Stated",
+    }
+    flat = re.sub(r"\s+", " ", result.output)
+    assert "rewrote 1 row(s)" in flat
+    assert "1 changed meanwhile" in flat
+
+
+def test_names_keeps_the_companies_done_before_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(tmp_path, [_board("greenhouse", "acme", ""), _board("greenhouse", "beta", "")])
+    done: list[int] = []
+
+    def rebuild(conn: object, company_id: int) -> None:
+        if done:
+            raise RuntimeError("interrupted")
+        done.append(company_id)
+
+    monkeypatch.setattr("boardwatch.cli.companies_cmd._rebuild_identities", rebuild)
+    assert _cli(tmp_path, ["names", "--apply"]).exit_code != 0
+    assert _names(tmp_path) == {"greenhouse:acme": "acme", "greenhouse:beta": ""}
 
 
 def test_rename_reports_the_old_and_new_name(tmp_path: Path) -> None:
