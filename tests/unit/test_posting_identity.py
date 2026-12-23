@@ -68,6 +68,16 @@ def test_location_bearing_kinds_are_omitted_when_there_is_no_location_evidence()
     assert "company_title_location" not in kinds
 
 
+def test_names_that_normalize_to_nothing_share_no_cross_host_key():
+    """Two employers named in another script both normalize to "": with one title and one place
+    they would otherwise be one `cross_host` job."""
+    for company_id, name in ((10, "\u682a\u5f0f\u4f1a\u793e"), (11, "\u5408\u540c\u4f1a\u793e")):
+        kinds = {
+            i.kind for i in compute_identities(_inputs(company_id=company_id, company_name=name))
+        }
+        assert kinds == set(IDENTITY_KIND_NAMES) - {"cross_host"}
+
+
 def test_one_row_per_kind():
     kinds = [i.kind for i in compute_identities(_inputs())]
     assert len(kinds) == len(set(kinds))

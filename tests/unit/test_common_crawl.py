@@ -626,3 +626,24 @@ def test_greenhouse_postings_with_no_company_name_read_the_boards_own(tmp_path) 
     for slug in ("acme labs", "acme%20labs"):  # plain, and as read off an apply URL
         assert stated_employer_name("greenhouse", slug, [_raw("a", {})], fetcher) == "Acme Labs"
     assert asked == ["https://boards-api.greenhouse.io/v1/boards/acme%20labs"] * 2
+
+
+@pytest.mark.parametrize(("provider", "moved_to"), [
+    ("greenhouse", "https://boards-api.greenhouse.io/v1/boards/acme-staffing"),
+    ("workable", "https://apply.workable.com/api/v1/widget/accounts/acme-staffing"),
+])
+def test_a_json_name_after_a_redirect_to_another_board_is_not_a_name(  # type: ignore[no-untyped-def]
+    tmp_path, provider: str, moved_to: str
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("-staffing"):
+            return httpx.Response(302, headers={"Location": moved_to})
+        return httpx.Response(200, json={"name": "Acme Staffing"})
+
+    fetcher = Fetcher(
+        Settings(data_dir=tmp_path, config_dir=tmp_path, per_host_delay_seconds=0.25),
+        client=httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True),
+    )
+
+    assert stated_employer_name(provider, "acme", [], fetcher) is None
+    assert stated_employer_name(provider, "acme-staffing", [], fetcher) == "Acme Staffing"

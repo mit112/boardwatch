@@ -186,7 +186,7 @@ from boardwatch.core.board_urls import (
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.html_text import html_to_text
 from boardwatch.core.models import CONVERGED_SECONDHAND, RawPosting, SecondhandField
-from boardwatch.core.politeness import Fetcher, FetchFailure
+from boardwatch.core.politeness import Fetcher, FetchFailure, identifying_user_agent
 from boardwatch.lanes.base import (
     CompanyAdmission,
     LaneCompanySnapshot,
@@ -1046,7 +1046,11 @@ def _snapshot_name(
     for _identity, job in company.hits:
         if has_name(name := company_name(job)):
             return name
-    stated = employer_name(provider, slug, postings, fetcher) if company.converged else None
+    stated = None
+    if company.converged:
+        # The lane client carries a browser UA; an employer's own board is owed ours (D22).
+        headers = {"User-Agent": identifying_user_agent()}
+        stated = employer_name(provider, slug, postings, fetcher, headers=headers)
     return stated if stated and has_name(stated) else slug_label(provider, slug)
 
 

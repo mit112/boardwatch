@@ -53,7 +53,7 @@ from sqlalchemy import select
 from typer.testing import CliRunner
 
 from boardwatch.cli.app import app
-from boardwatch.core.politeness import Fetcher, FetchFailure
+from boardwatch.core.politeness import Fetcher, FetchFailure, identifying_user_agent
 from boardwatch.core.settings import Settings, load_settings
 from boardwatch.lanes import indeed
 from boardwatch.lanes.base import Lane, LaneContext, SearchOutcome
@@ -1668,22 +1668,31 @@ def test_an_out_of_range_page_knob_is_refused(cfg, key, value) -> None:
 _BOARD_URL = "https://boards-api.greenhouse.io/v1/boards/acme%20labs"
 
 
-def _nameless_hit(*, employer_name: str | None = None) -> httpx.Response:
+def _greenhouse_job(*, employer_name: str | None, number: int = 1) -> dict:
     """A tier-1 greenhouse hit; `employer_name=None` sends Indeed's `employer: null`."""
     job = job_dict(
         Hit(
-            key="key9901",
+            key=f"key990{number}",
             title="Platform Engineer",
             employer_name=employer_name or "",
-            view_job_url="https://boards.greenhouse.io/acme%20labs/jobs/6000001",
+            view_job_url=f"https://boards.greenhouse.io/acme%20labs/jobs/600000{number}",
         )
     )
     if employer_name is None:
         job["employer"] = None
+    return job
+
+
+def _answer(*jobs: dict) -> httpx.Response:
+    results = [{"job": job} for job in jobs]
     return httpx.Response(
         200,
-        json={"data": {"jobSearch": {"pageInfo": {"nextCursor": None}, "results": [{"job": job}]}}},
+        json={"data": {"jobSearch": {"pageInfo": {"nextCursor": None}, "results": results}}},
     )
+
+
+def _nameless_hit() -> httpx.Response:
+    return _answer(_greenhouse_job(employer_name=None))
 
 
 def _stored_names(tmp_path: Path) -> list[str]:
@@ -1717,9 +1726,30 @@ def test_a_converged_hit_whose_board_lookup_fails_is_named_from_its_slug(tmp_pat
 
 
 @respx.mock
-def test_a_hit_that_has_a_name_asks_the_board_nothing(tmp_path):
-    respx.post(SEARCH_URL).mock(return_value=_nameless_hit(employer_name="Acme"))
+def test_a_name_on_any_hit_of_the_board_asks_the_board_nothing(tmp_path):
+    respx.post(SEARCH_URL).mock(return_value=_answer(
+        _greenhouse_job(employer_name=None, number=1),
+        _greenhouse_job(employer_name="Acme", number=2),
+    ))
     board = respx.get(_BOARD_URL).mock(return_value=httpx.Response(200, json={"name": "Other"}))
 
     assert _stored_names(tmp_path) == ["Acme"]
     assert board.call_count == 0
+
+
+@respx.mock
+def test_the_board_is_asked_under_our_own_user_agent(tmp_path):
+    """The lane client carries a browser UA for the aggregator; the employer's board must not."""
+    respx.post(SEARCH_URL).mock(return_value=_nameless_hit())
+    board = respx.get(_BOARD_URL).mock(return_value=httpx.Response(200, json={"name": "Acme"}))
+    browser = Fetcher(
+        Settings(
+            data_dir=tmp_path, config_dir=tmp_path, retry_attempts=1,
+            per_host_delay_seconds=0.25,
+        ),
+        user_agent="Mozilla/5.0 (a browser)",
+    )
+
+    IndeedLane(target_countries=US).collect(browser, lambda provider, slug, *, tier1=False: True)
+
+    assert board.calls.last.request.headers["user-agent"] == identifying_user_agent()
