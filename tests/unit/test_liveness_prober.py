@@ -2327,6 +2327,20 @@ def test_a_url_that_does_not_parse_is_still_asked_side_by_side(workers: int) -> 
     "This position is no longer open to relocation candidates.",
     "This role is closed to external applicants.",
     "This position is filled through an agency.",
+    "This position is not accepting applications from third-party recruiters.",
+    "This job is no longer accepting applications from agencies.",
+    "This role is not currently accepting applications through recruiters.",
+    "This position is not accepting applications at this time from agencies.",
+    "We are no longer accepting applications by email.",
+    "This role is not open-ended.",
+    "This job is not accepting applications and has been removed.",
+    "We are no longer accepting applications, resumes or calls from recruiters.",
+    "We are no longer accepting applications or resumes by mail.",
+    "This position is not accepting applications, inquiries, or resumes from agencies.",
+    "This position is not accepting applications at this time, from agencies.",
+    "This position is not accepting applications please apply through our website.",
+    "This role is not available, however, to residents of Colorado.",
+    "This role is not available or suitable for remote work.",
 ])
 def test_a_statement_about_who_may_apply_is_no_closed_job(sentence: str) -> None:
     from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
@@ -2335,13 +2349,74 @@ def test_a_statement_about_who_may_apply_is_no_closed_job(sentence: str) -> None
     assert verdict_for_job_page(1, page, URL, URL).verdict == "alive"
 
 
-def test_a_short_job_number_kept_in_the_address_is_still_the_job() -> None:
+@pytest.mark.parametrize("sentence", [
+    "This job is no longer accepting applications.",
+    "We are no longer accepting applications",
+    "This position is not accepting applications at this time.",
+    "This position is no longer available anymore.",
+    "This position is closed - thank you for your interest.",
+    "This position has been filled, but we have other openings.",
+    "This job is no longer available and has been removed.",
+    "This job is closed or no longer available.",
+    "This job is no longer available, please see our other jobs.",
+])
+def test_a_closed_statement_that_ends_there_is_a_closed_job(sentence: str) -> None:
     from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
 
-    asked = "https://acme.example.test/jobs/123"
-    kept = verdict_for_job_page(1, b"x", asked, "https://acme.example.test/jobs?id=123")
-    lost = verdict_for_job_page(1, b"x", asked, "https://acme.example.test/jobs?page=1")
-    assert (kept.verdict, lost.signal) == ("alive", "page_sent_to_list")
+    page = f"<h1>Engineer</h1><p>{sentence}</p>".encode()
+    result = verdict_for_job_page(1, page, URL, URL)
+    assert (result.verdict, result.signal) == ("dead", "page_says_closed")
+
+
+def _moved(asked: str, final: str) -> Liveness:
+    from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
+
+    host = "https://acme.example.test"
+    return verdict_for_job_page(1, b"x", host + asked, host + final)
+
+
+_UUID = "8be4bd8c-4153-4e59-b886-8495d2240f2e"
+
+
+@pytest.mark.parametrize(("asked", "final"), [
+    ("/jobs/123", "/jobs?id=123"),
+    ("/jobs/12345", "/jobs?id=0012345"),
+    ("/jobs/0012345", "/jobs?id=12345"),
+    ("/jobs/12345/software-engineer", "/jobs/12345"),
+    ("/jobs/12345/new-grad-2027", "/jobs/12345"),
+    ("/careers/software-engineer/apply", "/careers/software-engineer"),
+    ("/careers/software-engineer", "/careers?job=software-engineer"),
+    ("/careers/software-engineer", "/careers#software-engineer"),
+    (f"/postings/{_UUID}", f"/postings?open={_UUID}"),
+    ("/careers/404?source=indeed", "/careers/404"),
+    ("/careers/404", "/careers/404/"),
+    ("/jobs/software%20engineer", "/jobs?q=software%20engineer"),
+    ("/careers/software-engineer", "/careers?job=Software+Engineer"),
+    ("/careers/software-engineer", "/careers?gh_jid=4567"),
+    ("/careers/-/software-engineer", "/careers?role=software_engineer"),
+])
+def test_an_address_that_may_still_be_the_job_is_alive(asked: str, final: str) -> None:
+    assert _moved(asked, final).verdict == "alive"
+
+
+@pytest.mark.parametrize(("asked", "final", "signal"), [
+    ("/jobs/123", "/jobs?page=1", "page_sent_to_list"),
+    ("/jobs/12345", "/jobs?page=1", "page_sent_to_list"),
+    ("/careers/software-engineer", "/careers", "page_sent_to_list"),
+    (f"/en/postings/{_UUID}", "/", "page_sent_to_list"),
+    ("/en-us/jobs/12345", "/en-us", "page_sent_to_list"),
+    ("/about/open-positions/12345", "/about/open-positions", "page_sent_to_list"),
+    ("/jobs/12345/software-engineer", "/jobs/", "page_sent_to_list"),
+    ("/careers/-/12345", "/careers?page=2", "page_sent_to_list"),
+    ("/careers/software-engineer", "/careers?page=12", "page_sent_to_list"),
+    ("/careers/715", "/404", "page_not_found_url"),
+    ("/careers/715", "/careers/job-not-found/", "page_not_found_url"),
+])
+def test_an_address_that_shows_the_job_is_gone_is_dead(
+    asked: str, final: str, signal: str
+) -> None:
+    result = _moved(asked, final)
+    assert (result.verdict, result.signal) == ("dead", signal)
 
 
 def test_an_ad_indeed_names_without_a_status_is_unknown_and_never_gone() -> None:

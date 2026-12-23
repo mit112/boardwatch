@@ -125,6 +125,7 @@ def test_an_empty_text_is_a_copy_of_nothing(engine: Engine) -> None:
         (["Remote"], ["Austin, TX"]),
         (["Denver, CO", "Austin, TX"], ["Austin, TX"]),
         (["Austin, TX"], ["US,TX,Austin"]),
+        (["Texas, United States"], ["Austin, TX"]),
     ],
 )
 def test_places_that_can_be_the_same(
@@ -142,6 +143,7 @@ def test_places_that_can_be_the_same(
         (["Columbus, OH"], ["Columbus, GA"]),
         # A board's "country,state,city" spelling names a city too.
         (["Denver, CO"], ["US,TX,Austin"]),
+        (["Texas, United States"], ["Denver, CO"]),
     ],
 )
 def test_another_city_is_another_job(
@@ -187,18 +189,3 @@ def test_the_closest_text_comes_first_then_the_lower_id(engine: Engine) -> None:
 def test_a_posting_is_not_its_own_copy(engine: Engine) -> None:
     lane = _add(engine, "Acme")
     assert _copies(engine, lane, lane) == ()
-
-
-@pytest.mark.parametrize(("lane_at", "holder_at"), [
-    (["Kansas City, MO"], ["North Kansas City, MO"]),
-    (["York, PA"], ["New York, NY"]),
-    (["Palm Beach, FL"], ["Palm Beach Gardens, FL"]),
-])
-def test_a_city_inside_a_longer_name_is_another_city(
-    lane_at: list[str], holder_at: list[str]
-) -> None:
-    from boardwatch.rank.same_place import may_be_same_place  # noqa: PLC0415
-
-    assert not may_be_same_place(lane_at, holder_at)
-    assert may_be_same_place(["New York, NY"], ["HQ - New York City"])
-

@@ -155,6 +155,18 @@ def test_the_five_names_are_counted_in_the_leads_own_city(engine: Engine) -> Non
         assert _held(conn) == ring
 
 
+@pytest.mark.parametrize(
+    ("fifth", "held_count"), [("Miami Lakes, FL", 0), ("Greater Miami", 5)]
+)
+def test_a_city_inside_a_longer_name_is_not_the_leads_city(
+    engine: Engine, fifth: str, held_count: int
+) -> None:
+    with engine.begin() as conn:
+        ring = {_post(conn, name, places=("Miami, FL",)) for name in RING[:4]}
+        ring.add(_post(conn, RING[4], places=(fifth,)))
+        assert _held(conn) == (ring if held_count else set())
+
+
 def test_closed_postings_count_toward_the_five(engine: Engine) -> None:
     with engine.begin() as conn:
         for name in RING[:4]:
