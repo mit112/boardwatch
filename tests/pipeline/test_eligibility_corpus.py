@@ -102,10 +102,10 @@ jurisdiction tail in `provided in the United States` (m1350); E5 B4's modifier l
 `employment-based [visa]` (m1351). Expectations are hand-written from the rule; every
 pre-existing row passes unchanged, verdict first.
 
-FORTY-FIVE rows were ADDED 2026-12-22 for T474 (m2386-m2430), a years bar that is not this person's bar: a second
+FORTY-SIX rows were ADDED 2026-12-22 for T474 (m2386-m2431), a years bar that is not this person's bar: a second
 route the profile meets (m2386-m2396), the higher levels of a level ladder (m2397-m2403), the employer's own age
 (m2404-m2415) and the high end of a months range (m2416-m2417); m2418-m2420 are three
-more controls, and m2421-m2430 are the Codex review's inputs with their
+more controls, and m2421-m2431 are the Codex review's inputs with their
 twins and controls. Each group holds the controls that must keep
 rejecting. Expectations are hand-written from the ticket and the owner's rulings; every pre-existing row passes unchanged.
 
@@ -2903,6 +2903,7 @@ CASES: list[tuple] = [
     ('m2428:T474 level ladder CONTROL: a first label with no degree of its own is no whole list', "Required Qualifications:\nBachelor's degree in Computer Science.\n1 year of SQL experience.\nSoftware Developer II\n5 years of Java experience.\nSoftware Developer III\n8 years of Java experience.", {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unknown'], ['experience_years:scoped_years_minimum', 'required', 'unknown'], ['experience_years:scoped_years_minimum', 'required', 'unmet']]),
     ('m2429:T474 level ladder CONTROL: a shared list with no degree is no whole list', "Required Qualifications:\n1 year of SQL experience.\nSoftware Developer II\nBachelor's degree in Computer Science.\n5 years of Java experience.\nSoftware Developer III\nBachelor's degree in Computer Science.\n8 years of Java experience.", {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unknown'], ['experience_years:scoped_years_minimum', 'required', 'unknown'], ['experience_years:scoped_years_minimum', 'required', 'unmet']]),
     ('m2430:T474 level ladder CONTROL: a shared list with a degree and no years is no lower level', "Required Qualifications:\nBachelor's degree in Computer Science.\nSoftware Developer II\nBachelor's degree in Computer Science.\n5 years of Java experience.\nSoftware Developer III\nBachelor's degree in Computer Science.\n8 years of Java experience.", {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unknown'], ['experience_years:scoped_years_minimum', 'required', 'unmet']]),
+    ('m2431:T474 level ladder CONTROL: a whole list that says it is for both levels is no lower level', "Required Qualifications:\nBoth levels require a Bachelor's degree and 1 year of SQL experience.\nSoftware Developer II\nBachelor's degree and 5 years of Java experience.\nSoftware Developer III\nBachelor's degree and 8 years of Java experience.", {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unknown'], ['experience_years:scoped_years_minimum', 'required', 'unknown'], ['experience_years:scoped_years_minimum', 'required', 'unmet']]),
 ]
 
 
@@ -2933,4 +2934,4 @@ def test_corpus_case(catalog, label, body, facts, policy, verdict, rows) -> None
 
 
 def test_the_corpus_is_complete() -> None:
-    assert len(CASES) == 2426
+    assert len(CASES) == 2427

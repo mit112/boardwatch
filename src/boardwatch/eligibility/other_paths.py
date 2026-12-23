@@ -173,7 +173,7 @@ def higher_rung(
     unlabelled: a posting titled "Developer I" states its own list, then "Developer II" and
     "Developer III". That needs the first label to close a qualifications list, and both that list
     and the first label's own to state a duration AND a degree: each is then a whole list, where a
-    prerequisite shared by the levels ("1 year of SQL for both levels") is not.
+    prerequisite shared by the levels ("Both levels require 1 year of SQL") is not.
     """
     # (unit index, rung, label, whether the label is all its unit holds)
     labels: list[tuple[int, int, str, bool]] = []
@@ -200,7 +200,12 @@ def higher_rung(
     if lowest > 1:
         starts = [units[index][0] for index, *_ in labels]
         own = text[starts[0] : starts[1]]
-        if _whole_list(own, degrees) and _whole_list(_last_list(text[: starts[0]]), degrees):
+        above = _last_list(text[: starts[0]])
+        if (
+            _whole_list(own, degrees)
+            and _whole_list(above, degrees)
+            and _EVERYONE.search(above) is None
+        ):
             lowest -= 1
     here = bisect_right([offset for offset, _ in units], span[0]) - 1
     held = next((entry for entry in reversed(labels) if entry[0] <= here), None)

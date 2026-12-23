@@ -244,7 +244,7 @@ INLINE_TWINS: list[tuple[str, str]] = [
 # S3 (2026-12-11): moved by its 456 added corpus bodies; no `src/` change.
 # T422/T426/T427: moved by their added corpus bodies; `split_units` is unchanged.
 # T422/T426/T428: moved by their added corpus bodies; `split_units` is unchanged.
-SPLIT_UNITS_DIGEST = "927b19bb3f67676d82176cce851e8a3bd42dc4285f69503c8e1810dcf8adcd77"
+SPLIT_UNITS_DIGEST = "59643719657a9bf376cdcde201b6783c413e51e72675b894594c4671ee2a33c4"
 
 
 @pytest.fixture(scope="module")
