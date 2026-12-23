@@ -113,7 +113,7 @@ EXPECTED_SETTINGS_DEFAULTS: dict[str, object] = {
     # which APIs publish a whole board, not about roles, seniority, geography or field, and any
     # tenant of those vendors gets the identical treatment.
     "Settings.death_probe_company_budget": 100,
-    "Settings.death_probe_ttl_hours": 24,
+    "Settings.death_probe_ttl_hours": 20,
     # Empty: which hosts never close a posting is measured per install (T344).
     "Settings.death_probe_last_hosts": (),
     # How many application forms one queue sync may fetch. Neutral by construction: it bounds
