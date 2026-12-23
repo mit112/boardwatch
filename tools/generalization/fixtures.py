@@ -102,7 +102,7 @@ FIXTURE_PROVENANCE: dict[str, FixtureProvenance] = {
     "ashby": FixtureProvenance(
         captured=date(2026, 6, 13),
         review_by=date(2027, 2, 21),
-        readme_pin="sha256:68a4536b3d10f9fb6eafe18aa1a0396ecbe77352a0693daee1770374bc120dd2",
+        readme_pin="sha256:06d9f156482806674442ba9fcd233fc9fdce47c7367a0fe3b90e44bd7354f5bf",
         extensions=(
             Extension(on=date(2026, 9, 12), reason="live shape re-checked 2026-09-12, unchanged"),
             Extension(on=date(2026, 11, 23), reason="live shape re-checked (D-697)"),
