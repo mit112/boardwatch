@@ -40,7 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 from typing import Literal, NamedTuple, Protocol
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
@@ -365,7 +365,8 @@ def stated_employer_name(
     lane rows for the same employer and its postings can group with them (D-711). A slug name
     ("abnormalsecurity") normalizes to a different company than "Abnormal Security" does.
 
-    Greenhouse, Jibe and SmartRecruiters carry it on the postings the probe already read.
+    Greenhouse, Jibe and SmartRecruiters carry it on the postings the probe already read; postings
+    that carry none (another source's, or none at all) cost Greenhouse one GET of its board.
     Workable states it on the account, and Ashby, Lever and Eightfold in their board page's
     title, so those cost one GET, and only for an admitted board. A title is kept when the page is
     the board asked for and its title names the slug's employer (`title_names_slug`), so a
@@ -376,7 +377,12 @@ def stated_employer_name(
     """
     if provider == "greenhouse":
         names = (_clean_name(p.raw_json.get("company_name")) for p in postings)
-        return next((n for n in names if n), None)
+        stated = next((n for n in names if n), None)
+        if stated:
+            return stated
+        # A slug read off an apply URL is already percent-encoded; decode so it is encoded once.
+        url = f"https://boards-api.greenhouse.io/v1/boards/{quote(unquote(slug), safe='')}"
+        return _json_name(fetcher.get(url).content)
     if provider == "jibe":
         organizations: dict[str, str] = {}
         for posting in postings:
@@ -392,12 +398,8 @@ def stated_employer_name(
                 return n
         return None
     if provider == "workable":
-        body = fetcher.get(f"https://apply.workable.com/api/v1/widget/accounts/{slug}").content
-        try:
-            payload = json.loads(body)
-        except ValueError:
-            return None
-        return _clean_name(payload.get("name")) if isinstance(payload, dict) else None
+        url = f"https://apply.workable.com/api/v1/widget/accounts/{slug}"
+        return _json_name(fetcher.get(url).content)
     if provider in TITLE_PAGES or provider == "eightfold":
         if provider == "eightfold":
             identity = derive_employer_name(provider, slug)
@@ -421,6 +423,15 @@ def stated_employer_name(
         # both named "Just a moment..." would merge.
         return name if name is not None and title_names_slug(name, identity) else None
     return None
+
+
+def _json_name(body: bytes) -> str | None:
+    """The `name` of a JSON account or board document, or None when it states none."""
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return None
+    return _clean_name(payload.get("name")) if isinstance(payload, dict) else None
 
 
 def _in_band(title: str, company: tuple[str, str], bands: TitleBandReader) -> bool:

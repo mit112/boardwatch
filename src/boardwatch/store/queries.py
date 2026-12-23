@@ -36,6 +36,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from boardwatch.core.clock import utcnow
 from boardwatch.core.models import ResponseValidators
+from boardwatch.providers.registry import has_name, slug_label
 from boardwatch.store.app_state import set_state
 from boardwatch.store.param_chunks import ID_CHUNK_SIZE, id_chunks
 from boardwatch.store.tables import (
@@ -685,6 +686,8 @@ def upsert_lane_company(
     """
     target = stored_slug(conn, provider=provider, slug=slug)
     if target is None:
+        if not has_name(name):  # the one insert: no lane can store a nameless company
+            name = slug_label(provider, slug)
         stmt = sqlite_insert(companies).values(
             name=name, provider=provider, slug=slug, source="lane", watched=watch
         )
@@ -752,6 +755,16 @@ def companies_named_by_slug(conn: Connection) -> list[Row[Any]]:
     )
 
 
+def unnamed_companies(conn: Connection) -> list[Row[Any]]:
+    """Every company whose stored name has no letter or digit, oldest first. Filtered here
+    because SQLite has no Unicode-aware test for that."""
+    rows = conn.execute(
+        select(companies.c.id, companies.c.provider, companies.c.slug, companies.c.name)
+        .order_by(companies.c.id)
+    ).all()
+    return [row for row in rows if not has_name(row.name)]
+
+
 def set_company_name(conn: Connection, *, company_id: int, name: str) -> int:
     """Rewrite one company's display name. Returns rows affected.
 
@@ -761,8 +774,8 @@ def set_company_name(conn: Connection, *, company_id: int, name: str) -> int:
 
     THE CALLER OWES A REBUILD. `companies.name` feeds `IdentityInputs.company_name`, which is a
     component of the `cross_host` posting identity, so every identity row written under the old
-    name is stale the moment this commits — `identities verify` reports exactly that, and
-    `boardwatch identities backfill` is the drain.
+    name is stale the moment this commits — `identities verify` reports exactly that. The
+    `companies names` and `companies rename` commands rebuild them in the same transaction.
     """
     result = conn.execute(
         update(companies).where(companies.c.id == company_id).values(name=name)

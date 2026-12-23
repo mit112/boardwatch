@@ -1659,3 +1659,67 @@ def test_an_out_of_range_page_knob_is_refused(cfg, key, value) -> None:
 
     assert result.exit_code == 1
     assert key in result.output
+
+
+# ---------------------------------------------------------------------------------------
+# A converged hit with `employer: null` still names its company.
+# ---------------------------------------------------------------------------------------
+
+_BOARD_URL = "https://boards-api.greenhouse.io/v1/boards/acme%20labs"
+
+
+def _nameless_hit(*, employer_name: str | None = None) -> httpx.Response:
+    """A tier-1 greenhouse hit; `employer_name=None` sends Indeed's `employer: null`."""
+    job = job_dict(
+        Hit(
+            key="key9901",
+            title="Platform Engineer",
+            employer_name=employer_name or "",
+            view_job_url="https://boards.greenhouse.io/acme%20labs/jobs/6000001",
+        )
+    )
+    if employer_name is None:
+        job["employer"] = None
+    return httpx.Response(
+        200,
+        json={"data": {"jobSearch": {"pageInfo": {"nextCursor": None}, "results": [{"job": job}]}}},
+    )
+
+
+def _stored_names(tmp_path: Path) -> list[str]:
+    engine = get_engine(tmp_path / "store")
+    ensure_schema(engine)
+    settings = Settings(data_dir=tmp_path / "store", config_dir=tmp_path / "cfg")
+    _collect_lane(
+        engine, settings, IndeedLane(target_countries=US), _fetcher(tmp_path), insert_run(engine)
+    )
+    with engine.connect() as conn:
+        return [r.name for r in conn.execute(select(tables.companies)).all()]
+
+
+@respx.mock
+def test_a_converged_hit_with_no_employer_is_named_as_its_board_states(tmp_path):
+    respx.post(SEARCH_URL).mock(return_value=_nameless_hit())
+    board = respx.get(_BOARD_URL).mock(
+        return_value=httpx.Response(200, json={"name": "Acme Laboratories", "content": ""})
+    )
+
+    assert _stored_names(tmp_path) == ["Acme Laboratories"]
+    assert board.call_count == 1
+
+
+@respx.mock
+def test_a_converged_hit_whose_board_lookup_fails_is_named_from_its_slug(tmp_path):
+    respx.post(SEARCH_URL).mock(return_value=_nameless_hit())
+    respx.get(_BOARD_URL).mock(return_value=httpx.Response(404))
+
+    assert _stored_names(tmp_path) == ["acme labs"]
+
+
+@respx.mock
+def test_a_hit_that_has_a_name_asks_the_board_nothing(tmp_path):
+    respx.post(SEARCH_URL).mock(return_value=_nameless_hit(employer_name="Acme"))
+    board = respx.get(_BOARD_URL).mock(return_value=httpx.Response(200, json={"name": "Other"}))
+
+    assert _stored_names(tmp_path) == ["Acme"]
+    assert board.call_count == 0

@@ -17,9 +17,15 @@ from sqlalchemy import insert, select
 from typer.testing import CliRunner
 
 from boardwatch.cli.app import app
+from boardwatch.core.models import RawPosting
 from boardwatch.core.normalize import normalize_company
+from boardwatch.core.posting_identity import compute_identities
+from boardwatch.lanes.base import lane_snapshot
+from boardwatch.scan.apply import apply_board
 from boardwatch.store import tables
 from boardwatch.store.db import ensure_schema, get_engine
+from boardwatch.store.identity_queries import load_identities, load_identity_inputs
+from boardwatch.store.queries import insert_run
 
 runner = CliRunner()
 
@@ -189,15 +195,6 @@ def test_the_sweep_rewrites_only_the_rows_named_after_their_slug(tmp_path: Path)
     }
 
 
-def test_the_sweep_names_the_backfill_the_operator_still_owes(tmp_path: Path) -> None:
-    """`companies.name` feeds `IdentityInputs.company_name`, a component of `cross_host`, so
-    every identity row written under the old name is stale the moment this commits. A repair
-    that did not say so would leave dedup reading the OLD names and look like it had worked."""
-    _seed(tmp_path, _LEGACY)
-    result = _cli(tmp_path, ["names", "--apply"])
-    assert "identities backfill" in result.output
-
-
 def test_the_sweep_is_idempotent(tmp_path: Path) -> None:
     _seed(tmp_path, _LEGACY)
     _cli(tmp_path, ["names", "--apply"])
@@ -285,3 +282,128 @@ def test_add_of_the_whole_board_lands_on_its_slice_and_says_so(tmp_path: Path) -
     assert "differs only in slug case" not in flat
     assert _names(tmp_path) == {f"workday:{sliced}": "acme"}, "a second row was added"
 
+
+
+# ---------------------------------------------------------------- nameless rows, boards, rename
+
+
+def _board(provider: str, slug: str, name: str) -> dict[str, object]:
+    return {"name": name, "provider": provider, "slug": slug, "source": "lane", "watched": False}
+
+
+def _cross_host(tmp_path: Path) -> dict[str, tuple[str, str]]:
+    """slug -> (stored `cross_host` key, the key `compute_identities` gives the stored row)."""
+    engine = get_engine(_data_dir(tmp_path))
+    with engine.connect() as conn:
+        stored = load_identities(conn)
+        out = {}
+        for row in load_identity_inputs(conn):
+            slug = conn.execute(
+                select(tables.companies.c.slug).where(tables.companies.c.id == row.company_id)
+            ).scalar_one()
+            keys = {i.kind: i.identity_key for i in stored[row.posting_id]}
+            expected = {i.kind: i.identity_key for i in compute_identities(row)}
+            out[slug] = (keys["cross_host"], expected["cross_host"])
+    engine.dispose()
+    return out
+
+
+def _seed_with_postings(tmp_path: Path, rows: list[dict[str, object]]) -> None:
+    _seed(tmp_path, rows)
+    engine = get_engine(_data_dir(tmp_path))
+    run_id = insert_run(engine)
+    with engine.connect() as conn:
+        company_ids = conn.execute(select(tables.companies.c.id)).scalars().all()
+    for company_id in company_ids:
+        posting = RawPosting(
+            provider_posting_id=f"p-{company_id}", title="Platform Engineer",
+            url=f"https://acme.test/{company_id}", locations=["Austin, TX"],
+            body_text="Build services.", raw_json={},
+        )
+        apply_board(
+            engine, lane_snapshot([posting], "https://acme.test/search"), company_id, run_id
+        )
+    engine.dispose()
+
+
+class _Boards:
+    """Stands in for `employer_name`: the name each slug's board states, None when it fails."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, stated: dict[str, str | None]) -> None:
+        def lookup(provider: str, slug: str, postings: object, fetcher: object) -> str | None:
+            return stated[slug]
+
+        monkeypatch.setattr("boardwatch.cli.companies_cmd.employer_name", lookup)
+
+
+def test_names_lists_and_repairs_a_nameless_row_offline(tmp_path: Path) -> None:
+    _seed(tmp_path, [_board("greenhouse", "acme%20labs", ""), _board("lever", "beta", "\u21b3")])
+    listed = _cli(tmp_path, ["names"])
+    assert "2 row(s) would be rewritten" in re.sub(r"\s+", " ", listed.output)
+    assert _cli(tmp_path, ["names", "--apply"]).exit_code == 0
+    assert _names(tmp_path) == {"greenhouse:acme%20labs": "acme labs", "lever:beta": "beta"}
+
+
+def test_ask_boards_prefers_the_stated_name_and_survives_a_failed_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(tmp_path, [
+        _board("greenhouse", "acme", ""),
+        _board("greenhouse", "databento", "databento"),
+        _board("greenhouse", "gone", "gone"),
+        _board("greenhouse", "lost%20co", ""),
+    ])
+    _Boards(monkeypatch, {
+        "acme": "Acme Corp", "databento": "Databento", "gone": None, "lost%20co": None,
+    })
+    result = _cli(tmp_path, ["names", "--ask-boards", "--apply"])
+    assert result.exit_code == 0, result.output
+    assert _names(tmp_path) == {
+        "greenhouse:acme": "Acme Corp",
+        "greenhouse:databento": "Databento",
+        "greenhouse:gone": "gone",
+        "greenhouse:lost%20co": "lost co",
+    }
+
+
+@pytest.mark.parametrize("args", [
+    ["names", "--apply"],
+    ["rename", "greenhouse:acme", "Acme Widgets"],
+])
+def test_a_rename_rebuilds_only_that_companys_identities(
+    tmp_path: Path, args: list[str]
+) -> None:
+    _seed_with_postings(tmp_path, [
+        _board("greenhouse", "acme", ""), _board("lever", "beta", "Beta Robotics"),
+    ])
+    before = _cross_host(tmp_path)
+    result = _cli(tmp_path, args)
+    assert result.exit_code == 0, result.output
+    after = _cross_host(tmp_path)
+    assert after["acme"][0] == after["acme"][1]
+    assert after["acme"][0] != before["acme"][0]
+    assert after["beta"] == before["beta"]
+
+
+def test_rename_reports_the_old_and_new_name(tmp_path: Path) -> None:
+    _seed(tmp_path, [_board("greenhouse", "acme", "eabc")])
+    result = _cli(tmp_path, ["rename", "greenhouse:ACME", "  Acme Corp "])
+    assert result.exit_code == 0, result.output
+    assert "from 'eabc' to 'Acme Corp'" in result.output
+    assert _names(tmp_path) == {"greenhouse:acme": "Acme Corp"}
+
+
+@pytest.mark.parametrize(("target", "name", "message"), [
+    ("greenhouse:acme", "\u21b3", "at least one letter or digit"),
+    ("greenhouse:acme", "  ", "at least one letter or digit"),
+    ("greenhouse:absent", "Acme Corp", "No such board"),
+    ("nonsense", "Acme Corp", "supported"),
+])
+def test_rename_refuses_and_writes_nothing(
+    tmp_path: Path, target: str, name: str, message: str
+) -> None:
+    _seed(tmp_path, [_board("greenhouse", "acme", "Acme")])
+    result = _cli(tmp_path, ["rename", target, name])
+    assert result.exit_code == 1, result.output
+    assert message in re.sub(r"\s+", " ", result.output)
+    assert _names(tmp_path) == {"greenhouse:acme": "Acme"}

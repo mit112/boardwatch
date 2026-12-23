@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any, cast
+from urllib.parse import unquote
 
 from boardwatch.providers.amazon import AmazonProvider
 from boardwatch.providers.apple import AppleProvider
@@ -194,6 +195,20 @@ def derive_employer_name(provider: str, slug: str) -> str | None:
         return deriver(slug)
     except ValueError:
         return None
+
+
+def has_name(text: str) -> bool:
+    """Whether `text` can name an employer: "", spaces or a symbol such as "\u21b3" cannot."""
+    return any(c.isalnum() for c in text)
+
+
+def slug_label(provider: str, slug: str) -> str:
+    """A readable stand-in for an employer nothing else names, so no company is stored nameless
+    (every nameless one shares one `cross_host` identity key). A provider with its own deriver is
+    read through it, since its slug is a host or a composite; any other slug is percent-decoded."""
+    derived = derive_employer_name(provider, slug) if provider in employer_name_map() else None
+    label = derived or unquote(slug).strip()
+    return label if has_name(label) else slug
 
 
 def composite_slug_providers() -> frozenset[str]:

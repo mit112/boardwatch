@@ -4,9 +4,10 @@ One request shape, and no others:
 
     POST https://apis.indeed.com/graphql?co=<country>   -- search, every body inline
 
-There is no second request. That is the whole reason this lane is worth its cost: the search
-response carries `description.html` for every hit, measured at 100 of 100 hits with a full JD
-(1,595-7,506 chars) in one 0.57 s request. Against the LinkedIn lane's measured 2.39 s per body
+There is no second request per posting (the one other request asks an employer board its own name,
+when no hit for that board states one). That is the whole reason this lane is worth its cost: the
+search response carries `description.html` for every hit, measured at 100 of 100 hits with a full
+JD (1,595-7,506 chars) in one 0.57 s request. Against the LinkedIn lane's measured 2.39 s per body
 GET that is ~420x cheaper per JD, and it is why this lane takes no `lane_posting_budget` -- a
 budget on "JD-body requests one lane may make in a run" would bound a number that is always zero.
 What bounds this lane is `indeed_search_pages` x `indeed_results_per_page` x facets, all three
@@ -195,12 +196,14 @@ from boardwatch.lanes.base import (
     failed_search,
     lane_snapshot,
 )
+from boardwatch.lanes.common_crawl import employer_name
 from boardwatch.lanes.dereference import (
     PostingTarget,
     UnresolvablePostingURL,
     parse_posting_target,
 )
 from boardwatch.lanes.outcomes import AcquisitionOutcome, AcquisitionTally
+from boardwatch.providers.registry import has_name, slug_label
 from boardwatch.rank.location_data import ISO3166_ALPHA2
 
 LANE_NAME = "indeed"
@@ -720,11 +723,9 @@ def employer_slug(job: dict[str, Any]) -> str:
 
 
 def company_name(job: dict[str, Any]) -> str:
-    """`employer.name`, falling back to Indeed's employer key -- never blank.
-
-    `LaneCompanySnapshot.name` requires a non-blank name, and the fallback is the same field
-    `hit_identity` already had to find to key the company at all, so an employer this lane cannot
-    name properly is still named by something it can evidence rather than by an empty string.
+    """`employer.name`, falling back to Indeed's employer key. BLANK when the hit has neither:
+    a converged hit is keyed on the employer's board, so it can carry `employer: null`.
+    `_snapshot_name` is what fills that in.
     """
     return _text(_nested(job, "employer", "name")) or employer_slug(job)
 
@@ -805,7 +806,7 @@ class IndeedLane:
         self._results_per_page = min(MAX_RESULTS_PER_PAGE, max(1, results_per_page))
 
     def collect(self, fetcher: Fetcher, admits: CompanyAdmission) -> LaneResult:
-        """Search pages per facet, and no other request at all.
+        """Search pages per facet; the only other request is `_snapshot_name`'s.
 
         `admits` is asked once per distinct `(provider, slug)`, in first-seen order. The
         protocol requires the call to come BEFORE the bodies are fetched; here there are no body
@@ -859,7 +860,7 @@ class IndeedLane:
                     LaneCompanySnapshot(
                         provider=provider,
                         slug=slug,
-                        name=company_name(company.hits[0][1]),
+                        name=_snapshot_name(provider, slug, company, postings, fetcher),
                         snapshot=lane_snapshot(postings, company.url),
                         # A tier-1 convergence sits on a board the scanner can parse --
                         # `hit_identity` only assigns a real provider when
@@ -1032,6 +1033,21 @@ class IndeedLane:
         if not entries:
             outcome = SearchOutcome("first_page_empty")
         return entries, pages, outcome
+
+
+def _snapshot_name(
+    provider: str,
+    slug: str,
+    company: _CompanyHits,
+    postings: Sequence[RawPosting],
+    fetcher: Fetcher,
+) -> str:
+    """The name a hit gives, else the one the board states, else a label from the slug."""
+    for _identity, job in company.hits:
+        if has_name(name := company_name(job)):
+            return name
+    stated = employer_name(provider, slug, postings, fetcher) if company.converged else None
+    return stated if stated and has_name(stated) else slug_label(provider, slug)
 
 
 def _group_by_company(

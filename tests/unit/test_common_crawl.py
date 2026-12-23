@@ -611,3 +611,18 @@ def test_http_source_sends_a_range_requires_206_and_paces_to_one_a_second() -> N
     assert slept == [1.0]
     with pytest.raises(BlockUnavailable, match="HTTP 200"):
         source.block("CC-X", Block("cdx-00001.gz", 0, 10))
+
+
+def test_greenhouse_postings_with_no_company_name_read_the_boards_own(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """Another source's postings carry no `company_name`; the board document states it."""
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return httpx.Response(200, json={"name": " Acme  Labs ", "content": ""})
+
+    fetcher = _fetcher(tmp_path, httpx.MockTransport(handler))
+
+    for slug in ("acme labs", "acme%20labs"):  # plain, and as read off an apply URL
+        assert stated_employer_name("greenhouse", slug, [_raw("a", {})], fetcher) == "Acme Labs"
+    assert asked == ["https://boards-api.greenhouse.io/v1/boards/acme%20labs"] * 2
