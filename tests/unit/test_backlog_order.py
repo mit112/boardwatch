@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from boardwatch.rank.backlog_order import EVER_ELIGIBLE, EXPLORE, MODEL, value_order
+from boardwatch.rank.backlog_order import EVER_ELIGIBLE, EXPLORE, MODEL, NEW, value_order
 
 IDS = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
 SCORES = {p: (p - 10) / 10 for p in IDS}  # 19 scores highest, 10 lowest
@@ -83,3 +83,11 @@ def test_ties_keep_the_existing_order_and_unscored_candidates_go_last() -> None:
         [10, 11, 12, 13, 14], set(), scores, budget=3, exploration_share=0.0, seed=1
     )
     assert [p for p, _ in ordered] == [11, 14, 10, 12, 13]
+
+
+def test_new_candidates_come_before_all_others_best_first_and_use_the_room() -> None:
+    """T489. 12 is new and was once cleared: it is new. Room for the draw: 0.5 * (6 - 2 - 1) = 1."""
+    ordered = _order(budget=6, exploration_share=0.5, ever_eligible={12, 15}, new={10, 12})
+    assert ordered[:3] == [(12, NEW), (10, NEW), (15, EVER_ELIGIBLE)]
+    assert [why for _, why in ordered[3:]] == [EXPLORE] + [MODEL] * 6
+    assert sorted(p for p, _ in ordered) == IDS

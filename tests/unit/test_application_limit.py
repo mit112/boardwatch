@@ -555,3 +555,15 @@ def test_the_direct_share_report_sees_the_lead_the_limit_removed(
     assert results.hidden_application_limit == 1
     assert sum(n for (_, _, step), n in tally.removed.items()
                if step == "hidden_application_limit") == 1
+
+
+def test_a_job_found_today_does_not_take_the_place_of_a_better_older_one(engine: Engine) -> None:
+    """T489 puts new jobs first on the page; the owner ruled that the BEST leads keep the places."""
+    with engine.begin() as conn:
+        best, _ = _deliver(conn, "TikTok", age=1)
+        second, _ = _deliver(conn, "TikTok", age=30)
+        new, _ = _deliver(conn, "ByteDance", age=90)
+        update_posting(conn, new, {"first_seen_at": utcnow()})
+        for posting_id in (best, second):
+            update_posting(conn, posting_id, {"first_seen_at": utcnow() - timedelta(days=60)})
+    assert _held(engine) == {new}

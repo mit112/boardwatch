@@ -33,7 +33,8 @@ Values live in `web/src/index.css` and `web/src/jobs.css`. Decision D-782.
   Below: skills, "Check first", the work in the employer's words, and the full job on request. "Up next" stands at the right.
 - Apply opens the form and records nothing. Then the actions become "I applied", "Open the form again" and "Not yet", and the answers to copy appear.
 - The session is said in one line above the job. "f" opens it as a sentence whose parts are choices. "See all" lists it, 50 jobs a page, with checkboxes.
-- The More menu keeps apart: Senior roles, Set aside, Follow-ups due, Apply by hand, Auto-apply, then Filtered out, Needs you and Runs.
+- Jobs found in the last 3 days come first, then best match. "Newest first" and the date filter read the posting date (D-782, D-796).
+- The More menu keeps apart: Senior roles, Set aside, Follow-ups due, Apply by hand, Auto-apply and Older jobs, then Filtered out, Needs you and Runs.
 - View turns parts of the screen on and off, and says where Apply opens the form. Jobs and Applied fill the window and scroll inside themselves.
   Applied is drawn the same way: lists across the top, one application, the list at the right.
 
@@ -57,5 +58,5 @@ Values live in `web/src/index.css` and `web/src/jobs.css`. Decision D-782.
 
 ## Pages with the older layout
 
-Filtered out, Runs and Needs you keep their framed panels, in the new colours at the home hue. Filtered out and Runs stand on the `DeskFrame` grid
+Filtered out, Runs, Needs you and Older jobs keep their framed panels, in the new colours at the home hue. Filtered out and Runs stand on the `DeskFrame` grid
 (breakpoints 1400, 1700, 2100 px).

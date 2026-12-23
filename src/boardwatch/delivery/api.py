@@ -117,9 +117,18 @@ from boardwatch.rank.heuristic import (
 from boardwatch.rank.leveling import rank_tier
 from boardwatch.rank.role_gate import taxonomy_role_verdict
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
-from boardwatch.rank.slate_order import REST, cut_group, unread_entry_title
+from boardwatch.rank.slate_order import (
+    PAGE_NEW_DAYS,
+    RECENT,
+    RECENT_DAYS,
+    REST,
+    age_band,
+    cut_group,
+    unread_entry_title,
+)
 from boardwatch.rank.sponsors import facts_need_sponsorship, load_sponsor_index
 from boardwatch.rank.title_band import load_entry_tier
+from boardwatch.store.application_destinations import effective_apply_url
 from boardwatch.store.applications import (
     APPLIED_STATUSES,
     ApplicationStatus,
@@ -168,7 +177,15 @@ from boardwatch.store.queue_state import (
     skipped_job_ids,
 )
 from boardwatch.store.run_funnel_queries import TAILORED_KIND, count_tailored_artifacts
-from boardwatch.store.tables import artifacts, extractions, posting_versions, postings, runs
+from boardwatch.store.tables import (
+    artifacts,
+    companies,
+    extractions,
+    job_dispositions,
+    posting_versions,
+    postings,
+    runs,
+)
 from boardwatch.tailor.coverage import (
     CoverageReport,
     coverage_report,
@@ -374,8 +391,12 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     # Read per request like the rest of this payload: job-apps rewrites these ledgers during a pass.
     routes = load_apply_routes(ctx.settings.config_dir)
 
-    def rank_key(row: QueueRow) -> tuple[int, bool, bool, float]:
-        return _rank_key(row, facts[row.posting_id], routes)
+    now = utcnow()
+
+    def rank_key(row: QueueRow) -> tuple[int, tuple[int, bool, bool, float]]:
+        # Jobs found in the last days open every list (T489, owner), then all others as one part.
+        age = age_band(row.first_seen, row.posted_at, now, new_days=PAGE_NEW_DAYS)
+        return min(age, RECENT), _rank_key(row, facts[row.posting_id], routes)
 
     # The SAME split the folder tree uses, from the SAME call (D-332). Calling `lane_decision`
     # rather than re-deriving "is this appliable" here is the whole point: a second opinion in
@@ -487,9 +508,10 @@ def _rank_key(
     return (fact.tier, routes.is_last(row.apply_url), fact.score is None, -(fact.score or 0.0))
 
 
-def page_order(conn: Connection, settings: Settings, rows: Sequence[QueueRow]) -> list[QueueRow]:
-    """`rows` as the page lists them, best first. An employer's application limit keeps the first
-    ones (T451), so the leads that stay are the ones the page would have shown on top."""
+def best_first(conn: Connection, settings: Settings, rows: Sequence[QueueRow]) -> list[QueueRow]:
+    """`rows` best match first, whatever their age. An employer's application limit keeps the first
+    ones (T451): the owner ruled that the best stay, so the page's new-jobs-first part (T489) is
+    left out here on purpose. A job found today does not take the place of a better one."""
     facts = _live_facts(conn, settings, rows)
     routes = load_apply_routes(settings.config_dir)
     return sorted(rows, key=lambda row: _rank_key(row, facts[row.posting_id], routes))
@@ -584,6 +606,64 @@ def rejected_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
             "gate_eligible": sum(1 for row in rows if row.judge_verdict == "eligible"),
             "disputed": sum(1 for row in rows if row.job_id in disputed),
         },
+    }
+
+
+WAITING_PREFIX = "waiting-"
+
+
+def waiting_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
+    """`GET /api/waiting` (T489): the older jobs a judge has cleared that no run has delivered yet,
+    best match first.
+
+    The newest full run stored which jobs wait and in what order; the store says which of them still
+    do: open, never delivered, and not decided by the owner. A job found in the last `RECENT_DAYS`
+    days is left out, because the next runs deliver those first. `available` is false before the
+    first run that stored a list, which is not the same as an empty one.
+    """
+    run_id, report = _newest_report(ctx, WAITING_PREFIX)
+    if report is None:
+        return {"available": False, "run_id": None, "rows": []}
+    ids = [int(posting_id) for posting_id in report["posting_ids"]]
+    now = utcnow()
+    decided = (
+        set(applied_job_ids(conn)) | set(skipped_job_ids(conn)) | set(reported_job_ids(conn))
+        | set(manual_job_ids(conn)) | set(owner_holds(conn))
+    )
+    built = select(job_dispositions.c.job_id).where(job_dispositions.c.disposition == "built")
+    standing: dict[int, dict[str, Any]] = {}
+    for chunk in id_chunks(ids):
+        for row in conn.execute(
+            select(
+                postings.c.id, postings.c.job_id, postings.c.title, postings.c.locations_json,
+                postings.c.first_seen_at, postings.c.posted_at,
+                effective_apply_url().label("apply_url"), companies.c.name.label("company"),
+            )
+            .join(companies, postings.c.company_id == companies.c.id)
+            .where(
+                postings.c.id.in_(chunk),
+                postings.c.status == "open",
+                postings.c.first_seen_at < now - timedelta(days=RECENT_DAYS),
+                postings.c.job_id.not_in(built),
+            )
+        ):
+            if row.job_id in decided:
+                continue
+            standing[int(row.id)] = {
+                "posting_id": int(row.id),
+                "title": row.title,
+                "company": row.company,
+                "location": ", ".join(str(place) for place in row.locations_json or []) or None,
+                "found_days": (now - row.first_seen_at).days,
+                "posted_days": (
+                    None if row.posted_at is None else max(0, (now - row.posted_at).days)
+                ),
+                "apply_url": row.apply_url,
+            }
+    return {
+        "available": True,
+        "run_id": run_id,
+        "rows": [standing[posting_id] for posting_id in ids if posting_id in standing],
     }
 
 
@@ -2206,13 +2286,22 @@ def near_miss_payload(ctx: ApiContext) -> dict[str, Any]:
     evaluation it takes about two minutes on the live store (owner ruling 2026-11-17). Before the
     first such run there is nothing to show, said as `available: false`, never as zero.
     """
+    run_id, report = _newest_report(ctx, NEAR_MISS_PREFIX)
+    return {"available": False} if report is None else {
+        "available": True, "run_id": run_id, **report
+    }
+
+
+def _newest_report(ctx: ApiContext, prefix: str) -> tuple[int | None, dict[str, Any] | None]:
+    """The newest readable `<prefix><run_id>.json` a run stored, with its run; `(None, None)` when
+    there is none."""
     listed = [
-        *ctx.out_root.glob(f"{NEAR_MISS_PREFIX}*.json"),
-        *ctx.out_root.glob(f"*/{NEAR_MISS_PREFIX}*.json"),
+        *ctx.out_root.glob(f"{prefix}*.json"),
+        *ctx.out_root.glob(f"*/{prefix}*.json"),
     ]
 
     def run_of(path: Path) -> int:
-        stem = path.stem.removeprefix(NEAR_MISS_PREFIX)
+        stem = path.stem.removeprefix(prefix)
         return int(stem) if stem.isdecimal() else -1
 
     for path in sorted(listed, key=run_of, reverse=True):
@@ -2220,8 +2309,8 @@ def near_miss_payload(ctx: ApiContext) -> dict[str, Any]:
             continue
         report = _read_funnel_file(ctx, path)
         if report is not None:
-            return {"available": True, "run_id": run_of(path), **report}
-    return {"available": False}
+            return run_of(path), report
+    return None, None
 
 
 def compute_near_miss_report(conn: Connection, settings: Settings) -> dict[str, Any]:

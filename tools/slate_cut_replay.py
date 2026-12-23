@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import cast
 
 from boardwatch.rank.role_gate import RoleVerdict
-from boardwatch.rank.slate_order import cut_group
+from boardwatch.rank.slate_order import OLD, cut_group, cut_key
 
 PREFIX = "slate-cut-"
 
@@ -56,8 +56,10 @@ def replay(report: dict[str, object]) -> RunReplay:
     rows = [r for r in report["survivors"] if isinstance(r, dict)]  # type: ignore[attr-defined]
     slate = [r for r in rows if r["in_slate"]]
     k = len(slate)
-    # Ranker order (`position`) decides inside a group.
-    after = sorted(rows, key=lambda r: (_group(r), int(r["position"])))[:k]
+    # Ranker order (`position`) decides inside a group. `age` is absent before T489.
+    after = sorted(
+        rows, key=lambda r: (cut_key(_group(r), int(r.get("age", OLD))), int(r["position"]))
+    )[:k]
     before_ids = {int(r["posting_id"]) for r in slate}
     after_ids = {int(r["posting_id"]) for r in after}
     return RunReplay(

@@ -22,6 +22,7 @@ export const TITLES: Record<Route, string> = {
   rejected: "Filtered out",
   runs: "Runs",
   needs: "Needs you",
+  waiting: "Older jobs",
 };
 
 const KEPT_APART: Pool[] = ["senior", "aside", "due", "hand", "auto"];
@@ -149,7 +150,7 @@ export function TopBar({ route, facts, queueHref, go, openList }: {
         <Hanging id="view-menu" label="View">
           <ViewMenu onJobs={route === "queue"} />
         </Hanging>
-        <Hanging id="more-menu" label="More" current={ELSEWHERE.includes(route)}>
+        <Hanging id="more-menu" label="More" current={route === "waiting" || ELSEWHERE.includes(route)}>
           <h2>Kept apart</h2>
           {KEPT_APART.map((pool) => {
             const count = facts.pools[pool];
@@ -169,6 +170,7 @@ export function TopBar({ route, facts, queueHref, go, openList }: {
               </span>
             );
           })}
+          {link("waiting", "#/waiting")}
           <h2>Elsewhere</h2>
           {ELSEWHERE.map((to) => link(to, `#/${to}`))}
         </Hanging>

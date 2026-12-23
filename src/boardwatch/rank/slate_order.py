@@ -40,6 +40,13 @@ picks it out. The gate backlog judges those first, and one the judge cleared ran
 and is grouped by the judge alone. The lane split still files it in `_review`, so a person reads the
 title before anything is sent.
 
+**New jobs first (T489, owner 2026-12-23).** A job is new by the day it was FOUND, never by the day
+it was posted: `PAGE_NEW_DAYS` on the page, `SLATE_NEW_DAYS` for the slate, the cut and the backlog
+judge. One found now that was posted long ago (a board just added brings hundreds) follows the
+other new ones. `slate_part` cuts the ranker's list into parts, and the order inside a part is the
+order above. No part moves a tier 2 or 3 lead before a tier 0 or 1 lead, which `_slate_size` relies
+on, and a lead already read above level or not eligible is never lifted for being new.
+
 Only the slate's membership is chosen here. The size is `_slate_size`'s, and the delivered leads
 keep ranker order. Nothing here becomes, changes or counts as a verdict or an abstain: a lead that
 loses its slot is beyond the cut, gets no `seen` row, and ranks again next run with its readings.
@@ -48,6 +55,7 @@ loses its slot is beyond the cut, gets no `seen` row, and ranks again next run w
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta
 
 from boardwatch.rank.leveling import FieldTier
 from boardwatch.rank.role_gate import RoleVerdict, has_software_word
@@ -55,6 +63,46 @@ from boardwatch.rank.role_gate import RoleVerdict, has_software_word
 IN_BAND = 0
 OPEN = 1
 REST = 2
+
+PAGE_NEW_DAYS = 3
+SLATE_NEW_DAYS = 7
+#: A cleared job found longer ago than this is on the page's list of older jobs, and takes a slate
+#: place only when no newer job wants it.
+RECENT_DAYS = 30
+#: Posted longer ago than this, a job is not news on the day it is found.
+LATE_POSTED_DAYS = 30
+
+NEW = 0
+NEW_POSTED_LATE = 1
+RECENT = 2
+OLD = 3
+
+
+def age_band(
+    first_seen: datetime, posted_at: datetime | None, now: datetime, *, new_days: int
+) -> int:
+    """`NEW`, `NEW_POSTED_LATE`, `RECENT` or `OLD`, by when the job was found. A job with no posting
+    date is `NEW`: nothing says it is old."""
+    found = now - first_seen
+    if found > timedelta(days=RECENT_DAYS):
+        return OLD
+    if found > timedelta(days=new_days):
+        return RECENT
+    if posted_at is not None and now - posted_at > timedelta(days=LATE_POSTED_DAYS):
+        return NEW_POSTED_LATE
+    return NEW
+
+
+def slate_part(tier: int, judged: int, age: int) -> int:
+    """The part of the ranker's list a lead sits in, lowest first. In tiers 0 and 1: new (0), new
+    but posted long ago (1), cleared and recent (2), all others (3). Tiers 2 and 3 follow, each with
+    its own new leads first."""
+    new = age <= NEW_POSTED_LATE and judged != REST
+    if tier > 1:
+        return 2 * tier + (0 if new else 1)
+    if new:
+        return age
+    return 2 if judged == IN_BAND and age == RECENT else 3
 
 
 def unread_entry_title(
@@ -90,22 +138,33 @@ def judged_group(decision: str | None, seniority_fit: str | None) -> int:
     return IN_BAND if decision == "eligible" and seniority_fit == "yes" else OPEN
 
 
+def cut_key(group: int, age: int) -> tuple[int, int]:
+    """The survivor's place at the cut, ranker order deciding between equals: the ranker's own parts
+    (T489), then the group. Every survivor counts as decided here: the judge has read it."""
+    return slate_part(0, group, age), group
+
+
 def seniority_first_cut(
     posting_ids: Sequence[int],
     decisions: Mapping[int, str | None],
     seniority: Mapping[int, str],
     roles: Mapping[int, RoleVerdict],
     slate_size: int,
+    ages: Mapping[int, int],
 ) -> frozenset[int]:
     """The `slate_size` survivors the slate keeps. `posting_ids` is in ranker order; the order is
-    stable inside each group, so ranker order decides between two leads in the same group."""
+    stable inside each group, so ranker order decides between two leads in the same group. `ages`
+    holds each survivor's `age_band`."""
     order = sorted(
         range(len(posting_ids)),
         key=lambda i: (
-            cut_group(
-                decisions.get(posting_ids[i]),
-                seniority.get(posting_ids[i]),
-                roles.get(posting_ids[i]),
+            cut_key(
+                cut_group(
+                    decisions.get(posting_ids[i]),
+                    seniority.get(posting_ids[i]),
+                    roles.get(posting_ids[i]),
+                ),
+                ages.get(posting_ids[i], OLD),
             ),
             i,
         ),

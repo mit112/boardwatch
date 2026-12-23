@@ -825,6 +825,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-793 | DECISIONS.md | The live text is read on Oracle HCM and Ashby pages too; Apple, ADP, UKG and Amazon readers are not built (T466) |
 | D-794 | DECISIONS.md | `last_hosts` leads go behind the last other lead of their tier AND judged group, not of the whole tier (T468, amends D-716) |
 | D-795 | DECISIONS.md | An ad that itself says it takes a starter turns the judge's above-level reading into `unclear`, in every reader (T475, amends D-566) |
+| D-796 | DECISIONS.md | New jobs come first on the page, in the slate, at the cut and in the backlog judge; the older cleared ones have a list of their own (owner, T489, amends D-778) |
 
 ---
 
@@ -39013,3 +39014,26 @@ In the queue 5 of 759 held leads go to the apply list: 1516822, 714152, 1400647,
 
 **Alternatives.** The ranker's `entry_body_markers` (refused: of 17 held leads they mark, most are not about the person hired, such as "Growth and Early Career" in a list of awards, or "see our Campus/New Grad openings"). A bar of one year (left to the judge: 51 held ads name one year somewhere, and many ask for it beside a
 master's or name it for one skill). Asking the judge again with a new prompt (refused: it re-reads every standing lead, for about 56 in 6,356).
+
+## D-796 — New jobs come first on the page, in the slate, at the cut and in the backlog judge; the older cleared ones have a list of their own (owner, T489, amends D-778)
+
+**Context.** New jobs are found and delivered within a day in most cases, and then waited behind old ones. The page put the jobs of the last 3 days at a median place of 684 of 1,432. D-778 put every cleared lead before every unread one, whatever its age, and the cut did the same.
+
+**Choice (owner, 2026-12-23).** Jobs found in the last 3 days open the page. The slate's places and the backlog judge's reads go to jobs found in the last 7 days first. The old waiting jobs are kept.
+- **New means FOUND, not posted.** The page's "newest first" order and "in the last 3 days" filter keep the posting date (D-782); only the default order uses the day the job was found. A job posted over 30 days before goes behind the other new ones, because a board just added brings hundreds of those.
+- **The slate, inside tiers 0 and 1 (`slate_part`):** new; new but posted long ago; cleared and found in the last 30 days; all others. Inside a part nothing changed: tier, judged group, the direct share, `last_hosts`. Tiers 2 and 3 stay behind tiers 0 and 1, each with its new leads first.
+- **A lead already read above level or not eligible is never lifted for being new,** in the ranker or at the cut. At the cut the parts are the same: a new lead whose level the judge could not tell goes before an older one it cleared.
+- **The backlog judge** reads the new-grad titles nobody could place first, as before (T473), then the new jobs by the value model's score, then the rest. The exploration share is taken from the room that is left.
+- **An employer's application limit keeps the best leads, not the newest** (`best_first`): the owner ruled that on 2026-12-21 (T451), and a job found today must not push a better one out. That holds among delivered leads. Between two that wait for a slate place, the newer one is
+  delivered first and can take the employer's last place, because the slate's order is new first.
+- **"Older jobs" in the More menu** lists the cleared jobs found over 30 days ago that no run has delivered. The nightly writes `waiting-<run>.json` beside the funnel, and `GET /api/waiting` drops those that closed, were delivered or were decided since. A copy of a delivered job is not listed. They still take
+  every slate place that newer jobs leave, so each keeps a way to be delivered.
+
+**Measured** 2026-12-23 with the shipped ranker on a clone, under the verdicts of run 3096. Page: all 62 jobs found in the last 3 days take places 1 to 62; of the first 50 places the old order gave them 3. Slate, first 100 places: found in the last 7 days 7 before and 42 after (every one that waits in tiers 0 and 1), 8 to 30 days 22 and 58, older 71 and 0.
+In the first 200, older ones go from 159 to 60. Leads on a direct site in the first 100 go from 23 to 9: the share runs inside each part, and few new leads are on one. All 80 new-grad titles not read above level stay ranked, the last at place 197 (93 before). 595 older cleared jobs wait below the 200 the judge
+reads, and 16 more inside them; without the copy holds the list had 830 rows, 237 of them copies.
+
+**Alternatives.** New tier 2 leads (undecided by the rules) before old cleared ones: refused, `_slate_size` reads tiers 0 and 1 as a prefix, and the backlog judge now reads those leads the same night, so a good one is one night later. Ordering by posting date: over half of the page's first 200 jobs state none. Holding the older jobs back
+from the slate altogether: refused, the list would then be a drain with no way out. Ranking on a page load: it takes minutes.
+
+**Consequence.** `routing_hash` moves with `slate_order.py`, so apply-lane volume before and after is not comparable. On a night with more new jobs than places, no older job is delivered, a new-grad one included; it keeps its place in line and nothing drops it.

@@ -96,6 +96,7 @@ from boardwatch.delivery.api import (
     sent_check_payload,
     sent_copy_file,
     sent_snapshot,
+    waiting_payload,
 )
 from boardwatch.delivery.companions import read_companions
 from boardwatch.delivery.queue import reconcile_queue, refresh_queue
@@ -618,6 +619,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if path == "/api/rejected":
                 # A read through `_read`, like the queue it is the other half of.
                 self._json(HTTPStatus.OK, self._read(rejected_payload))
+                return
+            if path == "/api/waiting":
+                self._json(HTTPStatus.OK, self._read(waiting_payload))
                 return
             if path == "/api/answers":
                 self._answers()

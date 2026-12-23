@@ -18,6 +18,7 @@ import type {
   QueueCounts,
   QueueResponse,
   QueueRow,
+  WaitingResponse,
 } from "../api/types";
 import { ANSWERS } from "./answers";
 import { BOARD_HEALTH } from "./boardHealth";
@@ -155,6 +156,20 @@ function applyRows(): QueueRow[] {
 function reviewRows(): QueueRow[] {
   return visibleRows().filter(isReviewLane).map(withFollowUp);
 }
+
+const WAITING: WaitingResponse = {
+  available: true,
+  run_id: 5,
+  rows: Array.from({ length: 60 }, (_, i) => ({
+    posting_id: 900_000 + i,
+    title: i % 2 === 0 ? "Software Engineer I" : "Backend Developer",
+    company: `Example ${String(i + 1)}`,
+    location: i % 5 === 0 ? null : "Austin, TX",
+    found_days: 31 + i,
+    posted_days: i % 3 === 0 ? null : 33 + i,
+    apply_url: `https://example.com/jobs/${String(i)}`,
+  })),
+};
 
 /** `GET /api/rejected`: the pool's ineligible, open leads not otherwise decided, gate-eligible
  *  first — the server's `rejected_payload`, over this module's state. */
@@ -407,6 +422,7 @@ function route(method: string, path: string, body: unknown): unknown {
   // Dev serves no built bundle and its code is whatever Vite just reloaded: never stale.
   if (method === "GET" && path === "/api/version") return { bundle: null, code_changed: false };
   if (method === "GET" && path === "/api/rejected") return rejectedResponse();
+  if (method === "GET" && path === "/api/waiting") return WAITING;
   if (method === "GET" && path === "/api/runs") return { runs: RUNS };
   if (method === "GET" && path === "/api/companions") return { companions: [] };
   if (method === "GET" && path === "/api/run-status") return { run_status: null };

@@ -271,7 +271,9 @@ class ValueShadow:
 
     # -- the backlog's order (T367) -------------------------------------------------------
 
-    def order_backlog(self, posting_ids: Sequence[int], ever_eligible: set[int]) -> list[int]:
+    def order_backlog(
+        self, posting_ids: Sequence[int], ever_eligible: set[int], new: set[int]
+    ) -> list[int]:
         """The backlog's send order: `rank.backlog_order.value_order` when
         `gate.backlog_value_order` is on and the model trained, else `posting_ids` unchanged.
         Seeded by the run id, so a run's order can be reproduced. Never raises: on any failure
@@ -290,6 +292,7 @@ class ValueShadow:
             ordered = value_order(
                 ids, ever_eligible, scores, budget=gate.backlog_budget,
                 exploration_share=gate.backlog_exploration_share, seed=self._run_id,
+                new=new,
             )
         except Exception as exc:  # noqa: BLE001 - the backlog keeps its order on any fault
             self._backlog_order = {"applied": False, "reason": f"{type(exc).__name__}: {exc}"}

@@ -23,11 +23,13 @@ import os
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from typing import Protocol, TypeVar
 
 from rich.console import Console
 from sqlalchemy import Connection, Engine
 
+from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import Settings
 from boardwatch.eligibility.catalog import RulesCatalog, load_rules
 from boardwatch.eligibility.facts import Facts, ProfileRowInvalid, parse_policy
@@ -48,6 +50,7 @@ from boardwatch.eligibility.read import (
 )
 from boardwatch.llm.codex_gate import call_codex as _call_codex
 from boardwatch.pipeline.progress import StageProgress
+from boardwatch.rank.slate_order import SLATE_NEW_DAYS
 from boardwatch.store.queries import (
     CurrentVersion,
     current_posting_versions,
@@ -873,12 +876,13 @@ class _Lead:
 
 def _backlog(
     engine: Engine, settings: Settings, candidates: Sequence[tuple[int, int]]
-) -> tuple[list[_Lead], set[int]] | None:
+) -> tuple[list[_Lead], set[int], set[int]] | None:
     """The `(posting_id, current posting_version_id)` candidates with no current gate reading,
-    ordered for the backlog: a lead a judge EVER read `eligible` — over any version, under any
-    key — first, since a re-key stranded a clearance nothing else re-judges; then newest
-    `first_seen_at` first, then highest id. Returned with the ever-eligible ids, which T367's
-    value order keeps first too. `None` on `run_gate_stage`'s fail-open cases.
+    ordered for the backlog: a job found in the last `SLATE_NEW_DAYS` days first (T489); then a lead
+    a judge EVER read `eligible` — over any version, under any key — since a re-key stranded a
+    clearance nothing else re-judges; then newest `first_seen_at` first, then highest id. Returned
+    with the ever-eligible ids and the new ones, which T367's value order keeps first too. `None` on
+    `run_gate_stage`'s fail-open cases.
 
     The version ids are the ranker's, so no body is read here: `run_gate_stage` loads the bodies
     of the batch it sends, and only of that batch, and re-checks freshness on its own read."""
@@ -897,14 +901,16 @@ def _backlog(
         stale_ids = [posting_id for posting_id, _ in candidates if posting_id not in current]
         once_eligible = ever_gate_eligible(conn, stale_ids)
         first_seen = first_seen_at_by_posting(conn, stale_ids)
+    since = utcnow() - timedelta(days=SLATE_NEW_DAYS)
+    new = {posting_id for posting_id, found in first_seen.items() if found >= since}
     return [
         _Lead(posting_id)
         for posting_id in sorted(
             stale_ids,
-            key=lambda p: (p in once_eligible, first_seen[p], p),
+            key=lambda p: (p in new, p in once_eligible, first_seen[p], p),
             reverse=True,
         )
-    ], once_eligible
+    ], once_eligible, new
 
 
 def run_gate_backlog(
@@ -914,7 +920,7 @@ def run_gate_backlog(
     console: Console | None = None,
     observe: Callable[[Sequence[int]], None] | None = None,
     observe_sent: Callable[[Sequence[int], int], None] | None = None,
-    order: Callable[[Sequence[int], set[int]], list[int]] | None = None,
+    order: Callable[[Sequence[int], set[int], set[int]], list[int]] | None = None,
 ) -> GateBacklogResult:
     """Judge up to `gate.backlog_budget` of `candidates` — `(posting_id, current
     posting_version_id)` for the in-field postings that ranked below the judged slate — that carry
@@ -936,8 +942,8 @@ def run_gate_backlog(
     the order they will be sent, then the ids each call actually sent.
 
     `order` (T367), when given, is handed the candidates in `_backlog`'s order with the
-    ever-eligible ids and returns the same ids in the order to send them. It must not raise: the
-    value shadow's, the only one, falls back to the order it was given.
+    ever-eligible ids and the new ones, and returns the same ids in the order to send them. It must
+    not raise: the value shadow's, the only one, falls back to the order it was given.
     """
     budget = settings.gate.backlog_budget
     if not settings.gate.enabled or budget == 0 or not (first or candidates):
@@ -945,12 +951,12 @@ def run_gate_backlog(
     backlog = _backlog(engine, settings, [*first, *candidates])
     if backlog is None:
         return GateBacklogResult()
-    stale, once_eligible = backlog
+    stale, once_eligible, new = backlog
     first_ids = {posting_id for posting_id, _ in first}
     ahead = [lead for lead in stale if lead.posting_id in first_ids]
     stale = [lead for lead in stale if lead.posting_id not in first_ids]
     if order is not None:
-        stale = [_Lead(p) for p in order([lead.posting_id for lead in stale], once_eligible)]
+        stale = [_Lead(p) for p in order([lead.posting_id for lead in stale], once_eligible, new)]
     stale = ahead + stale
     if observe is not None:
         observe([lead.posting_id for lead in stale])

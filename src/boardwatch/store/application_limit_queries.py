@@ -91,7 +91,7 @@ def limit_standing(
     stored owner actions, never by the caller: a lead's copy or its rival can be under any company
     name, so a shorter list gives a different answer.
     """
-    from boardwatch.delivery.api import page_order  # noqa: PLC0415 - import cycle
+    from boardwatch.delivery.api import best_first  # noqa: PLC0415 - import cycle
     from boardwatch.store.delivery_queries import (  # noqa: PLC0415 - import cycle
         lane_copy_posting_ids,
         lane_decision,
@@ -118,7 +118,7 @@ def limit_standing(
         and lane_decision(row).lane == ""
     ]
     standing = LimitStanding(places=places)
-    for row in page_order(conn, settings, competing):
+    for row in best_first(conn, settings, competing):
         group = places[employers.key(row.company)]
         if row.application_limit is not None and group.full(row.application_limit, now):
             standing.reached.add(row.job_id)

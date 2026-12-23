@@ -12,6 +12,7 @@ import { JobsPage, type JobsFacts } from "./routes/JobsPage";
 import { NeedsYouPage } from "./routes/NeedsYouPage";
 import { RejectedPage } from "./routes/RejectedPage";
 import { RunsPage } from "./routes/RunsPage";
+import { WaitingPage } from "./routes/WaitingPage";
 
 export function App() {
   const [route, setRoute, params] = useHashRoute();
@@ -86,6 +87,8 @@ export function App() {
             <RejectedPage push={push} />
           ) : route === "needs" ? (
             <NeedsYouPage />
+          ) : route === "waiting" ? (
+            <WaitingPage push={push} />
           ) : (
             <RunsPage />
           )}

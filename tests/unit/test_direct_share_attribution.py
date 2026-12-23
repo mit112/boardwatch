@@ -154,7 +154,7 @@ def _seed(data_dir: Path, rows: tuple[Row, ...] = WIDE) -> dict[str, int]:
             job_id = int(conn.execute(insert(tables.jobs).values(created_at=NOW))
                          .inserted_primary_key[0])
             body = f"Backend services in Python and Go. Opening {row.content_hash or n}."
-            seen = NOW - timedelta(days=30) if row.older else NOW
+            seen = NOW - timedelta(days=1) if row.older else NOW
             ids[row.name] = int(insert_posting(conn,
                 company_id=companies[key], job_id=job_id, provider_posting_id=f"pp-{n}",
                 title=row.title, normalized_title=row.title.lower(), url=_url(row, n),

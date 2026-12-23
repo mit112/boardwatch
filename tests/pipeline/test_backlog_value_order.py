@@ -60,7 +60,8 @@ def _backlog_world(env: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Engine, 
     seniors = [_post(engine, title=f"{BAD_TITLE} n{i}") for i in range(4)]
     junior = _post(engine, title=f"{GOOD_TITLE} old")
     order = [*seniors, junior]
-    _set_first_seen(env, {p: i for i, p in enumerate(order)})
+    # None is new (T489): the new ones go before this whole order.
+    _set_first_seen(env, {p: 10 + i for i, p in enumerate(order)})
     return engine, order, junior
 
 
@@ -191,7 +192,7 @@ def test_the_first_candidates_are_sent_before_every_other_whatever_orders_the_re
     settings = _arm(env, share=0.0)
     handed: list[int] = []
 
-    def junior_first(ids: Sequence[int], _ever: set[int]) -> list[int]:
+    def junior_first(ids: Sequence[int], _ever: set[int], _new: set[int]) -> list[int]:
         handed.extend(ids)
         return sorted(ids, key=lambda p: p != junior)
 
@@ -216,3 +217,26 @@ def test_first_candidates_alone_are_a_backlog(
     )
     assert result.sent == 1
     assert _gate_row_order(env)[60:] == [junior]
+
+
+@_needs_an_executable_fake
+@pytest.mark.parametrize("armed", [True, False])
+def test_a_job_found_this_week_is_sent_before_a_better_and_an_ever_eligible_older_one(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch, armed: bool
+) -> None:
+    """T489. A senior title found six days ago, against the model's pick (the junior) and a posting
+    a judge once cleared, both found over a week ago."""
+    engine, order, junior = _backlog_world(env, monkeypatch)
+    settings = _arm(env, share=0.0) if armed else load_settings(data_dir=env)
+    recovered = order[3]
+    _read(engine, settings, recovered, good=True, model="haiku")
+    new = _post(engine, title=f"{BAD_TITLE} new")
+    _set_first_seen(env, {new: 6})
+
+    _, report = _send(env, engine, settings, [*order, new], tmp_path)
+
+    # The haiku reading planted above, then the three sent.
+    assert _gate_row_order(env)[60:] == [recovered, new, recovered, junior if armed else order[0]]
+    if armed:
+        records = {r["posting_id"]: r for r in report["candidates"] if r["pool"] == "backlog"}  # type: ignore[attr-defined]
+        assert (records[new]["selection"], records[junior]["selection"]) == ("new", "model")

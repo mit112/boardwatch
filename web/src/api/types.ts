@@ -679,6 +679,24 @@ export interface RejectedResponse {
   counts: { total: number; gate_eligible: number; disputed: number };
 }
 
+/** One older job a judge cleared that no run has delivered: `GET /api/waiting`. */
+export interface WaitingRow {
+  posting_id: number;
+  title: string;
+  company: string;
+  location: string | null;
+  found_days: number;
+  posted_days: number | null;
+  apply_url: string | null;
+}
+
+export interface WaitingResponse {
+  /** False before the first run that stored a list, which is not an empty list. */
+  available: boolean;
+  run_id: number | null;
+  rows: WaitingRow[];
+}
+
 /** `POST /api/queue/<id>/disputed` and its inverse. */
 export interface DisputeResponse {
   outcome: "disputed" | "undisputed";

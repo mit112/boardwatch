@@ -79,10 +79,14 @@ from boardwatch.rank.seniority_gate import (
 )
 from boardwatch.rank.slate_order import (
     IN_BAND,
+    OLD,
     OPEN,
     REST,
+    SLATE_NEW_DAYS,
+    age_band,
     cut_group,
     judged_group,
+    slate_part,
     unread_entry_title,
 )
 from boardwatch.rank.sponsors import (
@@ -224,6 +228,10 @@ class RankedPosting:
     # Where the judge's standing readings put the row inside its tier (`slate_order.judged_group`,
     # T449). The same for every row while `gate.seniority_hold` is off, so it orders nothing then.
     judged: int = OPEN
+    # When the job was found (`slate_order.age_band`), and the part of the list that puts it in
+    # (`slate_order.slate_part`, T489): the first term of the sort, before the tier.
+    age: int = OLD
+    part: int = 3
 
 
 @dataclass(frozen=True)
@@ -350,6 +358,10 @@ class RankedResults:
     # The new-grad software titles among them whose role the gate could not read (T473), in the
     # same shape: the backlog judges these before any other candidate.
     below_cutoff_unread_entry: tuple[tuple[int, int], ...] = ()
+    # The postings among `hidden_below_cutoff` a judge has cleared, in rank order: good jobs that
+    # wait for a slate place (T489), without the copies the slate holds back too. Threaded out, not
+    # counted, like the two above.
+    below_cutoff_cleared: tuple[int, ...] = ()
     # Narrowed away by `--new`. A scoping choice rather than a rejection, kept as its own
     # bucket so the identity holds for `top --new` too instead of only for the pipeline.
     skipped_not_new: int = 0
@@ -593,7 +605,7 @@ def interleave_direct(
 ) -> list[RankedPosting]:
     """Reserve `share` of each tier's positions for direct-apply leads, by REORDERING only.
 
-    Walks a list already sorted by `(tier, judged, -score)` one tier at a time, and inside a tier
+    Walks a list already sorted by `(part, tier, judged, -score)` one part and tier at a time, with
     the leads the judge has not cleared (`judged == REST`, T449) apart from the others: the share
     lifts a direct lead nobody has judged yet over a cleared aggregator copy, never one already read
     above band. At position `p` of a run it takes the next direct lead while
@@ -612,8 +624,8 @@ def interleave_direct(
     if share <= 0:
         return list(ranked)
 
-    def run(posting: RankedPosting) -> tuple[int, bool]:
-        return posting.tier, posting.judged == REST
+    def run(posting: RankedPosting) -> tuple[int, int, bool]:
+        return posting.part, posting.tier, posting.judged == REST
 
     out: list[RankedPosting] = []
     start = 0
@@ -644,8 +656,8 @@ def interleave_direct(
 def move_last(
     ranked: Sequence[RankedPosting], is_last: Callable[[RankedPosting], bool]
 ) -> list[RankedPosting]:
-    """Move the `is_last` leads of each tier and judged group behind the last other lead of that
-    group, by REORDERING only (D-716, T468).
+    """Move the `is_last` leads of each part, tier and judged group behind the last other lead of
+    that group, by REORDERING only (D-716, T468).
 
     By group and not by tier: a lead the judge cleared must not wait behind one it read above level
     because of the site it is on. The other leads keep their order, so the direct share's
@@ -656,7 +668,9 @@ def move_last(
     start = 0
     while start < len(ranked):
         stop = start
-        while stop < len(ranked) and ranked[stop].tier == ranked[start].tier:
+        while stop < len(ranked) and (
+            (ranked[stop].part, ranked[stop].tier) == (ranked[start].part, ranked[start].tier)
+        ):
             stop += 1
         others = [r for r in ranked[start:stop] if not is_last(r)]
         done = 0
@@ -777,6 +791,7 @@ def rank_open_postings(
                 verified_application_url().label("verified_url"),
                 jobapps_employer_url().label("employer_url"),
                 postings.c.posted_at,
+                postings.c.first_seen_at,
                 postings.c.locations_json,
                 postings.c.remote_policy,
                 companies.c.name.label("company_name"),
@@ -1078,6 +1093,7 @@ def rank_open_postings(
             band=band, band_reason=band_reason,
             hard_filter=veto.clause if veto is not None else None,
             hard_filter_reason=veto.detail if veto is not None else "",
+            age=age_band(row.first_seen_at, row.posted_at, now, new_days=SLATE_NEW_DAYS),
         ))
     # Score alone used to be the whole key, so a decided lead could rank below one nobody
     # has judged yet. Tier first, score second (D-477): tier 1 is a DECIDED `eligible` — the
@@ -1140,9 +1156,10 @@ def rank_open_postings(
         )
         for r in scored
     ]
+    scored = [replace(r, part=slate_part(r.tier, r.judged, r.age)) for r in scored]
     sponsor_index = _active_sponsor_index(settings, facts, output_console)
     if sponsor_index is None:
-        scored.sort(key=lambda r: (r.tier, r.judged, -r.score.total))
+        scored.sort(key=lambda r: (r.part, r.tier, r.judged, -r.score.total))
     else:
         # A near-tie-break, never a verdict: `Score.total` is a float on [0, 1], so an exact tie
         # almost never fires and the 0.01 band (`round(total, 2)`) is what makes a tie exist. A
@@ -1150,8 +1167,8 @@ def rank_open_postings(
         seen = {r.posting_id: sponsor_index.lookup(r.company) is not None for r in scored}
         scored.sort(
             key=lambda r: (
-                r.tier, r.judged, -round(r.score.total, 2), 0 if seen[r.posting_id] else 1,
-                -r.score.total,
+                r.part, r.tier, r.judged, -round(r.score.total, 2),
+                0 if seen[r.posting_id] else 1, -r.score.total,
             )
         )
         output_console.print(
@@ -1167,6 +1184,7 @@ def rank_open_postings(
     hidden_below_cutoff = 0
     below_cutoff_in_field: list[tuple[int, int]] = []
     below_cutoff_unread_entry: list[tuple[int, int]] = []
+    below_cutoff_cleared: list[RankedPosting] = []
     hidden_duplicate = 0
     # Dedup runs last, over the post-eligibility population (design §1.4): the survivor is
     # elected among postings that would otherwise have been visible, so a group can never be
@@ -1615,6 +1633,24 @@ def rank_open_postings(
             hidden_below_cutoff += 1
             if trace is not None:
                 trace.drop("capped_by_top_n", posting.tier, posting.posting_id)
+            if posting.tier <= 1 and posting.judged == IN_BAND:
+                # The holds above, read for a list that takes no slot: a copy of a delivered lead,
+                # or of one already in this list, is no job that waits (T489). Past the cutoff no
+                # lead is admitted again, so adding to the holders moves nothing above.
+                url = posting_urls.get(posting.posting_id)
+                copies: list[tuple[list[int], int]] = []
+                if url is not None and (requisition := posting_requisition_key(*url)) is not None:
+                    copies.append((requisition_held_by.setdefault(requisition, []), 1))
+                if (slate_key := slate_keys.get(posting.posting_id)) is not None:
+                    copies.append((slate_held_by.setdefault(slate_key, []), SLATE_CAP_PER_KEY))
+                if (cluster_key := cluster_keys.get(posting.posting_id)) is not None:
+                    copies.append(
+                        (cluster_held_by.setdefault(cluster_key, []), CLUSTER_CAP_PER_KEY)
+                    )
+                if all(sum(h != posting.posting_id for h in ids) < cap for ids, cap in copies):
+                    for ids, _cap in copies:
+                        ids.append(posting.posting_id)
+                    below_cutoff_cleared.append(posting)
             version_id = version_ids.get(posting.posting_id)
             if version_id is None:
                 continue
@@ -1643,6 +1679,19 @@ def rank_open_postings(
         include_lane_copy=include_lane_copy,
     )
     hidden_lane_copy += hidden_lane_copy_held
+    if below_cutoff_cleared:
+        # The same rule over the slate and the waiting jobs together; the slate is settled above.
+        _, _, waiting_copies = _suppress_lane_copies(
+            engine,
+            [*visible, *below_cutoff_cleared],
+            standing_board_keys=standing_board_keys,
+            delivered_keys=delivered_keys,
+            delivered_ids=delivered_ids,
+            include_lane_copy=False,
+        )
+        below_cutoff_cleared = [
+            p for p in below_cutoff_cleared if p.posting_id not in waiting_copies
+        ]
     if trace is not None:
         for dropped in visible_before_lane_copy:
             if dropped.posting_id in lane_copy_ids:
@@ -1686,6 +1735,7 @@ def rank_open_postings(
         hidden_below_cutoff=hidden_below_cutoff,
         below_cutoff_in_field=tuple(below_cutoff_in_field),
         below_cutoff_unread_entry=tuple(below_cutoff_unread_entry),
+        below_cutoff_cleared=tuple(p.posting_id for p in below_cutoff_cleared),
         skipped_not_new=skipped_not_new,
         hidden_duplicate=hidden_duplicate,
         hidden_slate_cap=hidden_slate_cap,

@@ -81,7 +81,12 @@ from boardwatch.store.applications import create_application
 from boardwatch.store.db import DB_FILENAME, ensure_schema, get_engine, schema_revision
 from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.queries import insert_run, save_eligibility, save_profile
-from boardwatch.store.queue_state import followup_job_dates, manual_job_ids, skipped_job_ids
+from boardwatch.store.queue_state import (
+    followup_job_dates,
+    manual_job_ids,
+    mark_job_skipped,
+    skipped_job_ids,
+)
 from boardwatch.store.tables import (
     app_state,
     application_events,
@@ -89,11 +94,13 @@ from boardwatch.store.tables import (
     artifacts,
     board_scans,
     companies,
+    job_dispositions,
     jobs,
     posting_events,
     posting_form_questions,
     posting_versions,
     postings,
+    profile,
     runs,
 )
 from boardwatch.tailor.load import scaffold_template
@@ -4911,3 +4918,67 @@ def test_the_viewer_judges_the_store_against_the_code_it_started_with(
         # The patch is gone, as the pull is: the running server keeps the chain it started with.
         assert store_db.schema_chain() == chain
         assert call(live, "/api/version", bearer=live.token).json()["store_needs_migration"] is False
+
+
+def _found(conn: Connection, posting_id: int, days: float, posted: int | None = None) -> None:
+    now = utcnow()
+    conn.execute(update(postings).where(postings.c.id == posting_id).values(
+        first_seen_at=now - timedelta(days=days),
+        posted_at=None if posted is None else now - timedelta(days=posted),
+    ))
+
+
+def test_the_jobs_of_the_last_three_days_open_the_page(live: Live, engine: Engine) -> None:
+    """T489. The new-grad title outranks the plain one by tier, and here it is the oldest job. A job
+    found today that was posted long ago follows the other new ones. The older jobs are one part,
+    best match first: 60 days old goes before 4 days old there."""
+    with engine.begin() as conn:
+        grad, _ = _deliver(conn, "grad", title="Software Engineer, New Grad")
+        week, _ = _deliver(conn, "week")
+        plain, _ = _deliver(conn, "plain")
+        late, _ = _deliver(conn, "late", title="Software Engineer, New Grad")
+        conn.execute(update(profile).values(target_seniority_band="entry"))
+        _found(conn, grad, 60)
+        _found(conn, week, 4)
+        _found(conn, plain, 2)
+        _found(conn, late, 0, posted=200)
+    rows = call(live, "/api/queue", bearer=live.token).json()["rows"]
+    assert [row["posting_id"] for row in rows] == [plain, late, grad, week]
+
+
+def test_the_older_jobs_are_the_cleared_ones_no_run_delivered(
+    live: Live, ctx: ApiContext, engine: Engine
+) -> None:
+    """T489. The stored list says which jobs wait and in what order, the store which still do."""
+    assert call(live, "/api/waiting", bearer=live.token).json() == {
+        "available": False, "run_id": None, "rows": [],
+    }
+    with engine.begin() as conn:
+        ids = {
+            key: _deliver(conn, key)
+            for key in ("second", "first", "recent", "delivered", "closed", "applied", "skipped")
+        }
+        for key, (posting_id, _) in ids.items():
+            _found(conn, posting_id, 20 if key == "recent" else 45, posted=50)
+        conn.execute(insert(job_dispositions).values(
+            job_id=ids["delivered"][1], disposition="built", reason="lead_built", policy_version="t",
+            first_decided_at=NOW, decided_at=NOW,
+        ))
+        conn.execute(update(postings).where(postings.c.id == ids["closed"][0])
+                     .values(status="closed", closed_at=NOW))
+        mark_job_skipped(conn, job_id=ids["skipped"][1], at=NOW)
+    assert call(live, f"/api/queue/{ids['applied'][0]}/applied", method="POST",
+                bearer=live.token).status == 200
+    day = ctx.out_root / "2026-12-23"
+    day.mkdir()
+    order = ["first", "recent", "delivered", "closed", "applied", "skipped", "second"]
+    (day / "waiting-9.json").write_text(json.dumps({"posting_ids": [ids["first"][0]]}))
+    (day / "waiting-10.json").write_text(json.dumps({"posting_ids": [ids[k][0] for k in order]}))
+    payload = call(live, "/api/waiting", bearer=live.token).json()
+    assert (payload["available"], payload["run_id"]) == (True, 10)
+    assert [row["posting_id"] for row in payload["rows"]] == [ids["first"][0], ids["second"][0]]
+    assert payload["rows"][0] == {
+        "posting_id": ids["first"][0], "title": "Software Engineer", "company": "Acme first",
+        "location": "Boston, MA", "found_days": 45, "posted_days": 50,
+        "apply_url": "https://boards.test/apply",
+    }

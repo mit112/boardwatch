@@ -57,6 +57,7 @@ import type {
   SentCheck,
   SkipResponse,
   VersionResponse,
+  WaitingResponse,
   Withdrawal,
 } from "./types";
 
@@ -265,6 +266,8 @@ export const getVersion = (): Promise<VersionResponse> => request<VersionRespons
 
 export const getRejected = (): Promise<RejectedResponse> =>
   request<RejectedResponse>("/api/rejected");
+
+export const getWaiting = (): Promise<WaitingResponse> => request<WaitingResponse>("/api/waiting");
 
 /** Record — or withdraw — the owner's disagreement with a lead's rejection. Moves nothing. */
 /** "This is not above my level" (T430), and its undo. Answered by an older server with a 404. */

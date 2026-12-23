@@ -4,12 +4,14 @@ hand-read from the seeded scores and readings, never from the module's own sort.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import timedelta
 from io import StringIO
 from pathlib import Path
 
 import pytest
 from rich.console import Console
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, insert, select, update
 
 from boardwatch.cli.top_cmd import (
     RankedPosting,
@@ -17,6 +19,7 @@ from boardwatch.cli.top_cmd import (
     move_last,
     rank_open_postings,
 )
+from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
 from boardwatch.eligibility import final_gate
 from boardwatch.eligibility.catalog import load_rules
@@ -237,3 +240,81 @@ def test_the_reading_moves_a_lead_inside_its_tier_and_never_below_a_lower_one(
     )
     assert ("carry an H-1B filer flag" in out.getvalue()) is sponsor_index
     assert sponsors._order(ranked, ids) == "BDCAX"
+
+
+def _found(engine: Engine, posting_id: int, days: int) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(tables.postings).where(tables.postings.c.id == posting_id)
+            .values(first_seen_at=utcnow() - timedelta(days=days))
+        )
+
+
+def test_an_unread_job_found_this_week_leads_a_cleared_older_one(env: Path) -> None:
+    """T489. agg1 is cleared, found 60 days ago; agg2 cleared 20 days ago; dir1 has no level reading
+    and is new; dir2 is new and read above level. Scores: agg1 and agg2 above dir1 and dir2."""
+    ids = _seed(env)
+    engine = get_engine(env)
+    for name, fit, days in [
+        ("agg1", "yes", 60), ("agg2", "yes", 20), ("dir1", "unclear", 6), ("dir2", "no", 6),
+    ]:
+        _read(engine, env, ids[name], "eligible", fit)
+        _found(engine, ids[name], days)
+    order = [ids[name] for name in ("dir1", "agg2", "agg1", "dir2")]
+    assert _order(env, hold=True) == order
+    # The two cleared ones that get no place wait, in rank order; dir2 was not cleared.
+    settings = load_settings(data_dir=env)
+    settings = settings.model_copy(update={
+        "gate": settings.gate.model_copy(update={"enabled": True, "seniority_hold": True}),
+    })
+    ranked = rank_open_postings(
+        engine, settings, limit=1, record_surfaced=False,
+        output_console=Console(file=StringIO(), width=200),
+    )
+    assert ranked.below_cutoff_cleared == (ids["agg2"], ids["agg1"])
+
+
+def test_the_share_and_the_last_hosts_work_inside_one_part() -> None:
+    """T489. `N` is new, `B` the backlog. An old direct lead is not lifted over a new one, and a
+    new lead on a listed host stays ahead of the backlog."""
+    rows = [
+        replace(_lead(n, OPEN), part=p)
+        for n, p in [("NI", 0), ("NO", 0), ("BO", 3), ("BD", 3)]
+    ]
+    shared = interleave_direct(rows, lambda r: r.title.endswith("D"), 1.0)
+    assert [r.title for r in shared] == ["NI", "NO", "BD", "BO"]
+    last = move_last(shared, lambda r: r.title.endswith("I"))
+    assert [r.title for r in last] == ["NO", "NI", "BD", "BO"]
+
+
+def test_a_copy_of_a_waiting_job_is_not_listed_as_a_second_one(env: Path) -> None:
+    """T489. agg1 and agg2 are one employer's byte-identical ad for two cities. Both are cleared and
+    old, dir1 is new and takes the one slot: one of the two waits, the better ranked."""
+    ids = _seed(env)
+    engine = get_engine(env)
+    with engine.begin() as conn:
+        first = conn.execute(
+            select(tables.postings).where(tables.postings.c.id == ids["agg1"])
+        ).one()
+        conn.execute(update(tables.postings).where(tables.postings.c.id == ids["agg2"]).values(
+            company_id=first.company_id, content_hash=first.content_hash,
+            locations_json=["Austin, TX"],
+        ))
+        conn.execute(insert(tables.posting_versions).values(
+            posting_id=ids["agg2"], content_hash=first.content_hash, body_text=direct_share.STRONG,
+            captured_at=utcnow(), capture_reason="revised",
+        ))
+    for name, days in [("agg1", 60), ("agg2", 60), ("dir1", 1), ("dir2", 60)]:
+        _read(engine, env, ids[name], "eligible", "no" if name == "dir2" else "yes")
+        _found(engine, ids[name], days)
+    settings = load_settings(data_dir=env)
+    settings = settings.model_copy(update={
+        "gate": settings.gate.model_copy(update={"enabled": True, "seniority_hold": True}),
+    })
+    ranked = rank_open_postings(
+        engine, settings, limit=1, record_surfaced=False,
+        output_console=Console(file=StringIO(), width=200),
+    )
+    assert [p.posting_id for p in ranked.visible] == [ids["dir1"]]
+    assert (len(ranked.below_cutoff_cleared), ranked.hidden_duplicate) == (1, 0)
+    assert set(ranked.below_cutoff_cleared) < {ids["agg1"], ids["agg2"]}

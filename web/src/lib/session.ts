@@ -190,7 +190,7 @@ const PARTS = Object.keys(TESTS) as Part[];
 
 const byAge = (a: Job, b: Job): number => (a.age ?? Infinity) - (b.age ?? Infinity) || 0;
 export const ORDERS: Record<Order, { label: string; by: ((a: Job, b: Job) => number) | null }> = {
-  best: { label: "best match first", by: null },
+  best: { label: "new jobs first, then best match", by: null },
   new: { label: "newest first", by: byAge },
   pay: { label: "highest pay first", by: (a, b) => (b.topPay ?? 0) - (a.topPay ?? 0) },
   spon: { label: "biggest sponsors first", by: (a, b) => b.filings - a.filings },
