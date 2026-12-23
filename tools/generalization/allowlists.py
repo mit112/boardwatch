@@ -280,6 +280,21 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         reason=_FIXTURE,
         pin="sha256:0e2e66ec1a28141acccbc898acd3fc5997247ee06c8af6536bd217b85b6f6d45",
     ),
+    "tests/fixtures/ashby/hosted_absent.json": DataEntry(
+        kind="fixture",
+        reason=_FIXTURE,
+        pin="sha256:7dadf90274141d06c33534e22044b88a375ba39de98174c93b2f7ff587e53bd0",
+    ),
+    "tests/fixtures/ashby/hosted_board.json": DataEntry(
+        kind="fixture",
+        reason=_FIXTURE,
+        pin="sha256:ea555e36d98d847874d63b7a11b778677f49370490203dde3670c504829f2693",
+    ),
+    "tests/fixtures/ashby/hosted_job.json": DataEntry(
+        kind="fixture",
+        reason=_FIXTURE,
+        pin="sha256:bf4bc0ea41ab4e202ee8f33584e8e7735605de17088ab979b2ef4a289b4ab41f",
+    ),
     "tests/fixtures/ashby/huge.json": DataEntry(
         kind="fixture",
         reason=_FIXTURE,

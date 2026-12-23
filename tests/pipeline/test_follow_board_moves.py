@@ -31,6 +31,8 @@ from boardwatch.store.queries import upsert_watch
 
 pytestmark = pytest.mark.usefixtures("no_real_sleep")
 _PROVIDERS = build_providers()
+# Ashby's hosted page for a board it does not know, asked once its posting API answers 404 (T455).
+NO_HOSTED_BOARD = {"data": {"jobBoard": None}}
 
 
 @pytest.fixture()
@@ -347,6 +349,7 @@ def test_a_provider_that_failed_is_not_asked_again_in_the_same_run(
         for slug in ("acme", "beta"):
             routes.get(_PROVIDERS["lever"].board_url(slug)).respond(404)
             routes.get(_PROVIDERS["ashby"].board_url(slug)).respond(404)
+        routes.post(host="jobs.ashbyhq.com").respond(json=NO_HOSTED_BOARD)
         routes.route(host="api.eu.lever.co").respond(404)  # Lever asks its EU host too (T445)
         workable = routes.route(host="apply.workable.com").respond(429)
         actions, errors = follow_board_moves(engine, settings, boards)
@@ -538,6 +541,7 @@ def test_a_rename_whose_new_board_does_not_answer_moves_nothing(
     board = _dead_ashby_board(engine, [NEW_LINK] * 5)
     with respx.mock as routes:
         routes.get(_PROVIDERS["ashby"].board_url("Zable")).respond(answer)
+        routes.post(host="jobs.ashbyhq.com").respond(json=NO_HOSTED_BOARD)
         routes.get().respond(404)
         actions, errors = follow_board_moves(engine, settings, [board])
     assert actions == [] and len(errors) == (1 if answer == 500 else 0)

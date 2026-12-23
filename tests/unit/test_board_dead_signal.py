@@ -26,7 +26,7 @@ def test_smartrecruiters_404_is_not_dead_evidence(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("name,slug", [
-    ("greenhouse", "acme"), ("lever", "acme"), ("ashby", "acme"),
+    ("greenhouse", "acme"), ("lever", "acme"),
     ("workable", "acme"),
     ("workday", "acme.wd1.myworkdayjobs.com/acme/External"),
     ("eightfold", "acme.eightfold.ai"),

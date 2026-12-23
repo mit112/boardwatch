@@ -928,6 +928,17 @@ def _body_text(detail: dict[str, Any]) -> str:
     return "\n\n".join(parts)
 
 
+def ad_html(content: bytes, asked_url: str) -> str:
+    """The ad's HTML in a detail resource's answer, the sections `_body_text` reads (T466).
+    ValueError unless the answer is the requisition `asked_url` (a `details_url`) names."""
+    detail = json.loads(content)["items"][0]
+    if [str(detail["Id"])] != re.findall(r";Id=(\d+)", asked_url):
+        raise ValueError("oracle details answered with another requisition")
+    return "".join(
+        f"<div>{unescape_html_field(str(detail.get(key) or ''))}</div>" for key in _BODY_SECTIONS
+    )
+
+
 def _department(listed: dict[str, Any], detail: dict[str, Any]) -> str | None:
     """`Department` first -- it is the only field NAMED for this and BOTH endpoints carry it --
     then the list row's `JobFamily`.

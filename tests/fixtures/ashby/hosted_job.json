@@ -1,0 +1,18 @@
+{
+  "data": {
+    "jobPosting": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "title": "Software Engineer, New Grad",
+      "departmentName": "Engineering",
+      "locationName": "New York, NY",
+      "secondaryLocationNames": [
+        "Seattle, WA"
+      ],
+      "workplaceType": "Hybrid",
+      "employmentType": "FullTime",
+      "publishedDate": "2026-12-01",
+      "compensationTierSummary": "$120K – $135K • Offers Equity",
+      "descriptionHtml": "<h2>About Acme</h2><p>You will build the <strong>Acme</strong> widget platform &amp; its services.</p>"
+    }
+  }
+}
