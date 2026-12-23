@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A job leaves the list as soon as its page says it is gone (T496).** The nightly check now reads what a careers page says and not only its HTTP code, asks many
+  sites at once so every job on the list is asked every night, and asks Indeed which of its ads have expired. A job that answers gone once leaves the list
+  at once, and comes back by itself if the next answer is that it is open.
+- **Ads from fake employers are held (T497).** An ad whose exact text was posted under five or more company names takes no place in a run, and one already on the
+  list moves to Set aside as "Possible fake ad".
+- **One job is listed once when its employer is written two ways (T498).** An aggregator's copy is matched to the employer's own posting by its text, and Apply then
+  opens the employer's page. Two Workday numbers that differ only by the repeat counter are one job.
+- **`companies names --ask-boards` and `companies rename` (T499).** The first names every nameless or slug-named company as its own board states it, the second sets
+  a name by hand. An employer is no longer stored without a name.
 - **A source that finds jobs and keeps none is in the morning report (T492).** The alert covers every lane, from 50 jobs found, and says where the jobs
   went. The run's funnel also counts hiring.cafe's skipped jobs by cause, as `lanes[].skipped`.
 - **The hiring.cafe lane works again (T492).** Since 2026-12-11 the site links to its own click-through and not to the employer, and the lane kept nothing.

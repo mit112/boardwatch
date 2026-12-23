@@ -829,6 +829,10 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-797 | DECISIONS.md | A master's counts as two years where an ad accepts a combination of education and experience; degree items that state their own years are routes without an OR (owner, T483, T482, extends D-790) |
 | D-798 | DECISIONS.md | A hiring.cafe hit is keyed on the board its own fields name when its link names none; a lane that finds 50 jobs and keeps none is an alert (T492) |
 | D-799 | DECISIONS.md | No startups filter: the lists that may be used find 4% of the apply list's employers; a city printed alone is the same place as the city with its state (T478, T457) |
+| D-800 | DECISIONS.md | A job page is read for its own words, every listed job is asked every night, Indeed is asked by key, and a job leaves the list at its first gone answer (T496) |
+| D-801 | DECISIONS.md | One ad text under five or more employer names is a likely fake employer and is held (T497) |
+| D-802 | DECISIONS.md | An aggregator's copy is matched to the same job by its text when the employer's name or the place is written another way; Workday's repeat counter is not part of the number (T498) |
+| D-803 | DECISIONS.md | No employer is stored without a name: a board is asked what it is called (T499) |
 
 ---
 
@@ -39094,3 +39098,47 @@ to be. Every hit was therefore keyed on the lane's placeholder provider, and cou
 **Alternatives.** The SEC's Form D filings: public domain and the most promising, but not measured, because sec.gov refuses an automated client that names no contact address; no address was sent and no other client was imitated. Reading the list again at midnight: it would move jobs under the reader.
 
 **Consequence.** A kind of job decided before this change under a bare city name is kept under the old key, so a repost of it can come up once more. A company list stays out of the code (rule R8).
+
+## D-800 — A job page is read for its own words, every listed job is asked every night, Indeed is asked by key, and a job leaves the list at its first gone answer (T496)
+
+**Context.** On 2026-12-23 the apply list held 1,407 jobs. Opened at random: 18 of 130 employer pages were dead (14%), 18 of 45 LinkedIn jobs (40%), and by Indeed's own answer 124 of 170 Indeed jobs (73%). Three causes. The check judged a page by its HTTP code, so "this position has been filled" with a 200 was `alive` and cleared earlier
+strikes. It asked one page at a time, 600 in 23 minutes, and gave jobs the owner had skipped the same place in the queue as the list, so 743 of 1,039 lane leads had not been asked in three days. And 56 leads whose page had already answered gone once stood on the list until a second answer; of 3,162 such answers over 15 nights, 64 were taken back.
+
+**Choice.**
+- **An ordinary careers page is read** (`core/liveness.verdict_for_job_page`): dead when a line of it opens with a closed statement, when the site sent us to its not-found page or up to its list of jobs, or when a redirect ended in 404 or 410. A page with `JobPosting` data is open whatever its words are: 22 open pages held the closed sentence in their template. A Phenom page's words are never read, for the same reason. On 867 saved pages the
+  rules found 45 dead that the code called open; a browser opened 44 and showed none as an open job. 72 of 72 more were gone in a browser, and of 101 jobs their own board had listed that morning none was condemned by them.
+- **Indeed ads are asked by key** through the API the Indeed lane searches, 100 a request. The owner approved it on 2026-12-23, for 5 to 15 requests a night. `expired`, or absent while others are named, is one strike. On 100 ads a signed-in browser had read the day before, all 50 closed ones were caught; 16 of the 50 open ones read expired, every one published within six hours, 45 days before, which is when Indeed drops an ad.
+- **Sites are asked side by side** (`ask_side_by_side`), each still paced alone, and the store keeps one writer. Leads on the list go first, then those set aside; a skipped job has no priority. LinkedIn takes no reserve place, because its queue alone now sets how long the pass takes.
+- **A lead leaves the list at its first gone answer** (`delivery_queries._status`). The column is untouched, the second look stays first in the next night's queue, and an open answer brings the lead back.
+
+**Alternatives.** Close on the first answer (refused: 2% are taken back, and a site-wide fault would close a whole host in one night). Close a copy because the employer's own copy closed (refused: 3 of 16 were open, re-listed under a new number; it stays a reason to ask first, D-691). Match closed words anywhere in the page (refused: "until the position is filled" is an open ad's sentence, and two open Phenom jobs were condemned).
+
+**Consequence.** `refetch_gone_after_redirect` no longer covers an ordinary page: the link the user follows ends there. It still covers a provider's API. Pages drawn wholly by JavaScript, and trackers that forward with a script, still read as open.
+
+## D-801 — One ad text under five or more employer names is a likely fake employer and is held (T497)
+
+**Context.** From 2026-10-27 two ads, "Junior Web Developer" and "Junior Software Engineer", came back on LinkedIn every two or three days under a new company name with the same text and city: 23 and 17 names. They look like perfect entry-level jobs and stood in the first 14 places of the list.
+
+**Choice.** An aggregator's ad whose exact text (`content_hash`, 1,000 characters or more) is under five or more employer names, open or closed, is held with the reason "Possible fake ad": no slate place, and a standing lead moves off the list. Over 1,130,856 different texts the rule finds three groups, all such rings (47 ads, 44 delivered). The nearest honest group is one employer written four ways.
+Closed ads count, because the older names are taken down as new ones appear. A job on an employer's own board is never held. Nothing is stored.
+
+**Alternatives.** Close them (refused: it hides the reason, and the user should know not to answer them). A list of names (refused: the names change every three days, and names do not go in code). Near-identical text (not needed: every ad of a ring is byte-identical).
+
+## D-802 — An aggregator's copy is matched to the same job by its text when the employer's name or the place is written another way; Workday's repeat counter is not part of the number (T498)
+
+**Context.** 13 and 14 of the 95 leads of the last two full runs repeated a job already delivered. The copy holds compare the employer's name, so "HPE" never met "Hewlett Packard Enterprise | HPE", "ms" never met Morgan Stanley, and one insurer's ad stood five times under three brands.
+
+**Choice.**
+- `store/lane_twins.text_copies`: the same words in the title (years and "new grad" words left out), a place that can be the same, and 90% of the same five-word runs, over at least 60 runs. The name is not asked. All 24 pairs it held on the list of 2026-12-23 were one job.
+- **When an aggregator's copy matches an open posting on an employer's own board, that posting's page becomes its link** (`pipeline/local_twin`, evidence `local-twin:v1t:`). The requisition holds then do the rest, for standing leads, new ones and jobs already applied to, and Apply opens the employer's page. 39 of 39 links found on the live store were right.
+- On the slate, a copy under another name yields to the employer's posting, a higher-ranked copy, or one delivered before.
+- **A Workday number's repeat counter is dropped** from the requisition key (`JR104456-4` is `JR104456`): of 18,555 numbers stored with more than one counter none stood for three titles, and 119 of 120 read held one text.
+
+**Alternatives.** Hold the same text in two cities (left alone: 30 pairs; D-757 ruled on one place, and the other city may be the one the owner wants). Merge the postings into one job (refused, D-649: a wrong merge cannot be undone).
+
+## D-803 — No employer is stored without a name: a board is asked what it is called (T499)
+
+**Context.** The Indeed lane keys a hit on the employer's board when its link names one. When such a hit had `employer: null`, the board was stored with an empty name: 121 companies with 3,055 open jobs since September. The page showed no employer, the resume file was named after an id, and all of them shared one `cross_host` key.
+
+**Choice.** The lane asks the board what it is called, else uses a label from the slug. The one insert, `upsert_lane_company`, never stores a name with no letter or digit. `companies names` lists such rows, `--ask-boards` prefers the name each board states, and `companies rename` sets one by hand (an Oracle pod code names nobody). A rename rebuilds that company's identities. An employer whose name normalizes to
+nothing gets no `cross_host` identity: absence is not evidence of sameness.
