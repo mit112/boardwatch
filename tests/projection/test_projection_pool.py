@@ -119,6 +119,28 @@ def test_a_missing_approval_stamp_refuses_to_emit(projection_env_unapproved) -> 
     assert exc.value.violation.issue is ProjectionIssue.MISSING_PROJECTION_APPROVAL
 
 
+def test_a_stamp_copied_to_another_digests_name_is_not_an_approval(
+    projection_env,  # noqa: F811
+) -> None:
+    """T470. The edited declaration renders the same text, so only the digest inside the copied
+    stamp can tell that the owner never approved it."""
+    config_dir, declaration = projection_env.config_dir, projection_env.declaration
+    approved = projection_digest(load_declaration(declaration))
+    raw = yaml.safe_load(declaration.read_text(encoding="utf-8"))
+    raw["fill_to_page"] = not raw.get("fill_to_page", False)
+    declaration.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    edited = projection_digest(load_declaration(declaration))
+    assert edited != approved, "guard: the edit must move the digest"
+    stamp_path(config_dir, edited).write_bytes(stamp_path(config_dir, approved).read_bytes())
+
+    with pytest.raises(ProjectionError) as exc:
+        project_pool(
+            projection_env.bundle_root, declaration, config_dir=config_dir, as_of=AS_OF
+        )
+    assert exc.value.violation.issue is ProjectionIssue.MISSING_PROJECTION_APPROVAL
+    assert approved in exc.value.violation.message
+
+
 def test_an_unpromoted_bundle_is_wrapped_as_a_typed_refusal(
     projection_env_unpromoted_bundle,  # noqa: F811
 ) -> None:
