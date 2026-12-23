@@ -455,7 +455,7 @@ def _is_near_miss(need: float, family: FamilySpec, pattern: PatternSpec) -> bool
 _MONTHS_PER_YEAR = 12
 
 
-def _need_in_years(detection: Detection) -> float:
+def need_in_years(detection: Detection) -> float:
     """The bar this row captured, in years, whatever unit the posting stated it in.
 
     `years_alt`/`months_alt` are the same magnitude captured by a pattern's SECOND
@@ -491,7 +491,7 @@ def _resolve_experience_years(
     total = facts.total_years_experience
     if total is None:
         return Resolution(UNKNOWN, "missing_profile_field:total_years_experience")
-    need = _need_in_years(detection)
+    need = need_in_years(detection)
     support = _fact_support("total_years_experience", total)
     if pattern.implies in _CEILING_YEARS:
         # An UPPER bound (T178). Under it is met for both scopes: a skill's years cannot exceed

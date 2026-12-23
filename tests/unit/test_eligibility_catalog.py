@@ -136,7 +136,8 @@ def test_the_bundled_catalog_loads(tmp_path: Path) -> None:
     # heading, and `bachelor_in_field_listed_preferred`, the carrier its hedge writes.
     # Two authorization forms, five clearance fields, seven degree forms and two date forms.
     # T422: 87 -> 89, `master_in_field_listed_or_above` and its preferred carrier.
-    assert sum(len(f.patterns) for f in catalog.families) == 89
+    # T482: 89 -> 90, `years_after_experience_minimum`, the count after the noun.
+    assert sum(len(f.patterns) for f in catalog.families) == 90
 
 
 def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> None:
@@ -175,19 +176,19 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # T221: +2, the two degree-length patterns' hedge lists.
         # D-651: +1, `bachelor_in_field_listed`'s hedge list.
         # T422: +1, the degree `or above` twin's hedge list.
-        "suppressed_by_unit": 34,
+        "suppressed_by_unit": 35,
         # 2026-09-22 (T157): +13 sentence, one per experience pattern carrying
         # `company_side_years`. That anchor reaches only a subject BEFORE the bar;
         # `company_tenure_after_bar` is its narrow after-span complement.
         # T200: +2, the domain range twins.
         # D-651: +1, `bachelor_in_field_listed`'s alternative and who-may-apply stand-downs.
         # T422: +1, the same twin's who-may-apply stand-downs.
-        "suppressed_by_sentence": 32,
+        "suppressed_by_sentence": 33,
         # T201: one per experience pattern carrying `company_tenure_after_bar`, the same set. A
         # credit or substitution rule whose subject is the bar ("One year of experience will be
         # credited ...") is matched at the span's end, which a sentence scope cannot express.
         # T200: +2, the domain range twins.
-        "suppressed_by_predicate": 16,
+        "suppressed_by_predicate": 17,
         # P9 added three BEFORE-ONLY subject suppressors. Direction is the discriminator for
         # all three: a staffing word before a contract trigger says whose contract it is, and
         # an ownership verb before an internship mention says the JD runs the programme. The
@@ -204,7 +205,7 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # 25 years of experience" as every other pattern in the family.
         # T200: +2, the domain range twins.
         # T422: +1, a duty about other people's enrolment.
-        "subject_suppressors": 40,
+        "subject_suppressors": 41,
         # 7 on the degree family (degree_equivalence) + 2 on the experience family
         # (degree_alternative_to_years, D-073): a degree-gated disjunctive alternative makes
         # the years bar abstain, not resolve unmet.
@@ -230,7 +231,7 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # E6: +1, `graduation_window_required`. "..., or graduated within the last 24 months"
         # opens the window for recent graduates in its own sentence only.
         # T422: +1, the degree twin. T426: +2, the citizenship bar and the visa-sponsorship one.
-        "abstain_by_sentence": 29,
+        "abstain_by_sentence": 30,
         # T104/D-531: ALL ELEVEN document-scoped escapes moved here, so `abstain_by` above is
         # now ZERO -- the field stays in the loader for an override, but no bundled pattern
         # uses it. The pair must move together: an `abstain_by` that climbs off 0 means a new

@@ -215,6 +215,12 @@ class FamilySpec:
     # empty/None on a family that declares neither, which then behaves exactly as before.
     route_degrees: Mapping[str, re.Pattern[str]] = field(default_factory=dict)
     ladder_label: re.Pattern[str] | None = None
+    # T483. How a posting accepts education for the years of a bar, and how many years each degree
+    # then counts as, beyond the lowest degree the bar names. Declared together or not at all.
+    combination_escape: re.Pattern[str] | None = None
+    combination_years: Mapping[str, int] = field(default_factory=dict)
+    # T483. What stands straight before a count that is a credit's worth and no bar.
+    credit_before_count: re.Pattern[str] | None = None
 
     @property
     def ranks(self) -> dict[str, int]:
@@ -444,17 +450,34 @@ def _parse_rules(text: str, source: str, origin: str) -> RulesCatalog:
             )
         # Only the years resolver declares the inputs `other_paths` reads, so on any other family a
         # changed degree would change a verdict under the same input identity.
-        if (family.route_degrees or family.ladder_label) and (
-            family.fact != "total_years_experience"
-        ):
+        years_only = {
+            "route_degrees": family.route_degrees,
+            "ladder_label": family.ladder_label,
+            "combination_escape": family.combination_escape,
+            "combination_years": family.combination_years,
+            "credit_before_count": family.credit_before_count,
+        }
+        declared = [key for key, value in years_only.items() if value]
+        if declared and family.fact != "total_years_experience":
             raise CatalogError(
-                f"{origin}: family {family.id!r} may not declare route_degrees or ladder_label; "
+                f"{origin}: family {family.id!r} may not declare {', '.join(declared)}; "
                 "only the family that reads total_years_experience may"
             )
-        if unranked := sorted(set(family.route_degrees) - set(catalog.degree_ranks)):
+        for key, named in (
+            ("route_degrees", family.route_degrees),
+            ("combination_years", family.combination_years),
+        ):
+            if unranked := sorted(set(named) - set(catalog.degree_ranks)):
+                raise CatalogError(
+                    f"{origin}: family {family.id!r} {key} names {', '.join(unranked)}, which "
+                    "no 'highest_degree' field ranks"
+                )
+        if bool(family.combination_escape) != bool(family.combination_years) or (
+            family.combination_escape and not family.route_degrees
+        ):
             raise CatalogError(
-                f"{origin}: family {family.id!r} route_degrees names {', '.join(unranked)}, which "
-                "no 'highest_degree' field ranks"
+                f"{origin}: family {family.id!r} combination_escape needs combination_years and "
+                "route_degrees, and combination_years needs combination_escape"
             )
     return catalog
 
@@ -689,7 +712,22 @@ def _family(
         season_months=season_months_by_hemisphere.get("northern", {}),
         route_degrees=_route_degrees(raw.get("route_degrees"), where),
         ladder_label=_ladder_label(raw.get("ladder_label"), where),
+        combination_escape=_one_regex(raw, "combination_escape", where),
+        credit_before_count=_one_regex(raw, "credit_before_count", where),
+        combination_years=_combination_years(raw.get("combination_years"), where),
     )
+
+
+def _one_regex(raw: Mapping[str, object], key: str, where: str) -> re.Pattern[str] | None:
+    return _regex_list([raw[key]], where, key)[0] if key in raw else None
+
+
+def _combination_years(raw: object, where: str) -> dict[str, int]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not all(type(n) is int and n > 0 for n in raw.values()):
+        raise CatalogError(f"{where}: 'combination_years' must map a degree choice to whole years")
+    return {str(choice): years for choice, years in raw.items()}
 
 
 def _route_degrees(raw: object, where: str) -> dict[str, re.Pattern[str]]:

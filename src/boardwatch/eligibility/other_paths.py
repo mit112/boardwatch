@@ -1,19 +1,25 @@
-"""A years bar the posting states that is not THIS person's bar (T474).
+"""A years bar the posting states that is not THIS person's bar (T474, T483).
 
-Two shapes, both structural, and both read only for a bar that would otherwise reject:
+Three shapes, all structural, and all read only for a bar that would otherwise reject:
 
   a second route   "Bachelor's degree and 3 years of experience; or Master's degree and 1 year".
                    The routes are joined by an explicit OR, on one line or across lines, and each
                    states a degree AND its own duration. A bar is waived only by ANOTHER route
                    whose degree and duration the profile meets. A degree in a separate sentence
                    with no OR waives nothing, and neither does one with no duration (D-449).
+                   A list whose items each OPEN on a degree and state a duration needs no OR
+                   ("Master's degree and 0 years; Bachelor's degree and 2 years"): nobody is asked
+                   for all of them. An item that is only preferred is no route (T482).
   a level ladder   "Level 1: 0-2 years ... Level 2: 2+ years ...". A bar inside a HIGHER rung than
                    the lowest one the posting describes is that rung's. The lowest rung's own bars
                    always stand.
+  a combination    "3 years of experience, or an equivalent combination of education and
+                   experience". It must follow the bar, by an OR or as its own clause; one that
+                   follows the degree line belongs to the degree.
 
-Either answer is `unknown`, never `met`: a route's degree field and skill are not compared here.
-The words that name a degree and a level label are the catalog's (`route_degrees`,
-`ladder_label`); this module holds only the structure.
+Every answer is `unknown`, never `met`: a route's degree field and skill are not compared here.
+The words that name a degree, a level label and a combination are the catalog's (`route_degrees`,
+`ladder_label`, `combination_escape`); this module holds only the structure.
 """
 
 from __future__ import annotations
@@ -48,6 +54,20 @@ _DURATION = re.compile(
     r"\s*\+?\s*(?:(?:-|–|—|to)\s*\d{1,2}\s*\+?\s*)?(?:or\s+more\s+)?"
     r"(?:(?P<months>months?)|years?|yrs?)(?!\w)"
     r"|(?<!\w)no\s+(?:(?:prior|previous|work|professional|additional)\s+)*experience(?!\w)",
+    re.IGNORECASE,
+)
+# Between two items of a list, and what may stand before the degree an item opens on.
+_ITEM_BREAK = re.compile(r"\s*[;\n•‣●·][\s;•‣●·\-*]*")
+_ITEM_LEAD = re.compile(r"[\s•‣●·\-*]*(?:an?\s+)?", re.IGNORECASE)
+# What may stand before a combination that opens its own sentence.
+_OPENING = re.compile(r"\W*(?:or\W+)?", re.IGNORECASE)
+# How a degree AFTER a bar joins the bar's own statement ("3 years of experience and a Bachelor's
+# degree OR any combination"). Any other degree there starts a new item, which owns what follows.
+_DEGREE_JOIN = re.compile(r"(?<!\w)(?:and|with|plus|or)\W+(?:an?\s+|the\s+)?\Z", re.IGNORECASE)
+# An item that is wished for is no route ("...; a master's degree and 1-2 years ... preferred").
+_WISH = re.compile(
+    r"(?<!\w)(?:prefer\w*|desir\w*|ideal\w*|bonus|nice\s+to\s+have|(?:a|an)\s+(?:plus|asset|advantage))"
+    r"(?!\w)",
     re.IGNORECASE,
 )
 _PAY = re.compile(r"[$€£]")
@@ -87,10 +107,15 @@ def _routes(text: str, degrees: Mapping[int, re.Pattern[str]]) -> list[Route]:
     duration, and straight before a degree or a count. So "a Bachelor's or Master's degree and 3
     years" is one route, and "3 years; or a Master's degree and 1 year" is two."""
     durations = _durations(text)
+    items = _degree_items(text, degrees)
     named = [(m.start(), rank) for rank, rx in degrees.items() for m in rx.finditer(text)]
     opens = sorted({at for at, _ in durations} | {at for at, _ in named})
     cuts = [0]
-    for link in re.finditer(rf"(?<!\w){_LINK}", text, re.IGNORECASE):
+    links = [*re.finditer(rf"(?<!\w){_LINK}", text, re.IGNORECASE), *items]
+    for link in sorted(links, key=re.Match.start):
+        if link in items:
+            cuts.append(link.end())
+            continue
         if not any(cuts[-1] <= at < link.start() for at, _ in durations):
             continue
         head = bisect_right(opens, link.end())
@@ -104,6 +129,84 @@ def _routes(text: str, degrees: Mapping[int, re.Pattern[str]]) -> list[Route]:
     return routes
 
 
+def _degree_items(text: str, degrees: Mapping[int, re.Pattern[str]]) -> list[re.Match[str]]:
+    """The breaks in `text` between two list items that each open on a degree and state a
+    duration."""
+    breaks = list(_ITEM_BREAK.finditer(text))
+    whole: list[bool] = []
+    for left, right in zip([None, *breaks], [*breaks, None], strict=True):
+        start = left.end() if left else 0
+        lead = _ITEM_LEAD.match(text, start)
+        item = text[start : right.start() if right else len(text)]
+        whole.append(
+            lead is not None
+            and any(rx.match(text, lead.end()) for rx in degrees.values())
+            and bool(_durations(item))
+            and _WISH.search(item) is None
+        )
+    return [m for m, left, right in zip(breaks, whole, whole[1:], strict=False) if left and right]
+
+
+def _linked(
+    text: str,
+    units: list[tuple[int, str]],
+    span: tuple[int, int],
+    degrees: Mapping[int, re.Pattern[str]],
+) -> tuple[int, int]:
+    """The first and last unit of the statement the bar at `span` sits in: its own unit and those
+    an OR, or a list of degree items, joins to it."""
+    here = bisect_right([offset for offset, _ in units], span[0]) - 1
+
+    def linked(index: int) -> bool:
+        pair = f"{units[index][1]}\n{units[index + 1][1]}"
+        joint = len(units[index][1])
+        return (
+            _LINK_TAIL.search(units[index][1]) is not None
+            or _LINK_LEAD.match(units[index + 1][1]) is not None
+            or any(m.start() <= joint < m.end() for m in _degree_items(pair, degrees))
+        )
+
+    first = last = here
+    while first > max(0, here - _MAX_LINKED) and linked(first - 1):
+        first -= 1
+    while last + 1 < min(len(units), here + _MAX_LINKED + 1) and linked(last):
+        last += 1
+    return first, last
+
+
+def combination(
+    text: str,
+    units: list[tuple[int, str]],
+    span: tuple[int, int],
+    escape: re.Pattern[str],
+    degrees: Mapping[int, re.Pattern[str]],
+) -> tuple[int | None, str] | None:
+    """The combination of education and experience the bar at `span` accepts instead, as (the lowest
+    degree its own statement names or None, its text), or None when it accepts none."""
+    first, last = _linked(text, units, span, degrees)
+    end = units[last][0] + len(units[last][1])
+    # The next sentence is read only when it OPENS on the combination: further in, the words before
+    # it are what it replaces ("Bachelor's degree, or an equivalent combination of ...").
+    follows = units[last + 1] if last + 1 < len(units) else (end, "")
+    for found in escape.finditer(text, span[1], follows[0] + len(follows[1])):
+        before = text[span[1] : found.start()]
+        if found.start() >= end:
+            joined = _OPENING.fullmatch(text, follows[0], found.start()) is not None
+        else:
+            joined = bool(_LINK_TAIL.search(before)) or before.rstrip().endswith(";")
+        # "3 years of Java; 3 years of Python or a combination": it is the second item's own.
+        if found.start() < end and ";" in before and _durations(before.rpartition(";")[2]):
+            continue
+        degree = min((m.start() for rx in degrees.values() for m in rx.finditer(before)), default=0)
+        if not joined or (degree and not _DEGREE_JOIN.search(before[:degree])):
+            continue
+        statement = text[units[first][0] : found.start()]
+        named = [rank for rank, rx in degrees.items() if rx.search(statement)]
+        line = re.split(r"[.;\n]", text[found.start() :], maxsplit=1)[0]
+        return min(named, default=None), " ".join(line.split())
+    return None
+
+
 def second_route(
     text: str,
     units: list[tuple[int, str]],
@@ -113,22 +216,9 @@ def second_route(
 ) -> tuple[int, str] | None:
     """The cheapest OTHER route beside the bar at `span` whose duration `total_years` meets, as
     (the degree rank it asks for, its text), or None. The caller compares the degree."""
-    here = bisect_right([offset for offset, _ in units], span[0]) - 1
-
-    def linked(index: int) -> bool:
-        return (
-            _LINK_TAIL.search(units[index][1]) is not None
-            or _LINK_LEAD.match(units[index + 1][1]) is not None
-        )
-
-    first = last = here
-    while first > max(0, here - _MAX_LINKED) and linked(first - 1):
-        first -= 1
-    while last + 1 < min(len(units), here + _MAX_LINKED + 1) and linked(last):
-        last += 1
+    first, last = _linked(text, units, span, degrees)
     base = units[first][0]
-    # A line break inside the group is one the OR joins across; a space keeps every offset.
-    group = text[base : units[last][0] + len(units[last][1])].replace("\n", " ")
+    group = text[base : units[last][0] + len(units[last][1])]
     bar = span[0] - base
     routes = _routes(group, degrees)
     own = next(route for route in routes if route.start <= bar < route.end)
@@ -137,6 +227,17 @@ def second_route(
     pairs = [m.start() for rx in degrees.values() for m in rx.finditer(group, bar, own.end)]
     if pairs and any(min(pairs) < at < own.end for at, _ in _durations(group)):
         return None
+    # "... Bachelor's degree and 5 years; all applicants must have 4 years of Java": a clause after
+    # a whole route that no OR opens is a requirement of its own.
+    for stop in _ITEM_BREAK.finditer(group, own.start, bar):
+        route_before = group[own.start : stop.start()]
+        if (
+            _durations(route_before)
+            and any(rx.search(route_before) for rx in degrees.values())
+            and _LINK_LEAD.match(group, stop.end()) is None
+            and _LINK_TAIL.search(route_before) is None
+        ):
+            return None
     met = [
         (route.rank, " ".join(group[route.start : route.end].split()))
         for route in routes

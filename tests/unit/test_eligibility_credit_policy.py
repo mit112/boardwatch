@@ -104,11 +104,6 @@ def test_a_count_that_is_a_credit_rules_subject_writes_no_bar(body: str, catalog
             "2 + years of engineering experience(Internships will be counted towards experience)",
             "scoped_years_minimum", 1, id="the-predicate-inside-an-aside",  # pv 192922
         ),
-        pytest.param(
-            "A Bachelor’s degree may be substituted for 4 years of experience and a Master’s "
-            "Degree may be substituted for 6 years of experience.",
-            "total_years_minimum", 2, id="the-next-predicate-has-its-own-subject",  # pv 338256
-        ),
     ],
 )
 def test_a_bar_followed_by_another_nouns_credit_rule_keeps_its_row(  # type: ignore[no-untyped-def]
@@ -116,6 +111,18 @@ def test_a_bar_followed_by_another_nouns_credit_rule_keeps_its_row(  # type: ign
 ) -> None:
     assert _years_rows(body, catalog) == (
         "ineligible", [(f"experience_years:{rule}", "required", "unmet")] * count
+    )
+
+
+def test_a_count_a_degree_is_substituted_for_is_no_bar(catalog) -> None:  # type: ignore[no-untyped-def]
+    """pv 338256. Each count is what the degree is worth, so neither rejects; both rows stay, because
+    the next predicate has its own subject (T483, D-797; they were `unmet` until then)."""
+    body = (
+        "A Bachelor’s degree may be substituted for 4 years of experience and a Master’s "
+        "Degree may be substituted for 6 years of experience."
+    )
+    assert _years_rows(body, catalog) == (
+        "uncertain", [("experience_years:total_years_minimum", "required", "unknown")] * 2
     )
 
 

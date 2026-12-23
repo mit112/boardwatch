@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A master's degree counts toward the years when the ad accepts a combination (T483).** For "3 years of experience, or an equivalent combination of
+  education and experience", a master's counts as two years beside a bachelor's bar. A job whose bar is then reached is "uncertain" and no longer rejected; "5
+  years, or an equivalent combination" still rejects a person with one year. The number is `combination_years` in `rules.yaml`.
+- **A years count after its noun is read (T482).** "Related work experience of 3 years" is a bar now, as "3 years of related work experience" was. A list that
+  gives each degree its own years ("Master's degree and 0 years; Bachelor's degree and 2 years") is read as alternatives without an "or".
+- **More counts that are no bar no longer reject a job (T483).** "A Master's degree may substitute for two years of experience", "within 2 years of completing
+  their highest level of degree", "New grad or 2+ years", and "a degree or 2-5 years of experience".
 - **New jobs come first (T489).** The Jobs page opens with the jobs found in the last 3 days, then lists the rest by best match. A run gives its places, and the
   backlog judge its reads, to jobs found in the last 7 days first. "New" is the day boardwatch found the job; one that was posted over a month ago follows the
   other new ones. An employer's application limit still keeps the best jobs, not the newest.
@@ -165,6 +172,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **"15 years full time education is required" is no longer read as 15 years of experience (T482).** It states a length of schooling. KLA's "With over 40
+  years of ... experience, chipmakers rely on KLA" is no longer read as a bar either.
 - **An approval file copied to another declaration's name is refused (T470).** The approval of `projection.yaml` was found by its file name
   only. The digest inside it must now match too. Approvals written by `approve-projection` are not affected.
 - **`show` names the excluded title that hides a job.** It read your profile without its excluded titles and target countries, so it said
