@@ -740,22 +740,41 @@ def test_a_copy_with_no_location_is_held_when_its_text_is_the_same(
     [
         (" ".join(f"task{n} runs the search platform" for n in range(60)), (True, False),
          "Backend Engineer"),
-        # Two places stated: the `cross_host` key answers for that pair, and it says no.
+        # Two different cities stated: the same text there may be the opening the owner wants.
         (LONG_JD, (True, True), "Backend Engineer"),
         (LONG_JD, (True, False), "Frontend Engineer"),
         ("", (True, False), "Backend Engineer"),
     ],
-    ids=["other-text", "both-located", "other-title", "no-text"],
+    ids=["other-text", "two-cities", "other-title", "no-text"],
 )
 def test_a_copy_with_no_location_is_kept_when_it_is_not_shown_to_be_the_same_job(
     env: Path, second_body: str, located: tuple[bool, bool], title: str
 ) -> None:
     engine = _acme_lanes(env, bodies=(LONG_JD, second_body), located=located, title=title)
+    if located == (True, True):
+        _move(engine, "indeed-acme", "Denver, CO")
 
     results = rank_open_postings(engine, _settings(env), limit=10)
 
     assert results.hidden_lane_copy == 0
     assert "indeed" in _providers(env, results)
+
+
+def _move(engine: Engine, slug: str, city: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            postings.update().where(postings.c.id == _posting_id(engine, slug))
+            .values(locations_json=[city])
+        )
+
+
+def test_the_same_text_in_the_same_city_with_no_shared_key_is_one_job(env: Path) -> None:
+    engine = _acme_lanes(env, bodies=(LONG_JD, LONG_JD), located=(True, True))
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == 1
+    assert _providers(env, results) == ["jobapps", "greenhouse", "greenhouse"]
 
 
 def test_a_copy_with_no_location_is_held_by_a_delivered_one_until_that_one_closes(
@@ -787,8 +806,9 @@ def test_a_board_posting_with_no_location_is_never_held(env: Path) -> None:
 
     results = rank_open_postings(engine, _settings(env), limit=10)
 
-    assert results.hidden_lane_copy == 0
-    assert _providers(env, results) == ["jobapps", "lever", "greenhouse", "greenhouse"]
+    # The lane copy beside it is held by its text, whichever ranked higher; the board one never is.
+    assert results.hidden_lane_copy == 1
+    assert _providers(env, results) == ["lever", "greenhouse", "greenhouse"]
 
 
 @pytest.mark.parametrize("delivered", [False, True], ids=["on-slate", "delivered"])
@@ -857,3 +877,122 @@ def test_a_twin_proven_different_does_not_hide_a_copy_held_by_its_text(env: Path
 
     assert results.hidden_lane_copy == 1
     assert "indeed" not in _providers(env, results)
+
+
+# ------------------------------------------------- a copy under ANOTHER employer name (D-802)
+
+
+def _two_names(
+    env: Path, *, second_provider: str = "indeed", cities: tuple[str, str] = ("Austin, TX",) * 2
+) -> tuple[Engine, int, int]:
+    """One text under two employer names and no shared `cross_host` key; `jobapps` ranks first.
+    The second row is a lane copy, or with `second_provider="lever"` the employer's own board."""
+    engine = _seed(env, [
+        (*_lane(0, key=None)[:5], LONG_JD, None),
+        (*_lane(1, provider="indeed", key=None)[:5], LONG_JD, None),
+        *FILLER,
+    ])
+    first, second = _posting_id(engine, "jobapps-acme"), _posting_id(engine, "indeed-acme")
+    with engine.begin() as conn:
+        conn.execute(
+            companies.update().where(companies.c.slug == "jobapps-acme")
+            .values(name="Harbor Mutual | HM")
+        )
+        conn.execute(
+            companies.update().where(companies.c.slug == "indeed-acme")
+            .values(name="Quill Insurance", provider=second_provider)
+        )
+    for slug, city in zip(("jobapps-acme", "indeed-acme"), cities, strict=True):
+        _move(engine, slug, city)
+    return engine, first, second
+
+
+def _visible_ids(results: RankedResults) -> list[int]:
+    return [p.posting_id for p in results.visible]
+
+
+def test_a_higher_ranked_copy_under_another_name_holds_the_lower_one(env: Path) -> None:
+    engine, first, second = _two_names(env)
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == 1
+    assert first in _visible_ids(results)
+    assert second not in _visible_ids(results)
+
+
+def test_a_lower_ranked_board_posting_holds_the_copy_under_another_name(env: Path) -> None:
+    engine, lane, board = _two_names(env, second_provider="lever")
+
+    # Not recorded: a `seen` board row would not be on the second slate.
+    results = rank_open_postings(engine, _settings(env), limit=10, record_surfaced=False)
+
+    assert results.hidden_lane_copy == 1
+    assert board in _visible_ids(results)
+    assert lane not in _visible_ids(results)
+
+    drained = rank_open_postings(engine, _settings(env), limit=10, include_lane_copy=True)
+    assert {p.posting_id: p.lane_copy_of for p in drained.visible}[lane] == board
+
+
+@pytest.mark.parametrize("second_provider", ["indeed", "lever"])
+def test_the_same_text_under_two_names_in_two_cities_keeps_both(
+    env: Path, second_provider: str
+) -> None:
+    engine, first, second = _two_names(
+        env, second_provider=second_provider, cities=("Austin, TX", "Denver, CO")
+    )
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == 0
+    assert {first, second} <= set(_visible_ids(results))
+
+
+@pytest.mark.parametrize("delivered_provider", ["indeed", "lever"])
+def test_a_delivered_posting_under_another_name_holds_the_copy_until_it_closes(
+    env: Path, delivered_provider: str
+) -> None:
+    engine, copy, delivered = _two_names(env, second_provider=delivered_provider)
+    _delivered_by_a_PRIOR_run(engine, delivered)
+
+    held = rank_open_postings(engine, _settings(env), limit=10)
+    assert held.hidden_lane_copy == 1
+    assert copy not in _visible_ids(held)
+
+    with engine.begin() as conn:
+        conn.execute(
+            postings.update().where(postings.c.id == delivered)
+            .values(status="closed", closed_at=NOW)
+        )
+    released = rank_open_postings(engine, _settings(env), limit=10)
+    assert released.hidden_lane_copy == 0
+    assert copy in _visible_ids(released)
+
+
+def test_two_delivered_copies_under_two_names_do_not_hold_each_other(env: Path) -> None:
+    """Neither names a place, so neither has a `cross_host` key."""
+    engine, first, second = _two_names(env)
+    for slug in ("jobapps-acme", "indeed-acme"):
+        with engine.begin() as conn:
+            conn.execute(
+                postings.update().where(postings.c.id == _posting_id(engine, slug))
+                .values(locations_json=[])
+            )
+    _artifact_only(engine, first)
+    _artifact_only(engine, second)
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    # The higher-ranked copy stays. The lower one may be held by it, as a copy kept on this slate.
+    assert first in _visible_ids(results)
+
+
+def test_a_board_posting_under_another_name_is_never_dropped(env: Path) -> None:
+    engine, delivered, board = _two_names(env, second_provider="lever")
+    _delivered_by_a_PRIOR_run(engine, delivered)
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == 0
+    assert board in _visible_ids(results)

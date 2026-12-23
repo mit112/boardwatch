@@ -58,6 +58,7 @@ def _posting(
     url: str | None = None,
     status: str = "open",
     remote_policy: str = "unknown",
+    body: str = "body",
 ) -> int:
     job = int(conn.execute(insert(jobs).values(created_at=NOW)).inserted_primary_key[0])
     return int(
@@ -76,7 +77,7 @@ def _posting(
                 closed_at=NOW if status == "closed" else None,
                 consecutive_missing=0,
                 content_hash=f"hash-{key}",
-                body_text="body",
+                body_text=body,
             )
     )
 
@@ -270,3 +271,117 @@ def test_the_report_names_each_link_it_wrote(engine: Engine) -> None:
     assert first.links == {wrapper: "https://boards.example.com/acme/jobs/t1"}
     assert first.written == 1
     assert (second.links, second.written) == ({}, 0)
+
+
+# ------------------------------------------------------------ by the text (D-802, version 1t)
+
+# 100 five-word runs; its first 99 words share 95 of them.
+JD = " ".join(f"w{i}" for i in range(104))
+NEARLY_JD = " ".join(f"w{i}" for i in range(99))
+TEXT_PREFIX = "local-twin:v1t:"
+
+
+@pytest.mark.parametrize("watched", [True, False])
+def test_the_same_text_on_a_board_under_another_name_is_linked(
+    engine: Engine, watched: bool
+) -> None:
+    with engine.begin() as conn:
+        board = _company(conn, "Harbor Mutual", "greenhouse", watched=watched)
+        twin = _posting(conn, board, "t1", body=JD)
+        wrapper = _wrapper(conn, company="Quill Staffing", body=JD)
+
+    assert _run(engine, [wrapper]) == 1
+    assert _destination(engine, wrapper) == (
+        "https://boards.example.com/acme/jobs/t1", f"{TEXT_PREFIX}{twin}"
+    )
+
+
+def test_the_name_rule_wins_over_a_closer_text_when_it_finds_exactly_one(engine: Engine) -> None:
+    with engine.begin() as conn:
+        named = _posting(conn, _company(conn, "Acme", "greenhouse"), "t1", body=NEARLY_JD)
+        _posting(conn, _company(conn, "Bolt Works", "greenhouse"), "t2", body=JD)
+        wrapper = _wrapper(conn, body=JD)
+
+    assert _run(engine, [wrapper]) == 1
+    assert _destination(engine, wrapper) == (
+        "https://boards.example.com/acme/jobs/t1", f"{EVIDENCE_PREFIX}{named}"
+    )
+
+
+def test_the_text_decides_between_two_postings_the_name_cannot(engine: Engine) -> None:
+    with engine.begin() as conn:
+        board = _company(conn, "Acme", "greenhouse")
+        _posting(conn, board, "t1", body=" ".join(f"other{i}" for i in range(104)))
+        twin = _posting(conn, board, "t2", body=JD)
+        wrapper = _wrapper(conn, body=JD)
+
+    assert _run(engine, [wrapper]) == 1
+    assert _destination(engine, wrapper) == (
+        "https://boards.example.com/acme/jobs/t2", f"{TEXT_PREFIX}{twin}"
+    )
+
+
+def test_the_matched_employers_reordered_title_is_linked_by_text(engine: Engine) -> None:
+    with engine.begin() as conn:
+        board = _company(conn, "Acme", "greenhouse")
+        twin = _posting(conn, board, "t1", title="Software Engineer, Payments", body=JD)
+        wrapper = _wrapper(conn, title="Payments Software Engineer", body=JD)
+
+    assert _run(engine, [wrapper]) == 1
+    assert _destination(engine, wrapper) == (
+        "https://boards.example.com/acme/jobs/t1", f"{TEXT_PREFIX}{twin}"
+    )
+
+
+def test_of_two_board_postings_the_closest_text_then_the_lower_id_is_linked(
+    engine: Engine,
+) -> None:
+    with engine.begin() as conn:
+        _posting(conn, _company(conn, "Bolt Works", "greenhouse"), "near", body=NEARLY_JD)
+        first = _posting(conn, _company(conn, "Cobalt", "greenhouse"), "exact-a", body=JD)
+        _posting(conn, _company(conn, "Dune", "greenhouse"), "exact-b", body=JD)
+        wrapper = _wrapper(conn, body=JD)
+
+    assert _run(engine, [wrapper]) == 1
+    assert _destination(engine, wrapper) == (
+        "https://boards.example.com/acme/jobs/exact-a", f"{TEXT_PREFIX}{first}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider", "status"),
+    [("greenhouse", "closed"), ("indeed", "open")],
+    ids=["closed-board-posting", "another-lane-posting"],
+)
+def test_only_an_open_employer_board_posting_is_a_text_twin(
+    engine: Engine, provider: str, status: str
+) -> None:
+    with engine.begin() as conn:
+        _posting(conn, _company(conn, "Bolt Works", provider), "t1", body=JD, status=status)
+        wrapper = _wrapper(conn, body=JD)
+
+    assert _run(engine, [wrapper]) == 0
+    assert _destination(engine, wrapper) is None
+
+
+def test_a_wrapper_naming_a_requisition_gets_no_text_link(engine: Engine) -> None:
+    with engine.begin() as conn:
+        _posting(conn, _company(conn, "Bolt Works", "greenhouse"), "t1", body=JD)
+        lane = _company(conn, "Acme", "jobapps", watched=False)
+        wrapper = _posting(
+            conn, lane, "w1", url="https://boards.greenhouse.io/acme/jobs/7000002", body=JD
+        )
+
+    assert _run(engine, [wrapper]) == 0
+
+
+def test_an_applied_job_gets_no_text_link(engine: Engine) -> None:
+    with engine.begin() as conn:
+        _posting(conn, _company(conn, "Bolt Works", "greenhouse"), "t1", body=JD)
+        wrapper = _wrapper(conn, body=JD)
+        job_id = conn.execute(
+            select(postings.c.job_id).where(postings.c.id == wrapper)
+        ).scalar_one()
+
+    assert _run(engine, [wrapper], exclude_job_ids={job_id}) == 0
+    assert _destination(engine, wrapper) is None
