@@ -68,12 +68,13 @@ def is_remote(remote_policy: str, locations: object) -> bool:
 
 
 def names_a_city(locations: object) -> bool:
-    """Whether any location names a city, and not only a state, a country or "Remote"."""
+    """Whether any location names a city, and not only a state, a country or "Remote". Boards also
+    write the city last ("US,TX,Austin")."""
     for item in _strings(locations):
-        segments = _segments(item)
-        if segments[0] not in _NOT_A_CITY and not (
-            len(segments) == 1 and segments[0] in US_STATE_NAMES
-        ):
+        first, *rest = _segments(item)
+        if first not in _NOT_A_CITY and (rest or first not in US_STATE_NAMES):
+            return True
+        if any(part not in _NOT_A_CITY and part not in US_STATE_NAMES for part in rest):
             return True
     return False
 
