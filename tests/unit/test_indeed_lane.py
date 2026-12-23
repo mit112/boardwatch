@@ -64,6 +64,7 @@ from boardwatch.lanes.indeed import (
     SearchPageError,
     search_url,
 )
+from boardwatch.pipeline.liveness import build_indeed_prober
 from boardwatch.pipeline.runner import _collect_lane, _refused_seed_note
 from boardwatch.store import tables
 from boardwatch.store.db import ensure_schema, get_engine
@@ -1753,3 +1754,93 @@ def test_the_board_is_asked_under_our_own_user_agent(tmp_path):
     IndeedLane(target_countries=US).collect(browser, lambda provider, slug, *, tier1=False: True)
 
     assert board.calls.last.request.headers["user-agent"] == identifying_user_agent()
+
+
+# --- D-800: asking about ads by their keys ------------------------------------------------------
+
+AD_KEY = "ab" * 8
+OTHER_KEY = "cd" * 8
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://www.indeed.com/viewjob?jk={AD_KEY}",
+        f"https://indeed.com/viewjob?jk={AD_KEY}",
+        f"HTTPS://WWW.INDEED.COM/viewjob?jk={AD_KEY.upper()}",
+        f"https://www.indeed.com/viewjob?from=serp&jk={AD_KEY}&vjs=3",
+    ],
+)
+def test_ad_key_reads_an_indeed_job_page(url: str) -> None:
+    assert indeed.ad_key(url) == AD_KEY
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://www.indeed.com/rc/clk?jk={AD_KEY}",
+        f"https://www.indeed.com.example.test/viewjob?jk={AD_KEY}",
+        f"https://example.test/viewjob?jk={AD_KEY}",
+        "https://www.indeed.com/viewjob?jk=0123456789abcde",
+        "https://www.indeed.com/viewjob?jk=0123456789abcdef0",
+        "https://www.indeed.com/viewjob?jk=0123456789abcdeg",
+        "https://www.indeed.com/viewjob",
+    ],
+)
+def test_ad_key_is_none_for_any_other_address(url: str) -> None:
+    assert indeed.ad_key(url) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"errors": [{"message": "BAD_USER_INPUT"}], "data": {"jobData": {"results": []}}},
+        {"data": {"jobData": {}}},
+        {"data": None},
+    ],
+)
+def test_parse_status_raises_on_an_answer_that_is_not_one(body: dict[str, object]) -> None:
+    with pytest.raises(indeed.SearchPageError):
+        indeed.parse_status(json.dumps(body).encode())
+
+
+def _status_answer(**expired: bool) -> dict[str, object]:
+    results = [{"job": {"key": key.lstrip("k"), "expired": value}} for key, value in expired.items()]
+    return {"data": {"jobData": {"results": results}}}
+
+
+def test_parse_status_reads_each_named_ad() -> None:
+    body = _status_answer(**{f"k{AD_KEY}": True, f"k{OTHER_KEY}": False})
+
+    assert indeed.parse_status(json.dumps(body).encode()) == {
+        AD_KEY: True,
+        OTHER_KEY: False,
+    }
+
+
+def test_the_indeed_prober_is_off_unless_the_lane_is_enabled(tmp_path: Path) -> None:
+    settings = Settings(data_dir=tmp_path, config_dir=tmp_path, lanes_enabled=("linkedin",))
+
+    assert build_indeed_prober(settings) is None
+
+
+@respx.mock
+def test_the_indeed_prober_makes_one_post_with_the_lanes_headers(tmp_path: Path) -> None:
+    route = respx.post(SEARCH_URL).mock(
+        return_value=httpx.Response(200, json=_status_answer(**{f"k{AD_KEY}": True}))
+    )
+    settings = Settings(
+        data_dir=tmp_path, config_dir=tmp_path, lanes_enabled=("indeed",),
+        per_host_delay_seconds=0.25,
+    )
+    ask = build_indeed_prober(settings)
+    assert ask is not None
+
+    assert ask([AD_KEY, OTHER_KEY]) == {AD_KEY: True}
+
+    assert route.call_count == 1
+    request = route.calls.last.request
+    for name, value in indeed.API_HEADERS.items():
+        assert request.headers[name] == value
+    query = _query_of(request)
+    assert AD_KEY in query and OTHER_KEY in query

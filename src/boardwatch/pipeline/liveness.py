@@ -19,8 +19,12 @@ a funnel that reports the check as *unmeasured* rather than as zero dead (the D-
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from queue import SimpleQueue
+from threading import Event
+from time import monotonic
 from urllib.parse import unquote, urlsplit
 
 from rich.console import Console
@@ -41,8 +45,11 @@ from boardwatch.core.liveness import (
     verdict_for_eightfold_position,
     verdict_for_failure,
     verdict_for_greenhouse_job,
+    verdict_for_indeed_status,
+    verdict_for_job_page,
     verdict_for_linkedin_guest,
     verdict_for_marked_page,
+    verdict_for_moved_page,
     verdict_for_oracle_details,
     verdict_for_smartrecruiters_posting,
     verdict_for_status,
@@ -52,6 +59,16 @@ from boardwatch.core.liveness import (
 from boardwatch.core.politeness import Fetcher, FetchFailure, FetchResult
 from boardwatch.core.settings import Settings
 from boardwatch.lanes.dereference import unwrapped_redirect
+from boardwatch.lanes.indeed import (
+    AD_PAGE_HOSTS,
+    STATUS_KEYS_PER_REQUEST,
+    ad_key,
+    parse_status,
+    search_url,
+    status_body,
+)
+from boardwatch.lanes.indeed import API_HEADERS as INDEED_HEADERS
+from boardwatch.lanes.indeed import LANE_NAME as INDEED_LANE
 from boardwatch.lanes.jsonld import body_html, job_postings
 from boardwatch.lanes.linkedin import LANE_NAME as LINKEDIN_LANE
 from boardwatch.lanes.linkedin import description_html, guest_posting_url
@@ -216,6 +233,109 @@ def asked_url(url: str | None, destination: str | None) -> str:
     called closed), so a closed copy is no evidence about a job whose employer page is known, not
     even when that page cannot be read."""
     return destination or url or ""
+
+
+# What Indeed says about ads by key: whether each is expired. A key the answer leaves out is an ad
+# Indeed has dropped. Raises when nothing could be asked.
+IndeedStatusProber = Callable[[Sequence[str]], Mapping[str, bool]]
+
+
+def build_indeed_prober(settings: Settings) -> IndeedStatusProber | None:
+    """Ask Indeed's own API which of its ads are still open, 100 at a time (D-800). None unless the
+    user enabled the Indeed lane: it is the lane's opt-in endpoint. The page itself refuses this
+    client more often than not, so before this nothing could say that an Indeed job had closed."""
+    if INDEED_LANE not in settings.lanes_enabled:
+        return None
+    fetcher = Fetcher(settings.model_copy(update={"retry_attempts": 1}))
+
+    def ask(keys: Sequence[str]) -> Mapping[str, bool]:
+        # `www.indeed.com` is the US site, whatever countries the lane searches.
+        url = search_url("USA")
+        return parse_status(
+            fetcher.post_json(url, status_body(keys), headers=INDEED_HEADERS).content
+        )
+
+    return ask
+
+
+def indeed_answers(
+    ads: Sequence[tuple[int, str]], prober: IndeedStatusProber
+) -> dict[int, Liveness]:
+    """What one request says about up to 100 `(posting id, ad page)`. Silence about one ad is Indeed
+    having dropped it; silence about all of them, like any fault, is `unknown`."""
+    keys = {posting_id: ad_key(url) for posting_id, url in ads}
+    try:
+        answer = prober(sorted({key for key in keys.values() if key is not None}))
+        fault = "" if answer else "Indeed named none of the ads asked about"
+    except Exception as exc:  # noqa: BLE001 - a fault is `unknown`, never `dead`
+        answer, fault = {}, f"{type(exc).__name__}: {exc}"
+    return {
+        posting_id: verdict_for_failure(posting_id, None, fault or "no ad key in the address")
+        if fault or key is None
+        else verdict_for_indeed_status(posting_id, answer.get(key))
+        for posting_id, key in keys.items()
+    }
+
+
+def _is_ad(url: str) -> bool:
+    return _host(url) in AD_PAGE_HOSTS and ad_key(url) is not None
+
+
+def _host(url: str) -> str:
+    """The page's host. A stored URL that does not parse is asked like any other: the prober
+    answers it `unknown`."""
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def ask_side_by_side(
+    questions: Sequence[tuple[int, str]], prober: LivenessProber, *, workers: int
+) -> Iterator[tuple[int, str, Liveness, float]]:
+    """Ask about every `(posting id, URL)`, hosts side by side and one host's pages in the order
+    given, and yield each `(posting id, URL, answer, seconds)` as it lands.
+
+    Nearly all of a probe is waiting: one page at a time, 600 pages took 23 minutes (run 3098).
+    The `Fetcher` still paces each host alone, so no site sees more than it did. Answers are yielded
+    on the caller's thread, so the store keeps one writer. A prober that raises ends the pass as it
+    did before: every answer already yielded stands. `workers` 1 keeps the order given.
+    """
+    if workers <= 1:
+        for posting_id, url in questions:
+            started = monotonic()
+            yield posting_id, url, prober(posting_id, url), monotonic() - started
+        return
+    hosts: dict[str, list[tuple[int, str]]] = {}
+    for posting_id, url in questions:
+        hosts.setdefault(_host(url), []).append((posting_id, url))
+    answers: SimpleQueue[tuple[int, str, Liveness, float] | BaseException] = SimpleQueue()
+    stop = Event()
+
+    def ask_host(pages: Sequence[tuple[int, str]]) -> None:
+        for posting_id, url in pages:
+            if stop.is_set():
+                return
+            started = monotonic()
+            try:
+                answer = prober(posting_id, url)
+            except BaseException as exc:  # noqa: BLE001 - raised again on the caller's thread
+                answers.put(exc)
+                return
+            answers.put((posting_id, url, answer, monotonic() - started))
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="liveness") as pool:
+        # The longest queue first: LinkedIn's alone sets how long the pass takes.
+        for pages in sorted(hosts.values(), key=len, reverse=True):
+            pool.submit(ask_host, pages)
+        try:
+            for _ in questions:
+                landed = answers.get()
+                if isinstance(landed, BaseException):
+                    raise landed
+                yield landed
+        finally:
+            stop.set()
 
 
 def asks_linkedin_guest(settings: Settings) -> bool:
@@ -532,8 +652,11 @@ def build_prober(
                 posting_id, result.status_code, result.content, page, result.final_url, host=host
             )
         verdict, result = fetch_page(posting_id, url)
+        if result is None:
+            return verdict_for_moved_page(verdict)
+        verdict = verdict_for_job_page(posting_id, result.content, url, result.final_url)
         # Another page's text is not this job's, so a redirected answer keeps its verdict only.
-        if result is None or moved(result.final_url, url):
+        if moved(result.final_url, url):
             return verdict
         return _with_ad(verdict, result.content, _page_ad)
 
@@ -545,9 +668,14 @@ def check_leads(
     posting_ids: Sequence[int],
     *,
     prober: LivenessProber,
+    indeed_prober: IndeedStatusProber | None = None,
+    workers: int = 1,
     console: Console | None = None,
 ) -> dict[int, Liveness]:
-    """Probe each posting once, in the order given. Reads URLs; writes nothing, ever."""
+    """Probe each posting once, answers in the order given. Reads URLs; writes nothing, ever.
+
+    A lead whose page is an Indeed ad is asked by key when `indeed_prober` is given (D-800): the
+    page refuses this client, so a new Indeed lead was delivered without an answer."""
     if not posting_ids:
         return {}
     with engine.connect() as conn:
@@ -567,16 +695,33 @@ def check_leads(
                 ).where(postings.c.id.in_(posting_ids))
             ).all()
         }
-    results: dict[int, Liveness] = {}
+    results = {
+        posting_id: verdict_without_url(posting_id)
+        for posting_id in posting_ids
+        if not urls.get(posting_id)
+    }
     progress = StageProgress("shortlist probe", len(posting_ids), console=console)
-    for posting_id in posting_ids:
-        url = urls.get(posting_id, "")
-        results[posting_id] = (
-            prober(posting_id, url) if url else verdict_without_url(posting_id)
-        )
+    if indeed_prober is not None:
+        ads = [(pid, urls[pid]) for pid in posting_ids if pid not in results and _is_ad(urls[pid])]
+        for start in range(0, len(ads), STATUS_KEYS_PER_REQUEST):
+            results |= indeed_answers(ads[start : start + STATUS_KEYS_PER_REQUEST], indeed_prober)
+    progress.advance(len(results))
+    questions = [(pid, urls[pid]) for pid in posting_ids if pid not in results]
+    for posting_id, _url, answer, _seconds in ask_side_by_side(
+        questions, prober, workers=workers
+    ):
+        results[posting_id] = answer
         progress.advance(item=str(posting_id))
     progress.finish()
-    return results
+    return {posting_id: results[posting_id] for posting_id in posting_ids}
 
-
-__all__ = ["LivenessProber", "asked_url", "build_prober", "check_leads"]
+__all__ = [
+    "IndeedStatusProber",
+    "LivenessProber",
+    "ask_side_by_side",
+    "asked_url",
+    "build_indeed_prober",
+    "build_prober",
+    "check_leads",
+    "indeed_answers",
+]

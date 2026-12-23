@@ -23,8 +23,11 @@ from boardwatch.core.liveness import (
     verdict_for_eightfold_position,
     verdict_for_failure,
     verdict_for_greenhouse_job,
+    verdict_for_indeed_status,
+    verdict_for_job_page,
     verdict_for_linkedin_guest,
     verdict_for_marked_page,
+    verdict_for_moved_page,
     verdict_for_oracle_details,
     verdict_for_smartrecruiters_posting,
     verdict_for_status,
@@ -122,18 +125,25 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "apple_unposted",
         "greenhouse_unposted",
         "board_closed",
+        "page_gone_after_redirect",
+        "page_not_found_url",
+        "page_says_closed",
+        "page_sent_to_list",
+        "indeed_expired",
         "refetch_gone_after_redirect",
         "refetch_ok",
         "refetch_error",
         "no_url",
     }
-    # Every signal declares its verdict, and `dead` is reachable through exactly eleven of them:
+    # Every signal declares its verdict, and `dead` is reachable through exactly sixteen of them:
     # a 404/410 from the URL asked about, Workday's CXS 403 naming S22, an Oracle HCM detail
     # resource answering an empty `items`, LinkedIn's guest top card marked closed, and (D-684)
     # SmartRecruiters' `active: false`, Eightfold's `Position not found` and ADP's empty requisition,
     # (D-751) a measured careers host's own page marked closed, (D-753) an Apple detail page
     # whose data holds no `jobDetails`, Greenhouse's job resource answering `Job not found`, and a
-    # watched board's stored row closed for the posting the URL names (`board_closed`).
+    # watched board's stored row closed for the posting the URL names (`board_closed`), and (D-800)
+    # an ordinary careers page's own answer (a gone-status reached by redirect, a not-found
+    # address, a closed statement, a redirect up to the list) and Indeed's `expired`.
     assert set(SIGNAL_VERDICTS) == set(SIGNALS)
     assert [s for s, v in SIGNAL_VERDICTS.items() if v == "dead"] == [
         "refetch_gone",
@@ -147,6 +157,11 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "apple_unposted",
         "greenhouse_unposted",
         "board_closed",
+        "page_gone_after_redirect",
+        "page_not_found_url",
+        "page_says_closed",
+        "page_sent_to_list",
+        "indeed_expired",
     ]
 
 
@@ -183,6 +198,17 @@ def test_every_signal_in_the_catalog_is_actually_emitted() -> None:
             1, 404, b'{"status":404,"error":"Job not found"}', job_id="9"
         ).signal,
         verdict_for_board_status(1, "closed", "jobs.example.test", "9").signal,
+        verdict_for_moved_page(verdict_for_failure(1, 404, "x", redirected=True)).signal,
+        verdict_for_job_page(
+            1, b"", "https://a.example.test/jobs/1", "https://a.example.test/job-not-found/"
+        ).signal,
+        verdict_for_job_page(
+            1, b"<p>This job is no longer available.</p>", "https://a.example.test/j/1", ""
+        ).signal,
+        verdict_for_job_page(
+            1, b"", "https://a.example.test/jobs/1", "https://a.example.test/jobs"
+        ).signal,
+        verdict_for_indeed_status(1, True).signal,
     }
     assert emitted == set(SIGNALS)
 
@@ -237,3 +263,18 @@ def test_only_dead_withholds() -> None:
         if Liveness(posting_id=1, verdict=verdict, signal=signal).withholds
     }
     assert withholding == {"dead"}
+
+
+@pytest.mark.parametrize(("expired", "verdict"), [(True, "dead"), (None, "dead"), (False, "alive")])
+def test_indeeds_answer_about_an_ad(expired: bool | None, verdict: str) -> None:
+    """D-800: `expired`, or an ad left out of an answer that names others, is dead."""
+    assert verdict_for_indeed_status(7, expired).verdict == verdict
+
+
+def test_only_a_moved_gone_status_is_turned_into_a_death() -> None:
+    """A redirected 404 on a page is a death; an ordinary failure is returned as it was."""
+    moved = verdict_for_failure(7, 410, "HTTP 410", redirected=True)
+    assert verdict_for_moved_page(moved).signal == "page_gone_after_redirect"
+    assert verdict_for_moved_page(moved).verdict == "dead"
+    refused = verdict_for_failure(7, 403, "HTTP 403", redirected=True)
+    assert verdict_for_moved_page(refused) == refused

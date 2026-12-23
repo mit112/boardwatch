@@ -417,6 +417,7 @@ def _delivered_select() -> Select[Any]:
             postings.c.posted_at,
             postings.c.first_seen_at,
             postings.c.status,
+            postings.c.death_strikes,
             # Read by `applied_rows` only: the applied page has to say WHEN a posting closed, and
             # nothing else in the queue's own payload asks. Selected here rather than in a second
             # query so both readers resolve the posting through one join.
@@ -489,8 +490,16 @@ def _posted_days(posted_at: datetime | None, now: datetime) -> int | None:
     return max((now - to_naive_utc(posted_at)).days, 0)
 
 
-def _status(status: object, watched: object, board_ever_complete: object) -> str:
+def _status(
+    status: object, watched: object, board_ever_complete: object, death_strikes: object = 0
+) -> str:
     """`open` only where a board is actually enumerated; otherwise `unverifiable` (D-314).
+
+    **A posting that has answered gone once is rendered closed** (D-800). The death probe closes on
+    a second strike the next night, and until then the lead stood on the apply list with its own
+    page already saying the job was gone: 56 of 1,407 on 2026-12-23. Of 3,162 such answers over 15
+    nights, 64 were taken back, and a lead whose second answer is alive returns by itself, because
+    this is read from the counter on every pass and the column is untouched.
 
     `_process_missing` is the sole writer of `closed` and it runs on `complete` snapshots only,
     so `closed` is always a real measurement and passes through untouched — including on a
@@ -521,6 +530,8 @@ def _status(status: object, watched: object, board_ever_complete: object) -> str
     """
     if str(status) != "open":
         return str(status)
+    if death_strikes:
+        return STATUS_CLOSED
     return str(status) if watched and board_ever_complete else STATUS_UNVERIFIABLE
 
 
@@ -559,12 +570,13 @@ def _supersedes(row: Row[Any], incumbent: Row[Any]) -> bool:
     under `_closed` is an application never sent. Fail-open is the correct side of THIS gate even
     though it is the wrong side of others.
     """
-    if _status(row.status, row.watched, row.board_ever_complete) != STATUS_CLOSED:
+    if _row_status(row) != STATUS_CLOSED:
         return True
-    return (
-        _status(incumbent.status, incumbent.watched, incumbent.board_ever_complete)
-        == STATUS_CLOSED
-    )
+    return _row_status(incumbent) == STATUS_CLOSED
+
+
+def _row_status(row: Row[Any]) -> str:
+    return _status(row.status, row.watched, row.board_ever_complete, row.death_strikes)
 
 
 #: The one `employmentType` value that is not a hold. A provider vocabulary, so it lives beside
@@ -623,7 +635,7 @@ def _queue_row(
         ),
         posted_days=_posted_days(row.posted_at, now),
         first_seen=row.first_seen_at,
-        status=_status(row.status, row.watched, row.board_ever_complete),
+        status=_row_status(row),
         verdict=verdict,
         apply_url=str(row.apply_url) if row.apply_url is not None else None,
         delivered_run_id=(
@@ -1265,24 +1277,18 @@ def closed_job_ids(conn: Connection, *, rows: Sequence[QueueRow] | None = None) 
     return {row.job_id for row in rows if row.closed}
 
 
-def standing_lead_job_ids(conn: Connection) -> set[int]:
-    """`job_id` for every lead still standing in front of the owner.
+def leads_in_view(conn: Connection) -> tuple[set[int], set[int]]:
+    """`job_id` of the leads on the apply list, and of the leads set aside for review.
 
-    One name for the set `delivery/server.py::_skip_batch` already calls "the standing set", so
-    a reader outside this module — `pipeline/death_probe.py` is the first — asks the question
-    once rather than re-deriving it from `job_dispositions` or from `applications`. Derived from
-    `delivered_unapplied` for the same reason `closed_job_ids` and `review_job_ids` are: nothing
-    may disagree with the queue page about which leads exist. `skipped=set()` matches those two,
-    so the applied/skipped precedence stays in `_wanted_location`.
-
-    **It is the union of every lane, not just apply plus review**, and that width is deliberate
-    rather than unnoticed: the drained leads (`ineligible`, `_closed`, `_lane_copy`) are still
-    delivered rows this set names. Narrowing it would mint a fifth caller of
-    :func:`boardwatch.delivery.review_gate.lane` to answer a question no caller has yet needed —
-    and the one caller there is uses this only as a PRIORITY, where over-inclusion costs a
-    handful of places in a queue and under-inclusion costs a lead.
+    The order `pipeline/death_probe.py` asks in: the jobs the owner is about to open, then the ones
+    held back, then everything else. Derived from `delivered_unapplied`, as `review_job_ids` is, so
+    nothing here can disagree with the queue page. A skipped job is in neither: the owner will not
+    open it, and its death changes nothing they see. A lead `_status` renders closed on one strike
+    IS in the first set, because the second look that settles it must come the next night.
     """
-    return {row.job_id for row in delivered_unapplied(conn, skipped=set())}
+    rows = delivered_unapplied(conn, skipped=set(skipped_job_ids(conn)))
+    set_aside = review_job_ids(conn, rows=rows)
+    return {row.job_id for row in rows if row.verdict != "ineligible"} - set_aside, set_aside
 
 
 def review_job_ids(conn: Connection, *, rows: Sequence[QueueRow] | None = None) -> set[int]:
@@ -1737,6 +1743,7 @@ def _job_posting_select() -> Select[Any]:
         postings.c.locations_json,
         postings.c.first_seen_at,
         postings.c.status,
+        postings.c.death_strikes,
         postings.c.closed_at,
         postings.c.url,
         effective_apply_url().label("apply_url"),
@@ -2216,8 +2223,8 @@ __all__ = [
     "delivered_unapplied",
     "ineligible_job_ids",
     "lane_decision",
+    "leads_in_view",
     "queue_detail",
     "queue_folder_sources",
-    "standing_lead_job_ids",
     "standing_slate_keys",
 ]

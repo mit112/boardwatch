@@ -35,7 +35,7 @@ from boardwatch.eligibility import final_gate, preflight
 from boardwatch.eligibility.audit import AuditRequirement
 from boardwatch.eligibility.catalog import RulesCatalog, load_rules
 from boardwatch.eligibility.engine import evaluate, write_evaluation
-from boardwatch.eligibility.facts import Facts, Policy
+from boardwatch.eligibility.facts import Facts, Policy, WorkAuthFact, facts_payload
 from boardwatch.eligibility.hashing import build_identity
 from boardwatch.eligibility.oracle import OracleVerdict
 from boardwatch.eligibility.resolve import declared_fields
@@ -44,8 +44,10 @@ from boardwatch.store.applications import create_application
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.delivery_queries import (
     RequirementView,
+    applied_rows,
     closed_job_ids,
     delivered_unapplied,
+    leads_in_view,
     queue_detail,
     review_job_ids,
     revised_since_build_ids,
@@ -54,7 +56,8 @@ from boardwatch.store.delivery_queries import (
 from boardwatch.store.ledger_queries import record_disposition, reopen_jobs
 from boardwatch.store.param_chunks import ID_CHUNK_SIZE
 from boardwatch.store.posting_blobs import insert_posting
-from boardwatch.store.queries import save_profile
+from boardwatch.store.queries import save_eligibility, save_profile
+from boardwatch.store.queue_state import mark_job_skipped
 from boardwatch.store.tables import (
     artifacts,
     board_scans,
@@ -1639,3 +1642,108 @@ def test_destination_drives_web_route_without_mutating_source(engine: Engine, tm
         assert row["apply_url"] == target
         assert row["apply_route"] == "auto"
         assert conn.execute(text("SELECT url FROM postings WHERE id=:pid"), {"pid": pid}).scalar_one() == source
+
+
+# --- D-800: one strike renders closed, and which leads are in view ------------------------------
+
+
+def _strike(engine: Engine, posting_id: int, strikes: int) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE postings SET death_strikes = :n WHERE id = :i"),
+            {"n": strikes, "i": posting_id},
+        )
+
+
+@pytest.mark.parametrize(("watched", "before"), [(True, "open"), (False, "unverifiable")])
+def test_a_struck_lead_renders_closed_until_the_counter_returns_to_zero(
+    engine: Engine, watched: bool, before: str
+) -> None:
+    with engine.begin() as conn:
+        posting_id, job = _deliver(conn, "struck", watched=watched)
+
+    _strike(engine, posting_id, 1)
+    with engine.connect() as conn:
+        [row] = delivered_unapplied(conn, skipped=set())
+        assert (row.status, row.closed) == ("closed", True)
+        assert closed_job_ids(conn) == {job}
+
+    _strike(engine, posting_id, 0)
+    with engine.connect() as conn:
+        [row] = delivered_unapplied(conn, skipped=set())
+        assert (row.status, row.closed) == (before, False)
+        assert closed_job_ids(conn) == set()
+
+
+def test_a_strike_does_not_change_the_applied_pages_posting_status(engine: Engine) -> None:
+    with engine.begin() as conn:
+        posting_id, job = _deliver(conn, "applied")
+        create_application(conn, job_id=job, status="applied", source="test")
+    _strike(engine, posting_id, 1)
+
+    with engine.connect() as conn:
+        [row] = applied_rows(conn)
+
+    assert row.posting_status == "open"
+
+
+def test_the_applied_page_reads_a_job_that_holds_two_postings(engine: Engine) -> None:
+    """One job, two postings, one application: the winner is chosen between them."""
+    with engine.begin() as conn:
+        first, job = _deliver(conn, "first")
+        _deliver(conn, "second", job_id=job)
+        create_application(conn, job_id=job, status="applied", source="test")
+
+    with engine.connect() as conn:
+        rows = applied_rows(conn)
+
+    assert [r.job_id for r in rows] == [job]
+
+
+def test_leads_in_view_splits_the_apply_list_from_the_leads_set_aside(engine: Engine) -> None:
+    facts = Facts(work_authorization=WorkAuthFact(status="needs_sponsorship", jurisdiction="us"))
+    policy = Policy(families={"work_auth": "blocker"})
+    config_dir = load_settings().config_dir
+    catalog = load_rules(config_dir)
+    jobs_by_key: dict[str, int] = {}
+    posting_by_key: dict[str, int] = {}
+    with engine.begin() as conn:
+        _save_profile(conn)
+        save_eligibility(
+            conn, facts_json=facts_payload(facts), policy_json=policy.model_dump(mode="json")
+        )
+        read = as_engine_reads(facts, config_dir)
+        for key, body in (
+            ("listed", DEGREE_JD),
+            ("struck", DEGREE_JD),
+            ("skipped", DEGREE_JD),
+            ("aside", SILENT_JD),
+            ("ineligible", "Applicants must be authorized to work in the United States."),
+        ):
+            posting_id, job = _deliver(conn, key, posting_body=body, version_body=body)
+            version_id = int(
+                conn.execute(
+                    posting_versions.select().where(posting_versions.c.posting_id == posting_id)
+                ).one().id
+            )
+            write_evaluation(
+                conn,
+                posting_version_id=version_id,
+                identity=build_identity(
+                    posting_version_id=version_id, facts=read, policy=policy, catalog=catalog,
+                    declared_fields=declared_fields(),
+                ),
+                result=evaluate(body, read, policy, catalog),
+            )
+            jobs_by_key[key], posting_by_key[key] = job, posting_id
+        mark_job_skipped(conn, job_id=jobs_by_key["skipped"], at=NOW)
+    _strike(engine, posting_by_key["struck"], 1)
+
+    with engine.connect() as conn:
+        on_the_list, set_aside = leads_in_view(conn)
+        verdicts = {r.job_id: r.verdict for r in delivered_unapplied(conn, skipped=set())}
+
+    # The fixture's premise: the ineligible lead really reads ineligible.
+    assert verdicts[jobs_by_key["ineligible"]] == "ineligible"
+    assert on_the_list == {jobs_by_key["listed"], jobs_by_key["struck"]}
+    assert set_aside == {jobs_by_key["aside"]}

@@ -172,11 +172,13 @@ ABSENT body is not a body, and it is recorded `extracted_empty` rather than stor
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import zip_longest
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from boardwatch.core.board_urls import (
     UnknownBoardURL,
@@ -267,7 +269,7 @@ _INDEED_APP_IDENT = "161092c2017b5bbab13edb12461a62d5a833871e7cad6d9d475304573de
 # already sends. Applied PER REQUEST rather than on the client, because the lane `Fetcher` is
 # shared with the other lanes, and a browser UA is what those hosts are owed
 # (`runner._lane_fetcher`).
-_API_HEADERS: dict[str, str] = {
+API_HEADERS: dict[str, str] = {
     "Host": "apis.indeed.com",
     "content-type": "application/json",
     "indeed-api-key": _INDEED_APP_IDENT,
@@ -513,6 +515,57 @@ def search_query(term: str, *, cursor: str | None = None, limit: int) -> str:
 def search_body(term: str, *, cursor: str | None = None, limit: int) -> dict[str, Any]:
     """The POST body: one `query` key, which is the whole request payload."""
     return {"query": search_query(term, cursor=cursor, limit=limit)}
+
+
+# Ads one status request may name. 100 is the number measured (2026-12-23, D-800).
+STATUS_KEYS_PER_REQUEST = 100
+
+# An ad's page carries its key: `/viewjob?jk=<key>`, or `/job/<title words>-<key>`.
+_AD_KEY = re.compile(r"[0-9a-f]{16}")
+_AD_SLUG = re.compile(r"/job/(?:[^/]*-)?([0-9a-f]{16})/?")
+AD_PAGE_HOSTS = ("www.indeed.com", "indeed.com")
+
+
+def ad_key(url: str) -> str | None:
+    """The key of the ad an Indeed job page shows, or None for any other address."""
+    parts = urlsplit(url.lower())
+    if parts.hostname not in AD_PAGE_HOSTS:
+        return None
+    if parts.path == "/viewjob":
+        key = parse_qs(parts.query).get("jk", [""])[0]
+        return key if _AD_KEY.fullmatch(key) else None
+    slug = _AD_SLUG.fullmatch(parts.path)
+    return slug.group(1) if slug else None
+
+
+def status_body(keys: Sequence[str]) -> dict[str, Any]:
+    """The POST body that asks the search endpoint about ads by their keys."""
+    return {
+        "query": "query GetJobData {\n"
+        f"  jobData(input: {{ jobKeys: {json.dumps(list(keys))} }}) {{\n"
+        "    results {\n      job {\n        key\n        expired\n      }\n    }\n  }\n}\n"
+    }
+
+
+def parse_status(content: bytes) -> dict[str, bool]:
+    """key -> whether Indeed calls the ad expired, for the ads the answer names.
+
+    Measured on 100 ads a signed-in browser had read the day before: `expired` or absent on all 50
+    it saw closed, and open on 34 of the 50 it saw open. The other 16 were all published within
+    six hours of one another 45 days before that reading, which is when Indeed drops an ad.
+    """
+    payload = json.loads(content)
+    if not isinstance(payload, dict) or payload.get("errors"):
+        raise SearchPageError(f"status answer carries errors: {str(payload)[:200]}")
+    results = _nested(payload, "data", "jobData", "results")
+    if not isinstance(results, list):
+        raise SearchPageError("status answer carries no results list")
+    found: dict[str, bool] = {}
+    for result in results:
+        job = result.get("job") if isinstance(result, dict) else None
+        if isinstance(job, dict) and isinstance(job.get("expired"), bool):
+            found[_text(job.get("key")).lower()] = job["expired"]
+    return found
 
 
 def parse_search_page(content: bytes) -> SearchPage:
@@ -1008,7 +1061,7 @@ class IndeedLane:
         for page_index in range(ceiling):
             body = search_body(term, cursor=cursor, limit=self._results_per_page)
             try:
-                result = fetcher.post_json(url, body, headers=_API_HEADERS)
+                result = fetcher.post_json(url, body, headers=API_HEADERS)
                 page = parse_search_page(result.content)
             except (FetchFailure, SearchPageError) as exc:
                 if page_index == 0:

@@ -156,7 +156,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from time import monotonic
@@ -169,6 +169,7 @@ from sqlalchemy import (
     ColumnElement,
     Connection,
     Engine,
+    Row,
     and_,
     case,
     distinct,
@@ -184,15 +185,22 @@ from boardwatch.core.clock import utcnow
 from boardwatch.core.liveness import Liveness
 from boardwatch.core.politeness import Fetcher, FetchFailure, host_key
 from boardwatch.core.settings import Settings
+from boardwatch.lanes.indeed import AD_PAGE_HOSTS, STATUS_KEYS_PER_REQUEST
 from boardwatch.lanes.linkedin import LANE_PROVIDER as LINKEDIN_PROVIDER
-from boardwatch.pipeline.liveness import LivenessProber, asked_url
+from boardwatch.pipeline.liveness import (
+    IndeedStatusProber,
+    LivenessProber,
+    ask_side_by_side,
+    asked_url,
+    indeed_answers,
+)
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.providers.greenhouse import HOSTED_JOB_URL as GREENHOUSE_JOB_URL
 from boardwatch.reports.run_funnel import DeathProbeCost, DeathProbeReport
 from boardwatch.scan.apply import CLOSE_AFTER_MISSES
 from boardwatch.store.application_destinations import verified_application_url
 from boardwatch.store.db import write_connection
-from boardwatch.store.delivery_queries import standing_lead_job_ids
+from boardwatch.store.delivery_queries import leads_in_view
 from boardwatch.store.events import append_event
 from boardwatch.store.queries import open_as_filter
 from boardwatch.store.tables import board_scans, companies, postings, runs
@@ -222,8 +230,18 @@ CLOSING_SIGNALS: frozenset[str] = frozenset(
         "apple_unposted",
         "greenhouse_unposted",
         "board_closed",
+        # An ordinary careers page's own answer, and Indeed's (D-800).
+        "page_gone_after_redirect",
+        "page_not_found_url",
+        "page_says_closed",
+        "page_sent_to_list",
+        "indeed_expired",
     }
 )
+
+# D-800: what one sweep may ask Indeed's API, at 100 ads a request. The owner approved 5 to 15 a
+# night, and the shortlist's own check (`check_leads`) needs one or two of them.
+INDEED_STATUS_REQUESTS = 13
 
 # T89. The closed catalog of providers whose whole board is readable in ONE request, with the
 # JSON key the job array sits under (`None` = the payload IS the array). These are the bare
@@ -580,7 +598,7 @@ def _on_hosts(hosts: Collection[str]) -> ColumnElement[bool]:
     return or_(*terms) if terms else false()
 
 
-_CostKind = Literal["url", "linkedin_guest", "listing"]
+_CostKind = Literal["url", "linkedin_guest", "listing", "indeed"]
 
 
 class _CostTally:
@@ -658,6 +676,8 @@ def sweep_unwatched_deaths(
     linkedin_can_close: bool = False,
     priority_ids: frozenset[int] = frozenset(),
     last_hosts: Collection[str] = (),
+    indeed_prober: IndeedStatusProber | None = None,
+    workers: int = 1,
     console: Console | None = None,
 ) -> DeathProbeReport:
     """Probe the unreachable-by-the-scanner class two ways and close the proven-dead postings.
@@ -715,6 +735,13 @@ def sweep_unwatched_deaths(
     `linkedin_can_close` says whether `prober` asks a LinkedIn job-view URL through the guest
     endpoint (D-653). Without it those rows go last (`PROBED_LAST_PROVIDERS`).
 
+    `indeed_prober` (D-800) answers for the rows whose page is an Indeed ad, up to
+    `INDEED_STATUS_REQUESTS` requests of 100, in the same lead-first order and outside `budget`.
+    Those rows leave the URL path; `due`, `attempted`, `gone` and the rest count them, and the
+    `indeed` cost row says which part they are. Without it they are pages like any other.
+
+    `workers` hosts are asked side by side (`ask_side_by_side`); each host is still paced alone.
+
     `last_hosts` (T344, D-718) are hosts whose answer has never closed anything (an aggregator
     that answers every closed job 200, a page that blocks the probe). Their rows are asked after
     every other due row, the standing-lead and priority orders included, and take no slot of
@@ -757,12 +784,18 @@ def sweep_unwatched_deaths(
         select(companies.c.id).where(companies.c.watched.is_(False), on_url_path),
         select(companies.c.id).where(companies.c.id.in_(guarded_ids)),
     )
-    url_due = and_(
+    # The page asked about is the employer's when one is recorded, so an Indeed ad is asked by key
+    # only while the ad itself is the page the user would open.
+    on_indeed_page = and_(
+        _on_hosts(AD_PAGE_HOSTS), func.coalesce(verified_application_url(), "") == ""
+    )
+    past_due = and_(
         postings.c.status == "open",
         postings.c.company_id.in_(url_companies),
         _past_ttl(cutoff),
         ~cannot_ask,
     )
+    url_due = past_due if indeed_prober is None else and_(past_due, ~on_indeed_page)
     # A candidate row of a WATCHED company is, by construction of `url_companies`, a handed-over
     # one. Selected with each row so the loop can attribute without a second query.
     guard_row = companies.c.watched.is_(True)
@@ -773,20 +806,24 @@ def sweep_unwatched_deaths(
     oldest_probe = func.min(postings.c.last_death_probe_at)
 
     with engine.connect() as conn:
-        # T90. Which rows the owner is actually looking at. Read ONCE per sweep, from the queue's
-        # own reader — `delivered_unapplied` — so the sweep cannot disagree with the queue page
-        # about which leads are standing. `delivered_unapplied` is keyed by canonical `job_id`
-        # and this sweep is keyed by `posting_id`, so the sort key joins through `postings.job_id`
-        # rather than comparing ids that mean different things. Bounded by the DELIVERED corpus
-        # (670 leads measured 2026-09-14), not by the 13,101-row open class, so binding it is not
-        # the corpus-scaled `IN (...)` D-287 forbids.
-        standing = standing_lead_job_ids(conn)
+        # T90. Which rows the owner is actually looking at: the apply list first, then the leads
+        # set aside. A job the owner skipped is neither (D-800): 1,282 of them shared the front of
+        # this order with the 1,185 on the list, so half of it went to jobs nobody would open.
+        # Read ONCE per sweep, from the queue's own reader, so the sweep cannot disagree with the
+        # queue page about which leads are standing. `delivered_unapplied` is keyed by canonical
+        # `job_id` and this sweep by `posting_id`, so the sort key joins through
+        # `postings.job_id` rather than comparing ids that mean different things. Bounded by the
+        # DELIVERED corpus, not by the open class, so binding it is not the corpus-scaled
+        # `IN (...)` D-287 forbids.
+        on_the_list, set_aside = leads_in_view(conn)
         # ONE membership test, read by both paths' sort keys. A posting whose job has a standing
         # lead is the one whose death the owner FEELS: the delivery queue drains `_closed` on its
         # own (D-383), so closing it removes a dead row from the apply lane, while closing an
         # unheld row only tidies the store.
-        has_a_standing_lead = postings.c.job_id.in_(standing)
-        held_by_a_standing_lead = case((has_a_standing_lead, 0), else_=1)  # 0 sorts first
+        has_a_standing_lead = postings.c.job_id.in_(on_the_list | set_aside)
+        held_by_a_standing_lead = case(  # 0 sorts first
+            (postings.c.job_id.in_(on_the_list), 0), (postings.c.job_id.in_(set_aside), 1), else_=2
+        )
         # Only while the URL is still the LinkedIn page the measurement was about: a row resolved
         # to an employer URL (a Workday one the CXS probe can close) keeps its priority.
         linkedin_job_view = and_(
@@ -858,8 +895,12 @@ def sweep_unwatched_deaths(
             postings.c.last_death_probe_at.is_(None),
             ~has_a_standing_lead,
         ]
-        if not linkedin_can_close:
-            reserve_where.append(~linkedin_job_view)
+        # A LinkedIn answer costs about 3 s of ONE host's time (D-800), so a LinkedIn row is asked
+        # when a lead holds it, and never out of a reserve: with every other host asked side by
+        # side, LinkedIn's queue alone sets how long the sweep takes.
+        reserve_where.append(~linkedin_job_view)
+        if indeed_prober is not None:
+            reserve_where.append(~on_indeed_page)
         if last_hosts:
             reserve_where.append(~on_last_host)
         row_columns = (
@@ -898,8 +939,9 @@ def sweep_unwatched_deaths(
             postings.c.death_strikes > 0,
             postings.c.id.notin_([row.id for row in reserved]),
         ]
-        if not linkedin_can_close:
-            struck_where.append(~linkedin_job_view)
+        struck_where.append(~linkedin_job_view)
+        if indeed_prober is not None:
+            struck_where.append(~on_indeed_page)
         if last_hosts:
             struck_where.append(~on_last_host)
         struck_reserved = conn.execute(
@@ -963,6 +1005,26 @@ def sweep_unwatched_deaths(
             guard_rows_unjudgeable = int(guard_open.blind)
         else:
             guard_rows = guard_rows_unjudgeable = 0
+        # The Indeed half. The same order as the URL half's; a hundred ads cost one request.
+        indeed_due = 0
+        indeed_rows: Sequence[Row[Any]] = []
+        if indeed_prober is not None:
+            asked_by_key = and_(past_due, on_indeed_page)
+            indeed_due = int(
+                conn.execute(select(func.count()).select_from(board).where(asked_by_key)).scalar_one()
+            )
+            indeed_rows = conn.execute(
+                select(*row_columns)
+                .select_from(board)
+                .where(asked_by_key)
+                .order_by(
+                    held_by_a_standing_lead.asc(),
+                    postings.c.death_strikes.desc(),
+                    postings.c.last_death_probe_at.asc(),
+                    postings.c.id.asc(),
+                )
+                .limit(INDEED_STATUS_REQUESTS * STATUS_KEYS_PER_REQUEST)
+            ).all()
         # The listing half's queue, one row per COMPANY. A company is due when any of its open
         # rows is: a posting a lane added since the last ask has never been answered about, and
         # the listing that answers it answers the whole board anyway.
@@ -995,29 +1057,10 @@ def sweep_unwatched_deaths(
     guard_attempted = guard_closed = 0
     linkedin_guest: dict[str, int] | None = None
     tallies: dict[tuple[_CostKind, str], _CostTally] = {}
-    for row in candidates:
-        guard_attempted += 1 if row.guarded else 0
-        started = monotonic()
-        asked = asked_url(row.url, row.destination)
-        result = prober(int(row.id), asked)
-        kind: _CostKind = "url" if result.linkedin_guest is None else "linkedin_guest"
-        tally = tallies.setdefault((kind, _probe_host(asked)), _CostTally())
-        tally.asked += 1
-        tally.seconds += monotonic() - started
-        if result.linkedin_guest is not None:
-            if linkedin_guest is None:
-                linkedin_guest = dict.fromkeys(
-                    ("attempted", "http_200", "http_404", "other_non_200", "no_response"), 0
-                )
-            status = result.linkedin_guest.status_code
-            if status is None:
-                bucket = "no_response"
-            elif status in (200, 404):
-                bucket = f"http_{status}"
-            else:
-                bucket = "other_non_200"
-            linkedin_guest["attempted"] += 1
-            linkedin_guest[bucket] += 1
+
+    def settle(row: Row[Any], result: Liveness, tally: _CostTally) -> None:
+        """Count one answer about one posting, and close it on its second strike."""
+        nonlocal gone, unknown, alive, closed_by_url, strikes_cleared, guard_closed
         strikes = int(row.death_strikes)
         if result.signal in CLOSING_SIGNALS:
             gone += 1
@@ -1058,7 +1101,46 @@ def sweep_unwatched_deaths(
             write.execute(update(postings).where(postings.c.id == row.id).values(**values))
             if closing:
                 append_event(write, int(row.id), "closed", run_id)
-        url_progress.advance(item=str(row.id))
+
+    if indeed_prober is not None and indeed_rows:
+        tally = tallies.setdefault(("indeed", "www.indeed.com"), _CostTally())
+        for start in range(0, len(indeed_rows), STATUS_KEYS_PER_REQUEST):
+            batch = indeed_rows[start : start + STATUS_KEYS_PER_REQUEST]
+            started = monotonic()
+            answers = indeed_answers([(int(row.id), str(row.url)) for row in batch], indeed_prober)
+            tally.seconds += monotonic() - started
+            for row in batch:
+                tally.asked += 1
+                settle(row, answers[int(row.id)], tally)
+
+    asked_rows = {int(row.id): row for row in candidates}
+    for posting_id, asked, result, seconds in ask_side_by_side(
+        [(int(row.id), asked_url(row.url, row.destination)) for row in candidates],
+        prober,
+        workers=workers,
+    ):
+        row = asked_rows[posting_id]
+        guard_attempted += 1 if row.guarded else 0
+        kind: _CostKind = "url" if result.linkedin_guest is None else "linkedin_guest"
+        tally = tallies.setdefault((kind, _probe_host(asked)), _CostTally())
+        tally.asked += 1
+        tally.seconds += seconds
+        if result.linkedin_guest is not None:
+            if linkedin_guest is None:
+                linkedin_guest = dict.fromkeys(
+                    ("attempted", "http_200", "http_404", "other_non_200", "no_response"), 0
+                )
+            status = result.linkedin_guest.status_code
+            if status is None:
+                bucket = "no_response"
+            elif status in (200, 404):
+                bucket = f"http_{status}"
+            else:
+                bucket = "other_non_200"
+            linkedin_guest["attempted"] += 1
+            linkedin_guest[bucket] += 1
+        settle(row, result, tally)
+        url_progress.advance(item=str(posting_id))
 
     url_progress.finish()
     listing_absent = listing_present = listing_unknown = closed_by_listing = 0
@@ -1130,7 +1212,7 @@ def sweep_unwatched_deaths(
                         listing_unknown += 1
                         tally.unknown += 1
 
-                    values = {"death_strikes": strikes}
+                    values: dict[str, object] = {"death_strikes": strikes}
                     if past_ttl:
                         # Stamped on every outcome, including `unknown`, so a board that is
                         # permanently broken spends its TTL instead of consuming the company
@@ -1154,10 +1236,10 @@ def sweep_unwatched_deaths(
 
         listing_progress.finish()
     return DeathProbeReport(
-        due=int(counts.due),
+        due=int(counts.due) + indeed_due,
         unprobeable=int(counts.unprobeable),
-        attempted=len(candidates),
-        budget_refused=int(counts.due) - len(candidates),
+        attempted=len(candidates) + len(indeed_rows),
+        budget_refused=int(counts.due) - len(candidates) + indeed_due - len(indeed_rows),
         gone=gone,
         unknown=unknown,
         alive=alive,
