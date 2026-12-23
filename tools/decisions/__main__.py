@@ -68,9 +68,9 @@ def _find(rows: list[Row], words: list[str]) -> list[Row]:
     return [r for r in rows if all(n in f"{r[0]} {r[2]}".lower() for n in needles)]
 
 
-def _line_of(spec: IndexSpec, docs: Path, file: str, key: str) -> int:
-    """The line of the one heading for `key`, read from the file as it is now."""
-    line = _headings(_read(docs, file), spec.heading)[0].get(key)
+def _line_of(headings: dict[str, dict[str, int]], file: str, key: str) -> int:
+    """The line of the one heading for `key`."""
+    line = headings[file].get(key)
     if line is None:
         raise LogError(f"{file} has no single heading for {key} — run `make index-check`")
     return line
@@ -100,10 +100,12 @@ def main(argv: list[str] | None = None) -> int:
 
     spec = LOGS[args.log]
     try:
-        rows = _rows(spec, _read(DOCS, spec.live))
+        texts = {name: _read(DOCS, name) for name in (spec.live, spec.archive)}
     except LogError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    rows = _rows(spec, texts[spec.live])
+    headings = {name: _headings(text, spec.heading)[0] for name, text in texts.items()}
     if not rows:
         print(f"error: no index rows in {spec.live} — is the index block intact?", file=sys.stderr)
         return 2
@@ -117,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
             for key, file, title in hits:
                 cut = not args.full and len(title) > _TITLE_CAP
                 shown = title[:_TITLE_CAP] + " …" if cut else title
-                line = _line_of(spec, DOCS, file, key)
+                line = _line_of(headings, file, key)
                 print(f"{key}  {file}:{line}  {shown}")
             # The range is what makes the hit actionable; without it the caller re-greps.
             if len(hits) == 1:
@@ -132,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     for key, file, _title in rows:
         if key.lower() == wanted.lower():
             try:
-                line = _line_of(spec, DOCS, file, key)
+                line = _line_of(headings, file, key)
                 end, text = _extract(spec, DOCS, file, line)
             except LogError as exc:
                 print(f"error: {exc}", file=sys.stderr)

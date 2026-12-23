@@ -27,7 +27,8 @@ from dataclasses import dataclass
 class IndexSpec:
     """One live log, its closed archive, and how to recognise a heading and an index row.
 
-    `heading` needs a `key` group. `row` needs `key` and `file` groups.
+    `heading` needs a `key` group. `row` needs `key` and `file` groups, and `num` for the line
+    number a row held before D-789: the row is still read, so that the check can refuse it.
     """
 
     live: str
@@ -42,7 +43,7 @@ SPECS: tuple[IndexSpec, ...] = (
         archive="DECISIONS-ARCHIVE.md",
         heading=re.compile(r"^## (?P<key>D-\d{3}) — "),
         row=re.compile(
-            r"^\| (?P<key>D-\d{3}) \| (?P<file>DECISIONS(?:-ARCHIVE)?\.md) \| (?!\d+ \|)"
+            r"^\| (?P<key>D-\d{3}) \| (?P<file>DECISIONS(?:-ARCHIVE)?\.md) \|(?P<num> \d+ \|)?"
         ),
     ),
     IndexSpec(
@@ -50,7 +51,7 @@ SPECS: tuple[IndexSpec, ...] = (
         archive="METRICS-ARCHIVE.md",
         heading=re.compile(r"^## (?P<key>.+)$"),
         row=re.compile(
-            r"^\| (?P<file>METRICS(?:-ARCHIVE)?\.md) \| (?P<key>.+) \|$"
+            r"^\| (?P<file>METRICS(?:-ARCHIVE)?\.md) \|(?P<num> \d+ \|)? (?P<key>.+) \|$"
         ),
     ),
 )
@@ -120,6 +121,8 @@ def check_index(spec: IndexSpec, live_text: str, archive_text: str) -> tuple[str
     for _number, match in block:
         name, key = match.group("file"), match.group("key")
         indexed.add((name, key))
+        if match.group("num"):
+            errors.append(f"{spec.live}: index row {key!r} holds a line number (D-789)")
         if key not in positions[name]:
             errors.append(f"{spec.live}: index row {key!r} has no heading in {name}")
 

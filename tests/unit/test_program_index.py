@@ -118,10 +118,21 @@ def test_a_row_naming_the_wrong_file_is_reported() -> None:
 def test_a_row_in_the_old_format_is_refused() -> None:
     """A branch from before D-789 still carries a line number in its row."""
     old = DECISIONS_LIVE.replace("| DECISIONS.md | A live", "| DECISIONS.md | 99 | A live")
-    assert any("D-002" in error for error in check_index(DECISIONS_SPEC, old, DECISIONS_ARCHIVE))
+    [error] = check_index(DECISIONS_SPEC, old, DECISIONS_ARCHIVE)
+    assert "'D-002' holds a line number" in error
 
     old = METRICS_LIVE.replace("| METRICS.md | Run log", "| METRICS.md | 12 | Run log")
-    assert any("Run log" in error for error in check_index(METRICS_SPEC, old, METRICS_ARCHIVE))
+    [error] = check_index(METRICS_SPEC, old, METRICS_ARCHIVE)
+    assert "'Run log' holds a line number" in error
+
+
+def test_an_old_format_row_with_no_entry_is_not_skipped() -> None:
+    live = DECISIONS_LIVE.replace(
+        "| A live one |\n", "| A live one |\n| D-009 | DECISIONS.md | 12 | Ghost |\n"
+    )
+
+    errors = check_index(DECISIONS_SPEC, live, DECISIONS_ARCHIVE)
+    assert any("'D-009' has no heading" in error for error in errors)
 
 
 def test_a_repeated_heading_is_reported() -> None:
