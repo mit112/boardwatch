@@ -142,6 +142,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **An approval file copied to another declaration's name is refused (T470).** The approval of `projection.yaml` was found by its file name
+  only. The digest inside it must now match too. Approvals written by `approve-projection` are not affected.
 - **`show` names the excluded title that hides a job.** It read your profile without its excluded titles and target countries, so it said
   such a job had cleared every hard filter.
 - **Unreadable job text no longer reaches the rules or the judge (T458).** A page stored as compressed bytes, or as a career site's

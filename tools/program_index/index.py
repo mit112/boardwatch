@@ -1,24 +1,20 @@
-"""Derive a program log's index line numbers from the headings themselves.
+"""Check a program log's index against the headings themselves.
 
-`DECISIONS.md` and `METRICS.md` each open with an index whose rows point at a heading in
-either that file or its closed archive (D-108). Those numbers drift on *any* edit above a
-heading, not only on an append — editing two preamble paragraphs once moved 32 decision
-rows and 6 metrics rows at a stroke — so they are recomputed here rather than maintained
-by hand.
+`DECISIONS.md` and `METRICS.md` each open with an index whose rows name a heading in either that
+file or its closed archive (D-108). A row holds no line number: `tools.decisions` finds the
+heading when it is asked. A stored number moved on *any* edit above a heading, so one new entry
+rewrote about 1,400 rows and any two open branches conflicted (D-789).
 
-`reindex` is pure and idempotent: it reads current heading positions, so it converges
-however far the index has drifted, and reports no drift when the index is already right.
-
-Two conditions it reports but will not repair, because repairing them means inventing
-text a human owes: a heading with no index row, and an index row naming a heading that
-does not exist.
+The check reports a heading with no index row, an index row naming a heading that does not exist,
+and a heading that appears twice. It repairs none of them, because that means inventing text a
+human owes.
 
 **Fenced code blocks are not read.** These logs quote their own index rows and their own
-`grep -n '^## '` output inside fences, so a fence-blind scan would rewrite an illustrative
-row as if it were real and invent phantom duplicate headings. **The index is the first
-unbroken run of index rows**, so a row-shaped line further down is prose, not an index
-entry — anchoring to the last row-shaped line anywhere let one stray line switch off the
-missing-row check for everything above it.
+`grep -n '^## '` output inside fences, so a fence-blind scan would read an illustrative row as if
+it were real and invent phantom duplicate headings. **The index is the first unbroken run of
+index rows**, so a row-shaped line further down is prose, not an index entry — anchoring to the
+last row-shaped line anywhere let one stray line switch off the missing-row check for everything
+above it.
 """
 
 from __future__ import annotations
@@ -31,8 +27,8 @@ from dataclasses import dataclass
 class IndexSpec:
     """One live log, its closed archive, and how to recognise a heading and an index row.
 
-    `heading` needs a `key` group. `row` needs `key`, `file` and `num` groups. Only the
-    `num` span is rewritten, so a title carrying a pipe survives untouched.
+    `heading` needs a `key` group. `row` needs `key` and `file` groups, and `num` for the line
+    number a row held before D-789: the row is still read, so that the check can refuse it.
     """
 
     live: str
@@ -41,35 +37,13 @@ class IndexSpec:
     row: re.Pattern[str]
 
 
-@dataclass(frozen=True)
-class Drift:
-    """An index row whose line number disagrees with its heading."""
-
-    file: str
-    key: str
-    old: int
-    new: int
-
-    def render(self) -> str:
-        return f"{self.file}:{self.key}: {self.old} -> {self.new}"
-
-
-@dataclass(frozen=True)
-class Result:
-    """The corrected live text, what drifted, and what could not be repaired."""
-
-    text: str
-    drifts: tuple[Drift, ...]
-    errors: tuple[str, ...]
-
-
 SPECS: tuple[IndexSpec, ...] = (
     IndexSpec(
         live="DECISIONS.md",
         archive="DECISIONS-ARCHIVE.md",
         heading=re.compile(r"^## (?P<key>D-\d{3}) — "),
         row=re.compile(
-            r"^\| (?P<key>D-\d{3}) \| (?P<file>DECISIONS(?:-ARCHIVE)?\.md) \| (?P<num>\d+) \|"
+            r"^\| (?P<key>D-\d{3}) \| (?P<file>DECISIONS(?:-ARCHIVE)?\.md) \|(?P<num> \d+ \|)?"
         ),
     ),
     IndexSpec(
@@ -77,7 +51,7 @@ SPECS: tuple[IndexSpec, ...] = (
         archive="METRICS-ARCHIVE.md",
         heading=re.compile(r"^## (?P<key>.+)$"),
         row=re.compile(
-            r"^\| (?P<file>METRICS(?:-ARCHIVE)?\.md) \| (?P<num>\d+) \| (?P<key>.+) \|$"
+            r"^\| (?P<file>METRICS(?:-ARCHIVE)?\.md) \|(?P<num> \d+ \|)? (?P<key>.+) \|$"
         ),
     ),
 )
@@ -103,7 +77,7 @@ def _headings(text: str, pattern: re.Pattern[str]) -> tuple[dict[str, int], list
     """{heading key: 1-based line}. A repeated key is ambiguous, so it resolves to nothing.
 
     Dropping the key rather than keeping the first occurrence means a row pointing at it
-    reports "no heading" instead of being rewritten to a line nobody chose.
+    reports "no heading" instead of leading a reader to a copy nobody chose.
     """
     seen: dict[str, list[int]] = {}
     for number, line in _prose_lines(text):
@@ -132,7 +106,8 @@ def _index_block(spec: IndexSpec, live_text: str) -> list[tuple[int, re.Match[st
     return block
 
 
-def reindex(spec: IndexSpec, live_text: str, archive_text: str) -> Result:
+def check_index(spec: IndexSpec, live_text: str, archive_text: str) -> tuple[str, ...]:
+    """Every disagreement between the index and the headings. Empty means the index is true."""
     positions: dict[str, dict[str, int]] = {}
     errors: list[str] = []
     for name, text in ((spec.live, live_text), (spec.archive, archive_text)):
@@ -140,23 +115,16 @@ def reindex(spec: IndexSpec, live_text: str, archive_text: str) -> Result:
         positions[name] = found
         errors.extend(f"{name}: {problem}" for problem in problems)
 
-    lines = live_text.split("\n")
-    drifts: list[Drift] = []
     indexed: set[tuple[str, str]] = set()
     block = _index_block(spec, live_text)
     index_ends_at = block[-1][0] if block else 0
-    for number, match in block:
+    for _number, match in block:
         name, key = match.group("file"), match.group("key")
         indexed.add((name, key))
-        real = positions[name].get(key)
-        if real is None:
+        if match.group("num"):
+            errors.append(f"{spec.live}: index row {key!r} holds a line number (D-789)")
+        if key not in positions[name]:
             errors.append(f"{spec.live}: index row {key!r} has no heading in {name}")
-            continue
-        if int(match.group("num")) != real:
-            start, end = match.span("num")
-            drifts.append(Drift(file=name, key=key, old=int(match.group("num")), new=real))
-            line = lines[number - 1]
-            lines[number - 1] = line[:start] + str(real) + line[end:]
 
     # The index's own heading sits above the index; only content below it owes a row.
     for name in (spec.live, spec.archive):
@@ -168,4 +136,4 @@ def reindex(spec: IndexSpec, live_text: str, archive_text: str) -> Result:
                     f"{spec.live}: {name} heading {key!r} at line {number} has no index row"
                 )
 
-    return Result(text="\n".join(lines), drifts=tuple(drifts), errors=tuple(errors))
+    return tuple(errors)

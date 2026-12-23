@@ -1,7 +1,7 @@
 # Platform support
 
-**Linux and macOS are supported** — every push is tested on both, across Python 3.11, 3.12
-and 3.13. **Windows is best-effort**: the core is written to be portable and the full suite
+**Linux and macOS are supported** — every push is tested on Linux, and the full suite runs on macOS every
+night, across Python 3.11, 3.12 and 3.13. **Windows is best-effort**: the core is written to be portable and the full suite
 runs there nightly, but it is not a platform any release is blocked on, and three caveats are
 known and unfixed:
 

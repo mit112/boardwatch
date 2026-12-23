@@ -24,7 +24,6 @@ NEEDS = (
     "plan",
     "test-ubuntu",
     "test-macos",
-    "test-macos-retry",
     "test-windows",
     "lint",
     "type",
@@ -37,16 +36,14 @@ NEEDS = (
     "web-e2e",
 )
 UBUNTU = {"test-ubuntu": "skipped", "shard-audit": "skipped", "coverage": "skipped"}
+NIGHTLY_ONLY = {"test-macos": "skipped", "test-windows": "skipped"}
 # What a healthy run of each event skips by design.
-BY_DESIGN = {
-    "pull_request": {
-        "test-macos": "skipped", "test-macos-retry": "skipped", "test-windows": "skipped"
-    },
-    "push": {"test-macos-retry": "skipped", "test-windows": "skipped"},
-    "schedule": {"test-macos-retry": "skipped"},
-    "workflow_dispatch": {"test-macos-retry": "skipped"},
+BY_DESIGN: dict[str, dict[str, str]] = {
+    "pull_request": NIGHTLY_ONLY,
+    "push": NIGHTLY_ONLY,
+    "schedule": {},
+    "workflow_dispatch": {},
 }
-ABANDONED = {"test-macos": "abandoned", "test-macos-retry": "success"}
 
 
 def _jobs() -> Any:
@@ -89,18 +86,12 @@ def test_the_skip_reaches_the_aggregate_from_the_plan_job() -> None:
     )
 
 
-def test_macos_does_not_read_the_skip() -> None:
-    """`test-macos` stays on every push: the platform boardwatch actually runs on."""
-    assert "skip_ubuntu_tests" not in yaml.safe_dump(_jobs()["test-macos"])
-
-
-def test_the_retry_runs_only_after_a_job_that_never_started_and_repeats_it_in_full() -> None:
-    jobs = _jobs()
-    retry, macos = jobs["test-macos-retry"], jobs["test-macos"]
-    assert retry["if"] == "${{ !cancelled() && needs.test-macos.result == 'abandoned' }}"
-    assert retry["needs"] == "test-macos"
-    for key in ("strategy", "runs-on", "steps"):
-        assert retry[key] == macos[key]
+@pytest.mark.parametrize("job", ["test-macos", "test-windows"])
+def test_macos_and_windows_run_nightly_and_on_demand_only(job: str) -> None:
+    """T461: GitHub often has no macOS machine, and a job that never started fails its whole run."""
+    assert _jobs()[job]["if"] == (
+        "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -111,10 +102,6 @@ def test_the_retry_runs_only_after_a_job_that_never_started_and_repeats_it_in_fu
         ("push", "true", UBUNTU),
         ("schedule", "false", {}),
         ("workflow_dispatch", "false", {}),
-        # GitHub never gave a macOS job a machine, and the retry ran the suite.
-        ("push", "false", ABANDONED),
-        ("push", "true", {**UBUNTU, **ABANDONED}),
-        ("schedule", "false", ABANDONED),
     ],
 )
 def test_passes(event: str, skip: str, overrides: dict[str, str]) -> None:
@@ -125,46 +112,17 @@ def test_passes(event: str, skip: str, overrides: dict[str, str]) -> None:
 @pytest.mark.parametrize(
     ("event", "skip", "overrides", "problem"),
     [
-        # The pre-existing guarantees.
         ("pull_request", "false", {"test-macos": "success"}, "test-macos: expected 'skipped'"),
-        ("push", "false", {"test-macos": "skipped"}, "test-macos: expected 'success'"),
-        ("push", "false", {"test-macos": "failure"}, "test-macos: expected 'success'"),
+        ("push", "false", {"test-macos": "success"}, "test-macos: expected 'skipped'"),
+        ("push", "false", {"test-windows": "success"}, "test-windows: expected 'skipped'"),
+        # A nightly whose macOS or Windows jobs failed, never started or were skipped is no pass.
+        ("schedule", "false", {"test-macos": "failure"}, "test-macos: expected 'success'"),
+        ("schedule", "false", {"test-macos": "abandoned"}, "test-macos: expected 'success'"),
+        ("schedule", "false", {"test-macos": "cancelled"}, "test-macos: expected 'success'"),
+        ("schedule", "false", {"test-macos": "skipped"}, "test-macos: expected 'success'"),
+        ("workflow_dispatch", "false", {"test-macos": "abandoned"}, "test-macos: expected"),
         ("schedule", "false", {"test-windows": "skipped"}, "test-windows: expected 'success'"),
-        # A job that never started passes only through its retry, and hides nothing else.
-        (
-            "push",
-            "false",
-            {**ABANDONED, "test-macos-retry": "abandoned"},
-            "test-macos-retry: expected 'success'",
-        ),
-        (
-            "push",
-            "false",
-            {**ABANDONED, "test-macos-retry": "failure"},
-            "test-macos-retry: expected 'success'",
-        ),
-        (
-            "push",
-            "false",
-            {**ABANDONED, "test-macos-retry": "skipped"},
-            "test-macos-retry: expected 'success'",
-        ),
-        (
-            "schedule",
-            "false",
-            {**ABANDONED, "test-windows": "failure"},
-            "test-windows: expected 'success'",
-        ),
         ("schedule", "false", {"test-windows": "abandoned"}, "test-windows: expected 'success'"),
-        (
-            "push",
-            "false",
-            {"test-macos": "failure", "test-macos-retry": "success"},
-            "test-macos: expected 'success'",
-        ),
-        ("pull_request", "false", ABANDONED, "test-macos: expected 'skipped'"),
-        # A retry nobody asked for is not ignored.
-        ("push", "false", {"test-macos-retry": "failure"}, "test-macos-retry: expected 'skipped'"),
         ("push", "false", {"lint": "failure"}, "lint: expected 'success'"),
         ("push", "false", {"coverage": "cancelled"}, "coverage: expected 'success'"),
         # A skip the plan did not order is a failure, whatever the event.
@@ -181,7 +139,7 @@ def test_passes(event: str, skip: str, overrides: dict[str, str]) -> None:
         ("schedule", "true", UBUNTU, "test-ubuntu: expected 'success'"),
         ("workflow_dispatch", "true", UBUNTU, "test-ubuntu: expected 'success'"),
         # The ordered skip covers exactly the three Ubuntu jobs, and only as skips.
-        ("push", "true", {**UBUNTU, "test-macos": "skipped"}, "test-macos: expected"),
+        ("push", "true", {**UBUNTU, "type": "skipped"}, "type: expected 'success'"),
         ("push", "true", {**UBUNTU, "lint": "failure"}, "lint: expected 'success'"),
         ("push", "true", {**UBUNTU, "plan": "failure"}, "plan: expected 'success'"),
         ("push", "true", {**UBUNTU, "test-ubuntu": "cancelled"}, "test-ubuntu: expected 'skipped'"),
@@ -194,3 +152,79 @@ def test_fails(event: str, skip: str, overrides: dict[str, str], problem: str) -
     done = _aggregate(event, skip, **overrides)
     assert done.returncode == 1, done.stdout + done.stderr
     assert problem in done.stdout
+
+
+# --- nightly-watch -------------------------------------------------------------------------------
+
+_NODE_HARNESS = """
+const { script, jobs, issues } = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const calls = [];
+const record = (name) => async (args) => { calls.push([name, args]); };
+const github = {
+  paginate: async (list) => list(),
+  rest: {
+    actions: { listJobsForWorkflowRun: () => jobs },
+    issues: {
+      listForRepo: () => issues,
+      create: record('create'), createComment: record('createComment'), update: record('update'),
+    },
+  },
+};
+const context = {
+  repo: { owner: 'o', repo: 'r' }, serverUrl: 'https://example.test', runId: 1, sha: 'abcdef0123',
+};
+const run = Object.getPrototypeOf(async () => {}).constructor('github', 'context', script);
+run(github, context).then(() => console.log(JSON.stringify(calls)));
+"""
+_OPEN_ISSUE = {"number": 953, "body": "<!-- nightly-ci-watch -->\nolder"}
+_RAN = [{"name": "set up"}]
+
+
+def _watch(jobs: list[dict[str, Any]], issues: list[dict[str, Any]]) -> list[Any]:
+    """Run the script ci.yml holds. The job itself is in the list it reads, still running."""
+    [step] = _jobs()["nightly-watch"]["steps"]
+    watch = {"name": "nightly-watch", "conclusion": None, "steps": []}
+    done = subprocess.run(
+        ["node", "-e", _NODE_HARNESS],
+        input=json.dumps(
+            {"script": step["with"]["script"], "jobs": [*jobs, watch], "issues": issues}
+        ),
+        capture_output=True, encoding="utf-8", check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    calls: list[Any] = json.loads(done.stdout)
+    return calls
+
+
+def _job(name: str, conclusion: str, steps: list[dict[str, str]]) -> dict[str, Any]:
+    return {"name": name, "conclusion": conclusion, "steps": steps}
+
+
+def test_a_nightly_macos_never_ran_on_is_reported_and_told_apart_from_a_failure() -> None:
+    [[call, args]] = _watch(
+        [
+            _job("lint", "success", _RAN),
+            _job("test (3.11, macos-latest)", "cancelled", []),
+            _job("test (3.12, macos-latest)", "failure", _RAN),
+            _job("test (3.13, windows-latest)", "cancelled", _RAN),
+        ],
+        [],
+    )
+    assert call == "create"
+    listed = [line for line in args["body"].splitlines() if line.startswith("- ")]
+    assert listed == [
+        "- `test (3.11, macos-latest)`: never started, not tested",
+        "- `test (3.12, macos-latest)`: failure",
+        "- `test (3.13, windows-latest)`: cancelled",
+    ]
+
+
+def test_an_open_nightly_issue_stays_open_while_macos_does_not_start() -> None:
+    calls = _watch([_job("test (3.11, macos-latest)", "cancelled", [])], [_OPEN_ISSUE])
+    assert [name for name, _ in calls] == ["createComment"]
+
+
+def test_a_nightly_where_every_job_passed_closes_the_open_issue() -> None:
+    calls = _watch([_job("test (3.11, macos-latest)", "success", _RAN)], [_OPEN_ISSUE])
+    assert [name for name, _ in calls] == ["createComment", "update"]
+    assert calls[1][1]["state"] == "closed" and calls[1][1]["issue_number"] == 953

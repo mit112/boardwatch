@@ -166,7 +166,7 @@ def test_an_unknown_row_the_gate_keeps_keeps_the_head_paging(tmp_path: Path) -> 
     (OLD, [0, 4, 8]),  # the control: a readable old date is quiet
     ("", [0, 4, 8, 12, 16]),
     ("sometime", [0, 4, 8, 12, 16]),
-])
+], ids=["old", "empty", "unreadable"])  # OLD in a name moves at midnight: CI's shards then differ
 def test_an_unreadable_date_counts_as_fresh(
     tmp_path: Path, posted: str, offsets: list[int]
 ) -> None:

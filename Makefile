@@ -1,4 +1,4 @@
-.PHONY: check lint type test web-test web-e2e generalization index-check reindex web
+.PHONY: check lint type test web-test web-e2e generalization index-check web
 check: generalization index-check lint type web-test test
 lint:
 	uv run ruff check .
@@ -27,8 +27,6 @@ web-e2e:
 generalization:
 	uv run python -m tools.generalization
 index-check:
-	uv run python -m tools.program_index --check
-reindex:
 	uv run python -m tools.program_index
 # Rebuilds the committed React bundle into src/boardwatch/web/static/ and re-records the hash
 # of every build input under web/. Run it after touching anything in web/, and commit both.

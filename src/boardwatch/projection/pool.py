@@ -228,6 +228,15 @@ def project_pool(
         )
 
     stamp = read_stamp(config_dir, digest)
+    # The file was found by its NAME. One copied by hand to this digest's name still names, inside,
+    # the declaration the owner did approve, and that is not this one (T470).
+    if stamp.projection_digest != digest:
+        raise_violation(
+            ProjectionIssue.MISSING_PROJECTION_APPROVAL,
+            f"the approval on file for projection digest {digest} is for "
+            f"{stamp.projection_digest}. Run approve-projection for this declaration",
+            where=digest,
+        )
 
     ctx = context_from_documents(
         documents, root=selection.root, mode="revision", bundle_root=bundle_root

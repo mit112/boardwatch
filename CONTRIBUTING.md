@@ -5,8 +5,7 @@ Dev setup: install [uv](https://docs.astral.sh/uv/), then `uv sync` and
 suite + pytest) must be green before every PR — the React suite needs node, which `make check` installs
 into `web/node_modules` on first run; CI runs the same commands: pull requests run the test suite on ubuntu with
 Python 3.11-3.13, plus gitleaks, perf, a dedicated generalization job, a web-bundle job and a web-e2e job;
-pushes to `main` additionally run the test matrix on macOS, and Windows runs nightly and on
-demand. The web-bundle job also runs ESLint, which `make check` does not, so after changing
+macOS and Windows run nightly and on demand. The web-bundle job also runs ESLint, which `make check` does not, so after changing
 anything under `web/` run `cd web && npm run lint && npm run typecheck`, then `make web`, and
 commit the rebuilt bundle with your change.
 

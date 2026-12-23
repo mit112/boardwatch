@@ -117,7 +117,7 @@ live cohort just to understand the code; use existing evidence and isolated fixt
 - **Catalogs and configuration:** unknown values are failures, not new categories to silently
   accept. Preserve typed errors and fixture fingerprints. Do not weaken the generalization
   checker to accommodate personal paths, private targeting, or a convenient fixture.
-- **Logs:** append architectural choices to `DECISIONS.md` only when needed, then reindex.
+- **Logs:** append architectural choices to `DECISIONS.md` only when needed, with its index row.
   Keep daily run evidence in private ops. Write standing/session documents once at close;
   use ignored scratch notes while working.
 
@@ -285,8 +285,7 @@ Read it as a checklist. Every item is here because the plausible move was the wr
   before you commit.
 - **Decision numbers:** check `uv run python -m tools.decisions --find ...` and also the primary
   checkout's uncommitted `docs/program/DECISIONS.md` diff (look for added `## D-` lines). A session that
-  has not committed can hold a run of numbers. After you append an entry, add its index row and run
-  `make reindex`.
+  has not committed can hold a run of numbers. After you append an entry, add its index row.
 - **After any rebase, check `CHANGELOG.md` by content.** Git can replace main's `### Added` block with
   yours and report no conflict. Confirm that every D-number that was in main's changelog before the
   rebase is still there. Conflicts here use diff3 style with four markers (`|||||||` carries the base),
