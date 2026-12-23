@@ -823,6 +823,8 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-791 | DECISIONS.md | An Ashby board whose posting API answers 404 is read through its hosted page; only an explicit null there is dead (T455) |
 | D-792 | DECISIONS.md | An empty 404 from LinkedIn's guest endpoint is a removed job and a closing signal; a 404 with a page is not (T467, amends D-653) |
 | D-793 | DECISIONS.md | The live text is read on Oracle HCM and Ashby pages too; Apple, ADP, UKG and Amazon readers are not built (T466) |
+| D-794 | DECISIONS.md | `last_hosts` leads go behind the last other lead of their tier AND judged group, not of the whole tier (T468, amends D-716) |
+| D-795 | DECISIONS.md | An ad that itself says it takes a starter turns the judge's above-level reading into `unclear`, in every reader (T475, amends D-566) |
 
 ---
 
@@ -38983,3 +38985,31 @@ A removed job and an id that never existed answer 404 with an EMPTY body. A path
 **Choice.** Readers for Oracle HCM and Ashby: about 3 wrong deliveries a week, from answers the probe already downloads. Each gives no text after a redirect or when the answer is another job's (all 13 live Oracle answers carried the `Id` asked for). The rest are not built.
 
 **Alternatives.** Leaving the text of a watched board's page to this check as well (refused by D-785).
+
+## D-794 — `last_hosts` leads go behind the last other lead of their tier AND judged group, not of the whole tier (T468, amends D-716)
+
+**Context.** D-716 puts a listed host's leads after every other lead of the tier. D-778 then ordered each tier by what the judge had read, but left D-716 alone, so a cleared Indeed lead waited behind leads read above level.
+
+**Choice.** `move_last` runs where it did, after the direct share, and works by judged group: a listed host's lead goes behind the last OTHER lead of its group. The order of all other leads is unchanged. The owner's ruling, that the sites
+which fill in batches come first, holds between leads of one group. With the hold off there is one group and the order is D-716's.
+
+**Measured** 2026-12-22, with the shipped ranker on a clone of the store and the verdicts of run 3096. The offline copy of the old order equals the ranker's own list, lead for lead. 134 cleared leads on a listed host wait; their median place goes from 2,112 to 734.
+No place moves in the first 100, 200 or 300: 564 cleared leads on other sites come before them. The first move is in the first 700 (30 leads). So this takes effect when those are delivered.
+
+**The page is not changed.** Its apply list holds no lead read above level, and its first 100 places already hold 94 cleared ones.
+
+**Alternatives.** Moving the listed hosts before the share runs (built first, then changed): the share then gives fewer places to unread direct leads, 5 instead of 26 of the first 100 in tier 1, against the owner's ruling in D-674.
+
+## D-795 — An ad that itself says it takes a starter turns the judge's above-level reading into `unclear`, in every reader (T475, amends D-566)
+
+**Context.** The level hold stands (D-566), but the judge reads some ads above level that say in so many words who they are for. "New Grad" titles from Nuro, TikTok, NVIDIA and ServiceNow were among the leads held.
+
+**Choice.** `FieldTier.asks_for_entry`: a plain entry marker in the title (D-786), or a body sentence with one of `entry_statements` in `leveling.yaml` ("0 to 4 years", "new college grad", "open to new graduates") and no exclusion or denial ("not open to new graduates"). `current_level_readings` applies it to
+every `no`, and the ranker, the slate cut, the run's lane split, the queue and the detail pane read levels only through it. The result is `unclear`, never `yes`: the judge did not clear the lead, so nothing may count it as cleared. Every other hold still applies, and the stored reading is
+not touched. It needs a target band of `entry`; an internship title is never released.
+
+**Measured** 2026-12-22 over all 6,356 postings whose latest reading is above level: 102 are released, 46 of them already ineligible. All 56 others were read by hand. 38 have a plain new-grad or junior title and 18 a sentence. One is doubtful (558166: "0-2 years" beside "2-4 years").
+In the queue 5 of 759 held leads go to the apply list: 1516822, 714152, 1400647, 1501123, 1314626. The other open ones were applied to, set aside, or have another hold.
+
+**Alternatives.** The ranker's `entry_body_markers` (refused: of 17 held leads they mark, most are not about the person hired, such as "Growth and Early Career" in a list of awards, or "see our Campus/New Grad openings"). A bar of one year (left to the judge: 51 held ads name one year somewhere, and many ask for it beside a
+master's or name it for one skill). Asking the judge again with a new prompt (refused: it re-reads every standing lead, for about 56 in 6,356).

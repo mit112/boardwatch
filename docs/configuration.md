@@ -138,7 +138,7 @@ success.
 | `gate.value_model_min_readings` | int, ≥ 1 | 1000 | Readings the judge must already hold under its current identity before the value model trains on them; below it there is no model, and the backlog keeps its existing order | next run |
 | `gate.backlog_value_order` | bool | `false` | Send the backlog by the value model's P(good): postings a judge ever read eligible first, then a random exploration share, then the rest by P(good); off, newest first | next run |
 | `gate.backlog_exploration_share` | float, 0–1 | 0.15 | Share of the backlog budget, after the ever-eligible postings, drawn at random as the value order's control; read only while `backlog_value_order` is on | next run |
-| `gate.seniority_hold` | bool | `false` | Hold a lead for review when the judge reads its body as above your target band; off, the reading is still recorded. On, the shortlist also takes jobs the judge already cleared first and above-band ones last, inside each rank tier | next run |
+| `gate.seniority_hold` | bool | `false` | Hold a lead for review when the judge reads its body as above your target band; off, the reading is still recorded. On, the shortlist also takes jobs the judge already cleared first and above-band ones last, inside each rank tier. An ad that itself says it takes a starter (a plain new-grad title, "0 to 4 years") is not held, for a target band of `entry` | next run |
 
 For example, `model = "codex:gpt-6.1-sol"` and `effort = "high"` use that model through
 Codex without an API key. Log in with `codex login` beforehand. This requires a Codex CLI
@@ -310,9 +310,10 @@ native_fill_hosts = ["linkedin.com"]
 # the row a reason: "needs an account on <host>". A host listed here must not also be in
 # auto_hosts or unresolved_hosts (that includes a subdomain of one), or the file is refused.
 account_wall_hosts = ["example.wd5.myworkdayjobs.com"]
-# Hosts whose leads go after every other lead in their rank tier, on the slate and on the queue
-# page: a board whose own form you can only fill one job at a time. Once a lead's link moves to the
-# employer's site, it is ranked like any other.
+# Hosts whose leads go last: after every other lead of their rank tier on the queue page, and on the
+# slate after every other lead of the tier that the judge read the same way. For a board whose own
+# form you can only fill one job at a time. Once a lead's link moves to the employer's site, it is
+# ranked like any other.
 last_hosts = ["jobs.example-board.com"]
 # JSON files of link checks: {"<posting_id>": {"company_status": "..."}}. On Windows, quote a path with
 # single quotes ('D:\boardwatch\link_checks.json'): inside double quotes a backslash starts an escape.

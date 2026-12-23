@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A job that says it takes a starter is no longer held as too senior (T475).** With a target band of `entry` and `gate.seniority_hold` on, a plain
+  new-grad or junior title, or a sentence such as "0 to 4 years of experience" or "New College Grad", overrules the judge's reading that the
+  job is above your level. The job then counts as "level unclear", in the shortlist and on the page. The phrases are `entry_statements` in
+  `leveling.yaml`.
 - **An Ashby board whose public API is off is read from its hosted page (T455).** Some employers turn the API off and keep the page; the board
   then answered 404 and read as dead with its jobs open. boardwatch now asks the page's own query, one request for the list and one for each
   new job. Ashby does not document it, so a failure there is a failed scan and closes nothing. A board neither side knows is still dead.
@@ -95,6 +99,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **A site in `last_hosts` comes last among equally good jobs, not last of all (T468).** A job the judge cleared on such a site now ranks
+  before jobs read as above your level. Between jobs of the same reading the listed site still comes last.
 - **The new Jobs page and Applied replace the Jobs and Applied screens described below (T456).** They are one job, or one application, at a
   time in the company's colour, at every width, with a new font shipped with the page. Parts of the Jobs page can be hidden in View, kept
   apart for a half and a full window. Senior roles, Set aside and the other kept-apart lists are in the More menu. Filtered out, Runs and

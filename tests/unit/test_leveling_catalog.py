@@ -222,6 +222,8 @@ def test_a_graduate_title_outside_the_field_cannot_reach_tier_zero(tmp_path: Pat
     "Requirements:\n0-2 years of professional experience.",
     "You bring 0\u20131 years of experience, internships count.",
     "0 to 2 years of experience with Python",
+    # What cancels an entry STATEMENT (T475) does not cancel a marker.
+    "0-2 years in business intelligence; a degree is not required.",
     "New grads are welcome to apply!",
     "This is an early-career role on a small team.",
     "Graduating class of 2027.",
@@ -278,11 +280,14 @@ def test_an_ad_that_says_it_takes_a_starter_asks_for_entry(
 
 @pytest.mark.parametrize(("title", "body"), [
     # Real sentences from ads the judge read above level (2026-12-22), none about the person hired.
-    ("Software Engineer", "one of 10 companies in the \"On the Rise: 0\u20134 Years in Business\" list"),
+    ("Software Engineer", "nationally recognized in the \"On the Rise: 0\u20134 Years in Business\" category"),
     ("Web Engineer", "gold badges in Growth and Early Career from Where You Work Matters"),
     ("Software Engineer", "still studying? please apply to our Campus/New Grad opportunities"),
     ("Founding Engineer", "this role is not intended for new graduates with no experience"),
     ("Engineer", "from new graduates to domain experts"),
+    ("Engineer", "This position is not open to new graduates."),
+    ("Engineer", "This role isn't open to new graduates"),
+    ("Engineer", "This role isn\u2019t open to new graduates"),
     ("Engineer", "Whether you're new graduates with ideas or not, apply"),
     ("Runtime Engineer", "Early Career - $120,000 - $250,000 + equity"),
     ("AI Research Engineer", "we are not currently looking for new grad folks"),
