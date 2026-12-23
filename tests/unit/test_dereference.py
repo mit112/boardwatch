@@ -593,7 +593,7 @@ def test_a_two_digit_workday_counter_is_dropped() -> None:
     )
 
 
-@pytest.mark.parametrize("ref", ["24-12", "R-083858", "JR104456-123"])
+@pytest.mark.parametrize("ref", ["24-12", "R-083858", "JR104456-123", "REQ2026-01"])
 def test_a_workday_ending_that_is_no_counter_is_kept(ref: str) -> None:
     key = requisition_key(_WD_COUNTED.format(site="External", ref=ref))
     assert key is not None

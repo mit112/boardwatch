@@ -112,8 +112,8 @@ not-found page an unknown id is redirected to.
 **An ordinary careers page is read for its own answer too (D-800).** Read by status alone, a page
 that says "this position has been filled" with a 200 was `alive` and cleared earned strikes. Of 867
 pages behind the standing leads (2026-12-23), the four rules in `verdict_for_job_page` and
-`verdict_for_moved_page` found 45 dead that the status alone served; a browser opened 44 of them
-and showed none as an open job. A page that carries `JobPosting` data is open whatever its words
+`verdict_for_moved_page` found 44 dead that the status alone served; a browser showed none of them
+as an open job. A page that carries `JobPosting` data is open whatever its words
 are: 22 open pages held a "has been filled" line in their template. Phenom sites hold it with no
 data in the raw page, so their words are never read; they answer a closed job 410.
 
@@ -886,8 +886,9 @@ def verdict_for_marked_page(
 
 
 _JOB = r"(?:job|position|posting|role|requisition|opening|vacancy|opportunity|listing)"
-# A line that OPENS with the statement. "We accept applications until the position is filled" is an
-# open ad's sentence, and it is the reason the match may not start in the middle of a line.
+# A line that OPENS with the statement, and a statement that ENDS there. "We accept applications
+# until the position is filled" is an open ad's sentence, and so is "This position is not open to
+# candidates requiring sponsorship".
 _SAYS_CLOSED = re.compile(
     rf"""(?imx)^\W*
     (?:(?:we\s+are|we.re)?\s*(?:sorry|unfortunately)\b[\s,.!:;\u2026-]*(?:but\s+)?)?
@@ -897,7 +898,9 @@ _SAYS_CLOSED = re.compile(
       (?:no\s+longer\s+(?:available|open|active|accepting|posted)|not\s+(?:currently\s+)?
          (?:available|open|accepting)|unavailable|filled|closed|expired|removed|inactive)
     | (?:we\s+are\s+|we.re\s+)?no\s+longer\s+accepting\s+applications
-    )\b"""
+    )\b
+    (?=\s*(?:$|[.!,;:\u2026\u2013\u2014-]|(?:applications|and|or|please|any\s?more|anymore)\b
+        |at\s+(?:this|the)\s+(?:time|moment)\b))"""
 )
 _NOT_FOUND_PATH = re.compile(
     r"(?i)(?:^|[/_-])(?:job|page|posting|position)?[-_]?not[-_]?(?:found|available)(?:$|[/._-])"
@@ -907,7 +910,7 @@ _NOT_FOUND_QUERY = re.compile(r"(?i)(?:^|&)(?:error=true|errortype=404|\w+=job_n
 _JOB_DATA = re.compile(rb"""["']JobPosting["']|schema\.org/JobPosting""")
 # On a Phenom page the closed sentence is in the template of every job, open ones included.
 _PHENOM = b"phApp"
-_ID_TOKEN = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d{4,}", re.IGNORECASE)
+_ID_TOKEN = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d+")
 
 
 def _bare(host: str | None) -> str:
@@ -921,8 +924,8 @@ def _sent_up(asked_url: str, final_url: str) -> bool:
     was, now = asked.path.rstrip("/").lower(), final.path.rstrip("/").lower()
     if _bare(asked.hostname) != _bare(final.hostname) or not was.startswith(now + "/"):
         return False
-    rest = f"{final.query}#{final.fragment}".lower()
-    return not any(token.lower() in rest for token in _ID_TOKEN.findall(asked_url))
+    kept = _ID_TOKEN.findall(f"{final.query}#{final.fragment}".lower())
+    return not set(kept) & set(_ID_TOKEN.findall(f"{asked.path}?{asked.query}".lower()))
 
 
 def verdict_for_job_page(

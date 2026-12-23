@@ -13,6 +13,19 @@ _REMOTE = re.compile(r"\bremote\b")
 _NOT_A_CITY = US_COUNTRY_SEGMENTS | US_STATE_ABBREVS | {"remote", ""}
 
 
+# A city inside a longer name is another city: "Kansas City" is not "North Kansas City", "York" is
+# not "New York", and "Palm Beach" is not "Palm Beach Gardens".
+_NOT_AFTER = "".join(
+    rf"(?<!\b{word} )" for word in (
+        "north", "south", "east", "west", "new", "old", "upper", "lower", "fort", "port", "lake",
+        "mount", "saint", "st", "san", "santa", "el", "los", "las", "little", "grand",
+    )
+)
+_NOT_BEFORE = (
+    r"(?! (?:park|gardens|beach|heights|hills|springs|falls|village|valley|grove|shores|harbor)\b)"
+)
+
+
 def _segments(location: str) -> list[str]:
     return [segment.strip() for segment in canonical_location(location).split(",")]
 
@@ -45,7 +58,7 @@ def shares_city(lane_locations: object, board_locations: object) -> bool:
         if city in _NOT_A_CITY or (len(segments) == 1 and city in US_STATE_NAMES):
             continue
         state = segments[1] if len(segments) > 1 and segments[1] in US_STATE_ABBREVS else None
-        pattern = re.compile(rf"\b{re.escape(_words(city))}\b")
+        pattern = re.compile(rf"{_NOT_AFTER}\b{re.escape(_words(city))}\b{_NOT_BEFORE}")
         if not _words(city):
             continue
         for other in board:

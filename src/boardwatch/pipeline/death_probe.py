@@ -786,8 +786,12 @@ def sweep_unwatched_deaths(
     )
     # The page asked about is the employer's when one is recorded, so an Indeed ad is asked by key
     # only while the ad itself is the page the user would open.
+    # `is_not(None)` first: a row with no URL must read False here and not NULL, or its negation
+    # drops the row from the URL path's counts.
     on_indeed_page = and_(
-        _on_hosts(AD_PAGE_HOSTS), func.coalesce(verified_application_url(), "") == ""
+        postings.c.url.is_not(None),
+        _on_hosts(AD_PAGE_HOSTS),
+        func.coalesce(verified_application_url(), "") == "",
     )
     past_due = and_(
         postings.c.status == "open",
@@ -1111,6 +1115,7 @@ def sweep_unwatched_deaths(
             tally.seconds += monotonic() - started
             for row in batch:
                 tally.asked += 1
+                guard_attempted += 1 if row.guarded else 0
                 settle(row, answers[int(row.id)], tally)
 
     asked_rows = {int(row.id): row for row in candidates}
