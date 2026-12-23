@@ -262,6 +262,9 @@ def test_the_report_changes_no_other_funnel_key(
     `tenant_assumptions` key may differ; every other key is byte-identical once the per-run
     clocks, the store's file size (T317: the WAL moves with checkpoint timing) and the two runs'
     own temp roots are set aside."""
+    # The day folder is named from the clock, so two runs either side of midnight UTC would differ.
+    now = utcnow()
+    monkeypatch.setattr(runner_mod, "utcnow", lambda: now)
     volatile = {
         "started_at", "finished_at", "stage_durations", "section_timings", "store_size",
         "tenant_assumptions",
