@@ -56,8 +56,8 @@
   `head`/`tail` (SIGPIPE gives a false negative — observed live giving a false `EXIT=0`), end a
   backgrounded gate with `exit $ec`. `All checks passed!` is the *lint* step and appears while pytest is
   still running; only `GATE_EXIT` and the pytest summary are the verdict.
-- **A push run is 9 CI jobs, not 12** (D-151). Windows is off the per-push path: scheduled and
-  `workflow_dispatch` runs get all three OSes, a push gets ubuntu + macOS, a PR ubuntu only. Any "all
+- **A push run has Ubuntu jobs only** (D-151, D-788). macOS and Windows are off the per-push path: only scheduled
+  and `workflow_dispatch` runs get all three OSes. Any "all
   twelve green" claim in this program — including the Gate A one below — describes a *scheduled* run.
 - **A contended gate produces FALSE failures, not merely slow ones.** Running `make check` beside a live
   subagent turned a green `main` **red** on three filesystem-timing-sensitive tests. A gate that ran under
@@ -76,8 +76,8 @@
   occasions in one session.
 - **Re-check an agent's branch for late commits before gating.** A fix agent reported 10 commits after 9 had
   been merged; the gate was killed at 42% and restarted because the tree being gated was not the tree meant.
-- **After appending to `DECISIONS.md`/`METRICS.md`, add the index row and run `make reindex`** — line numbers
-  drift on any edit above a heading, and `make check` fails on a stale index (D-109).
+- **After appending to `DECISIONS.md`/`METRICS.md`, add the index row** — `make check` fails on an entry
+  with no row (D-109). Rows hold no line numbers, and `make reindex` is gone (D-789).
 - **The per-task fast-check set must include `test_store.py` and `test_schema_head.py`** for anything touching
   `tables.py`, a migration or the Alembic head (D-099). A new migration must bump the pinned head explicitly.
 - **A violating fixture is assembled at runtime so the literal never exists on disk** (D-115, D-117) — for the
@@ -1287,7 +1287,7 @@ green scheduled nightly.
 ## Windows and the lock reclaim window
 
 **Windows is best-effort (D-212)** — in the nightly, out of the pyproject classifiers, caveated in README. A
-`nightly-watch` job files a "Nightly CI is failing" issue on a failed scheduled run and closes it on recovery
+`nightly-watch` job files a "Nightly CI is failing" issue on a scheduled run with a failed or never-started job and closes it on recovery
 — **#95 is OPEN now** (the two CI flakes above); it will auto-close on the next green scheduled run.
 
 **The stale-lock race is FIXED at the root; all four `xfail` markers are gone on `main`** (D-224/227).
@@ -3904,8 +3904,8 @@ tree for the old literal — known sites include the catalog pattern total and s
 the abstain report, the funnel artifact, the eligibility CLI's "N rules · N never fired" string,
 and **`tests/unit/test_run_funnel.py`, which is NOT the `tests/pipeline/test_run_funnel_artifact.py`
 beside it**. (13) `git add -A`. (14) `make check`, real exit code, one gate at a time, never piped
-through `head`/`tail`. (15) Append the decision AND its index row, then `make reindex` and
-`index-check`. (16) Decide the drain in writing.
+through `head`/`tail`. (15) Append the decision AND its index row, then
+`make index-check`. (16) Decide the drain in writing.
 
 ## Moved out of STATE on 2026-09-22b — the 2026-09-22 rulings block, whole. Every one of its four
 ## rulings is now discharged: T149 SHIPPED (D-540), T150 SHIPPED, T92 SHIPPED (D-542), T101 REFUSED

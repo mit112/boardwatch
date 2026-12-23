@@ -80,9 +80,9 @@ python -m tools.decisions --log metrics --find gate
 ```
 
 Titles are truncated at 160 chars; `--full` opts out. Exit 1 means no match, 2 means the log could not be
-read. Falling back to the index by hand still works: find the row, then `sed -n '<start>,<end>p'`. Line
-numbers drift on any edit above a heading, so confirm one with `grep -n` before trusting it. **After appending an entry, add its index row and run `make reindex`**; `make check`
-fails on a stale index (D-109). Cross-references are by number (`D-028`), never by file, so they resolve
+read. The index rows hold no line numbers; the lookup finds the heading each time (D-789). By hand:
+`grep -n '^## D-151' docs/program/DECISIONS*.md`. **After appending an entry, add its index row**; `make check`
+fails on an entry with no row and on a row with no entry (D-109). Cross-references are by number (`D-028`), never by file, so they resolve
 across the split.
 
 `.agent/` and `.superpowers/` are gitignored working material — useful context, **not** a source of truth

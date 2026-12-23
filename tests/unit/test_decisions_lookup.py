@@ -1,4 +1,4 @@
-"""`python -m tools.decisions` must read the same rows the reindex gate keeps true (D-109).
+"""`python -m tools.decisions` must read the same rows `make index-check` keeps true (D-109).
 
 Finding one decision should cost the matching rows and one range, never the ~28.6k-token index.
 The load-bearing property is that a lookup sees *only* the authoritative index block: a fenced
@@ -23,10 +23,10 @@ DECISIONS_LIVE = "\n".join(
     [
         "# DECISIONS",  # 1
         "",  # 2
-        "| # | File | Line | Decision |",  # 3
-        "|---|---|---|---|",  # 4
-        "| D-001 | DECISIONS-ARCHIVE.md | 3 | An archived one |",  # 5
-        "| D-002 | DECISIONS.md | 10 | A live one about **windows** and CI |",  # 6
+        "| # | File | Decision |",  # 3
+        "|---|---|---|",  # 4
+        "| D-001 | DECISIONS-ARCHIVE.md | An archived one |",  # 5
+        "| D-002 | DECISIONS.md | A live one about **windows** and CI |",  # 6
         "",  # 7
         "---",  # 8
         "",  # 9
@@ -38,7 +38,7 @@ DECISIONS_LIVE = "\n".join(
         "## D-003 — Shows the index format",  # 15
         "",  # 16
         "```",  # 17
-        "| D-042 | DECISIONS.md | 999 | An example row inside a fence |",  # 18
+        "| D-042 | DECISIONS.md | An example row inside a fence |",  # 18
         "```",  # 19
         "",  # 20
         "trailing prose",  # 21
@@ -59,8 +59,8 @@ def test_rows_are_exactly_the_index_block() -> None:
     rows = _rows(DECISIONS_SPEC, DECISIONS_LIVE)
 
     assert rows == [
-        ("D-001", "DECISIONS-ARCHIVE.md", 3, "An archived one"),
-        ("D-002", "DECISIONS.md", 10, "A live one about **windows** and CI"),
+        ("D-001", "DECISIONS-ARCHIVE.md", "An archived one"),
+        ("D-002", "DECISIONS.md", "A live one about **windows** and CI"),
     ]
 
 
@@ -108,6 +108,33 @@ def test_show_prints_the_entry_and_find_prints_a_sed_range(
     out = capsys.readouterr().out
     assert "D-002" in out
     assert "sed -n '10,14p' docs/program/DECISIONS.md" in out
+
+
+def test_the_range_follows_the_heading_when_an_edit_above_moves_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D-789: no index row changes, and the lookup still names the entry's own lines."""
+    _seed(tmp_path)
+    monkeypatch.setattr("tools.decisions.__main__.DOCS", tmp_path)
+    log = tmp_path / "DECISIONS.md"
+    moved = DECISIONS_LIVE.replace("---\n\n", "---\n\nTwo more\nlines\n\n", 1)
+    log.write_text(moved, encoding="utf-8")
+
+    assert main(["--show", "D-002"]) == 0
+    out = capsys.readouterr().out
+    assert "# DECISIONS.md:13-17" in out
+    assert "First body line." in out and "D-003" not in out
+
+
+def test_a_row_whose_heading_is_missing_is_an_error_not_a_wrong_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(tmp_path)
+    monkeypatch.setattr("tools.decisions.__main__.DOCS", tmp_path)
+    (tmp_path / "DECISIONS-ARCHIVE.md").write_text("# ARCHIVE\n", encoding="utf-8")
+
+    assert main(["--show", "D-001"]) == 2
+    assert main(["--find", "D-001"]) == 2
 
 
 def test_a_fenced_key_cannot_be_shown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
