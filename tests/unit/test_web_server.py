@@ -100,6 +100,7 @@ from boardwatch.store.tables import (
     posting_form_questions,
     posting_versions,
     postings,
+    profile,
     runs,
 )
 from boardwatch.tailor.load import scaffold_template
@@ -4936,6 +4937,7 @@ def test_the_jobs_of_the_last_three_days_open_the_page(live: Live, engine: Engin
         week, _ = _deliver(conn, "week")
         plain, _ = _deliver(conn, "plain")
         late, _ = _deliver(conn, "late", title="Software Engineer, New Grad")
+        conn.execute(update(profile).values(target_seniority_band="entry"))
         _found(conn, grad, 60)
         _found(conn, week, 4)
         _found(conn, plain, 2)
