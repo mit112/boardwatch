@@ -448,3 +448,14 @@ def test_a_part_of_the_search_left_out_is_named_in_both_renderings() -> None:
     markdown = funnel_to_markdown(funnel)
     assert markdown.count("not attempted: `unsupported_country:ATA`") == 1
     assert "not attemptable:" not in markdown
+
+
+def test_the_skips_are_carried_by_cause_and_a_lane_that_does_not_split_them_says_so() -> None:
+    """T492: the split adds a key and moves no count."""
+    from dataclasses import replace
+
+    split = replace(_report("hiringcafe", "not_attemptable"), skipped={"no_readable_board": 1})
+    lanes = funnel_to_dict(_funnel((split, _report("ran", "not_attemptable"))))["lanes"]
+    assert isinstance(lanes, list)
+    assert [lane["skipped"] for lane in lanes] == [{"no_readable_board": 1}, {}]
+    assert [lane["counts"]["not_attemptable"] for lane in lanes] == [1, 1]

@@ -2028,6 +2028,7 @@ def test_a_clean_run_escalates_nothing(env: Path, tmp_path: Path, monkeypatch: p
         ("check_liveness_blind", "liveness-blindness check not run"),
         ("check_corpus_regression", "corpus-regression check not run"),
         ("check_apply_lane_drought", "apply-lane-drought check not run"),
+        ("lanes_that_kept_none", "lane-kept-none check not run"),
     ],
 )
 def test_a_crashed_detector_is_recorded_DURABLY(

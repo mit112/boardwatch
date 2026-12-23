@@ -266,6 +266,21 @@ def hit(source: str, index: int, seq: int) -> dict[str, Any]:
     }
 
 
+def clickthrough(one_hit: dict[str, Any], posting_id: str) -> dict[str, Any]:
+    """`one_hit` in the shape the site has served since 2026-12-11 (read 2026-12-23, D-798).
+
+    122 of 123 hits carried an `apply_url` of `/applyclick/0/<16 characters>`, a click-through on the
+    site itself, and `apply_host` naming the employer's host; the other was the site's own pinned
+    ad. `source` and `board_token` are unchanged and `objectID` is `{source}___{board_token}___{id}`,
+    with the board's own posting id last.
+    """
+    return dict(
+        one_hit,
+        apply_url="/applyclick/0/a1b2c3d4e5f6g7h8",
+        objectID=f"{one_hit['source']}___{one_hit['board_token']}___{posting_id}",
+    )
+
+
 def search_hits() -> list[dict[str, Any]]:
     """All 160 hits: each source's recorded count, spread four to a board token."""
     hits: list[dict[str, Any]] = []

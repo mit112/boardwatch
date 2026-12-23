@@ -71,8 +71,8 @@ typical sample passes. Splitting on `___` mis-attributes 36 of 160 (22.5%) in th
 `taleo_careersection` separates with single underscores, `fountain`'s `board_token` itself
 contains `___`, and `saashr` differs in case from its own `board_token`. `source` and
 `board_token` are explicit top-level keys and non-blank on all 160. This module reads those and
-uses `objectID` opaquely -- as the fallback posting id and as the per-facet paging key, never
-split.
+never splits `objectID`. It removes the exact prefix those two keys spell, and only for the three
+sources in `_POSTING_URLS`; everywhere else the key stays opaque.
 
 **THE SSR PAYLOAD IS DISCOVERY-ONLY. IT IS NEVER THE FROZEN JD.** There is no `description`
 field in a hit. What there is is `v5_processed_job_data.requirements_summary` and
@@ -85,7 +85,8 @@ weakening it. What the hit is used for is identity, company, location and `apply
 nothing else.
 
 SO WHERE DOES A BODY COME FROM. From the EMPLOYER's own board, and only where this repo can
-already read one. `hit_identity` dereferences `apply_url`; when it names a greenhouse, lever,
+already read one. `hit_identity` reads which board that is, off `apply_url` or, since the site put
+its own click-through there (D-798), off the hit's own fields; when it is a greenhouse, lever,
 ashby or workable posting, that company's board is fetched ONCE and every body arrives inline
 with the listing, and the postings handed on are the provider's own -- byte-identical to what
 the scan stage produces, which is what makes the convergence through
@@ -145,6 +146,22 @@ LANE_NAME = "hiringcafe"
 # The provider a hit is keyed under when its `apply_url` names no board this repo can parse --
 # which is 95% of them, and is the point of the lane.
 LANE_PROVIDER = "hiringcafe"
+
+# How an employer's own posting URL is spelled for each `source` whose hits carry the board's own
+# posting id at the end of `objectID` (D-798). Since 2026-12-11 every `apply_url` is a click-through
+# on this site (`/applyclick/0/<token>`), which names no board and is never requested, while
+# `source`, `board_token` and `objectID` still say which job on which board the hit is. Measured
+# 2026-12-23 on one answer: 40 of the 41 such hits at employers the store holds are a stored posting
+# under exactly this id. The provider's own URL goes through `parse_posting_target`, so one rule
+# still decides what a slug and a reference are.
+#
+# `workable` is absent on evidence: its hits carry a UUID, and a Workable job is keyed on its
+# shortcode, which the hit does not state.
+_POSTING_URLS = {
+    "ashby": "https://jobs.ashbyhq.com/{token}/{ref}",
+    "grnhse": "https://boards.greenhouse.io/{token}/jobs/{ref}",
+    "lever": "https://jobs.lever.co/{token}/{ref}",
+}
 
 # `hiring.cafe` 308-redirects to `hiringcafe.com`; the canonical host moved since the design
 # was written. Recorded so a future reader does not "correct" it back -- the 2026-08-31 probe
@@ -315,24 +332,38 @@ def hit_identity(hit: dict[str, Any]) -> HitIdentity:
     aggregator's copy converges through `UNIQUE(company_id, provider_posting_id)` instead of
     duplicating. Both dereference failures are ordinary here -- 95% of hits sit on an ATS this
     repo has no adapter for, which is the reach the lane was built for, not an error.
+
+    The hit's own fields come second and name the same job (`_POSTING_URLS`). Neither is trusted
+    with a posting: the board is asked, and a job it does not list is not stored.
     """
-    apply_url = _text(hit.get("apply_url"))
-    if apply_url:
-        try:
-            target = parse_posting_target(apply_url)
-        except (UnknownBoardURL, UnresolvablePostingURL):
-            pass
-        else:
-            return HitIdentity(target.provider, target.slug, target.posting_ref)
     source = _text(hit.get("source"))
     board_token = _text(hit.get("board_token"))
     object_id = _text(hit.get("objectID"))
+    for url in (_text(hit.get("apply_url")), _posting_url(source, board_token, object_id)):
+        try:
+            target = parse_posting_target(url)
+        except (UnknownBoardURL, UnresolvablePostingURL):
+            continue
+        return HitIdentity(target.provider, target.slug, target.posting_ref)
     if not (source and board_token and object_id):
         raise UnidentifiableHit(
             "hit is missing source / board_token / objectID, all of which the contract "
             f"records as non-blank on every sampled hit: {object_id or hit.get('id')!r}"
         )
     return HitIdentity(LANE_PROVIDER, f"{source}:{board_token}", object_id)
+
+
+def _posting_url(source: str, board_token: str, object_id: str) -> str:
+    """The employer's own posting URL, spelled from the hit's fields, or "" when they spell none."""
+    template = _POSTING_URLS.get(source)
+    prefix = f"{source}___{board_token}___"
+    if template is None or not board_token or not object_id.startswith(prefix):
+        return ""
+    # `replace`: JSON may hold half a surrogate pair, and one such row must not cost the lane.
+    return template.format(
+        token=quote(board_token, safe="", errors="replace"),
+        ref=quote(object_id.removeprefix(prefix), safe="", errors="replace"),
+    )
 
 
 def company_name(hit: dict[str, Any]) -> str:
@@ -482,7 +513,7 @@ class HiringCafeLane:
                 # perfectly healthy. Support is a property of the provider, not of the run, so it
                 # is settled before anything rationed is spent.
                 for _ in company_hits.hits:
-                    tally.record("not_attemptable")
+                    tally.skip("no_readable_board")
                 continue
             if not admits(provider, slug):
                 # Nothing is tallied for a refused company: no request was attempted, and an
@@ -495,7 +526,7 @@ class HiringCafeLane:
                 # is closed and `not_attemptable` is its only member meaning "seen and NOT
                 # fetched". A silent drop is what the catalog exists to prevent.
                 for _ in company_hits.hits:
-                    tally.record("not_attemptable")
+                    tally.skip("budget_spent")
                 continue
             # ONE request buys every body at this company, so the budget is charged per
             # COMPANY here where the LinkedIn lane charges it per posting. Same unit in both --
@@ -792,10 +823,10 @@ def _group_by_company(
         try:
             identity = hit_identity(hit)
         except UnidentifiableHit:
-            tally.record("not_attemptable")
+            tally.skip("no_identity")
             continue
         if not _title(hit):
-            tally.record("not_attemptable")
+            tally.skip("no_title")
             continue
         key = (identity.provider, identity.slug, identity.posting_id)
         if key in seen:
@@ -814,7 +845,7 @@ def _group_by_company(
             # because the index holds duplicate listings. Two hits from different `source`s can
             # also dereference to one greenhouse posting through `apply_url`, landing in the
             # same group by design -- that convergence is the point of the dereference step.
-            tally.record("not_attemptable")
+            tally.skip("duplicate")
             continue
         seen.add(key)
         group = grouped.setdefault((identity.provider, identity.slug), _CompanyHits(url, []))

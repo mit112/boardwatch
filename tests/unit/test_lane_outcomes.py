@@ -49,6 +49,25 @@ def test_every_outcome_carries_a_counter_even_at_zero():
     assert tally.counts["fetch_refused"] == 0
 
 
+def test_a_skip_is_one_not_attemptable_and_its_cause():
+    tally = AcquisitionTally()
+    assert tally.skipped == {}
+    tally.record("not_attemptable")  # a lane that does not tell its causes apart
+    assert tally.skipped == {}
+    tally.skip("duplicate")
+    assert tally.counts["not_attemptable"] == 2
+    assert tally.skipped == {
+        "no_identity": 0, "no_title": 0, "duplicate": 1, "no_readable_board": 0, "budget_spent": 0,
+    }
+
+
+def test_an_out_of_catalog_skip_cause_raises_and_counts_nothing():
+    tally = AcquisitionTally()
+    with pytest.raises(UnknownAcquisitionOutcome):
+        tally.skip("bored")
+    assert tally.attempted == 0
+
+
 def test_counts_is_a_copy_so_a_reader_cannot_mutate_the_tally():
     tally = AcquisitionTally()
     snapshot = tally.counts

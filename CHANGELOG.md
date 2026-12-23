@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A source that finds jobs and keeps none is in the morning report (T492).** The alert covers every lane, from 50 jobs found, and says where the jobs
+  went. The run's funnel also counts hiring.cafe's skipped jobs by cause, as `lanes[].skipped`.
+- **The hiring.cafe lane works again (T492).** Since 2026-12-11 the site links to its own click-through and not to the employer, and the lane kept nothing.
+  It now reads the employer's board and job from the other fields of the answer, for Ashby, Greenhouse and Lever.
 - **A master's degree counts toward the years when the ad accepts a combination (T483).** For "3 years of experience, or an equivalent combination of
   education and experience", a master's counts as two years beside a bachelor's bar. A job whose bar is then reached is "uncertain" and no longer rejected; "5
   years, or an equivalent combination" still rejects a person with one year. The number is `combination_years` in `rules.yaml`.
