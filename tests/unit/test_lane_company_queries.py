@@ -479,3 +479,17 @@ def test_posting_slugs_reads_past_one_chunk_of_ids(engine: Engine):
     wanted = [f"id{n:05d}" for n in range(ID_CHUNK_SIZE + 5)] + ["late"]
     with engine.connect() as conn:
         assert posting_slugs(conn, provider="linkedin", posting_ids=wanted) == {"late": "acme"}
+
+
+@pytest.mark.parametrize("unusable", ["", "   ", "\u21b3"])
+def test_a_name_with_no_letter_or_digit_is_never_stored(engine: Engine, unusable: str) -> None:
+    with engine.begin() as conn:
+        upsert_lane_company(conn, provider="greenhouse", slug="acme%20labs", name=unusable)
+    assert _row(engine, provider="greenhouse", slug="acme%20labs").name == "acme labs"
+
+
+def test_a_composite_slug_is_labelled_by_its_provider(engine: Engine) -> None:
+    slug = "acme.wd1.myworkdayjobs.com/acme/External"
+    with engine.begin() as conn:
+        upsert_lane_company(conn, provider="workday", slug=slug, name="")
+    assert _row(engine, provider="workday", slug=slug).name == "acme"

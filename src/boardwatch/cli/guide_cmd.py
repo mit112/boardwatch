@@ -454,13 +454,19 @@ misspelt one becomes a board that fails every scan.""",
     ),
     "companies remove": Entry(("writes store",), "Stops watching one board. Its postings stay."),
     "companies names": Entry(
-        ("reads store", "writes store"),
-        """Repairs company rows named after their SLUG rather than their employer. Reports by
-default; `--apply` writes. `companies.name` is what `normalize_company` reads, so a board named
-`careers.acme.test` cannot group with the same employer's other board however identical the
-postings are. A row whose employer name is not derivable from its slug is LEFT ALONE and listed —
-a wrong employer name merges two companies' postings. Run `identities backfill` afterwards: every
-stored identity is keyed on the old name until it does.""",
+        ("reads store", "writes store", "network"),
+        """Repairs company rows with no name, or named after their SLUG rather than their employer.
+Reports by default; `--apply` writes and rebuilds those companies' posting identities.
+`companies.name` is what `normalize_company` reads, so a board named `careers.acme.test` cannot
+group with the same employer's other board however identical the postings are. `--ask-boards`
+(network) prefers the name each board states. A slug-named row with no better name is LEFT ALONE
+and listed — a wrong employer name merges two companies' postings. A nameless row gets a label
+from its slug.""",
+    ),
+    "companies rename": Entry(
+        ("writes store",),
+        """Sets one board's employer name by hand (`companies rename provider:slug "Name"`), for a
+board whose name no rule can find, and rebuilds that company's posting identities.""",
     ),
     "companies list": Entry(
         ("reads store",),

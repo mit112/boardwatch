@@ -13,7 +13,7 @@ import yaml
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
-from sqlalchemy import Row, inspect
+from sqlalchemy import Connection, Row, inspect
 from sqlalchemy import select as sql_select
 
 from boardwatch.cli._json_out import emit_json, narrative
@@ -22,6 +22,7 @@ from boardwatch.core.board_urls import UnknownBoardURL, parse_board_target
 from boardwatch.core.clock import utcnow
 from boardwatch.core.normalize import normalize_company
 from boardwatch.core.politeness import Fetcher, FetchFailure
+from boardwatch.core.posting_identity import compute_identities
 from boardwatch.core.settings import Settings, load_settings
 from boardwatch.lanes.admission import CompanyBudget
 from boardwatch.lanes.common_crawl import (
@@ -31,6 +32,7 @@ from boardwatch.lanes.common_crawl import (
     HttpCrawlSource,
     ProbeResult,
     crawl_header,
+    employer_name,
     enumerate_slugs,
     probe_candidates,
 )
@@ -55,13 +57,21 @@ from boardwatch.lanes.grnh_seeds import candidate_document as grnh_candidate_doc
 from boardwatch.lanes.grnh_seeds import resolve as grnh_resolve
 from boardwatch.lanes.grnh_seeds import without_known as grnh_without_known
 from boardwatch.providers.base import BoardHealth, Provider
-from boardwatch.providers.registry import PROVIDER_NAMES, build_providers, derive_employer_name
+from boardwatch.providers.registry import (
+    PROVIDER_NAMES,
+    build_providers,
+    derive_employer_name,
+    has_name,
+    slug_label,
+)
 from boardwatch.providers.workday import FacetBucket, FacetUnavailable, read_facet_catalog
 from boardwatch.rank.role_taxonomy import RoleTaxonomyError, load_role_taxonomy
 from boardwatch.rank.title_band import TitleBandReader, profile_target_band, title_band_reader
 from boardwatch.registry.loader import catalog_board, load_catalog, search_registry
 from boardwatch.registry.validate import CatalogError, CompanyEntry, validate_entries
 from boardwatch.scan.coordinator import default_providers
+from boardwatch.store.db import write_connection
+from boardwatch.store.identity_queries import load_identity_inputs, write_identities
 from boardwatch.store.queries import (
     companies_named_by_slug,
     company_exists,
@@ -69,6 +79,7 @@ from boardwatch.store.queries import (
     list_watches,
     set_company_name,
     stored_slug,
+    unnamed_companies,
     unwatch,
     unwatched_scannable_companies,
     upsert_watch,
@@ -234,8 +245,8 @@ def add(
         console.print(f"Watching {provider}:{watched}.")
     if employer_name is not None and stored_name != name:
         # `companies.name` is a component of the `cross_host` identity, so renaming a stored row
-        # stales its identity rows; that is `companies names` and `identities backfill`'s path,
-        # never a side effect of watching a board.
+        # stales its identity rows; that is `companies rename`'s path, never a side effect of
+        # watching a board.
         console.print(
             f"[yellow]note:[/yellow] {provider}:{watched} is already stored under the name "
             f"'{escape(stored_name)}'; --name names a new board only, so it was kept."
@@ -260,14 +271,24 @@ def remove(ctx: typer.Context, target: str) -> None:
     console.print(f"Unwatched {provider}:{stored}." if changed else "No such watch.")
 
 
+def _rebuild_identities(conn: Connection, company_id: int) -> None:
+    """`companies.name` is part of the `cross_host` identity, so a rename re-keys its company."""
+    now = utcnow()
+    for row in load_identity_inputs(conn, company_id=company_id):
+        write_identities(conn, row.posting_id, compute_identities(row), now=now)
+
+
 @companies_app.command("names")
 def names(
     ctx: typer.Context,
     apply_: bool = typer.Option(
         False, "--apply", help="Actually rewrite the names. Without it this only reports."
     ),
+    ask_boards: bool = typer.Option(
+        False, "--ask-boards", help="Ask each listed board for its stated name (network)."
+    ),
 ) -> None:
-    """Repair company rows named after their SLUG rather than their employer.
+    """Repair company rows with no name, or named after their SLUG rather than their employer.
 
     WHY THIS EXISTS. `companies.name` is the input to `normalize_company`, which is a component
     of the `cross_host` posting identity. A board the bundled registry does not know used to be
@@ -275,83 +296,112 @@ def names(
     and a Workday board `acme.wd1.myworkdayjobs.com/acme/Acme_External_Site`. Two rows naming
     ONE employer therefore normalized to two different strings and could not group at all — and
     the moment a truncated board's coverage rises, the same requisition genuinely exists under
-    both, because the two boards have disjoint provider id spaces.
+    both, because the two boards have disjoint provider id spaces. A row with NO name is worse:
+    every nameless employer shares one identity key.
 
-    WHAT IT WILL NOT DO. A row whose employer name is not derivable from its slug is LEFT ALONE
-    and listed as such. A wrong employer name merges two different companies' postings, which is
-    far worse than a duplicate, so nothing here guesses. Rows named by the registry or by a lane
-    are not touched at all: they are already employer names, and `upsert_lane_company` records
-    that overwriting one is unrecoverable.
+    WHAT IT WILL NOT DO. A slug-named row whose employer name is neither derivable from its slug
+    nor (with `--ask-boards`) stated by its board is LEFT ALONE and listed as such. A wrong
+    employer name merges two different companies' postings, which is far worse than a duplicate,
+    so nothing here guesses. A nameless row has nothing to lose and gets a label from its slug.
+    Rows named by the registry or by a lane are not touched at all: they are already employer
+    names, and `upsert_lane_company` records that overwriting one is unrecoverable.
 
-    AFTER --apply, RUN `boardwatch identities backfill`. Every identity row written under an old
-    name is stale the instant the name changes; the backfill is the drain, and `identities
-    verify` is what reports the gap until it runs.
+    --apply also rebuilds the renamed companies' posting identities.
 
     Reports by default. Safe to re-run: a row already carrying its derived name plans no write.
     """
     # The slug-named rows are T74.
     app_ctx = build_context(ctx.obj)
     with app_ctx.engine.connect() as conn:
-        rows = companies_named_by_slug(conn)
-    planned = [
-        (row, derive_employer_name(row.provider, row.slug))
-        for row in rows
-    ]
-    # CASEFOLDED, and that is the whole guard on this command's own promise above that a row
-    # already carrying an employer name is not touched. `companies_named_by_slug` matches
-    # `name == slug` case-INSENSITIVELY, so a registry row whose catalog name differs from its
-    # slug only in capitalisation (`OpenAI`/`openai`, `SpaceX`/`spacex`, `AbbVie`/`abbvie`) is
-    # in the population — and `derive_employer_name` cannot re-capitalise, so an exact `!=`
-    # planned to REWRITE 100 correct names down to their lowercase slug. `companies.name`
-    # reaches the delivered artifact and the résumé filename, so that is a visible regression,
-    # not a cosmetic one. Differing only by case means the name is already the employer's.
-    changing = [
-        (row, derived)
-        for row, derived in planned
-        if derived and derived.casefold() != row.name.casefold()
-    ]
-    undecidable = [row for row, derived in planned if derived is None]
-    unchanged = len(planned) - len(changing) - len(undecidable)
+        by_id = {row.id: row for row in (*companies_named_by_slug(conn), *unnamed_companies(conn))}
+    rows = [by_id[company_id] for company_id in sorted(by_id)]
+    fetcher = Fetcher(app_ctx.settings) if ask_boards else None
+    planned: list[tuple[Row[Any], str | None, bool]] = []
+    for row in rows:
+        stated = employer_name(row.provider, row.slug, [], fetcher) if fetcher else None
+        if stated and has_name(stated):
+            # The board's own spelling, so a change of letter case alone counts.
+            planned.append((row, stated, stated != row.name))
+        elif not has_name(row.name):
+            planned.append((row, slug_label(row.provider, row.slug), True))
+        else:
+            # CASEFOLDED, and that is the whole guard on this command's own promise above that a
+            # row already carrying an employer name is not touched. `companies_named_by_slug`
+            # matches `name == slug` case-INSENSITIVELY, so a registry row whose catalog name
+            # differs from its slug only in capitalisation (`OpenAI`/`openai`) is in the
+            # population — and `derive_employer_name` cannot re-capitalise, so an exact `!=`
+            # planned to REWRITE 100 correct names down to their lowercase slug.
+            derived = derive_employer_name(row.provider, row.slug)
+            changes = bool(derived) and str(derived).casefold() != row.name.casefold()
+            planned.append((row, derived, changes))
+    changing = [(row, new) for row, new, changes in planned if changes and new]
+    undecidable = sum(new is None for _row, new, _changes in planned)
+    unchanged = len(planned) - len(changing) - undecidable
 
     if not rows:
-        console.print("names: no company is named after its slug — nothing to repair.")
+        console.print(
+            "names: no company is nameless or named after its slug — nothing to repair."
+        )
         return
-    table = Table("provider", "slug", "stored name", "derived employer", "action")
-    for row, derived in planned:
-        if derived is None:
+    table = Table("provider", "slug", "stored name", "new name", "action")
+    for row, new, changes in planned:
+        if new is None:
             action = "left as is (not derivable)"
-        elif derived.casefold() == row.name.casefold():
+        elif not changes:
             action = "already correct"
         else:
             action = "rewrite" if apply_ else "would rewrite"
-        table.add_row(row.provider, row.slug, row.name, derived or "—", action)
+        table.add_row(
+            row.provider, row.slug, escape(row.name), escape(new or "—"), action
+        )
     console.print(table)
 
     if not apply_:
         console.print(
             f"names: {len(changing)} row(s) would be rewritten, {unchanged} already correct, "
-            f"{len(undecidable)} not derivable. Re-run with --apply to write."
+            f"{undecidable} not derivable. Re-run with --apply to write."
         )
-        if changing:
-            console.print(
-                "  then run `boardwatch identities backfill` — the stored `cross_host` "
-                "identities are keyed on the OLD name until it does."
-            )
         return
 
-    with app_ctx.engine.begin() as conn:
-        written = sum(
-            set_company_name(conn, company_id=row.id, name=derived) for row, derived in changing
-        )
+    with write_connection(app_ctx.engine) as conn, conn.begin():  # T134: read-then-write
+        written = 0
+        for row, new in changing:
+            written += set_company_name(conn, company_id=row.id, name=new)
+            _rebuild_identities(conn, row.id)
     console.print(
-        f"names: rewrote {written} row(s), {unchanged} already correct, "
-        f"{len(undecidable)} not derivable and left as they were."
+        f"names: rewrote {written} row(s) and rebuilt their posting identities, "
+        f"{unchanged} already correct, {undecidable} not derivable and left as they were."
     )
-    if written:
-        console.print(
-            "  now run `boardwatch identities backfill`: every identity row written under the "
-            "old name is stale until it does."
-        )
+
+
+@companies_app.command("rename")
+def rename(ctx: typer.Context, target: str, name: str) -> None:
+    """Set one board's employer name by hand, for a board whose name no rule can find."""
+    name = name.strip()
+    if not has_name(name):
+        console.print("[red]NAME needs at least one letter or digit.[/red]")
+        raise typer.Exit(code=1)
+    try:
+        provider, slug = parse_board_target(target)
+    except UnknownBoardURL as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        raise typer.Exit(code=1) from exc
+    app_ctx = build_context(ctx.obj)
+    with write_connection(app_ctx.engine) as conn, conn.begin():  # T134: read-then-write
+        stored = stored_slug(conn, provider=provider, slug=slug)
+        if stored is None:
+            console.print(f"[red]No such board: {provider}:{escape(slug)}.[/red]")
+            raise typer.Exit(code=1)
+        company_id, old = conn.execute(
+            sql_select(companies.c.id, companies.c.name).where(
+                companies.c.provider == provider, companies.c.slug == stored
+            )
+        ).one()
+        set_company_name(conn, company_id=company_id, name=name)
+        _rebuild_identities(conn, company_id)
+    console.print(
+        f"Renamed {provider}:{stored} from '{old}' to '{name}'.", markup=False, soft_wrap=True
+    )
 
 
 #: The most search hits printed; the rest are counted.

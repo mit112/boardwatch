@@ -34,9 +34,14 @@ from boardwatch.store.tables import (
 
 
 def load_identity_inputs(
-    conn: Connection, posting_ids: Sequence[int] | None = None, *, open_only: bool = True
+    conn: Connection,
+    posting_ids: Sequence[int] | None = None,
+    *,
+    open_only: bool = True,
+    company_id: int | None = None,
 ) -> tuple[IdentityInputs, ...]:
-    """Identity inputs for every open posting, or just the named ones.
+    """Identity inputs for every open posting, or just the named ones; `company_id` narrows
+    either to one company.
 
     `posting_ids=None` means "all of them" and is what `backfill`, `verify` and the funnel
     want. The ranker passes an explicit list because it only deduplicates the postings that
@@ -65,9 +70,14 @@ def load_identity_inputs(
         postings.c.url,
         postings.c.first_seen_at,
     ).join(companies, postings.c.company_id == companies.c.id)
+    if company_id is not None:
+        stmt = stmt.where(postings.c.company_id == company_id)
     if posting_ids is None:
         if open_only:
-            stmt = stmt.where(postings.c.status == "open")
+            # `open_as_filter` beside a company, for the reason given below.
+            stmt = stmt.where(
+                postings.c.status == "open" if company_id is None else open_as_filter()
+            )
         rows = list(conn.execute(stmt).all())
     else:
         # `open_as_filter`, not `status = 'open'`, beside the id list: a bare status term lets
