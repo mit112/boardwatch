@@ -307,7 +307,11 @@ def build_prober(
         verdict = verdict_for_oracle_details(
             posting_id, result.status_code, result.content, redirected=moved
         )
-        return verdict if moved else _with_ad(verdict, result.content, oracle_ad_html)
+        if moved:
+            return verdict
+        return _with_ad(
+            verdict, result.content, lambda content: oracle_ad_html(content, details_url)
+        )
 
     def probe_linkedin(posting_id: int, guest_url: str) -> Liveness:
         nonlocal linkedin_refused
@@ -436,6 +440,8 @@ def build_prober(
             verdict = verdict_for_ashby_job(
                 posting_id, result.content, job_id=ashby_id, embed_url=embed_url
             )
+            if moved(result.final_url, embed_url):
+                return verdict
             return _with_ad(
                 verdict, result.content, lambda content: embedded_ad_html(content, ashby_id)
             )

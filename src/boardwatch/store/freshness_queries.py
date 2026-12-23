@@ -38,7 +38,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import Connection, func, select
+from sqlalchemy import Connection, func, or_, select
 
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.store.param_chunks import id_chunks
@@ -60,7 +60,9 @@ RESTAMP_SLACK = timedelta(days=1)
 #: scan resets such a posting's miss counter but leaves its `last_seen_at` at its last fetch
 #: (`scan.apply._reset_listed_but_unrefreshed`), so it cannot say when the posting was last listed:
 #: on 2026-12-05, 97-99% of their open postings had a `last_seen_at` over 3 days old. No repost cue
-#: on these boards. A test derives this set from the provider sources.
+#: on these boards. A test derives this set from the provider sources. Ashby is not in it:
+#: only a board read through its hosted page does so (T455), and `_whole_board_evidence` drops those
+#: scans.
 LISTED_WITHOUT_REFRESH = frozenset(
     {"apple", "eightfold", "oraclehcm", "phenom", "smartrecruiters", "workday"}
 )
@@ -110,13 +112,18 @@ class RepostProbe:
 def _whole_board_evidence(conn: Connection, companies: list[int]) -> dict[int, list[datetime]]:
     """company id -> the starts of its whole-board (`scan_kind = 'board'`, `status = 'complete'`)
     scans, naive UTC. One extra read for every lead asked in `earlier_closures`, chunked by
-    company like that read; an unstated or post-hoc scan is never evidence."""
+    company like that read; an unstated or post-hoc scan is never evidence. Nor is one that listed
+    more jobs than it read: a job it skipped kept its old `last_seen_at` while listed (T455)."""
     scans: dict[int, list[datetime]] = {}
     for chunk in id_chunks(companies):
         rows = conn.execute(
             select(board_scans.c.company_id, board_scans.c.started_at).where(
                 board_scans.c.status == "complete",
                 board_scans.c.scan_kind == "board",
+                or_(
+                    board_scans.c.board_enumerated.is_(None),
+                    board_scans.c.postings_listed >= board_scans.c.board_enumerated,
+                ),
                 board_scans.c.company_id.in_(chunk),
             )
         )

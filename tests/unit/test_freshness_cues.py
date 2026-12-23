@@ -187,6 +187,7 @@ def _board_scan(
     started_at: datetime,
     status: str = "complete",
     scan_kind: str = "board",
+    board_enumerated: int | None = None,
 ) -> None:
     """One `board_scans` row for `company_id`. `conn` must be inside a transaction; the caller
     inserts the run row first when the fixture has not made one."""
@@ -204,6 +205,7 @@ def _board_scan(
             status=status,
             scan_kind=scan_kind,
             postings_listed=1,
+            board_enumerated=board_enumerated,
         )
     )
 
@@ -273,12 +275,31 @@ def test_no_repost_cue_on_a_board_nothing_enumerates(engine: Engine, ctx: ApiCon
 
 def test_the_lagging_providers_are_exactly_those_that_pass_listed_ids() -> None:
     """Derived from the sources, so a new provider that lists without refreshing joins the set or
-    fails here."""
+    fails here. Ashby does so only on its hosted path, which the scan's own counts show."""
     lagging = {
         cls.name for cls in PROVIDER_CLASSES
         if "listed_ids=" in inspect.getsource(inspect.getmodule(cls))  # type: ignore[arg-type]
     }
-    assert lagging == LISTED_WITHOUT_REFRESH
+    assert lagging == LISTED_WITHOUT_REFRESH | {"ashby"}
+
+
+@pytest.mark.parametrize(("enumerated", "reposted"), [(None, True), (1, True), (2, False)])
+def test_a_scan_that_skipped_a_listed_job_is_no_evidence_of_its_absence(
+    engine: Engine, ctx: ApiContext, enumerated: int | None, reposted: bool
+) -> None:
+    """T455: a hosted Ashby scan lists a stored job without reading it, so its last sighting lags."""
+    with engine.begin() as conn:
+        lead = _lead(conn, provider="ashby")
+        _earlier(conn, lead, "swapped", first_seen_days=30, last_seen_days=3)
+        company = _company_of(conn, lead)
+        _clear_board_scans(conn, company)
+        first_seen = conn.execute(
+            select(postings.c.first_seen_at).where(postings.c.id == lead)
+        ).scalar_one()
+        _board_scan(
+            conn, company, started_at=first_seen - timedelta(days=1), board_enumerated=enumerated
+        )
+    assert (_reposted(engine, ctx, lead) is not None) is reposted
 
 
 def test_siblings_first_seen_in_one_sweep_are_not_a_repost(

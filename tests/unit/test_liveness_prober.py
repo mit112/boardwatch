@@ -393,7 +393,8 @@ def test_a_cxs_200_without_a_live_posting_is_unknown(tmp_path: Path, body: bytes
 # returned the requisition, and the 2 listed ones that answered empty were gone from their
 # board's own search. A returned requisition with a null `ExternalPostedStartDate` was listed.
 
-ORA_PAGE = "https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/26012119"
+ORA_ID = "26012119"
+ORA_PAGE = f"https://acme.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/{ORA_ID}"
 ORA_DETAILS = (
     "https://acme.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/"
     "recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=26012119,siteNumber=CX_1"
@@ -1851,6 +1852,7 @@ def test_the_api_answers_hand_back_the_job_text_too(tmp_path: Path) -> None:
 @respx.mock
 def test_an_oracle_answer_hands_back_the_sections_the_board_scan_reads(tmp_path: Path) -> None:
     item = {
+        "Id": ORA_ID,
         "Title": "Engineer",
         "CorporateDescriptionStr": "<p>About us.</p>",
         "ExternalDescriptionStr": "<p>Build it.</p>",
@@ -1870,10 +1872,25 @@ def test_the_text_an_oracle_answer_was_redirected_to_is_not_this_jobs(tmp_path: 
     other = "https://other.example/x"
     respx.get(ORA_DETAILS).mock(return_value=httpx.Response(302, headers={"Location": other}))
     respx.get(other).mock(
-        return_value=httpx.Response(200, json={"items": [{"ExternalDescriptionStr": "<p>x</p>"}]})
+        return_value=httpx.Response(
+            200, json={"items": [{"Id": ORA_ID, "ExternalDescriptionStr": "<p>x</p>"}]}
+        )
     )
 
     assert build_prober(_settings(tmp_path))(42, ORA_PAGE).ad_html is None
+
+
+@pytest.mark.parametrize("identity", [{"Id": f"{ORA_ID}9"}, {"Id": None}, {}])
+@respx.mock
+def test_an_oracle_answer_for_another_requisition_gives_no_text(
+    tmp_path: Path, identity: dict[str, object]
+) -> None:
+    item = {**identity, "ExternalDescriptionStr": "<p>U.S. citizenship is required.</p>"}
+    respx.get(ORA_DETAILS).mock(return_value=httpx.Response(200, json={"items": [item]}))
+
+    result = build_prober(_settings(tmp_path))(42, ORA_PAGE)
+
+    assert (result.verdict, result.ad_html) == ("alive", None)
 
 
 @respx.mock
@@ -1885,6 +1902,18 @@ def test_an_ashby_page_hands_back_the_text_of_the_job_asked_about(tmp_path: Path
     result = build_prober(_settings(tmp_path))(42, ASHBY_PAGE)
 
     assert (result.verdict, result.ad_html) == ("alive", ad)
+
+
+@respx.mock
+def test_the_text_an_ashby_page_was_redirected_to_is_not_read(tmp_path: Path) -> None:
+    other = "https://other.example/x"
+    respx.get(ASHBY_EMBED).mock(return_value=httpx.Response(302, headers={"Location": other}))
+    page = _ashby_page(job_id=ASHBY_ID, careers=None, ad="<p>Other text.</p>")
+    respx.get(other).mock(return_value=httpx.Response(200, text=page))
+
+    result = build_prober(_settings(tmp_path))(42, ASHBY_PAGE)
+
+    assert (result.verdict, result.ad_html) == ("alive", None)
 
 
 @respx.mock

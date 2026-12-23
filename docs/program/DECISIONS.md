@@ -38948,7 +38948,7 @@ rung. A line that addresses all applicants belongs to no rung. Only the family t
 
 **Choice.** Only a 404 on the API leads to the hosted page's own query, `non-user-graphql`: `ApiJobBoardWithTeams` for the ids, then one `ApiJobPosting` for each id the store does not hold open, under the detail budget and the board's clock.
 A job is rebuilt as the API's own job object, so `parse_job` and every reader of an Ashby `raw_json` see one shape. The endpoint is undocumented, so it may add jobs and its failure may not close one: `dead` needs its explicit
-`jobBoard: null` with no GraphQL error, and a refusal, a timeout, an error or an unknown shape is a plain `failed` scan. A list it does serve closes absent jobs under the ordinary two-miss rule. `healthcheck` and `postings refetch` follow the same path.
+`jobBoard: null` with no GraphQL error, and a list that is refused, late or of an unknown shape is a plain `failed` scan. One job that cannot be read leaves the scan `partial`, as on every board with a detail read, and a partial scan closes nothing. A list it does serve closes absent jobs under the ordinary two-miss rule. `healthcheck` and `postings refetch` follow the same path.
 
 **Measured** 2026-12-22. On four boards that serve both paths (linear, ramp, openai, notion) the ids are the same, 1,278 of 1,278. On 15 linear jobs title, link, places, department and body are equal; the date has no time of day, and pay is display text, so there are no salary scalars.
 On a clone of the store: EvenUp complete, 43 listed and 40 read in 45 s; Whatnot complete, 125 listed and 117 read. Of 58 open lane copies of the two, 3 had an employer link and the D-689 step links 29 more; 11 failed only because the
@@ -38956,7 +38956,7 @@ old Ashby row was stored without a place, and `postings refetch` of those rows l
 
 **Differs from the API on purpose.** The API says `isRemote: true` for a Hybrid job (866 of the 1,278); the hosted path counts only `Remote`. The API side is T484.
 
-**Alternatives.** Reading every job on every scan (refused: 168 requests a pass to an undocumented endpoint, up to ten passes a day; the price is that a stored body is not refreshed, as on SmartRecruiters). `dead` when the hosted page also answers 404 (refused: that is the endpoint gone).
+**Alternatives.** Reading every job on every scan (refused: 168 requests a pass to an undocumented endpoint, up to ten passes a day; the price is that a stored body is not refreshed, as on SmartRecruiters, and that a stored job's last sighting lags, so a scan that listed more jobs than it read is no evidence for the "reposted" cue; none of 135,017 complete scans of the last 30 days on the single-request providers did). `dead` when the hosted page also answers 404 (refused: that is the endpoint gone).
 
 ## D-792 — An empty 404 from LinkedIn's guest endpoint is a removed job and a closing signal; a 404 with a page is not (T467, amends D-653)
 
@@ -38980,6 +38980,6 @@ A removed job and an id that never existed answer 404 with an EMPTY body. A path
 - amazon.jobs: 35 leads, about 20 readable from the page's HTML, 2 rejected, both already closed by then.
 - Apple: 6 leads, 0 rejected; its text also fails the lanes' body check, which looks for section headings. ADP: 7 leads, 4 readable, 0 rejected. UKG: 3 leads.
 
-**Choice.** Readers for Oracle HCM and Ashby: about 3 wrong deliveries a week, from answers the probe already downloads. Each refuses a redirect or a page of another job. The rest are not built.
+**Choice.** Readers for Oracle HCM and Ashby: about 3 wrong deliveries a week, from answers the probe already downloads. Each gives no text after a redirect or when the answer is another job's (all 13 live Oracle answers carried the `Id` asked for). The rest are not built.
 
 **Alternatives.** Leaving the text of a watched board's page to this check as well (refused by D-785).

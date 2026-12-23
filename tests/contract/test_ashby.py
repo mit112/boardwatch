@@ -249,6 +249,9 @@ def _hosted(
                 raise board
             return board
         assert jobs is not None
+        # The fixture holds what the live query returned, so every field in it must be asked for.
+        for field in _fixture_json("hosted_job.json")["data"]["jobPosting"]:
+            assert f" {field} " in sent["query"]
         return jobs[sent["variables"]["jobPostingId"]]
 
     return respx.post(url__startswith=HOSTED).mock(side_effect=answer)
@@ -316,6 +319,7 @@ def test_a_job_already_stored_is_listed_and_not_read_again(tmp_path: Path) -> No
     httpx.Response(200, json={"errors": [{"message": "x"}], "data": {"jobBoard": None}}),
     httpx.Response(200, json={"data": {"jobBoard": {"jobPostings": None}}}),
     httpx.Response(200, json={"data": {"jobBoard": {"jobPostings": [{"id": None}]}}}),
+    httpx.Response(200, json={"data": {"jobBoard": {"jobPostings": [{"id": JOB_1}, {"id": {}}]}}}),
 ])
 def test_an_unreadable_hosted_page_is_a_failed_scan_and_never_dead(
     tmp_path: Path, answer: httpx.Response | Exception

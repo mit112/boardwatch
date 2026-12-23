@@ -96,10 +96,11 @@ def _hosted_ids(fetcher: Fetcher, slug: str) -> list[str] | None:
         return None
     rows = board.get("jobPostings")
     if not isinstance(rows, list) or not all(
-        isinstance(row, dict) and has_id(row.get("id")) for row in rows
+        isinstance(row, dict) and isinstance(row.get("id"), str) and has_id(row["id"])
+        for row in rows
     ):
         raise ValueError("hosted page jobPostings is not a list of jobs with ids")
-    return list(dict.fromkeys(str(row["id"]) for row in rows))
+    return list(dict.fromkeys(row["id"] for row in rows))
 
 
 def _hosted_job(fetcher: Fetcher, slug: str, job_id: str) -> RawPosting | None:
