@@ -46,9 +46,11 @@ const HOURS_A_YEAR = 2_080;
 /** Whole days between two moments on the reader's own calendar. */
 export function daysSince(iso: string | null | undefined, now: Date): number | null {
   const at = iso == null ? Number.NaN : Date.parse(iso);
-  if (Number.isNaN(at)) return null;
+  return Number.isNaN(at) ? null : calendarDays(new Date(at), now);
+}
+function calendarDays(from: Date, to: Date): number {
   const midnight = (d: Date): number => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  return Math.max(0, Math.round((midnight(now) - midnight(new Date(at))) / DAY_MS));
+  return Math.max(0, Math.round((midnight(to) - midnight(from)) / DAY_MS));
 }
 
 export const topPayOf = (pay: Pay | null | undefined): number | null =>
@@ -61,7 +63,7 @@ export function signOf(jobs: readonly Job[]): string {
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "$";
 }
 
-function jobOf(row: QueueRow, home: Home, now: Date): Job {
+function jobOf(row: QueueRow, home: Home, now: Date, readAt: Date): Job {
   return {
     id: row.posting_id,
     row,
@@ -71,19 +73,20 @@ function jobOf(row: QueueRow, home: Home, now: Date): Job {
     placeText: placeTexts(row).join(" ; ").toLowerCase(),
     filings: row.sponsor_seen?.computing_rows ?? 0,
     staffing: row.staffing === true,
-    age: row.posted_days ?? daysSince(row.first_seen, now),
+    // The server counted the days when the list was read; an open tab adds those that have passed since.
+    age: row.posted_days == null ? daysSince(row.first_seen, now) : row.posted_days + calendarDays(readAt, now),
     topPay: topPayOf(row.pay),
     kind: [row.company.trim(), row.title.trim(), placeKey(row)].join("|").toLowerCase(),
   };
 }
 
-/** Every job the server lists, in its order, each in exactly one home. */
-export function jobsOf(queue: QueueResponse, now: Date): Job[] {
+/** Every job the server lists, in its order, each in exactly one home. `readAt` is when it listed them. */
+export function jobsOf(queue: QueueResponse, now: Date, readAt: Date = now): Job[] {
   return [
-    ...queue.rows.map((row) => jobOf(row, "next", now)),
-    ...(queue.manual ?? []).map((row) => jobOf(row, "hand", now)),
+    ...queue.rows.map((row) => jobOf(row, "next", now, readAt)),
+    ...(queue.manual ?? []).map((row) => jobOf(row, "hand", now, readAt)),
     ...(queue.review ?? []).map((row) =>
-      jobOf(row, row.review_reason != null && SENIOR.has(row.review_reason) ? "senior" : "aside", now),
+      jobOf(row, row.review_reason != null && SENIOR.has(row.review_reason) ? "senior" : "aside", now, readAt),
     ),
   ];
 }

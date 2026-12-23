@@ -115,9 +115,15 @@ def web(
     # store): every request in that window was reset, so the viewer read as down after each
     # restart. The page reads the database, not the folders, and a web action that meets the
     # prime's lock is answered `contended` exactly as during a nightly run's sync.
-    threading.Thread(target=prime_queue, args=(api_ctx,), name="prime-queue", daemon=True).start()
+    # It starts when the first job list is built: the two read the same cold store, and together
+    # they made the reader wait longer for that list (T457).
+    prime = threading.Thread(target=prime_queue, args=(api_ctx,), name="prime-queue", daemon=True)
     threading.Thread(
-        target=keep_queue_warm, args=(server.queue_memo,), name="warm-queue", daemon=True
+        target=keep_queue_warm,
+        args=(server.queue_memo,),
+        kwargs={"first_built": prime.start},
+        name="warm-queue",
+        daemon=True,
     ).start()
     console.print("boardwatch review — open this URL:", markup=False)
     # `markup=False` because the URL carries the token, and a token is arbitrary URL-safe text

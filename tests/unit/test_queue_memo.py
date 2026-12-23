@@ -314,6 +314,32 @@ def test_the_warmer_builds_at_once_and_then_only_when_a_change_has_settled(
     assert seen == [1, 1, 1, 1, 1, 2, 2]
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_work_that_waits_for_the_first_build_starts_once_after_it(
+    ctx: ApiContext,  # noqa: F811
+    fails: bool,
+) -> None:
+    order: list[str] = []
+
+    def build() -> bytes:
+        order.append("build")
+        if fails:
+            raise OSError("the store is not mounted yet")
+        return b"x"
+
+    def sleep(_seconds: float) -> None:
+        order.append("look")
+        if order.count("look") == 3:
+            raise _Stop
+
+    with pytest.raises(_Stop):
+        keep_queue_warm(
+            QueueMemo(ctx, build), sleep=sleep, first_built=lambda: order.append("waiting work")
+        )
+    assert order[:3] == ["build", "waiting work", "look"]
+    assert order.count("waiting work") == 1
+
+
 def test_the_warmer_outlives_a_failure(ctx: ApiContext) -> None:  # noqa: F811
     outcomes = iter([None, b"built"])
 

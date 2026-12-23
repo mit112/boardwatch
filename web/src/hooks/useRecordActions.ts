@@ -40,7 +40,8 @@ export interface Move {
   kind: "skipped" | "moved";
   /** Answers the job ids it really wrote. */
   write: () => Promise<readonly number[]>;
-  inverse: (jobIds: number[]) => Promise<unknown>;
+  /** Answers the job ids it could not take back: decided elsewhere since, or closed. */
+  inverse: (jobIds: number[]) => Promise<readonly number[]>;
   done: (count: number) => string;
 }
 
@@ -53,12 +54,13 @@ export interface RecordActions {
 
 const jobs = (count: number): string => `${count.toLocaleString()} ${count === 1 ? "job" : "jobs"}`;
 const short = (text: string): string => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
-/** How many were turned back, and the first three by name, so the reader knows which. */
-const refusedNote = (refused: readonly QueueRow[]): string => {
-  const names = refused.slice(0, 3).map((row) => short(row.title)).join(", ");
-  const rest = refused.length - 3;
-  return `${jobs(refused.length)} already decided elsewhere: ${names}${rest > 0 ? ` and ${rest.toLocaleString()} more` : ""}.`;
+/** The first three by name, so the reader knows which. */
+const namesOf = (rows: readonly QueueRow[]): string => {
+  const names = rows.slice(0, 3).map((row) => short(row.title)).join(", ");
+  const rest = rows.length - 3;
+  return `${names}${rest > 0 ? ` and ${rest.toLocaleString()} more` : ""}`;
 };
+const refusedNote = (refused: readonly QueueRow[]): string => `${jobs(refused.length)} already decided elsewhere: ${namesOf(refused)}.`;
 
 const ACTS: Record<
   Decision,
@@ -209,10 +211,20 @@ export function useRecordActions({ push, begin, queue, onRecorded, onBack }: Rec
               undone = true;
               const landed = startWrite();
               void inverse([...ids])
-                .then(() => {
+                .then((stuckIds) => {
                   landed();
-                  putBack(moved);
-                  onBack(moved, "undo");
+                  const stuck = moved.filter((row) => stuckIds.includes(row.job_id));
+                  const back = moved.filter((row) => !stuckIds.includes(row.job_id));
+                  if (back.length > 0) {
+                    putBack(back);
+                    onBack(back, "undo");
+                  }
+                  if (stuck.length > 0) {
+                    push({
+                      message: `Could not bring back ${jobs(stuck.length)}, decided elsewhere or closed since: ${namesOf(stuck)}.`,
+                      tone: "error",
+                    });
+                  }
                   if (kind === "moved") refetch();
                 })
                 .catch((caught: unknown) => {
@@ -231,7 +243,7 @@ export function useRecordActions({ push, begin, queue, onRecorded, onBack }: Rec
         });
       return true;
     },
-    [unlocked, takeOff, putBack, startWrite, refetch, begin, fail, onBack],
+    [unlocked, takeOff, putBack, startWrite, refetch, begin, push, fail, onBack],
   );
 
   /*

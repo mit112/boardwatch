@@ -326,6 +326,22 @@ describe("several at once", () => {
     expect(screen.getAllByRole("checkbox")).toHaveLength(4);
   });
 
+  it("Undo brings back the jobs the server gave back, and names the one it did not", async () => {
+    const rows = named("A", "B", "C", "D");
+    const server = await open({ rows });
+    await all();
+    pick("B");
+    pick("D", { shiftKey: true });
+    fireEvent.click(button("Skip 3 jobs"));
+    await pass(700);
+    server.decided.set(rows[2]?.posting_id ?? 0, "applied"); // applied to in another window since
+    await press("z");
+    await pass(700);
+    expect(screen.getByText("Could not bring back 1 job, decided elsewhere or closed since: C job.")).toBeTruthy();
+    const names = screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"));
+    expect(names.map((name) => name?.slice(0, 10))).toEqual(["Pick A job", "Pick B job", "Pick D job"]);
+  });
+
   it("moves jobs to Apply by hand and back, and leaves out one already there", async () => {
     const [mine] = named("Mine");
     const rows = named("A", "B");

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { QueueRow } from "../api/types";
+import { TOKEN_EVENT } from "../api/token";
 import { serveJobs, type JobsServer } from "../test/jobsServer";
 import { appliedResponse, queueRow } from "../test/rows";
 
@@ -391,6 +392,29 @@ describe("the session is what comes up", () => {
     await pass(8_000);
     expect(left()).toBe(3);
     expect(title()).toBe("B job");
+  });
+
+  it("nor does the answer a new credential asked for before it", async () => {
+    const { server } = await openOn(["A", "B", "C"].map((name) => queueRow({ title: `${name} job` })));
+    server.wait = (call) => (call === "read" ? 3_000 : 10);
+    window.dispatchEvent(new Event(TOKEN_EVENT)); // asked now, answered in 3 s
+    await press("s");
+    await pass(8_000);
+    expect(left()).toBe(2);
+    expect(title()).toBe("B job");
+  });
+
+  it("a tab left open past midnight counts the days again", async () => {
+    await openOn([
+      queueRow({ title: "Posted", posted_days: 3, first_seen: daysAgo(3) }),
+      queueRow({ title: "Found", posted_days: null, first_seen: daysAgo(0) }),
+    ]);
+    const said = () => document.body.textContent;
+    expect(said()).toContain("Posted 3 days ago");
+    await pass(2 * DAY + 60_000);
+    expect(said()).toContain("Posted 5 days ago");
+    await press("j");
+    expect(said()).toContain("Found 2 days ago");
   });
 });
 

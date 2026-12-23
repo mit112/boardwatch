@@ -95,8 +95,9 @@ export function serveJobs(client: Client, lanes: Partial<Record<Lane, QueueRow[]
   );
   vi.mocked(client.unskipMany).mockImplementation((ids) =>
     write(`unskipMany ${ids.join()}`, () => {
-      for (const row of byJob(ids)) server.decided.delete(row.posting_id);
-      return { skipped: ids, failed: [] } as never;
+      const gone = byJob(ids).filter((row) => server.decided.get(row.posting_id) === "applied").map((row) => row.job_id);
+      for (const row of byJob(ids)) if (!gone.includes(row.job_id)) server.decided.delete(row.posting_id);
+      return { skipped: ids.filter((id) => !gone.includes(id)), failed: gone } as never;
     }),
   );
   const shift = (name: string, from: Lane, to: Lane) => (ids: number[]) =>
