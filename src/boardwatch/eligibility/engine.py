@@ -202,20 +202,19 @@ def _other_path(
 ) -> str | None:
     """Why a years bar the profile misses may not be ITS bar (T474), or None: another route of the
     same alternative that it meets, or a higher rung of the posting's level ladder."""
-    if family.route_degrees and facts.total_years_experience is not None:
+    degrees = {ranks[choice]: rx for choice, rx in family.route_degrees.items()}
+    if degrees and facts.total_years_experience is not None:
         route = second_route(
-            body_text, units, detection.span,
-            {ranks[choice]: rx for choice, rx in family.route_degrees.items()},
-            facts.total_years_experience,
+            body_text, units, detection.span, degrees, facts.total_years_experience
         )
         if route is not None:
-            if facts.highest_degree is None:
+            attained = ranks.get(facts.highest_degree or "")
+            if attained is None:
                 return "missing_profile_field:highest_degree"
-            attained = ranks.get(facts.highest_degree)
-            if attained is None or attained >= route[0]:
+            if attained >= route[0]:
                 return f"the posting offers another route: {route[1]}"
     if family.ladder_label is not None:
-        rung = higher_rung(body_text, units, detection.span, family.ladder_label)
+        rung = higher_rung(body_text, units, detection.span, family.ladder_label, degrees)
         if rung is not None:
             return f"the bar belongs to a higher level of this posting: {rung}"
     return None

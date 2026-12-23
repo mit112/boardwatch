@@ -442,6 +442,15 @@ def _parse_rules(text: str, source: str, origin: str) -> RulesCatalog:
             raise CatalogError(
                 f"{origin}: family {family.id!r} applies_to values not in career_fields: {outside}"
             )
+        # Only the years resolver declares the inputs `other_paths` reads, so on any other family a
+        # changed degree would change a verdict under the same input identity.
+        if (family.route_degrees or family.ladder_label) and (
+            family.fact != "total_years_experience"
+        ):
+            raise CatalogError(
+                f"{origin}: family {family.id!r} may not declare route_degrees or ladder_label; "
+                "only the family that reads total_years_experience may"
+            )
         if unranked := sorted(set(family.route_degrees) - set(catalog.degree_ranks)):
             raise CatalogError(
                 f"{origin}: family {family.id!r} route_degrees names {', '.join(unranked)}, which "

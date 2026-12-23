@@ -43,6 +43,30 @@ def test_an_undeclared_degree_names_the_missing_field(tmp_path: Path) -> None:
     assert "highest_degree" in declared_fields()["experience_years"]
 
 
+def test_a_degree_not_stated_is_a_missing_field_too(tmp_path: Path) -> None:
+    rows = _rationales(
+        tmp_path, _ROUTES, total_years_experience=1, highest_degree="prefer_not_to_say"
+    )
+    assert rows[0] == ("unknown", "missing_profile_field:highest_degree")
+
+
+def test_a_character_that_only_folds_onto_a_numeral_is_no_level(tmp_path: Path) -> None:
+    body = "Level \u0130: 5 years of experience.\nLevel II: 6 years of experience."
+    assert {d for d, _ in _rationales(tmp_path, body, total_years_experience=1)} == {"unmet"}
+
+
+def test_a_route_past_the_bound_is_not_read(tmp_path: Path) -> None:
+    """The bound keeps a body of nothing but OR lines linear; eight lines away is still read."""
+    far = "Master's degree and 1 year of C# experience."
+    near, past = ("9 years of C# experience; or\n" * n + far for n in (8, 9))
+    facts = {"total_years_experience": 1, "highest_degree": "master"}
+    assert _rationales(tmp_path, near, **facts)[0][0] == "unknown"
+    assert _rationales(tmp_path, past, **facts)[0][0] == "unmet"
+    near, past = (f"{far[:-1]}; or\n" + "9 years of C# experience; or\n" * n for n in (8, 9))
+    assert _rationales(tmp_path, near, **facts)[-1][0] == "unknown"
+    assert _rationales(tmp_path, past, **facts)[-1][0] == "unmet"
+
+
 def test_a_route_with_more_years_than_the_profile_waives_nothing(tmp_path: Path) -> None:
     rows = _rationales(tmp_path, _ROUTES, total_years_experience=0, highest_degree="doctorate")
     assert rows[0][0] == "unmet"
@@ -65,6 +89,18 @@ def _override(tmp_path: Path, key: str, value: object) -> Path:
     family[key] = value
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
     return tmp_path
+
+
+@pytest.mark.parametrize("key", ["route_degrees", "ladder_label"])
+def test_only_the_years_family_may_declare_the_keys(tmp_path: Path, key: str) -> None:
+    """Another family's resolver does not declare `highest_degree`, so a changed degree would
+    change its verdict under the same input identity."""
+    document = yaml.safe_load(bundled_rules_text())
+    value = {"route_degrees": {"master": "master"}, "ladder_label": "level (?P<rung>i)"}[key]
+    next(f for f in document["families"] if f["id"] == "clearance")[key] = value
+    (tmp_path / "rules.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    with pytest.raises(CatalogError, match="only the family that reads total_years_experience"):
+        load_rules(tmp_path)
 
 
 @pytest.mark.parametrize(

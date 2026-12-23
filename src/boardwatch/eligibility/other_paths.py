@@ -33,8 +33,16 @@ _LINK = r"(?:or|alternatively)(?!\w)"
 _LINK_LEAD = re.compile(rf"[\s•‣●\-*(]*{_LINK}", re.IGNORECASE)
 _LINK_TAIL = re.compile(r"(?<!\w)or\W*\Z", re.IGNORECASE)
 # Between an OR and the degree or count it opens a route with: a few words of the same phrase. A
-# coordinator there means the OR joined something else ("1 year of Python or Java and 5+ years").
-_LINK_GAP = re.compile(r"(?!.*(?<!\w)(?:and|with|plus|or)(?!\w))[^;]{0,60}\Z", re.IGNORECASE)
+# coordinator, a comma or a sentence end there means the OR joined something else ("1 year of
+# Python or Java and 5+ years", "Python or Java, a Bachelor's degree").
+_LINK_GAP = re.compile(
+    r"[\s,:]*(?:alternatively[\s,:]*)?(?:in\s+lieu\s+of\s+[^,;]{0,30},)?"
+    r"(?:(?!(?<!\w)(?:and|with|plus|or)(?!\w)|(?<=[a-z]{2})[.!?]\s)[^;,]){0,60}\Z",
+    re.IGNORECASE,
+)
+# How many OR-linked lines on each side of a bar are read. Real lists hold two to five routes; the
+# bound keeps a body of nothing but such lines from costing its square.
+_MAX_LINKED = 8
 _DURATION = re.compile(
     rf"(?<![\w.,$])(?P<count>\d{{1,2}}|{'|'.join(_COUNT_WORDS)})(?:\s*\(\s*(?P<digits>\d{{1,2}})\s*\))?"
     r"\s*\+?\s*(?:(?:-|–|—|to)\s*\d{1,2}\s*\+?\s*)?(?:or\s+more\s+)?"
@@ -43,6 +51,12 @@ _DURATION = re.compile(
     re.IGNORECASE,
 )
 _PAY = re.compile(r"[$€£]")
+# A bar for everyone, wherever it stands: the last rung does not own it.
+_EVERYONE = re.compile(
+    r"(?<!\w)(?:(?:all|every|each|any|both)\s+(?:applicants?|candidates?|levels?|positions?)"
+    r"|regardless\s+of\s+level)(?!\w)",
+    re.IGNORECASE,
+)
 _LIST_HEADING = re.compile(r"(?<!\w)(?:qualifications?|requirements?)(?!\w)", re.IGNORECASE)
 
 
@@ -108,9 +122,9 @@ def second_route(
         )
 
     first = last = here
-    while first > 0 and linked(first - 1):
+    while first > max(0, here - _MAX_LINKED) and linked(first - 1):
         first -= 1
-    while last + 1 < len(units) and linked(last):
+    while last + 1 < min(len(units), here + _MAX_LINKED + 1) and linked(last):
         last += 1
     base = units[first][0]
     # A line break inside the group is one the OR joins across; a space keeps every offset.
@@ -134,22 +148,32 @@ def second_route(
     return min(met, default=None)
 
 
-def _rung(name: str) -> int:
-    return int(name) if name.isdigit() else "i ii iii iv v".split().index(name.lower()) + 1
+def _rung(name: str) -> int | None:
+    """The level a label names, or None for a character that only folds onto one (`İ`)."""
+    if name.isdecimal():
+        return int(name)
+    numerals = "i ii iii iv v".split()
+    return numerals.index(name.lower()) + 1 if name.lower() in numerals else None
 
 
 def higher_rung(
-    text: str, units: list[tuple[int, str]], span: tuple[int, int], label: re.Pattern[str]
+    text: str,
+    units: list[tuple[int, str]],
+    span: tuple[int, int],
+    label: re.Pattern[str],
+    degrees: Mapping[int, re.Pattern[str]],
 ) -> str | None:
     """The label of the ladder rung the bar at `span` sits in, when the posting describes a lower
     one, else None.
 
     A ladder is two or more DIFFERENT rungs, each a label that opens its own item. A label priced
     on its line ("Engineer II: $130,000") is a pay table and labels nothing. A rung ends at the
-    next label, or at the posting's next heading, except one directly under the bare label
-    ("Level 2", "Requirements:"). The lowest rung may be unlabelled: a posting titled "Developer I"
-    states its own list, then "Developer II" and "Developer III". That needs the first label to
-    close a qualifications list which states a duration of its own.
+    next label, at a line that addresses every applicant, or at the posting's next heading, except
+    one directly under the bare label ("Level 2", "Requirements:"). The lowest rung may be
+    unlabelled: a posting titled "Developer I" states its own list, then "Developer II" and
+    "Developer III". That needs the first label to close a qualifications list, and both that list
+    and the first label's own to state a duration AND a degree: each is then a whole list, where a
+    prerequisite shared by the levels ("1 year of SQL for both levels") is not.
     """
     # (unit index, rung, label, whether the label is all its unit holds)
     labels: list[tuple[int, int, str, bool]] = []
@@ -161,6 +185,8 @@ def higher_rung(
         if _PAY.search(text, offset, len(text) if line_end < 0 else line_end):
             continue
         rank = _rung(found["rung"])
+        if rank is None:
+            continue
         # Labels with nothing between them head ONE list ("Developer II", "Developer III", then the
         # bars), so its bars are the lowest one's.
         if labels and labels[-1][3] and labels[-1][0] == index - 1:
@@ -171,27 +197,38 @@ def higher_rung(
     if len(ranks) < 2:
         return None
     lowest = min(ranks)
-    if lowest > 1 and _list_states_years(text[: units[labels[0][0]][0]]):
-        lowest -= 1
+    if lowest > 1:
+        starts = [units[index][0] for index, *_ in labels]
+        own = text[starts[0] : starts[1]]
+        if _whole_list(own, degrees) and _whole_list(_last_list(text[: starts[0]]), degrees):
+            lowest -= 1
     here = bisect_right([offset for offset, _ in units], span[0]) - 1
     held = next((entry for entry in reversed(labels) if entry[0] <= here), None)
     if held is None or held[1] <= lowest:
         return None
+    if any(_EVERYONE.search(unit) for _, unit in units[held[0] : here + 1]):
+        return None
     for offset, _unit in units[held[0] + (2 if held[3] else 1) : here + 1]:
         start = text.rfind("\n", 0, offset) + 1
         end = text.find("\n", offset)
-        line = text[start : len(text) if end < 0 else end].strip(" \t*#•")
+        line = text[start : len(text) if end < 0 else end].strip(" \t\r*#•")
         if _looks_like_header(line) or _SECTION_BREAK.fullmatch(line):
             return None
     return held[2]
 
 
-def _list_states_years(before: str) -> bool:
-    """Whether `before` ends inside a qualifications list that states a duration."""
+def _whole_list(text: str, degrees: Mapping[int, re.Pattern[str]]) -> bool:
+    return bool(_durations(text)) and any(rx.search(text) for rx in degrees.values())
+
+
+def _last_list(before: str) -> str:
+    """The requirement lists `before` ends with: from the first of its last unbroken run of
+    qualification headings, or empty when its last heading is another kind."""
     lines = before.splitlines()
+    start = len(lines)
     for index in range(len(lines) - 1, -1, -1):
         if _looks_like_header(lines[index]):
-            return _LIST_HEADING.search(lines[index]) is not None and bool(
-                _durations("\n".join(lines[index + 1 :]))
-            )
-    return False
+            if _LIST_HEADING.search(lines[index]) is None:
+                break
+            start = index
+    return "\n".join(lines[start:])

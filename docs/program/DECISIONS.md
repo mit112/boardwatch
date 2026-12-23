@@ -38928,6 +38928,9 @@ them would also have waived "5 years; or 3 years with a Master's degree" for a p
 `highest_degree` as an input, and a missing one abstains by name. A bar inside a higher rung of a numbered ladder than the lowest rung described abstains too; the lowest rung's own bars stand. Both give `unknown`, never `met`. The degree words and the level label are catalog data. Two more frames of
 the employer's age join `company_tenure_after_bar`.
 
+**Bounds, from the review.** A few words may sit between the OR and the degree, but no comma, coordinator or sentence end ("Python or Java, a Bachelor's degree"). The lowest rung may be unlabelled only when the list above the first label and that label's own list each state a degree and a duration, so a prerequisite shared by the levels is no
+rung. A line that addresses all applicants belongs to no rung. Only the family that reads `total_years_experience` may declare the two catalog keys: on another family a changed degree would change a verdict under the same input identity.
+
 **This keeps D-449.** A degree in another sentence with no OR waives nothing. A route that states NO years is not read either: measured over the 127,822 open in-field postings, 78 more would move, and about half are run-on lists where the OR joins skills ("Python or Go BS or MS in Computer Science").
 
 **Measured** on those 127,822 postings, old rules against new, every changed verdict read: 197 leave `ineligible` (192 to `uncertain`, 5 to `eligible`), 2 go from `uncertain` to `eligible`, and none becomes stricter. By form: 141 routes, 17 ladders (one posting has both), the rest the employer's age and the months range.
