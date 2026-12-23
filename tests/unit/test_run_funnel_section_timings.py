@@ -104,7 +104,8 @@ _ROWS = (
 # `section_timings` key removed, computed on the code BEFORE this ticket. It fails if any
 # existing key moved or changed meaning, which comparing the output against itself cannot.
 # T422: moved by the two rules it adds; with the earlier catalog the value is unchanged.
-_PRE_T361_SCANNING_JSON_SHA256 = "8777f5c1a8aa8dec5030754eedd01c10b0a69c06d87e1635f2c3531457e52f7c"
+# T482: moved by the one rule it adds (its row and the two counts), and by nothing else.
+_PRE_T361_SCANNING_JSON_SHA256 = "4f1ec4f2d6d13aff24364d78168586fb565a71e7ae2936d3705b729285d7e63f"
 
 
 def _canonical(payload: dict[str, object]) -> str:
