@@ -1,9 +1,10 @@
-"""Which lane postings are copies of a lane posting that has no location, and which `cross_host`
-twins are provably different openings. Both feed the delivery holds in `cli/top_cmd.py` and say
-nothing to the dedup identities (D-494)."""
+"""Which lane postings are copies of another posting by their own text, and which `cross_host`
+twins are provably different openings. Both feed the delivery holds in `cli/top_cmd.py` and the
+employer links of `pipeline/local_twin.py`, and say nothing to the dedup identities (D-494)."""
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -18,8 +19,9 @@ from boardwatch.core.near_duplicate import (
 )
 from boardwatch.core.normalize import normalize_company, normalize_title
 from boardwatch.core.posting_identity import normalized_locations
-from boardwatch.core.text_overlap import body_overlap
+from boardwatch.core.text_overlap import body_overlap, shingle_overlap, shingles
 from boardwatch.providers.registry import PROVIDER_NAMES
+from boardwatch.rank.same_place import may_be_same_place
 from boardwatch.store.identity_queries import load_near_duplicate_evidence
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.tables import companies, postings
@@ -30,6 +32,30 @@ MIN_BODY_OVERLAP = 0.8
 
 # An aggregator rounds pay ($99,500 for $99,400), so ends this close are one figure.
 PAY_TOLERANCE = 0.02
+
+
+# The text two copies must share when nothing else about them is spelled alike (`text_copies`).
+MIN_SAME_TEXT = 0.9
+# Five-word runs a body needs before its text is evidence. Two short bodies are alike by chance, and
+# one stock line ("description not available") stands for hundreds of jobs.
+MIN_RUNS = 60
+
+# Words that say who a job is for, or how it is worked, and not what it is.
+_AUDIENCE = frozenset(
+    "new grad grads graduate graduates college university early career careers "
+    "remote hybrid onsite".split()
+)
+_YEAR = re.compile(r"20\d\d")
+
+
+def title_words(title: str) -> frozenset[str]:
+    """What the job is, whatever order it is written in: "New Grad 2027: Software Engineer, Full
+    Stack" and "Software Engineer, Full Stack - New College Grad 2027" are one title."""
+    return frozenset(
+        word
+        for word in normalize_title(title).split()
+        if word not in _AUDIENCE and not _YEAR.fullmatch(word)
+    )
 
 
 def proven_different(a: PostingEvidence, b: PostingEvidence) -> bool:
@@ -123,6 +149,73 @@ def open_copies(
 
 def is_copy(a: PostingEvidence, b: PostingEvidence) -> bool:
     return body_overlap(a.body_text, b.body_text) >= MIN_BODY_OVERLAP and not proven_different(a, b)
+
+
+@dataclass(frozen=True)
+class _Titled:
+    posting_id: int
+    words: frozenset[str]
+    locations: object
+
+
+def _titled(conn: Connection, posting_ids: Iterable[int]) -> list[_Titled]:
+    found: list[_Titled] = []
+    for chunk in id_chunks(sorted(set(posting_ids))):
+        found += [
+            _Titled(int(row.id), title_words(str(row.title)), row.locations_json)
+            for row in conn.execute(
+                select(postings.c.id, postings.c.title, postings.c.locations_json).where(
+                    postings.c.id.in_(chunk)
+                )
+            )
+        ]
+    return found
+
+
+def text_copies(
+    conn: Connection, lanes: Iterable[int], holders: Iterable[int]
+) -> dict[int, tuple[int, ...]]:
+    """Lane posting -> the `holders` that are the same job, closest text first (D-802).
+
+    The same words in the title, a place that can be the same, and nearly the same text. Whose name
+    each carries is NOT asked, and that is the point: "HPE" and "Hewlett Packard Enterprise | HPE",
+    three brands of one insurer, and an agency that reposts an employer's ad share no name key, so
+    no other rule can see them. Read by hand over the 1,528 leads standing on 2026-12-23, all 24
+    pairs this held were one job. The 30 pairs with the same text in two different cities were left
+    alone: a job in another city may be the one the owner wants.
+    """
+    by_words: dict[frozenset[str], list[_Titled]] = defaultdict(list)
+    for holder in _titled(conn, holders):
+        by_words[holder.words].append(holder)
+    pairs = {
+        lane.posting_id: near
+        for lane in _titled(conn, lanes)
+        if lane.words
+        and (
+            near := [
+                holder.posting_id
+                for holder in by_words.get(lane.words, ())
+                if holder.posting_id != lane.posting_id
+                and may_be_same_place(lane.locations, holder.locations)
+            ]
+        )
+    }
+    evidence = evidence_for(conn, pairs)
+    runs = {posting_id: shingles(e.body_text) for posting_id, e in evidence.items()}
+    out: dict[int, tuple[int, ...]] = {}
+    for lane_id, near in pairs.items():
+        if len(runs[lane_id]) < MIN_RUNS:
+            continue
+        ranked = sorted((-shingle_overlap(runs[lane_id], runs[other]), other) for other in near)
+        same = tuple(
+            other
+            for overlap, other in ranked
+            if -overlap >= MIN_SAME_TEXT
+            and not proven_different(evidence[lane_id], evidence[other])
+        )
+        if same:
+            out[lane_id] = same
+    return out
 
 
 def evidence_for(

@@ -626,6 +626,10 @@ def unwrapped_redirect(url: str) -> str:
     return targets[0]
 
 
+# Only after a number of three digits or more, so a short number that itself ends "-12" keeps it.
+_WORKDAY_COUNTER = re.compile(r"(?<=\d{3})-\d{1,2}$")
+
+
 def requisition_key(url: str) -> tuple[str, str, str] | None:
     """(provider, employer scope, requisition) for a posting URL, or None when it names none.
 
@@ -635,7 +639,10 @@ def requisition_key(url: str) -> tuple[str, str, str] | None:
     both on the requisition rather than the board: an amazon.jobs id, and a trailing apply-form
     segment. The scope drops a Workday or Oracle HCM career site, because the same requisition is
     published under more than one site (Oracle 341917 on CX_1 and CX_45001) and its id is unique
-    across the tenant. A Recruitics redirect is read as the page it wraps, and an Apple or Garmin
+    across the tenant. A Workday number published again carries a counter (`JR104456`,
+    `JR104456-1`, `JR104456-4`), which is dropped: of 18,555 numbers stored with more than one
+    counter on 2026-12-23, none stood for three titles, and 119 of 120 read held one text. A
+    Recruitics redirect is read as the page it wraps, and an Apple or Garmin
     job page by its requisition number: neither names a board, so `parse_posting_target` refuses
     them, and a key needs none.
     """
@@ -667,10 +674,12 @@ def requisition_key(url: str) -> tuple[str, str, str] | None:
         target.posting_ref.isdigit() and len(target.posting_ref) >= _SMARTRECRUITERS_MIN_DIGITS
     ):
         return None
-    scope = target.slug.lower()
+    scope, ref = target.slug.lower(), target.posting_ref.lower()
     if target.provider in ("workday", "oraclehcm"):
         scope = scope.rsplit("/", 1)[0]
-    return (target.provider, scope, target.posting_ref.lower())
+    if target.provider == "workday":
+        ref = _WORKDAY_COUNTER.sub("", ref)
+    return (target.provider, scope, ref)
 
 
 def posting_requisition_key(

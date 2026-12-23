@@ -16,6 +16,13 @@ with the requisition key the duplicate holds read (D-654, D-655, D-677).
 3. *Place.* Among that company's OPEN postings with that title, exactly one shares a city with
    the lane posting, or is remote when the lane posting is remote. None or several: no write.
 
+**By the text, when that finds none (version 1t, D-802).** A name written another way ("HPE" on the
+board, "Hewlett Packard Enterprise | HPE" on the lane) never passes rule 1, and neither does an
+agency's repost. For what is left the job's own text decides, whatever name each side carries: the
+same words in the title, a place that can be the same, and at least 90% of the same text
+(`store/lane_twins.text_copies`). Several such postings are one job published twice, so the
+closest is taken.
+
 **What it refuses.** A lane posting that already names a different requisition in its own URL
 (`requisition_key`) is a different opening, whatever its title and city say. A posting that
 already has a destination is never touched, so a browser-verified link always wins and a second
@@ -35,19 +42,21 @@ from typing import Any
 
 from sqlalchemy import Connection, Row, select
 
-from boardwatch.core.normalize import canonical_location, normalize_company
+from boardwatch.core.normalize import normalize_company
 from boardwatch.lanes.dereference import posting_requisition_key
 from boardwatch.providers.registry import PROVIDER_NAMES
-from boardwatch.rank.location_data import US_COUNTRY_SEGMENTS, US_STATE_ABBREVS, US_STATE_NAMES
+from boardwatch.rank.same_place import is_remote, shares_city
 from boardwatch.store.application_destinations import (
     InvalidApplicationDestinationError,
     record_application_destination,
 )
+from boardwatch.store.lane_twins import text_copies, title_words
 from boardwatch.store.param_chunks import id_chunks
-from boardwatch.store.queries import jobapps_employer_url
+from boardwatch.store.queries import jobapps_employer_url, open_as_filter
 from boardwatch.store.tables import application_destinations, companies, postings
 
 EVIDENCE_PREFIX = "local-twin:v1:"
+TEXT_EVIDENCE_PREFIX = "local-twin:v1t:"
 
 # Words a lane writes after an employer's name and the employer's board does not, or the reverse.
 # Trailing only, and only as a second attempt after plain equality found nothing.
@@ -56,8 +65,6 @@ _MIN_NAME_CHARS = 3
 _NON_ALNUM = re.compile(r"[^a-z0-9]")
 _YEAR = re.compile(r"\b20\d\d\b")
 _WS = re.compile(r"\s+")
-_REMOTE = re.compile(r"\bremote\b")
-_NOT_A_CITY = US_COUNTRY_SEGMENTS | US_STATE_ABBREVS | {"remote", ""}
 
 
 @dataclass(frozen=True)
@@ -66,6 +73,7 @@ class TwinMatch:
     twin_posting_id: int
     url: str
     source_url: str
+    evidence: str = EVIDENCE_PREFIX
 
 
 @dataclass(frozen=True)
@@ -93,60 +101,6 @@ def _long_enough(key: str) -> bool:
 
 def _title_key(normalized_title: str) -> str:
     return _WS.sub(" ", _YEAR.sub(" ", normalized_title)).strip()
-
-
-def _segments(location: str) -> list[str]:
-    return [segment.strip() for segment in canonical_location(location).split(",")]
-
-
-def _words(text: str) -> str:
-    return _WS.sub(" ", _NON_ALNUM.sub(" ", text.lower())).strip()
-
-
-def _strings(locations: object) -> list[str]:
-    if not isinstance(locations, list):
-        return []
-    return [item for item in locations if isinstance(item, str)]
-
-
-def _shares_city(lane_locations: object, board_locations: object) -> bool:
-    """Whether a city the lane posting names is one the board posting names.
-
-    The lane side is read strictly: a location's first segment is its city, unless it is a
-    country, a state, or a bare name that is also a state ("New York", "Washington"). The board
-    side is read loosely, because boards write a place as "US,TX,Austin", "San Jose (CA)" or
-    "HQ - New York City": the city must occur as whole words in a segment that is not itself a
-    state or a country ("Seattle, Washington" canonicalizes to "seattle, wa", so "Washington,
-    DC" is not found in it). A board location that names a different state is another place
-    ("Columbus, OH" / "Columbus, GA").
-    """
-    board = [_segments(item) for item in _strings(board_locations)]
-    for item in _strings(lane_locations):
-        segments = _segments(item)
-        city = segments[0]
-        if city in _NOT_A_CITY or (len(segments) == 1 and city in US_STATE_NAMES):
-            continue
-        state = segments[1] if len(segments) > 1 and segments[1] in US_STATE_ABBREVS else None
-        pattern = re.compile(rf"\b{re.escape(_words(city))}\b")
-        if not _words(city):
-            continue
-        for other in board:
-            other_state = other[1] if len(other) > 1 and other[1] in US_STATE_ABBREVS else None
-            if state is not None and other_state is not None and state != other_state:
-                continue
-            if any(
-                pattern.search(_words(segment)) for segment in other if segment not in _NOT_A_CITY
-            ):
-                return True
-    return False
-
-
-def _is_remote(remote_policy: str, locations: object) -> bool:
-    if remote_policy == "remote":
-        return True
-    return isinstance(locations, list) and any(
-        isinstance(item, str) and _REMOTE.search(item.lower()) for item in locations
-    )
 
 
 class _DirectCompanies:
@@ -266,13 +220,13 @@ def _place_matches(
     title = _title_key(str(row.normalized_title))
     if not title:
         return []
-    remote = _is_remote(str(row.remote_policy), row.locations_json)
+    remote = is_remote(str(row.remote_policy), row.locations_json)
     return [
         twin
         for company_id in company_ids
         for twin in by_company_title.get((company_id, title), ())
-        if _shares_city(row.locations_json, twin[2])
-        or (remote and _is_remote(twin[3], twin[2]))
+        if shares_city(row.locations_json, twin[2])
+        or (remote and is_remote(twin[3], twin[2]))
     ]
 
 
@@ -300,17 +254,61 @@ def find_local_twins(
     )
 
     matches: list[TwinMatch] = []
+    unmatched: list[Row[Any]] = []
     for row in wrappers:
-        same_place = _place_matches(row, company_ids[row.id], by_company_title)
-        if len(same_place) != 1:
-            continue
-        twin_id, twin_url, _, _, _ = same_place[0]
         # The lane posting's own URL may already name a requisition. The same one needs no
         # link; a different one is a different opening with the same title in the same city.
         if posting_requisition_key(str(row.url), row.employer_url) is not None:
             continue
+        same_place = _place_matches(row, company_ids[row.id], by_company_title)
+        if len(same_place) != 1:
+            unmatched.append(row)
+            continue
+        twin_id, twin_url, _, _, _ = same_place[0]
         matches.append(TwinMatch(int(row.id), twin_id, twin_url, str(row.url)))
+    matches += _text_twins(conn, unmatched, company_ids, by_company_title)
     return matches, len(wrappers), sum(1 for row in wrappers if company_ids[row.id])
+
+
+def _text_twins(
+    conn: Connection,
+    wrappers: Sequence[Row[Any]],
+    company_ids: Mapping[int, tuple[int, ...]],
+    by_company_title: Mapping[tuple[int, str], list[TwinRow]],
+) -> list[TwinMatch]:
+    """The employer's posting for each lane copy the names could not place (version 1t).
+
+    Asked about: every open employer posting with exactly this title, and the matched employer's
+    postings whose title holds the same words in another order.
+    """
+    boards: dict[int, str] = {}
+    for chunk in id_chunks(sorted({str(row.normalized_title) for row in wrappers})):
+        for found in conn.execute(
+            select(postings.c.id, postings.c.url)
+            .join(companies, companies.c.id == postings.c.company_id)
+            .where(
+                # One pass over the table: `status` as an index term walks every open row (100 s).
+                open_as_filter(),
+                postings.c.normalized_title.in_(chunk),
+                postings.c.url.is_not(None),
+                companies.c.provider.in_(PROVIDER_NAMES),
+            )
+        ):
+            boards[int(found.id)] = str(found.url)
+    wanted = {
+        (company_id, title_words(str(row.normalized_title)))
+        for row in wrappers
+        for company_id in company_ids[row.id]
+    }
+    for (company_id, title), twins in by_company_title.items():
+        if (company_id, title_words(title)) in wanted:
+            boards.update((twin[0], twin[1]) for twin in twins)
+    copies = text_copies(conn, [int(row.id) for row in wrappers], boards)
+    return [
+        TwinMatch(int(row.id), twin, boards[twin], str(row.url), TEXT_EVIDENCE_PREFIX)
+        for row in wrappers
+        for twin in copies.get(int(row.id), ())[:1]
+    ]
 
 
 def find_closed_twin_wrappers(
@@ -375,7 +373,7 @@ def record_local_twins(
                 posting_id=match.posting_id,
                 url=match.url,
                 source_url=match.source_url,
-                evidence_ref=f"{EVIDENCE_PREFIX}{match.twin_posting_id}",
+                evidence_ref=f"{match.evidence}{match.twin_posting_id}",
                 verified_at=now,
             ):
                 links[match.posting_id] = match.url
