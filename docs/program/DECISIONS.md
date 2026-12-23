@@ -826,6 +826,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-794 | DECISIONS.md | `last_hosts` leads go behind the last other lead of their tier AND judged group, not of the whole tier (T468, amends D-716) |
 | D-795 | DECISIONS.md | An ad that itself says it takes a starter turns the judge's above-level reading into `unclear`, in every reader (T475, amends D-566) |
 | D-796 | DECISIONS.md | New jobs come first on the page, in the slate, at the cut and in the backlog judge; the older cleared ones have a list of their own (owner, T489, amends D-778) |
+| D-797 | DECISIONS.md | A master's counts as two years where an ad accepts a combination of education and experience; degree items that state their own years are routes without an OR (owner, T483, T482, extends D-790) |
 
 ---
 
@@ -39037,3 +39038,21 @@ reads, and 16 more inside them; without the copy holds the list had 830 rows, 23
 from the slate altogether: refused, the list would then be a drain with no way out. Ranking on a page load: it takes minutes.
 
 **Consequence.** `routing_hash` moves with `slate_order.py`, so apply-lane volume before and after is not comparable. On a night with more new jobs than places, no older job is delivered, a new-grad one included; it keeps its place in line and nothing drops it.
+
+## D-797 — A master's counts as two years where an ad accepts a combination of education and experience; degree items that state their own years are routes without an OR (owner, T483, T482, extends D-790)
+
+**Context.** After D-790 the largest wrong rejection left in the years family was "N years, or an equivalent combination of education and experience". The owner ruled on 2026-12-22 that his master's counts toward the years there. He gave no number; two years is the lead's reading, and he was told. T482 held two misread durations.
+
+**Choice.**
+- **A combination** (`combination_escape`, `combination_years: {master: 2}`, catalog data) must follow the bar, by an OR or as a clause or sentence of its own. The credit counts only for a degree ABOVE the lowest one the bar's own statement names, so a master's helps beside a bachelor's bar and not beside a master's. If total plus
+  credit reaches the bar the row is `unknown`, never `met`; else it rejects: one year and a master's reach 3 and not 4. One that follows the degree, replaces the degree ("in lieu of"), or is refused credits nothing. A degree the profile does not state abstains by name.
+- **A list of degree items is routes without an OR.** D-790 asked for an explicit OR. "Master's degree and 0 years; Bachelor's degree and 2 years" has none, and nobody is asked for both. Each item must open on a degree and state its own duration, and an item that is only preferred is no route. D-449 stands: a degree with no duration waives nothing.
+- **The count after the noun** ("related work experience of 3 years") writes a required row, `years_after_experience_minimum`. It takes `activity_years_minimum`, so a pass abstains and it never joins the straddle test. "15 years full time education" writes no row, nor does KLA's "over 40 years ... chipmakers rely on KLA".
+- **A credit's worth is no bar** (`credit_before_count`: "a Master's degree may substitute for two years of experience"). The row abstains only where it would reject. Dropped outright, it stopped contradicting the ad's real bar, and 26 postings turned to rejected, MBTA's among them, whose own rule a master's meets (T490).
+- Also: "within 2 years of completing their highest degree", a rotation "over the course of 2 years", "New grad or 2+ years", a degree or a RANGE of years, "comparable hands-on experience".
+
+**Measured** on the 127,822 frozen postings of D-790, old rules against new, every changed verdict read: 192 leave `ineligible` (181 to `uncertain`, 11 to `eligible`), 61 of them entry-marked US jobs a rule stopped first; 125 are the combination. 67 become `ineligible` on a count nobody read before, 34 of them KLA's, whose master's route asks for 3 years or
+more. The 11 are Cummins entry-level ads, rejected until now on "within 2 years of completing" a degree. 10 go from `eligible` to `uncertain`. A new sample of 60 of the 416 distinct entry-titled software jobs only a years rule still rejects: 7 wrong (12%), the same share as after D-790. The target of 5% is not met; what is left is single wordings (T483).
+
+**Alternatives.** Reading "or an associate's degree" after the years, a review finding: built, measured and removed, it waived ten "Bachelor's and 2 years OR Associate's and 6 years" bars the profile misses, and no posting had the bare form. Writing no row for the lower degree's item, to keep eight KLA jobs `eligible`: refused, a bachelor's holder
+would then clear them by silence.

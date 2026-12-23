@@ -29,8 +29,15 @@ from boardwatch.eligibility.catalog import FamilySpec, RulesCatalog
 from boardwatch.eligibility.detect import Detection, detect, jd_locator, split_units
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.eligibility.hashing import InputIdentity, verify_identity
-from boardwatch.eligibility.other_paths import higher_rung, second_route
-from boardwatch.eligibility.resolve import MET, POSTING_LOCATION, UNKNOWN, UNMET, resolve
+from boardwatch.eligibility.other_paths import combination, higher_rung, second_route
+from boardwatch.eligibility.resolve import (
+    MET,
+    POSTING_LOCATION,
+    UNKNOWN,
+    UNMET,
+    need_in_years,
+    resolve,
+)
 from boardwatch.store.eligibility import RequirementItem, SupportItem, record_evaluation
 from boardwatch.store.tables import eligibility_evaluations, eligibility_inputs
 
@@ -200,8 +207,9 @@ def _other_path(
     facts: Facts,
     ranks: dict[str, int],
 ) -> str | None:
-    """Why a years bar the profile misses may not be ITS bar (T474), or None: another route of the
-    same alternative that it meets, or a higher rung of the posting's level ladder."""
+    """Why a years bar the profile misses may not be ITS bar (T474, T483), or None: another route
+    of the same alternative that it meets, a credit whose worth it states, an accepted combination
+    of education and experience its degree completes, or a higher rung of the level ladder."""
     degrees = {ranks[choice]: rx for choice, rx in family.route_degrees.items()}
     if degrees and facts.total_years_experience is not None:
         route = second_route(
@@ -213,6 +221,33 @@ def _other_path(
                 return "missing_profile_field:highest_degree"
             if attained >= route[0]:
                 return f"the posting offers another route: {route[1]}"
+    if family.credit_before_count is not None:
+        start = detection.span[0]
+        credit_for = family.credit_before_count.search(body_text, max(0, start - 80), start)
+        if credit_for is not None:
+            return f"the count is what a credit is worth: {' '.join(credit_for.group().split())}"
+    if family.combination_escape is not None and facts.total_years_experience is not None:
+        accepted = combination(
+            body_text, units, detection.span, family.combination_escape, degrees
+        )
+        if accepted is not None:
+            attained = ranks.get(facts.highest_degree or "")
+            credit = max(
+                (
+                    years
+                    for choice, years in family.combination_years.items()
+                    if (accepted[0] is None or ranks[choice] > accepted[0])
+                    and (attained is None or ranks[choice] <= attained)
+                ),
+                default=0,
+            )
+            if credit and facts.total_years_experience + credit >= need_in_years(detection):
+                if attained is None:
+                    return "missing_profile_field:highest_degree"
+                return (
+                    f"the posting accepts a combination, and the profile's degree counts as "
+                    f"{credit} years of it: {accepted[1]}"
+                )
     if family.ladder_label is not None:
         rung = higher_rung(body_text, units, detection.span, family.ladder_label, degrees)
         if rung is not None:
@@ -297,7 +332,9 @@ def evaluate(
                 )
                 continue
             family = catalog.family(detection.family)
-            if resolution.disposition == UNMET and (family.route_degrees or family.ladder_label):
+            if resolution.disposition == UNMET and (
+                family.route_degrees or family.ladder_label or family.credit_before_count
+            ):
                 units = units or [
                     unit for unit in split_units(body_text, "sentence") if unit[1].strip()
                 ]
@@ -459,7 +496,7 @@ def evaluate(
             # number -- see total_years_preferred/range_years_preferred in rules.yaml), but
             # every requirement_text template names only the first arm's placeholder. Fold
             # `<name>_alt` down to `<name>` before formatting, the way resolve.py's
-            # `_need_in_years` already reads the same pair. The alternation guarantees at most
+            # `need_in_years` already reads the same pair. The alternation guarantees at most
             # one of `<name>`/`<name>_alt` is ever captured, so the fold cannot collide. The
             # original names stay too, so a catalog override naming `{years_alt}` still formats.
             values = {

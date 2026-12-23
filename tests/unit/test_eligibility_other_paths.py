@@ -1,4 +1,5 @@
-"""A years bar that is not this person's bar (T474): a second route, a level ladder's higher rung.
+"""A years bar that is not this person's bar (T474, T483): a second route, a level ladder's higher
+rung, an accepted combination of education and experience.
 
 The verdicts over whole sentences are corpus rows (m2386 on). Here: what the verdict cannot show,
 and the catalog's refusals.
@@ -83,6 +84,55 @@ def test_the_waiver_names_the_level_the_bar_belongs_to(tmp_path: Path) -> None:
     )
 
 
+_LIVE_BAND = Policy(
+    families={"experience_years": "blocker", "degree": "ignore"},
+    near_miss_years_ceilings={"experience_years": 1},
+)
+_KLA = (
+    "Doctorate (Academic) Degree and 0 years related work experience; Master's Level Degree and "
+    "related work experience of 3 years; Bachelor's Level Degree and related work experience of "
+    "5 years"
+)
+
+
+@pytest.mark.parametrize(
+    ("degree", "verdict"), [("bachelor", "ineligible"), ("master", "ineligible"),
+                            ("doctorate", "uncertain")],
+)
+def test_each_degree_reads_its_own_item_of_the_list(
+    tmp_path: Path, degree: str, verdict: str
+) -> None:
+    """T482: the master's route reads 3 years, so the doctorate's 0 clears nobody else."""
+    facts = Facts.model_validate({"total_years_experience": 1, "highest_degree": degree})
+    result = evaluate(_KLA, facts, _LIVE_BAND, load_rules(tmp_path))
+    assert result.verdict == verdict
+    assert [_KLA[slice(*r.jd_locator["span"])] for r in result.requirements][1:] == [
+        "experience of 3 years", "experience of 5 years",
+    ]
+
+
+@pytest.mark.parametrize(("years", "disposition"), [(2, "unknown"), (3, "unknown"), (4, "unmet")])
+def test_the_combination_credits_two_years_and_quotes_the_clause(
+    tmp_path: Path, years: int, disposition: str
+) -> None:
+    """T483, the owner's ruling: one year and a master's reach a bar of 3 and not one of 4."""
+    body = f"{years} years experience or equivalent combination of education and experience."
+    facts = Facts.model_validate({"total_years_experience": 1, "highest_degree": "master"})
+    (row,) = evaluate(body, facts, _LIVE_BAND, load_rules(tmp_path)).requirements
+    assert row.disposition == disposition
+    assert (disposition == "unmet") != row.rationale.endswith(
+        "counts as 2 years of it: equivalent combination of education and experience"
+    )
+
+
+def test_an_undeclared_degree_names_the_missing_field_for_a_combination(tmp_path: Path) -> None:
+    body = "4 years experience or equivalent combination of education and experience."
+    assert _rationales(tmp_path, body, total_years_experience=2) == [
+        ("unknown", "missing_profile_field:highest_degree")
+    ]
+    assert _rationales(tmp_path, body, total_years_experience=1)[0][0] == "unmet"
+
+
 def _override(tmp_path: Path, key: str, value: object) -> Path:
     document = yaml.safe_load(bundled_rules_text())
     family = next(f for f in document["families"] if f["id"] == "experience_years")
@@ -91,12 +141,19 @@ def _override(tmp_path: Path, key: str, value: object) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("key", ["route_degrees", "ladder_label"])
+@pytest.mark.parametrize("key", ["route_degrees", "ladder_label", "combination_escape", "combination_years",
+                                 "credit_before_count"])
 def test_only_the_years_family_may_declare_the_keys(tmp_path: Path, key: str) -> None:
     """Another family's resolver does not declare `highest_degree`, so a changed degree would
     change its verdict under the same input identity."""
     document = yaml.safe_load(bundled_rules_text())
-    value = {"route_degrees": {"master": "master"}, "ladder_label": "level (?P<rung>i)"}[key]
+    value = {
+        "route_degrees": {"master": "master"},
+        "ladder_label": "level (?P<rung>i)",
+        "combination_escape": "combination",
+        "combination_years": {"master": 2},
+        "credit_before_count": "substitutes for",
+    }[key]
     next(f for f in document["families"] if f["id"] == "clearance")[key] = value
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
     with pytest.raises(CatalogError, match="only the family that reads total_years_experience"):
@@ -108,6 +165,9 @@ def test_only_the_years_family_may_declare_the_keys(tmp_path: Path, key: str) ->
     [
         ("route_degrees", {"diploma": "diploma"}, "route_degrees names diploma"),
         ("route_degrees", ["master"], "must map a degree choice to a regex"),
+        ("combination_years", {"diploma": 2}, "combination_years names diploma"),
+        ("combination_years", {"master": "two"}, "must map a degree choice to whole years"),
+        ("combination_years", {}, "combination_escape needs combination_years"),
         ("ladder_label", r"level\s+\d", "must capture the level in a group 'rung'"),
     ],
 )
