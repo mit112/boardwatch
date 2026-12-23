@@ -196,6 +196,22 @@ def test_an_entry_statement_lifts_a_lead_read_above_level_out_of_the_last_group(
     assert (band, levels) == ("entry", {ids["agg1"]: "no", ids["dir1"]: "unclear"})
 
 
+@pytest.mark.parametrize(("band", "fit"), [("entry", "yes"), ("mid", "no")])
+def test_only_a_no_is_released_and_only_for_an_entry_target(
+    env: Path, monkeypatch: pytest.MonkeyPatch, band: str, fit: str
+) -> None:
+    """T475. dir1's ad carries the entry statement; agg1's `no` makes the release pass run."""
+    monkeypatch.setattr(direct_share, "WEAK", direct_share.WEAK + "\n0 to 4 years of experience.")
+    ids = _seed(env)
+    engine = get_engine(env)
+    with engine.begin() as conn:
+        conn.execute(update(tables.profile).values(target_seniority_band=band))
+    _read(engine, env, ids["dir1"], "eligible", fit)
+    _read(engine, env, ids["agg1"], "eligible", "no")
+    levels = gate_readings(engine, load_settings(data_dir=env), [ids["dir1"], ids["agg1"]])[1]
+    assert levels == {ids["dir1"]: fit, ids["agg1"]: "no"}
+
+
 @pytest.mark.parametrize("sponsor_index", [False, True])
 def test_the_reading_moves_a_lead_inside_its_tier_and_never_below_a_lower_one(
     env: Path, monkeypatch: pytest.MonkeyPatch, sponsor_index: bool
