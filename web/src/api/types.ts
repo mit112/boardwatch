@@ -96,6 +96,8 @@ export type ReviewReason =
   | "application_limit_reached"
   /* The job is years old and its employer has posted nothing on that board since. */
   | "dormant_board"
+  /* An aggregator ad whose text was posted under five or more company names. */
+  | "shared_ad"
   /*
    * The only member that does not come from the job description at all. The Greenhouse
    * APPLICATION FORM states a citizenship or export-control requirement the JD never mentions —

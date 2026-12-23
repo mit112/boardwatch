@@ -185,8 +185,8 @@ _TOP_MISSING = 10
 # **D-654's `shortlist.hidden_requisition_twin` does NOT bump it either**, on D-498's precedent just
 # above: a new reason `advanced` can be smaller, published as its own `Drop` in the same stage, so
 # the reconciliation identity a consumer checks still adds up from keys it can read. T451's
-# `shortlist.hidden_application_limit` and T452's `shortlist.hidden_dormant_board` are the same
-# case.
+# `shortlist.hidden_application_limit`, T452's `shortlist.hidden_dormant_board` and
+# `shortlist.hidden_shared_ad` are the same case.
 #
 # **T117's `scan.watched_never_complete` does NOT bump it either**, on the same `fetch_cost` /
 # `empty_complete_guarded` precedent. No new top-level section — `scan` has been here since v1 —
@@ -553,6 +553,9 @@ class ShortlistCounts:
     # T451: the job's own text limits applications to its employer, and every place is taken by an
     # application or a waiting lead. A DROP and part of the identity above.
     hidden_application_limit: int = 0
+    # An aggregator ad whose text is under many employer names (`store/shared_ads.py`). A DROP and
+    # part of the identity above.
+    hidden_shared_ad: int = 0
     # T452: an old job on a board that has posted nothing for `dormant_board_days`. A DROP and part
     # of the identity above.
     hidden_dormant_board: int = 0
@@ -2717,6 +2720,15 @@ def build_run_funnel(
                         "apply to, and the owner's applications and waiting leads already use "
                         "every place. No `seen` row is written, so it ranks again when a waiting "
                         "lead is skipped or closes, or when the stated period passes"
+                    ),
+                ),
+                Drop(
+                    reason="hidden_shared_ad",
+                    count=shortlist.hidden_shared_ad,
+                    note=(
+                        "an aggregator ad whose text was posted under five or more company names, "
+                        "so the employer is probably not real. No `seen` row is written, so it "
+                        "ranks again if its text changes or the other names stop carrying it"
                     ),
                 ),
                 Drop(

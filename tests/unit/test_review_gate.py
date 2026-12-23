@@ -46,6 +46,7 @@ _INERT: dict[str, object] = {
     "revised_since_build": False,
     "application_limit_reached": False,
     "dormant_board": False,
+    "shared_ad": False,
     # NOT an inert value: undeclared targets hold nothing on location (DESIGN-T183 Q2). Every
     # location fixture in this file is calibrated against the US reading, so the tenant is a US
     # one; `test_location_target.py` owns the other targets.
@@ -1473,4 +1474,39 @@ def test_a_used_application_limit_holds_even_an_eligible_lead_and_only_when_it_i
     assert classify(verdict="eligible", **_US_SWE) == LaneDecision("", None)
     assert classify(
         verdict="eligible", **{**_US_SWE, "application_limit_reached": True, "posting_closed": True}
+    ) == LaneDecision(CLOSED_DIR, None)
+
+
+@pytest.mark.parametrize("verdict", ["eligible", "uncertain", None])
+@pytest.mark.parametrize(
+    "other",
+    [
+        {},
+        {"locations": ["Kaunas, Lithuania"]},
+        {"seniority_above_band": True},
+        {"judge_verdict": "ineligible"},
+        {"judge_seniority_above_band": True},
+        {"eligibility_unconfirmed": True},
+        {"experience_unconfirmed": True},
+        {"no_requirement_rows": True},
+        {"dormant_board": True},
+        {"revised_since_build": True},
+        {"application_limit_reached": True},
+    ],
+)
+def test_a_shared_ad_holds_above_every_hold_about_level_requirements_and_place(
+    verdict: str | None, other: dict[str, object]
+) -> None:
+    """That the employer is probably not real is what the user must read first."""
+    kwargs = {**_US_SWE, **other, "shared_ad": True}
+    assert classify(verdict=verdict, **kwargs) == LaneDecision(REVIEW_DIR, "shared_ad")
+
+
+def test_a_shared_ad_stays_below_an_ineligible_verdict_and_a_closed_posting() -> None:
+    shared = {**_US_SWE, "shared_ad": True}
+    assert classify(verdict="ineligible", **shared) == LaneDecision(
+        REVIEW_DIR, "ineligible_verdict"
+    )
+    assert classify(
+        verdict="eligible", **{**shared, "posting_closed": True}
     ) == LaneDecision(CLOSED_DIR, None)

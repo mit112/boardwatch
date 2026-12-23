@@ -153,6 +153,10 @@ CLOSED_DIR = "_closed"
 #: reason that says to read the job text: the reader's next action is to choose between leads. It
 #: stores nothing, so the lead returns by itself the moment a place opens.
 #:
+#: ``shared_ad`` is about who posted the ad: an aggregator's copy of one text that is under five or
+#: more employer names, so the employer is probably not real. It ranks above the holds about level,
+#: requirements and place, because it is what the user must read first. It stores nothing.
+#:
 #: ``dormant_board`` (T452) is about the lead's BOARD: the job is years old and its employer has
 #: posted or changed nothing there since. Never folded into ``posting_closed``: the board still
 #: serves the job as open, and nothing proved otherwise. It stores nothing, so the lead returns by
@@ -175,6 +179,7 @@ ReviewReason = Literal[
     "revised_since_build",
     "application_limit_reached",
     "dormant_board",
+    "shared_ad",
 ]
 
 
@@ -235,6 +240,7 @@ def classify(
     revised_since_build: bool,
     application_limit_reached: bool,
     dormant_board: bool,
+    shared_ad: bool,
     target_countries: Sequence[str],
     form_question_hit: str | None = None,
     provider_employment_type: str | None = None,
@@ -285,6 +291,9 @@ def classify(
 
     ``application_limit_reached`` (T451) compares the lead with its employer's other leads, so it
     is derived over a whole read, once, in ``store.application_limit_queries.limit_standing``.
+
+    ``shared_ad`` says the ad's text is under many employer names, derived in
+    ``store.shared_ads.shared_ad_posting_ids``.
 
     ``dormant_board`` (T452) is a fact about the lead's board, derived in
     ``store.dormant_boards.dormant_board_posting_ids``.
@@ -375,6 +384,11 @@ def classify(
         return LaneDecision(REVIEW_DIR, "form_question_hard_stop")
     if verdict == "ineligible":
         return LaneDecision(REVIEW_DIR, "ineligible_verdict")
+    # A likely fake employer. Above every hold about level, requirements and place, and above the
+    # `eligible` short-circuit: how well the ad suits the user says nothing about who receives
+    # the résumé.
+    if shared_ad:
+        return LaneDecision(REVIEW_DIR, "shared_ad")
     # DESIGN-T183 L6. Against the CALLER's target set, so this module still reads no profile.
     # Undeclared targets (or a target with no positive pack) hold nothing here — owner ruling
     # Q2: the loud signal is the tenant-assumption report's abstain, not an empty apply lane.
@@ -593,6 +607,7 @@ def lane(
     revised_since_build: bool,
     application_limit_reached: bool,
     dormant_board: bool,
+    shared_ad: bool,
     target_countries: Sequence[str],
     form_question_hit: str | None = None,
     provider_employment_type: str | None = None,
@@ -621,6 +636,7 @@ def lane(
         revised_since_build=revised_since_build,
         application_limit_reached=application_limit_reached,
         dormant_board=dormant_board,
+        shared_ad=shared_ad,
         target_countries=target_countries,
         form_question_hit=form_question_hit,
         provider_employment_type=provider_employment_type,

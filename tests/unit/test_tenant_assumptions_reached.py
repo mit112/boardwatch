@@ -20,6 +20,7 @@ from boardwatch.rank.tenant_assumptions import _REVIEW_REASONS_BEFORE, review_ga
         (None, {"location", "role", "judge_seniority"}),
         ("form_question_hard_stop", set()),
         ("ineligible_verdict", set()),
+        ("shared_ad", set()),
         ("non_us_location", {"location"}),
         ("role_vetoed", {"location", "role"}),
         ("role_unconfirmed", {"location", "role"}),

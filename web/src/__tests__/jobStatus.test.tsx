@@ -84,6 +84,6 @@ describe("review reasons", () => {
       expect(words.detail.length, reason).toBeGreaterThan(20);
     }
     const reasons = Object.keys(REASON_PLAIN) as ReviewReason[];
-    expect(reasons).toHaveLength(17);
+    expect(reasons).toHaveLength(18);
   });
 });
