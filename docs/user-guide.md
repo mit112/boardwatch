@@ -267,8 +267,9 @@ the count appears under the table, `stats` reports it, `show <id>` explains any 
 
 On `entry`, a title that plainly says new grad, early career, entry level or junior is never hidden
 for a level word beside it: "Software Engineer II, Early Career" stays, whether the "II" is one of
-your excluded titles or a level the gate reads. A rung is not enough ("Senior Software Engineer I"
-is a senior job), a manager's title stays hidden, and your other excluded titles always win.
+your excluded titles or a level the gate reads. So does a title that hires at rung I as well as
+above it ("Software Engineer I/II"). Rung I beside a senior word is not enough ("Senior Software
+Engineer I" is a senior job), a manager's title stays hidden, and your other excluded titles always win.
 
 Only a confident hit hides a posting; an unresolved level token abstains rather than guessing.
 Level-aware gating is optional and documented in [configuration](https://github.com/mit112/boardwatch/blob/main/docs/configuration.md#level-aware-gating).

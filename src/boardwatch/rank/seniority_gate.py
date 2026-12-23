@@ -264,12 +264,35 @@ def parse_seniority(
     return "entry", "no seniority signal in title"
 
 
+# An ad for several rungs that starts at the first one: "Engineer I/II", "Developer I or II",
+# "Levels I, II, III", "I-IV". Case-sensitive, as `_ROMAN` is.
+_RUNG_SPAN = re.compile(
+    r"\bI(?:(?:\s*[/,&\u2013\u2014-]+\s*(?:(?:or|and)\s+)?|\s+(?:or|and|to|through)\s+)"
+    r"(?:II|III|IV)\b)+"
+)
+
+
+def _spans_the_first_rung(title: str, tier: FieldTier) -> bool:
+    """Whether `title` hires at rung I among others and carries no other level (T480). "Sr Software
+    Engineer I/II" is a senior ladder, and in "Engineer II, Phase I/II Trials" the span is not the
+    job's level."""
+    rest, spans = _RUNG_SPAN.subn(" ", title)
+    if spans == 0 or tier.has_entry_veto(title) or _ROMAN.search(rest) is not None:
+        return False
+    rest = mask_non_seniority_phrases(rest)
+    return not any(
+        re.search(rf"\b{re.escape(word)}\b", rest, re.IGNORECASE)
+        for word in tier.words.keys() - _PEOPLE_HEADS
+    )
+
+
 # The parts of a title: "Software Engineer II - Password Manager (New Grad)" has three.
 _SEGMENT = re.compile(r"[,:;|()\[\]]|\s[-\u2013\u2014/]\s")
 
 
 def entry_beats_level(title: str, tier: FieldTier) -> bool:
-    """Whether `title` plainly says entry level and so beats a level word it also carries (T471).
+    """Whether `title` plainly says entry level (T471), or hires at rung I as well as above it
+    (T480), and so beats a level word it also carries.
 
     One rule for the level gate and for an excluded title. It does not beat a word for the person
     who runs the work, which is one that opens its part of the title or shares it with a role or a
@@ -277,14 +300,14 @@ def entry_beats_level(title: str, tier: FieldTier) -> bool:
     Careers", "Director, Software - New Grad". A product's name does none of these ("Software
     Engineer II - Password Manager (New Grad)").
     """
-    if not tier.states_entry(title):
+    if not tier.states_entry(title) and not _spans_the_first_rung(title, tier):
         return False
     people = "|".join(re.escape(word) for word in _PEOPLE_HEADS if word in tier.words)
     for part in map(str.strip, _SEGMENT.split(title)):
         if people and re.search(rf"\b(?:{people})\b", part, re.IGNORECASE) and (
             re.match(rf"(?:{people})\b", part, re.IGNORECASE)
             or _ROLE_TOKEN.search(part) is not None
-            or any(is_level_word(token, tier) for token in part.split())
+            or any(is_level_word(token, tier) for token in re.findall(r"\w+", part))
         ):
             return False
     return True
