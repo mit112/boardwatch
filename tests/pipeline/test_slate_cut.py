@@ -419,3 +419,43 @@ def test_the_replay_of_a_run_made_with_the_hold_on_swaps_nothing(
     result = replay(_file(tmp_path / "apps"))
     assert (result.swapped_in, result.swapped_out) == ((), ())
     assert result.eligible_in_band_beyond == 0
+
+
+@_needs_an_executable_fake
+def test_the_run_stores_the_cleared_jobs_it_did_not_deliver(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T489. Five survivors, two slots, the last FOUR read in band: two are delivered, two wait, and
+    the lead read above band is no part of the list."""
+    monkeypatch.setenv("GATE_FAKE_SENIORITY_YES_LAST", "4")
+    summary, _ = _world(env, tmp_path / "apps", monkeypatch, hold=True)
+    assert summary.fatal is None, summary.fatal  # type: ignore[attr-defined]
+    order = _gate_row_order(env)
+    assert [lead.posting_id for lead in summary.tailored] == order[1:3]  # type: ignore[attr-defined]
+    (path,) = (tmp_path / "apps").glob("*/waiting-*.json")
+    assert path.stem == f"waiting-{summary.run_id}"  # type: ignore[attr-defined]
+    assert json.loads(path.read_text(encoding="utf-8")) == {"posting_ids": order[3:]}
+
+
+@_needs_an_executable_fake
+def test_a_job_found_this_week_takes_the_slot_of_a_cleared_older_one(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T489, at the ranker and at the cut: run 1 clears five jobs and delivers two. The three left
+    are then 60 days old, one new posting joins, and run 2 has one slot."""
+    from datetime import timedelta
+
+    from boardwatch.core.clock import utcnow
+
+    monkeypatch.setenv("GATE_FAKE_SENIORITY_YES_LAST", "5")
+    _world(env, tmp_path / "apps1", monkeypatch, hold=True)
+    with get_engine(env).begin() as conn:
+        conn.execute(update(tables.postings).values(first_seen_at=utcnow() - timedelta(days=60)))
+    new = _seed(env, slug="acme-new")
+    summary = _depth_pipeline(env, tmp_path / "apps2", top_n=1)
+    assert summary.fatal is None, summary.fatal
+    assert [lead.posting_id for lead in summary.tailored] == [new]
+    rows = _file(tmp_path / "apps2")["survivors"]
+    # Bands: 0 is new, 3 is found over 30 days ago.
+    assert [r["age"] for r in rows if r["in_slate"]] == [0]  # type: ignore[attr-defined]
+    assert sorted(r["age"] for r in rows) == [0, 3, 3, 3]  # type: ignore[attr-defined]

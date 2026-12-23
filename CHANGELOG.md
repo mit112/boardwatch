@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **New jobs come first (T489).** The Jobs page opens with the jobs found in the last 3 days, then lists the rest by best match. A run gives its places, and the
+  backlog judge its reads, to jobs found in the last 7 days first. "New" is the day boardwatch found the job; one that was posted over a month ago follows the
+  other new ones. An employer's application limit still keeps the best jobs, not the newest.
+- **Older jobs, a list in the More menu (T489).** Good jobs found over 30 days ago that no run has delivered yet, with a link to each and "I applied". A run
+  still takes from it when newer jobs leave places. The first full run after the update writes it.
 - **A job that says it takes a starter is no longer held as too senior (T475).** With a target band of `entry` and `gate.seniority_hold` on, a plain
   new-grad or junior title, or a sentence such as "0 to 4 years of experience" or "New College Grad", overrules the judge's reading that the
   job is above your level. The job then counts as "level unclear", in the shortlist and on the page. The phrases are `entry_statements` in

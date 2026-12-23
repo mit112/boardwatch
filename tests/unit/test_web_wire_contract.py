@@ -65,6 +65,7 @@ UNPOPULATED = {
     "SponsorSeen": "no row carries a sponsor record in this seed",
     "CheckCounts": "the seed changes the profile last, so no listed row keeps a current evaluation; "
     "test_api_sponsor_seen.py compares it with the detail",
+    "WaitingRow": "no run stored a list of older jobs in this seed; test_web_server.py pins the row",
     "NearMissRule": "no near-miss report is stored in this seed",
     "NearMissSample": "no near-miss report is stored in this seed",
     "RisingTerm": "the gaps comparison window holds no rising term in this seed",
@@ -1050,6 +1051,7 @@ def test_every_named_get_route_matches_its_type(wire: Any) -> None:
         "/api/applications/<id>/sent",
         "/api/version",
         "/api/rejected",
+        "/api/waiting",
         "/api/answers",
         "/api/lead-aging",
         "/api/outcomes",

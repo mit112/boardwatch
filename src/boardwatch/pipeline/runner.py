@@ -48,7 +48,12 @@ from boardwatch.core.models import CONVERGED_SECONDHAND, RawPosting
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.regroup import plan_regrouping
 from boardwatch.core.settings import Settings
-from boardwatch.delivery.api import NEAR_MISS_PREFIX, compute_near_miss_report, resolve_owner_name
+from boardwatch.delivery.api import (
+    NEAR_MISS_PREFIX,
+    WAITING_PREFIX,
+    compute_near_miss_report,
+    resolve_owner_name,
+)
 from boardwatch.delivery.apply_routes import ApplyRoutes, load_apply_routes
 from boardwatch.delivery.form_questions import FormQuestionSweep, sweep_form_questions
 from boardwatch.delivery.queue import (
@@ -147,7 +152,7 @@ from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.direct_share import DirectShareTally, attribute
 from boardwatch.rank.role_gate import taxonomy_role_verdict
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
-from boardwatch.rank.slate_order import seniority_first_cut
+from boardwatch.rank.slate_order import IN_BAND, cut_group, seniority_first_cut
 from boardwatch.rank.tenant_assumptions import (
     TenantAssumptionReport,
     TenantAssumptionTally,
@@ -712,6 +717,9 @@ class PipelineSummary:
     # (D-689, D-690). The funnel counts the delivered leads this re-routed (`relinked`).
     relinked_urls: dict[int, str] = field(default_factory=dict)
     beyond_slate_ids: list[int] = field(default_factory=list)
+    # The jobs a judge has cleared that this run did not deliver, best first (T489). None on a run
+    # that never ranked, which leaves the page's list of older jobs as the last run wrote it.
+    waiting_ids: list[int] | None = None
     # Wall clock per stage, in the order the stages ran, filled in by `_StageClock` below.
     # Empty means the run never reached its first mark; the funnel reports that as timed-with-
     # no-boundary rather than as untimed, which is `None` and is what a pre-D-343 artifact has.
@@ -3370,13 +3378,20 @@ def _run_pipeline_leased(
             decisions, seniority, _ = gate_readings(engine, settings, survivor_ids)
             # An unread new-grad title carries no role here, so the judge alone groups it (T473).
             roles = {p.posting_id: p.role for p in survivors if not p.unread_entry}
-            kept = seniority_first_cut(survivor_ids, decisions, seniority, roles, slate_size)
+            ages = {p.posting_id: p.age for p in survivors}
+            kept = seniority_first_cut(survivor_ids, decisions, seniority, roles, slate_size, ages)
             leads = [posting for posting in survivors if posting.posting_id in kept]
             beyond_slate = [posting for posting in survivors if posting.posting_id not in kept]
+            waiting = [
+                p for p in survivor_ids if p not in kept
+                and cut_group(decisions.get(p), seniority.get(p), roles.get(p)) == IN_BAND
+            ]
         else:
             beyond_slate = leads[slate_size:] if rank_limit > top_n else []
             if beyond_slate:
                 leads = leads[:slate_size]
+            waiting = [p.posting_id for p in beyond_slate if p.judged == IN_BAND]
+        summary.waiting_ids = [*waiting, *ranked.below_cutoff_cleared]
         beyond_slate_ids = frozenset(posting.posting_id for posting in beyond_slate)
         # T368: every post-gate survivor as the cut saw it, so the cut's order can be replayed.
         # Recorded only; `survivors` is the list the cut sliced, which it never mutates.
@@ -4216,6 +4231,23 @@ def _run_pipeline_leased(
                 summary.errors.append(note)
                 _record_run_error(engine, run_id, note)
             clock.mark("near_miss", console=console)
+        # T489: the cleared jobs still waiting for a slate place, for the page's list of older jobs.
+        # Ranking the store takes minutes, so the page reads this file and asks the store only which
+        # of them still stand. Full runs only: a daytime pass ranks nothing but fresh postings.
+        if fresh_hours is None and summary.waiting_ids is not None:
+            try:
+                day_dir.mkdir(parents=True, exist_ok=True)
+                target = day_dir / f"{WAITING_PREFIX}{run_id}.json"
+                partial = target.with_suffix(".json.partial")
+                partial.write_text(
+                    json.dumps({"posting_ids": summary.waiting_ids}) + "\n", encoding="utf-8"
+                )
+                partial.replace(target)  # atomic: a page never reads a half-written report
+            except Exception as exc:  # noqa: BLE001 - never mask the run's own outcome
+                note = f"waiting list not written: {exc}"
+                console.print(f"  ! {note}", markup=False)
+                summary.errors.append(note)
+                _record_run_error(engine, run_id, note)
         # T366: the value model's shadow file, beside the funnel. Reporting only: a failure is
         # recorded like the near-miss report's, and this sits above `_emit_morning` like every
         # soft alert. Marked only when a shadow ran, so a run with the gate off keeps its stages.
