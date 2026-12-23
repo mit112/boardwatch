@@ -254,6 +254,24 @@ def test_a_different_requisition_at_the_same_employer_is_not_held(data_dir: Path
     assert results.hidden_requisition_twin == 0
 
 
+def test_a_workday_requisition_published_again_under_a_counter_is_held(data_dir: Path) -> None:
+    """One requisition on two career sites, the second copy carrying Workday's `-4` counter."""
+    engine, (copy, delivered, other) = _seed(data_dir, [
+        ("state-street", "jobapps", "SW Engineer I – Full Stack",
+         WD.format(site="Campus", req="JR104456-4")),
+        ("statestreet", "workday", "Software Engineer I, Officer",
+         WD.format(site="Global", req="JR104456")),
+        ("beta", "greenhouse", "Backend Engineer", "https://boards.greenhouse.io/beta/jobs/111111"),
+    ])
+    _delivered(engine, delivered)
+
+    results = _rank(engine, data_dir)
+
+    assert _visible(results) == [other]
+    assert results.hidden_requisition_twin == 1
+    assert copy not in _visible(results)
+
+
 def test_an_APPLIED_requisition_holds_its_copy(data_dir: Path) -> None:  # noqa: N802
     engine, (copy, applied, other) = _seed(data_dir, [
         ("amazon-com", "indeed", "SDE, Robotics, Early Career", AMAZON.format(req="10567489")),

@@ -21,6 +21,7 @@ from boardwatch.lanes.dereference import (
     PostingTarget,
     UnresolvablePostingURL,
     parse_posting_target,
+    requisition_key,
 )
 from boardwatch.providers import ashby, greenhouse, lever, tiktok, workable, workday
 
@@ -572,3 +573,36 @@ def test_apple_is_in_neither_dereference_catalog() -> None:
 
     assert "apple" not in _POSTING_PATH_SHAPES
     assert "apple" not in _POSTING_REF_PATTERNS
+
+
+_WD_COUNTED = "https://acme.wd1.myworkdayjobs.com/{site}/job/Austin/Engineer_{ref}"
+
+
+@pytest.mark.parametrize(
+    ("site", "ref"), [("External", "JR104456-1"), ("External", "JR104456-4"), ("Campus", "JR104456-4")]
+)
+def test_a_workday_counter_is_the_same_requisition(site: str, ref: str) -> None:
+    plain = requisition_key(_WD_COUNTED.format(site="External", ref="JR104456"))
+    assert plain is not None
+    assert requisition_key(_WD_COUNTED.format(site=site, ref=ref)) == plain
+
+
+def test_a_two_digit_workday_counter_is_dropped() -> None:
+    assert requisition_key(_WD_COUNTED.format(site="External", ref="JR104456-12")) == (
+        requisition_key(_WD_COUNTED.format(site="External", ref="JR104456"))
+    )
+
+
+@pytest.mark.parametrize("ref", ["24-12", "R-083858", "JR104456-123"])
+def test_a_workday_ending_that_is_no_counter_is_kept(ref: str) -> None:
+    key = requisition_key(_WD_COUNTED.format(site="External", ref=ref))
+    assert key is not None
+    assert key[2] == ref.lower()
+
+
+def test_another_providers_reference_ending_in_a_counter_is_kept() -> None:
+    url = "https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/{ref}"
+    counted = requisition_key(url.format(ref="341917-1"))
+    assert counted is not None
+    assert counted[2] == "341917-1"
+    assert counted != requisition_key(url.format(ref="341917"))
