@@ -2317,3 +2317,52 @@ def test_a_url_that_does_not_parse_is_still_asked_side_by_side(workers: int) -> 
     landed = list(ask_side_by_side(questions, lambda pid, url: _answer(pid), workers=workers))
 
     assert sorted(posting_id for posting_id, *_ in landed) == [1, 2]
+
+
+# --- the cases a review found that would have closed an open job (D-800) -------------------------
+
+
+@pytest.mark.parametrize("sentence", [
+    "This position is not open to candidates requiring sponsorship.",
+    "This position is no longer open to relocation candidates.",
+    "This role is closed to external applicants.",
+    "This position is filled through an agency.",
+])
+def test_a_statement_about_who_may_apply_is_no_closed_job(sentence: str) -> None:
+    from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
+
+    page = f"<h1>Engineer</h1><p>{sentence}</p>".encode()
+    assert verdict_for_job_page(1, page, URL, URL).verdict == "alive"
+
+
+def test_a_short_job_number_kept_in_the_address_is_still_the_job() -> None:
+    from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
+
+    asked = "https://acme.example.test/jobs/123"
+    kept = verdict_for_job_page(1, b"x", asked, "https://acme.example.test/jobs?id=123")
+    lost = verdict_for_job_page(1, b"x", asked, "https://acme.example.test/jobs?page=1")
+    assert (kept.verdict, lost.signal) == ("alive", "page_sent_to_list")
+
+
+def test_an_ad_indeed_names_without_a_status_is_unknown_and_never_gone() -> None:
+    from boardwatch.lanes.indeed import parse_status  # noqa: PLC0415
+    from boardwatch.pipeline.liveness import indeed_answers  # noqa: PLC0415
+
+    opened, silent, dropped = "a" * 16, "b" * 16, "c" * 16
+    content = json.dumps({"data": {"jobData": {"results": [
+        {"job": {"key": opened, "expired": False}}, {"job": {"key": silent, "expired": None}},
+    ]}}}).encode()
+    pages = [(n, f"https://www.indeed.com/viewjob?jk={key}")
+             for n, key in enumerate((opened, silent, dropped))]
+
+    answers = indeed_answers(pages, lambda _keys: parse_status(content))
+
+    assert [answers[n].verdict for n in range(3)] == ["alive", "unknown", "dead"]
+
+
+def test_the_shortlist_asks_indeed_at_most_twice() -> None:
+    from boardwatch.pipeline.death_probe import INDEED_STATUS_REQUESTS  # noqa: PLC0415
+    from boardwatch.pipeline.liveness import INDEED_SHORTLIST_REQUESTS  # noqa: PLC0415
+
+    assert INDEED_STATUS_REQUESTS + INDEED_SHORTLIST_REQUESTS == 15  # what the owner approved
+

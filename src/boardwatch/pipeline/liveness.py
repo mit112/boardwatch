@@ -235,9 +235,13 @@ def asked_url(url: str | None, destination: str | None) -> str:
     return destination or url or ""
 
 
-# What Indeed says about ads by key: whether each is expired. A key the answer leaves out is an ad
-# Indeed has dropped. Raises when nothing could be asked.
-IndeedStatusProber = Callable[[Sequence[str]], Mapping[str, bool]]
+# What Indeed says about ads by key: whether each is expired, None when it does not say. A key the
+# answer leaves out is an ad Indeed has dropped. Raises when nothing could be asked.
+IndeedStatusProber = Callable[[Sequence[str]], Mapping[str, bool | None]]
+
+# How many of a night's Indeed requests the shortlist may use. With the sweep's 13 that is the 15
+# the owner approved; the leads past it are asked as pages, as before.
+INDEED_SHORTLIST_REQUESTS = 2
 
 
 def build_indeed_prober(settings: Settings) -> IndeedStatusProber | None:
@@ -248,7 +252,7 @@ def build_indeed_prober(settings: Settings) -> IndeedStatusProber | None:
         return None
     fetcher = Fetcher(settings.model_copy(update={"retry_attempts": 1}))
 
-    def ask(keys: Sequence[str]) -> Mapping[str, bool]:
+    def ask(keys: Sequence[str]) -> Mapping[str, bool | None]:
         # `www.indeed.com` is the US site, whatever countries the lane searches.
         url = search_url("USA")
         return parse_status(
@@ -269,12 +273,15 @@ def indeed_answers(
         fault = "" if answer else "Indeed named none of the ads asked about"
     except Exception as exc:  # noqa: BLE001 - a fault is `unknown`, never `dead`
         answer, fault = {}, f"{type(exc).__name__}: {exc}"
-    return {
-        posting_id: verdict_for_failure(posting_id, None, fault or "no ad key in the address")
-        if fault or key is None
-        else verdict_for_indeed_status(posting_id, answer.get(key))
-        for posting_id, key in keys.items()
-    }
+
+    def verdict(posting_id: int, key: str | None) -> Liveness:
+        if fault or key is None:
+            return verdict_for_failure(posting_id, None, fault or "no ad key in the address")
+        if key in answer and answer[key] is None:
+            return verdict_for_failure(posting_id, None, "Indeed named the ad and gave no status")
+        return verdict_for_indeed_status(posting_id, answer.get(key))
+
+    return {posting_id: verdict(posting_id, key) for posting_id, key in keys.items()}
 
 
 def _is_ad(url: str) -> bool:
@@ -703,6 +710,7 @@ def check_leads(
     progress = StageProgress("shortlist probe", len(posting_ids), console=console)
     if indeed_prober is not None:
         ads = [(pid, urls[pid]) for pid in posting_ids if pid not in results and _is_ad(urls[pid])]
+        ads = ads[: INDEED_SHORTLIST_REQUESTS * STATUS_KEYS_PER_REQUEST]
         for start in range(0, len(ads), STATUS_KEYS_PER_REQUEST):
             results |= indeed_answers(ads[start : start + STATUS_KEYS_PER_REQUEST], indeed_prober)
     progress.advance(len(results))

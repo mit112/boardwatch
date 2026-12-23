@@ -626,8 +626,9 @@ def unwrapped_redirect(url: str) -> str:
     return targets[0]
 
 
-# Only after a number of three digits or more, so a short number that itself ends "-12" keeps it.
-_WORKDAY_COUNTER = re.compile(r"(?<=\d{3})-\d{1,2}$")
+# Only after a number of three digits or more, so a short number that itself ends "-12" keeps it,
+# and never one written "-01": Workday counts 1, 2, 3, and an employer's own series may not.
+_WORKDAY_COUNTER = re.compile(r"(?<=\d{3})-[1-9]\d?$")
 
 
 def requisition_key(url: str) -> tuple[str, str, str] | None:

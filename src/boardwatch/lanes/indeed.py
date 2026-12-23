@@ -547,8 +547,9 @@ def status_body(keys: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def parse_status(content: bytes) -> dict[str, bool]:
-    """key -> whether Indeed calls the ad expired, for the ads the answer names.
+def parse_status(content: bytes) -> dict[str, bool | None]:
+    """key -> whether Indeed calls the ad expired, for the ads the answer names. None is an ad it
+    names without a readable status, which is not the same as one it leaves out.
 
     Measured on 100 ads a signed-in browser had read the day before: `expired` or absent on all 50
     it saw closed, and open on 34 of the 50 it saw open. The other 16 were all published within
@@ -560,11 +561,12 @@ def parse_status(content: bytes) -> dict[str, bool]:
     results = _nested(payload, "data", "jobData", "results")
     if not isinstance(results, list):
         raise SearchPageError("status answer carries no results list")
-    found: dict[str, bool] = {}
+    found: dict[str, bool | None] = {}
     for result in results:
         job = result.get("job") if isinstance(result, dict) else None
-        if isinstance(job, dict) and isinstance(job.get("expired"), bool):
-            found[_text(job.get("key")).lower()] = job["expired"]
+        if isinstance(job, dict) and (key := _text(job.get("key")).lower()):
+            expired = job.get("expired")
+            found[key] = expired if isinstance(expired, bool) else None
     return found
 
 
