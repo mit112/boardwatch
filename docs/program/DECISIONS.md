@@ -39087,8 +39087,9 @@ to be. Every hit was therefore keyed on the lane's placeholder provider, and cou
 - **A city printed alone gets its state in `placeKey`,** from the short list of cities the place filter already reads one way. So a repeat is folded when one copy says "San Francisco" and the other "San Francisco, CA". Two cities of one state stay two places (D-782).
 - **Undo of several jobs believes the server's answer:** a job it names in `failed` stays away and is named to the reader. `already` counts as back.
 - **A job's age moves on by the hour in an open tab,** counted from `posted_at` in whole periods of 24 hours, as the server counts `posted_days`. Adding calendar days to the server's count was built first and refused by the review: a job
-  became a day older at midnight and younger again after a reload. The list itself is still changed only by the reader.
-- **The folder sync at start-up waits for the first job list.**
+  became a day older at midnight and younger again after a reload. The order stays as it was when the list was read, so time alone moves no job and swaps
+  no copy (the review's second finding). A job that grows too old for the date the session asks for leaves it: the filter must stay true. The job on screen stays on screen.
+- **The folder sync at start-up waits for the first job list.** On fresh clones of the live store, two of each: 24.7 and 24.1 s with both at once, 21.0 and 21.1 s one after the other. The rest is cold disk reads (15 s with nothing else running, 5 s warm); the résumé parse is under 2 s of it.
 
 **Alternatives.** The SEC's Form D filings: public domain and the most promising, but not measured, because sec.gov refuses an automated client that names no contact address; no address was sent and no other client was imitated. Reading the list again at midnight: it would move jobs under the reader.
 

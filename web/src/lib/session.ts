@@ -34,6 +34,8 @@ export interface Job {
   staffing: boolean;
   /** Days since it was posted, or since we found it when the employer gives no date. */
   age: number | null;
+  /** `age` when the list was read. The order goes by it, so that time alone moves no job. */
+  ageRead: number | null;
   /** Yearly, at the top of the range; an hourly rate counts 2,080 hours. Null: no range found. */
   topPay: number | null;
   kind: string;
@@ -67,7 +69,11 @@ export function signOf(jobs: readonly Job[]): string {
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "$";
 }
 
+const ageOf = (row: QueueRow, now: Date): number | null =>
+  row.posted_days == null ? daysSince(row.first_seen, now) : postedDays(row.posted_days, row.posted_at, now);
+
 function jobOf(row: QueueRow, home: Home, now: Date): Job {
+  const age = ageOf(row, now);
   return {
     id: row.posting_id,
     row,
@@ -77,7 +83,8 @@ function jobOf(row: QueueRow, home: Home, now: Date): Job {
     placeText: placeTexts(row).join(" ; ").toLowerCase(),
     filings: row.sponsor_seen?.computing_rows ?? 0,
     staffing: row.staffing === true,
-    age: row.posted_days == null ? daysSince(row.first_seen, now) : postedDays(row.posted_days, row.posted_at, now),
+    age,
+    ageRead: age,
     topPay: topPayOf(row.pay),
     kind: [row.company.trim(), row.title.trim(), placeKey(row)].join("|").toLowerCase(),
   };
@@ -93,6 +100,10 @@ export function jobsOf(queue: QueueResponse, now: Date): Job[] {
     ),
   ];
 }
+
+/** The same jobs, later: each is as old as it is now, and never younger than when the list was read. */
+export const aged = (jobs: readonly Job[], now: Date): Job[] =>
+  jobs.map((job) => (job.ageRead === null ? job : { ...job, age: Math.max(job.ageRead, ageOf(job.row, now) ?? 0) }));
 
 /* ------------------------------------------------------------------------------ what is asked for */
 
@@ -194,7 +205,7 @@ const TESTS: Record<Part, (job: Job, s: Session) => boolean> = {
 };
 const PARTS = Object.keys(TESTS) as Part[];
 
-const byAge = (a: Job, b: Job): number => (a.age ?? Infinity) - (b.age ?? Infinity) || 0;
+const byAge = (a: Job, b: Job): number => (a.ageRead ?? Infinity) - (b.ageRead ?? Infinity) || 0;
 export const ORDERS: Record<Order, { label: string; by: ((a: Job, b: Job) => number) | null }> = {
   best: { label: "new jobs first, then best match", by: null },
   new: { label: "newest first", by: byAge },

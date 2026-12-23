@@ -404,6 +404,31 @@ describe("the session is what comes up", () => {
     expect(title()).toBe("B job");
   });
 
+  it("time alone moves no job and swaps no copy, and a job too old for the session leaves it", async () => {
+    // Read at 15:00 on the 21st. The older copy turns 2 days old at 16:00, the newer one at 20:00.
+    const at = (text: string, days: number) => ({ posted_days: days, posted_at: new Date(text).toISOString() });
+    const copies = [
+      queueRow({ company: "Acme", title: "Engineer", locations: ["Austin, Texas"], ...at("2026-12-19T16:00:00", 1) }),
+      queueRow({ company: "Acme", title: "Engineer", locations: ["Austin, Texas"], ...at("2026-12-19T20:00:00", 1) }),
+    ];
+    const other = queueRow({ company: "Bolt", title: "Designer", ...at("2026-12-19T21:00:00", 1) });
+    const { byId } = await openOn([...copies, other]);
+    await filters();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Newest first/ })[0] as HTMLElement);
+    await press("Escape");
+    const before = queueOnScreen(byId).map((row) => row.posting_id);
+    expect(before).toEqual([copies[0]?.posting_id, other.posting_id]);
+    await pass(2 * 3_600_000); // 17:00
+    expect(queueOnScreen(byId).map((row) => row.posting_id)).toEqual(before);
+    await filters();
+    slot("found");
+    fireEvent.click(screen.getByRole("button", { name: /^Since yesterday/ }));
+    await press("Escape");
+    expect(queueOnScreen(byId).map((row) => row.posting_id)).toEqual([copies[1]?.posting_id, other.posting_id]);
+    await pass(4 * 3_600_000); // 21:00
+    expect(queueOnScreen(byId)).toEqual([]);
+  });
+
   it("a tab left open counts the days as the server does, and a job is never younger after a reload", async () => {
     // Posted at 9:00 on the 18th, and it is 15:00 on the 21st: the third period of 24 hours is over.
     await openOn([

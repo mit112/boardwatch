@@ -34,6 +34,7 @@ import { openForm, readyForms } from "../lib/openForm";
 import {
   POOLS,
   after,
+  aged,
   arrange,
   jobsOf,
   jumpTo,
@@ -88,7 +89,8 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
 
   /* ---------------------------------------------------------------- the jobs, and the one shown */
 
-  const every = useMemo(() => (data === null ? [] : jobsOf(data, hour)), [data, hour]);
+  const listed = useMemo(() => (data === null ? [] : jobsOf(data, new Date())), [data]);
+  const every = useMemo(() => aged(listed, hour), [listed, hour]);
   const open = useMemo(() => every.filter((job) => !removed.has(job.id)), [every, removed]);
   const [decidedKinds, setDecidedKinds] = useState(() => readDecided(Date.now()));
   const ask: Ask = useMemo(
