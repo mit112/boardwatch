@@ -2461,3 +2461,30 @@ def test_search_outcomes_must_align_with_search_pages() -> None:
             search_pages=((LANE_URL, 1), (LANE_URL, 1)),
             search_outcomes=(_LATE,),
         )
+
+
+def test_a_lane_that_kept_none_of_its_jobs_is_in_the_morning_report(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T492. The lane raised nothing and lost nothing it asked for, so no other line can say it."""
+    _ready(env)
+    lost = StubLane([], outcomes=("not_attemptable",) * 60)
+    fine = StubLane([("greenhouse", "acme")], outcomes=("body_inline", *("not_attemptable",) * 60))
+    fine.name = "fine"
+    monkeypatch.setattr(
+        runner_mod, "LANE_FACTORIES", {"stub": lambda _ctx: lost, "fine": lambda _ctx: fine}
+    )
+
+    summary = _pipeline(env, tmp_path / "apps", lanes_enabled=("stub", "fine"))
+
+    assert summary.fatal is None
+    assert [lane.is_silent_outage for lane in summary.lanes] == [False, False]
+    said = [error for error in summary.errors if "kept none" in error]
+    assert len(said) == 1 and said[0].startswith("lane stub: found 60 jobs and kept none")
+    [digest] = (tmp_path / "apps").glob("*/morning-*.md")
+    assert "lane stub: found 60 jobs and kept none" in digest.read_text(encoding="utf-8")
+    with get_engine(env).connect() as conn:
+        stored = conn.execute(
+            select(tables.runs.c.errors_json).where(tables.runs.c.id == summary.run_id)
+        ).scalar_one()
+    assert "lane stub: found 60 jobs and kept none" in str(stored)

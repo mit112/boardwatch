@@ -61,6 +61,22 @@ AcquisitionOutcome = Literal[
 
 ACQUISITION_OUTCOMES: tuple[str, ...] = get_args(AcquisitionOutcome)
 
+# Why a posting was counted `not_attemptable`, for a lane that tells the causes apart (T492). One
+# number for all of them hid a source that had stopped naming its boards behind ordinary skips.
+SkipCause = Literal[
+    # The listing carries nothing this repo can key a company and a posting on.
+    "no_identity",
+    "no_title",
+    # A posting this run already took, seen again under another search.
+    "duplicate",
+    # Keyed, but on a board no provider here can read a body from.
+    "no_readable_board",
+    # The lane's request budget for the run was already spent.
+    "budget_spent",
+]
+
+SKIP_CAUSES: tuple[str, ...] = get_args(SkipCause)
+
 # The only two outcomes that produced a usable body. Named rather than derived by exclusion, so
 # that adding an outcome cannot silently make it count as a success.
 _RESOLVED: frozenset[str] = frozenset({"body_inline", "body_fetched"})
@@ -88,15 +104,30 @@ class AcquisitionTally:
 
     def __init__(self) -> None:
         self._counts: dict[str, int] = dict.fromkeys(ACQUISITION_OUTCOMES, 0)
+        self._skipped: dict[str, int] = {}
 
     def record(self, outcome: str) -> None:
         if outcome not in self._counts:
             raise UnknownAcquisitionOutcome(outcome)
         self._counts[outcome] += 1
 
+    def skip(self, cause: SkipCause) -> None:
+        """Record one `not_attemptable`, and why."""
+        if cause not in SKIP_CAUSES:
+            raise UnknownAcquisitionOutcome(cause)
+        self.record("not_attemptable")
+        self._skipped = self._skipped or dict.fromkeys(SKIP_CAUSES, 0)
+        self._skipped[cause] += 1
+
     @property
     def counts(self) -> Mapping[str, int]:
         return dict(self._counts)
+
+    @property
+    def skipped(self) -> Mapping[str, int]:
+        """`not_attemptable` by cause, every cause present. Empty when nothing was recorded through
+        `skip`: the lane skipped nothing, or does not tell its causes apart."""
+        return dict(self._skipped)
 
     @property
     def attempted(self) -> int:

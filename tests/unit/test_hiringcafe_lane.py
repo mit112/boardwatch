@@ -35,6 +35,7 @@ from hiringcafe_shape import (
     SSR_PROBED_PAGE_OVERLAP,
     SUPERSEDED_BY,
     board_token,
+    clickthrough,
     greenhouse_board_payload,
     search_hits,
     search_page_html,
@@ -730,17 +731,90 @@ def test_a_hit_with_no_usable_identity_is_counted_not_dropped(tmp_path):
 
 
 def test_a_recognized_board_url_with_no_posting_reference_falls_back_to_the_lane_key():
-    """`UnresolvablePostingURL` is ordinary here, not an error: lever's `/apply` chrome."""
+    """`UnresolvablePostingURL` is ordinary here, not an error: workable's `/apply` chrome. Its hit
+    names the job by a UUID and a Workable board by a shortcode, so the fields do not say it either."""
+    object_id = "workable___acme___c1410955-a080-421d-a048-ed69ec5b57a7"
     hit = dict(
         search_hits()[0],
-        source="lever",
+        source="workable",
         board_token="acme",
-        objectID="lever___acme___a1000000",
-        apply_url="https://jobs.lever.co/acme/a1000000-0000-0000-0000-000000000001/apply",
+        objectID=object_id,
+        apply_url="https://apply.workable.com/acme/j/AAAA111111/apply",
     )
     identity = hit_identity(hit)
-    assert (identity.provider, identity.slug) == ("hiringcafe", "lever:acme")
-    assert identity.posting_id == "lever___acme___a1000000"
+    assert (identity.provider, identity.slug) == ("hiringcafe", "workable:acme")
+    assert identity.posting_id == object_id
+
+
+@pytest.mark.parametrize(
+    ("source", "token", "posting_id", "expected"),
+    [
+        ("ashby", "acme", "44592585-7df3-47be-acb5-702569a71aaf", ("ashby", "acme")),
+        ("grnhse", "acme", "5519208008", ("greenhouse", "acme")),
+        ("lever", "acme-co", "99792757-d826-4839-9804-5c122653057d", ("lever", "acme-co")),
+        # The store holds an Ashby handle with a space percent-encoded, as its URL spells it.
+        ("ashby", "acme labs", "44592585-7df3-47be-acb5-702569a71aaf", ("ashby", "acme%20labs")),
+    ],
+)
+def test_a_click_through_hit_is_keyed_on_the_board_its_own_fields_name(
+    source, token, posting_id, expected
+):
+    """D-798: the `apply_url` names no board, and the hit still says which job it is."""
+    hit = clickthrough(dict(search_hits()[0], source=source, board_token=token), posting_id)
+    identity = hit_identity(hit)
+    assert (identity.provider, identity.slug, identity.posting_id) == (*expected, posting_id)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"objectID": "grnhse___Acme___5519208008"},  # the prefix is not what the fields spell
+        {"objectID": "grnhse___acme___"},  # no id after it
+        {"objectID": "5519208008"},
+        {"source": "icims2", "objectID": "icims2___acme___5519208008"},  # no board to read
+    ],
+)
+def test_a_click_through_hit_whose_fields_name_no_job_keeps_the_lane_key(changed):
+    hit = clickthrough(dict(search_hits()[0], source="grnhse", board_token="acme"), "5519208008")
+    hit |= changed
+    identity = hit_identity(hit)
+    assert identity.provider == "hiringcafe"
+    assert identity.posting_id == hit["objectID"]
+
+
+@respx.mock
+def test_a_search_of_click_through_hits_still_brings_the_employers_jobs(tmp_path):
+    """T492 end to end. The click-through itself is unmocked, so requesting it fails the test."""
+    before = _reachable("acme-one", range(3))
+    _mock_search([clickthrough(hit, hit["apply_url"].rsplit("/", 1)[-1]) for hit in before])
+    _mock_boards(before)
+
+    result = HiringCafeLane().collect(_fetcher(tmp_path), lambda provider, slug: True)
+
+    assert [(s.provider, s.slug) for s in result.snapshots] == [("greenhouse", "acme-one")]
+    assert {p.provider_posting_id for p in result.snapshots[0].snapshot.postings} == {
+        "6100000", "6100001", "6100002",
+    }
+    assert result.tally.resolved == 3
+
+
+@respx.mock
+def test_each_reason_a_hit_is_skipped_has_its_own_count(tmp_path):
+    kept, late = _reachable("acme-one", [0]), _reachable("acme-two", [1])
+    broken = dict(search_hits()[2], source="", board_token="", apply_url="")
+    untitled = dict(_reachable("acme-one", [3])[0], job_information={"title": " "})
+    _mock_search([*kept, *kept, *kept, *late, broken, untitled, *_unreachable("acme-x", range(4, 8))])
+    _mock_boards([*kept, *late])
+
+    result = HiringCafeLane(posting_budget=1).collect(
+        _fetcher(tmp_path), lambda provider, slug: True
+    )
+
+    assert result.tally.counts["body_inline"] == 1
+    assert result.tally.skipped == {
+        "no_identity": 1, "no_title": 1, "duplicate": 2, "no_readable_board": 4, "budget_spent": 1,
+    }
+    assert result.tally.counts["not_attemptable"] == 9
 
 
 def test_the_company_name_reads_the_enriched_block_and_falls_back_to_the_board_token():

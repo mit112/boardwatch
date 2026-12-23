@@ -827,6 +827,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-795 | DECISIONS.md | An ad that itself says it takes a starter turns the judge's above-level reading into `unclear`, in every reader (T475, amends D-566) |
 | D-796 | DECISIONS.md | New jobs come first on the page, in the slate, at the cut and in the backlog judge; the older cleared ones have a list of their own (owner, T489, amends D-778) |
 | D-797 | DECISIONS.md | A master's counts as two years where an ad accepts a combination of education and experience; degree items that state their own years are routes without an OR (owner, T483, T482, extends D-790) |
+| D-798 | DECISIONS.md | A hiring.cafe hit is keyed on the board its own fields name when its link names none; a lane that finds 50 jobs and keeps none is an alert (T492) |
 
 ---
 
@@ -39056,3 +39057,20 @@ more. The 11 are Cummins entry-level ads, rejected until now on "within 2 years 
 
 **Alternatives.** Reading "or an associate's degree" after the years, a review finding: built, measured and removed, it waived ten "Bachelor's and 2 years OR Associate's and 6 years" bars the profile misses, and no posting had the bare form. Writing no row for the lower degree's item, to keep eight KLA jobs `eligible`: refused, a bachelor's holder
 would then clear them by silence.
+
+## D-798 — A hiring.cafe hit is keyed on the board its own fields name when its link names none; a lane that finds 50 jobs and keeps none is an alert (T492)
+
+**Context.** The hiring.cafe lane kept 655 jobs on run 3009 (2026-12-10) and none on any run from 3016 (2026-12-11) on, with 2,695 to 5,199 found each time. One search answer, saved 2026-12-23, holds 123 hits. 122 have an `apply_url` of `/applyclick/0/<token>`, a click-through on the site itself, where the employer's own URL used
+to be. Every hit was therefore keyed on the lane's placeholder provider, and counted `not_attemptable` because no provider here reads that board. None was dropped for a missing identity, a missing title or a repeat, the three causes T492 suspected.
+
+**Choice.**
+- **The hit's other fields name the job.** `source`, `board_token` and the end of `objectID` are the ATS, the board and the board's own posting id. For `ashby`, `grnhse` and `lever` they are spelled as the employer's posting URL and read by `parse_posting_target`, after `apply_url` and never instead of it. The exact prefix `source___board_token___` is
+  removed; `objectID` is still not split, because a split is wrong on 22.5% of the 2026-08 sample. The employer's board is then asked as before, so a wrong reading stores nothing.
+- **The click-through is never requested.** The site hides the outgoing link on purpose; the lane reads only what the search page states.
+- **Five causes for a skip** (`AcquisitionTally.skip`): no identity, no title, duplicate, no readable board, budget spent. They are in the funnel as `lanes[].skipped`; `not_attemptable` stays their sum. Only this lane tells them apart so far.
+- **An alert for every lane** (`notify/lane_kept_none.py`): 50 or more jobs found and none kept. It is in the morning report, on the run row and escalated. `is_silent_outage` keeps its meaning, which leaves out what was never requested, and so could not see this.
+
+**Measured.** On the saved answer 48 of 123 hits resolve, on 13 boards; before, none. 41 of the 48 are at employers the store holds, and 40 of those are a stored posting under exactly that id, with the same job behind it; the 41st was not stored yet. The floor of 50 is from every stored funnel: the JSON-LD lane tries a handful of links and kept none on
+13 of 120 runs, with at most 26 to try, and no other lane found fewer than 50 on any run. The alert would have fired on the 13 hiring.cafe runs and on nothing else. The rules identity does not move.
+
+**Alternatives.** Following the click-through (refused, above). Taking the lane out of the armed set: only if the fields go too. `workable` from the fields: refused, its hits carry a UUID and a Workable job is keyed on its shortcode; 2 of the 123. Counting `not_attemptable` in `is_silent_outage`: refused, D-397 took it out because it cried wolf.

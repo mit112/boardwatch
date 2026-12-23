@@ -110,6 +110,7 @@ from boardwatch.notify.corpus_regression import check_corpus_regression
 from boardwatch.notify.delivery_drought import check_delivery_drought
 from boardwatch.notify.heartbeat import send_heartbeat
 from boardwatch.notify.intake_death import check_intake_death
+from boardwatch.notify.lane_kept_none import lanes_that_kept_none
 from boardwatch.notify.liveness_blind import check_liveness_blind
 from boardwatch.notify.scan_health import degraded_scan_alert, scan_outage_alert
 from boardwatch.pipeline.death_probe import (
@@ -1427,6 +1428,7 @@ def _apply_lane(
             search_outcomes=result.search_outcomes,
             not_attemptable=result.not_attemptable,
             not_attempted=tuple(str(note) for note in result.not_attempted),
+            skipped=tally.skipped,
             fetch_seconds=fetched.fetch_seconds,
             apply_seconds=perf_counter() - apply_started,
         ),
@@ -4394,6 +4396,19 @@ def _run_pipeline_leased(
                     _record_run_error(engine, run_id, mass_death)
             except Exception as exc:  # noqa: BLE001 - a mute alert beats a lost finalize
                 console.print(f"  ! mass-death alert not recorded: {exc}", markup=False)
+        # A lane that found jobs and kept none (T492). It raised nothing, so no error line exists
+        # for it, and its counts reach only someone who opens the funnel: hiring.cafe did this on
+        # 13 runs before anyone looked. Same guard as its siblings, above `_emit_morning`.
+        try:
+            for kept_none in lanes_that_kept_none(summary.lanes):
+                console.print(f"  ! {kept_none}", markup=False)
+                summary.errors.append(kept_none)
+                _record_run_error(engine, run_id, kept_none)
+        except Exception as exc:  # noqa: BLE001 - never mask the run's own outcome
+            note = f"lane-kept-none check not run: {exc}"
+            console.print(f"  ! {note}", markup=False)
+            summary.errors.append(note)
+            _record_run_error(engine, run_id, note)
         # Delivery-drought soft alert. Intake can be healthy while the tailor, rank, or delivery
         # path silently ships nothing; the heartbeat stays green and intake-death cannot see it
         # (net-new > 0). Fires only when the last clean runs each judged a candidate yet

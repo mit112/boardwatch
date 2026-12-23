@@ -43,7 +43,7 @@ import json
 import statistics
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -273,7 +273,8 @@ _TOP_MISSING = 10
 #
 # **T188's `lanes[].not_attemptable` and `tenant_assumptions.lanes` do NOT bump it either**, on the
 # same precedent: additive keys that change no existing key's meaning. A funnel written before them
-# lacks both, which reads as `null`: NOT MEASURED. T188b's `lanes[].not_attempted` likewise.
+# lacks both, which reads as `null`: NOT MEASURED. T188b's `lanes[].not_attempted` likewise, and
+# T492's `lanes[].skipped`, which splits `counts.not_attemptable` by cause and moves no count.
 #
 # **T220's `lanes[].counts.dangling_group_link` does NOT bump it either**, on that same precedent:
 # one more key inside `counts`, carried there like every other `AcquisitionOutcome`. `attempted`
@@ -1861,6 +1862,9 @@ class LaneReport:
     # `board_scans` row, which is what the funnel recounts it against. `None` means NOT
     # MEASURED, and the cross-check is then omitted rather than compared with a zero.
     snapshots: int | None = None
+    # `AcquisitionTally.skipped`: `counts["not_attemptable"]` by cause (T492). Empty when the lane
+    # skipped nothing or does not tell its causes apart.
+    skipped: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -3721,6 +3725,9 @@ def funnel_to_dict(funnel: RunFunnel) -> dict[str, object]:
                 "not_attemptable": lane.not_attemptable,
                 # The parts of the search left out while the rest ran (T188b), or `[]`.
                 "not_attempted": list(lane.not_attempted),
+                # `counts.not_attemptable` by cause (T492), or `{}` for a lane that does not tell
+                # them apart.
+                "skipped": dict(lane.skipped),
                 # The lane's cost, split at the fetch/apply boundary. `null` means NOT
                 # MEASURED, never 0.0 — a lane that raised before it was timed reports
                 # absence rather than a free lane.
