@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **An Ashby board whose public API is off is read from its hosted page (T455).** Some employers turn the API off and keep the page; the board
+  then answered 404 and read as dead with its jobs open. boardwatch now asks the page's own query, one request for the list and one for each
+  new job. Ashby does not document it, so a failure there is a failed scan and closes nothing. A board neither side knows is still dead.
+- **A job LinkedIn removed is closed (T467).** The check read LinkedIn's 404 as unknown and delivered the job. An empty 404 now counts as gone,
+  under the same two-strike rule as other closed jobs. LinkedIn's error page, which it sends for an address it does not serve, still does not.
+- **The live text of Oracle and Ashby job pages is put to your rules (T466).** T453 did this for Workday, Greenhouse, LinkedIn and pages with
+  one structured job. No extra request is made.
 - **A years bar that is not yours no longer rejects a job (T474).** Three forms. "3 years of experience; or Master's degree and 1 year": another
   route you meet leaves the bar undecided, across lines and sentences, when an explicit "or" joins the two and the route states its own years.
   "Level 1 ... Level 2: 5+ years": a bar of a higher level than the lowest one the ad describes is that level's. "With 40+ years of experience

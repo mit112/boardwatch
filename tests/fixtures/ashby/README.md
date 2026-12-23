@@ -56,6 +56,15 @@ A non-existent board returns **HTTP 404** with body `Not Found` (`content-type: 
 **not** JSON). `dead.json` holds that literal recorded body; the contract test serves it with
 status 404 → `BoardHealth.DEAD` / `failed`.
 
+## Hosted page (T455)
+
+`POST https://jobs.ashbyhq.com/api/non-user-graphql?op=<operation>`, the query of the hosted job page,
+read live on 2026-12-22 from two boards whose posting API answers 404. Shapes recorded, text synthetic.
+Undocumented. A board it does not know answers HTTP 200 with `{"data": {"jobBoard": null}}`, an unknown
+job `{"data": {"jobPosting": null}}`, and a field it does not know HTTP 400 with `errors`. On four boards
+that serve both, the two list the same ids (1,278 jobs). `publishedDate` is a day, not an instant, and
+`workplaceType` is the only remote signal: `Remote`, `Hybrid`, `OnSite` or null.
+
 ## Validators
 
 The live API serves a `Last-Modified` header but **no `ETag`**.
@@ -71,6 +80,8 @@ and `If-Modified-Since`.
 | `huge.json` | D26's maximum-supported representative fixture: synthetic Ramp-scale, **110 postings, ≥ 1.7 MB on disk**, unique ids. Parsed in a subprocess under a tracemalloc ≤ 64 MiB ceiling. |
 | `empty.json` | A live but vacant board: `{"apiVersion": 1, "jobs": []}` → a *complete, empty* inventory (a 200, not a 304). |
 | `dead.json` | The recorded dead-board body (`Not Found`), served with HTTP 404. |
+| `hosted_board.json`, `hosted_job.json` | The hosted page's list (`ApiJobBoardWithTeams`) and one job (`ApiJobPosting`). |
+| `hosted_absent.json` | The hosted page's answer for a board it does not know. |
 | `normal_response_headers.json` | The `etag` / `last_modified` validators for the 304 exchange. |
 
 ## `normal.json` contract (relied on by `tests/contract/test_ashby.py`)

@@ -21,6 +21,7 @@ import respx
 from linkedin_shape import job_posting_html, search_cards, top_card_html
 
 from boardwatch.core import politeness
+from boardwatch.core.html_text import html_to_text
 from boardwatch.core.settings import Settings
 from boardwatch.pipeline.liveness import BoardStatusLookup, build_prober
 
@@ -1171,11 +1172,41 @@ def test_a_linkedin_200_without_a_top_card_is_unknown(tmp_path: Path) -> None:
     assert (result.verdict, result.signal) == ("unknown", "refetch_error")
 
 
-@pytest.mark.parametrize("status", [404, 410, 429, 999, 403, 500])
 @respx.mock
-def test_every_linkedin_guest_non_200_is_unknown(tmp_path: Path, status: int) -> None:
-    """A 404 included: one guest 404 has been seen against a removed job, and one is not a
-    measurement. A 429 or 999 is LinkedIn rate-limiting and says nothing about the job."""
+def test_a_job_linkedin_removed_is_gone(tmp_path: Path) -> None:
+    """T467: an empty 404. 15 of 15 such jobs read "removed" signed in, 2026-12-22."""
+    respx.get(LI_GUEST).mock(return_value=httpx.Response(404))
+
+    result = _li_prober(tmp_path)(42, LI_VIEW)
+
+    assert (result.verdict, result.signal) == ("dead", "refetch_gone")
+    assert result.linkedin_guest is not None and result.linkedin_guest.status_code == 404
+
+
+@respx.mock
+def test_linkedins_error_page_says_nothing_about_a_job(tmp_path: Path) -> None:
+    """A path LinkedIn does not serve answers 404 WITH its page: a moved endpoint closes no lead."""
+    page = b"<!DOCTYPE html><html><title>Page not found | LinkedIn</title></html>"
+    respx.get(LI_GUEST).mock(return_value=httpx.Response(404, content=page))
+
+    assert _li_prober(tmp_path)(42, LI_VIEW).verdict == "unknown"
+
+
+@respx.mock
+def test_an_empty_404_reached_through_a_redirect_is_served(tmp_path: Path) -> None:
+    other = "https://www.linkedin.com/x"
+    respx.get(LI_GUEST).mock(return_value=httpx.Response(302, headers={"Location": other}))
+    respx.get(other).mock(return_value=httpx.Response(404))
+
+    result = _li_prober(tmp_path)(42, LI_VIEW)
+
+    assert (result.verdict, result.signal) == ("unknown", "refetch_gone_after_redirect")
+
+
+@pytest.mark.parametrize("status", [410, 429, 999, 403, 500])
+@respx.mock
+def test_every_other_linkedin_guest_non_200_is_unknown(tmp_path: Path, status: int) -> None:
+    """A 429 or 999 is LinkedIn rate-limiting and says nothing about the job."""
     respx.get(LI_GUEST).mock(return_value=httpx.Response(status))
 
     result = _li_prober(tmp_path)(42, LI_VIEW)
@@ -1640,9 +1671,10 @@ ASHBY_PAGE = f"https://jobs.ashbyhq.com/acme/{ASHBY_ID}"
 ASHBY_EMBED = f"{ASHBY_PAGE}?embed=js"
 
 
-def _ashby_page(*, job_id: str | None, careers: str | None) -> str:
+def _ashby_page(*, job_id: str | None, careers: str | None, ad: str | None = None) -> str:
     """The parts of `window.__appData` the verdict reads, spelled as the live page spells them."""
-    posting = "null" if job_id is None else f'{{"id":"{job_id}","title":"Engineer"}}'
+    text = "" if ad is None else f',"descriptionHtml":{json.dumps(ad)}'
+    posting = "null" if job_id is None else f'{{"id":"{job_id}","title":"Engineer"{text}}}'
     own = "null" if careers is None else f'"{careers}"'
     return (
         "<script>window.__appData = "
@@ -1814,6 +1846,55 @@ def test_the_api_answers_hand_back_the_job_text_too(tmp_path: Path) -> None:
     assert probe(1, WD_PAGE).ad_html == "<p>Workday ad.</p>"
     assert probe(2, GREENHOUSE_PAGE).ad_html == "<p>GH ad.</p>"
     assert "LinkedIn ad." in (probe(3, LI_VIEW).ad_html or "")
+
+
+@respx.mock
+def test_an_oracle_answer_hands_back_the_sections_the_board_scan_reads(tmp_path: Path) -> None:
+    item = {
+        "Title": "Engineer",
+        "CorporateDescriptionStr": "<p>About us.</p>",
+        "ExternalDescriptionStr": "<p>Build it.</p>",
+        "ExternalQualificationsStr": "<p>U.S. citizenship is required.</p>",
+        "ExternalResponsibilitiesStr": None,
+    }
+    respx.get(ORA_DETAILS).mock(return_value=httpx.Response(200, json={"items": [item]}))
+
+    result = build_prober(_settings(tmp_path))(42, ORA_PAGE)
+
+    assert result.verdict == "alive"
+    assert html_to_text(result.ad_html or "") == "Build it.\nU.S. citizenship is required."
+
+
+@respx.mock
+def test_the_text_an_oracle_answer_was_redirected_to_is_not_this_jobs(tmp_path: Path) -> None:
+    other = "https://other.example/x"
+    respx.get(ORA_DETAILS).mock(return_value=httpx.Response(302, headers={"Location": other}))
+    respx.get(other).mock(
+        return_value=httpx.Response(200, json={"items": [{"ExternalDescriptionStr": "<p>x</p>"}]})
+    )
+
+    assert build_prober(_settings(tmp_path))(42, ORA_PAGE).ad_html is None
+
+
+@respx.mock
+def test_an_ashby_page_hands_back_the_text_of_the_job_asked_about(tmp_path: Path) -> None:
+    ad = '<p>Say "hi"; 2 years.</p>'
+    page = _ashby_page(job_id=ASHBY_ID, careers=None, ad=ad)
+    respx.get(ASHBY_EMBED).mock(return_value=httpx.Response(200, text=page))
+
+    result = build_prober(_settings(tmp_path))(42, ASHBY_PAGE)
+
+    assert (result.verdict, result.ad_html) == ("alive", ad)
+
+
+@respx.mock
+def test_an_ashby_page_without_a_text_is_still_alive(tmp_path: Path) -> None:
+    page = _ashby_page(job_id=ASHBY_ID, careers=None)
+    respx.get(ASHBY_EMBED).mock(return_value=httpx.Response(200, text=page))
+
+    result = build_prober(_settings(tmp_path))(42, ASHBY_PAGE)
+
+    assert (result.verdict, result.ad_html) == ("alive", None)
 
 
 @respx.mock

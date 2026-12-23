@@ -59,10 +59,10 @@ bare 403 stays `unknown`: it is the body code, not the status, that is the evide
 **LinkedIn is asked through its guest `jobPosting` endpoint, not its job-view page** (D-653). The
 page answers 200 for a closed job, which is why 0 of 7,106 `linkedin` rows had ever closed. The
 endpoint's top card carries the class `closed-job__flavor--closed` on a closed job and a title
-without it on an open one. `verdict_for_linkedin_guest` reads only the top card, which the endpoint
-serves before the job description, so nothing an employer writes in a description can match. This
-is a class in LinkedIn's own markup, not a phrase in a JD, so the catalog rejected below does not
-apply to it.
+without it on an open one, and a removed job answers 404 with no body (T467, `refetch_gone`).
+`verdict_for_linkedin_guest` reads only the top card, which the endpoint serves before the job
+description, so nothing an employer writes in a description can match. This is a class in
+LinkedIn's own markup, not a phrase in a JD, so the catalog rejected below does not apply to it.
 
 **SmartRecruiters, Eightfold and ADP are asked through the resource that differs between a posted
 and an unposted requisition** (D-684), each only after same-host known-open and known-closed
@@ -534,12 +534,20 @@ def verdict_for_linkedin_guest(
 ) -> Liveness:
     """Classify an answer from a job's LinkedIn guest endpoint (`lanes/linkedin.guest_posting_url`).
 
-    Only a 200 earns a verdict. Its top card, the part before the description, decides it: the
-    closed class is `dead` (`linkedin_closed`), a title without it is `alive`, and no title is
-    `unknown`. A closed card reached through a redirect is `unknown`, by the module's redirect rule.
-    Every non-200 is `unknown`, a 404 included: no guest 404 has been measured against a
-    known-closed job, and a 429 or 999 is LinkedIn rate-limiting, which says nothing about the job.
+    The top card of a 200, the part before the description, decides it: the closed class is `dead`
+    (`linkedin_closed`), a title without it is `alive`, and no title is `unknown`. A death reached
+    through a redirect is `unknown`, by the module's redirect rule.
+
+    A 404 with an EMPTY body is `dead` (T467): LinkedIn's answer for a job it removed. Measured
+    2026-12-22: all 15 such jobs read "the job posting has been removed" signed in, and 0 of 4 open
+    controls did. A path LinkedIn does not serve answers 404 with its error page, so a 404 with a
+    body is `unknown`: an endpoint that moved must not close every LinkedIn lead. Every other
+    non-200 is `unknown`; a 429 or 999 is rate-limiting, which says nothing about the job.
     """
+    if status_code == 404 and not body:
+        return _dead_unless_redirected(
+            posting_id, "refetch_gone", "linkedin guest HTTP 404, empty", redirected=redirected
+        )
     if status_code != 200:
         return Liveness(
             posting_id=posting_id,

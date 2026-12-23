@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,9 @@ from boardwatch.providers.base import BoardHealth
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "ashby"
 BOARD_URL = "https://api.ashbyhq.com/posting-api/job-board/acme?includeCompensation=true"
+HOSTED = "https://jobs.ashbyhq.com/api/non-user-graphql"
+JOB_1 = "00000000-0000-4000-8000-000000000001"
+JOB_2 = "00000000-0000-4000-8000-000000000002"
 
 
 def _fixture_bytes(name: str) -> bytes:
@@ -183,9 +187,13 @@ def test_per_job_parse_error_produces_partial(tmp_path: Path) -> None:
 @respx.mock
 def test_dead_maps_to_failed(tmp_path: Path) -> None:
     respx.get(BOARD_URL).mock(return_value=httpx.Response(404, content=_fixture_bytes("dead.json")))
+    respx.post(url__startswith=HOSTED).mock(
+        return_value=httpx.Response(200, content=_fixture_bytes("hosted_absent.json"))
+    )
     snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
     assert snapshot.status == "failed"
     assert snapshot.postings == []
+    assert snapshot.dead is True
 
 
 @respx.mock
@@ -207,7 +215,6 @@ def test_304_maps_to_unchanged(tmp_path: Path) -> None:
     [
         ("normal.json", 200, BoardHealth.OK),
         ("empty.json", 200, BoardHealth.EMPTY),
-        ("dead.json", 404, BoardHealth.DEAD),
         (None, 500, BoardHealth.ERROR),
     ],
 )
@@ -223,6 +230,181 @@ def test_healthcheck_mapping(
 def test_healthcheck_transport_failure_is_unreachable(tmp_path: Path) -> None:
     respx.get(BOARD_URL).mock(side_effect=httpx.ConnectError("boom"))
     assert provider.healthcheck(_fetcher(tmp_path), "acme") == BoardHealth.UNREACHABLE
+
+
+# ---- T455: the posting API is off (404) and the hosted page serves the board
+
+
+def _hosted(
+    board: httpx.Response | Exception, jobs: dict[str, httpx.Response] | None = None
+) -> respx.Route:
+    """The posting API answers 404; the hosted page answers `board`, then `jobs` by id."""
+    respx.get(BOARD_URL).mock(return_value=httpx.Response(404, content=_fixture_bytes("dead.json")))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent = json.loads(request.content)
+        assert sent["variables"]["organizationHostedJobsPageName"] == "acme"
+        if sent["operationName"] == "ApiJobBoardWithTeams":
+            if isinstance(board, Exception):
+                raise board
+            return board
+        assert jobs is not None
+        return jobs[sent["variables"]["jobPostingId"]]
+
+    return respx.post(url__startswith=HOSTED).mock(side_effect=answer)
+
+
+def _hosted_job(job_id: str, **fields: Any) -> httpx.Response:
+    payload = _fixture_json("hosted_job.json")
+    payload["data"]["jobPosting"] |= {"id": job_id, **fields}
+    return httpx.Response(200, json=payload)
+
+
+def _hosted_board() -> httpx.Response:
+    return httpx.Response(200, content=_fixture_bytes("hosted_board.json"))
+
+
+GONE_JOB = httpx.Response(200, json={"data": {"jobPosting": None}})
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+def test_a_board_whose_api_is_off_is_read_from_its_hosted_page(tmp_path: Path) -> None:
+    _hosted(_hosted_board(), {
+        JOB_1: _hosted_job(JOB_1), JOB_2: _hosted_job(JOB_2, workplaceType="Remote"),
+    })
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
+    assert (snapshot.status, snapshot.dead, snapshot.error) == ("complete", False, None)
+    assert snapshot.listed_ids == {JOB_1, JOB_2}
+    assert snapshot.board_enumerated == 2 and snapshot.detail_deferred == 0
+    first, second = snapshot.postings
+    assert first.provider_posting_id == JOB_1
+    assert first.title == "Software Engineer, New Grad"
+    assert first.url == f"https://jobs.ashbyhq.com/acme/{JOB_1}"
+    assert first.locations == ["New York, NY", "Seattle, WA"]
+    assert first.department == "Engineering"
+    assert first.posted_at == datetime(2026, 12, 1)
+    assert "build the Acme widget platform & its services." in first.body_text
+    assert first.raw_json["employmentType"] == "FullTime"  # the review gate reads it
+    assert (first.remote_policy, second.remote_policy) == ("unknown", "remote")
+    assert first.salary_min is None
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+def test_a_job_already_stored_is_listed_and_not_read_again(tmp_path: Path) -> None:
+    route = _hosted(_hosted_board(), {JOB_2: _hosted_job(JOB_2)})
+    request = _request().model_copy(update={"known_posting_ids": frozenset({JOB_1})})
+    snapshot = provider.fetch_board(_fetcher(tmp_path), request)
+    assert snapshot.status == "complete"
+    assert [p.provider_posting_id for p in snapshot.postings] == [JOB_2]
+    assert snapshot.listed_ids == {JOB_1, JOB_2}  # else the apply would close JOB_1
+    assert route.call_count == 2
+    assert provider.reads_known_ids is True  # the scan passes the ids only to such a provider
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+@pytest.mark.parametrize("answer", [
+    httpx.Response(404),
+    httpx.Response(429),
+    httpx.Response(500),
+    httpx.ConnectError("boom"),
+    httpx.Response(200, content=b"<html>"),
+    httpx.Response(200, json={"data": {}}),
+    httpx.Response(200, json={"data": None}),
+    httpx.Response(200, json={"errors": [{"message": "x"}], "data": {"jobBoard": None}}),
+    httpx.Response(200, json={"data": {"jobBoard": {"jobPostings": None}}}),
+    httpx.Response(200, json={"data": {"jobBoard": {"jobPostings": [{"id": None}]}}}),
+])
+def test_an_unreadable_hosted_page_is_a_failed_scan_and_never_dead(
+    tmp_path: Path, answer: httpx.Response | Exception
+) -> None:
+    _hosted(answer)
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
+    assert (snapshot.status, snapshot.dead) == ("failed", False)
+    assert snapshot.postings == [] and snapshot.listed_ids == frozenset()
+    assert provider.healthcheck(_fetcher(tmp_path), "acme") not in (
+        BoardHealth.DEAD, BoardHealth.OK, BoardHealth.EMPTY,
+    )
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+@pytest.mark.parametrize("status_code", [403, 429, 500])
+def test_only_a_404_leads_to_the_hosted_page(tmp_path: Path, status_code: int) -> None:
+    route = _hosted(_hosted_board())
+    respx.get(BOARD_URL).mock(return_value=httpx.Response(status_code))
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
+    assert (snapshot.status, snapshot.dead) == ("failed", False)
+    assert not route.called
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+@pytest.mark.parametrize("bad", [
+    httpx.Response(500),
+    httpx.Response(200, json={"errors": [{"message": "x"}], "data": {"jobPosting": None}}),
+    _hosted_job(JOB_1),  # another job than the one asked for
+])
+def test_one_unreadable_job_leaves_the_board_partial_and_still_listed(
+    tmp_path: Path, bad: httpx.Response
+) -> None:
+    _hosted(_hosted_board(), {JOB_1: _hosted_job(JOB_1), JOB_2: bad})
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
+    assert snapshot.status == "partial" and JOB_2 in (snapshot.error or "")
+    assert [p.provider_posting_id for p in snapshot.postings] == [JOB_1]
+    assert snapshot.listed_ids == {JOB_1, JOB_2}
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+def test_every_job_unreadable_is_a_failed_scan(tmp_path: Path) -> None:
+    _hosted(_hosted_board(), {JOB_1: httpx.Response(500), JOB_2: httpx.Response(500)})
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
+    assert (snapshot.status, snapshot.dead, snapshot.postings) == ("failed", False, [])
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+def test_a_job_gone_between_the_list_and_its_read_is_not_listed(tmp_path: Path) -> None:
+    _hosted(_hosted_board(), {JOB_1: _hosted_job(JOB_1), JOB_2: GONE_JOB})
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
+    assert snapshot.status == "complete" and snapshot.listed_ids == {JOB_1}
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+def test_the_detail_budget_bounds_the_hosted_reads(tmp_path: Path) -> None:
+    route = _hosted(_hosted_board(), {JOB_1: _hosted_job(JOB_1)})
+    request = _request().model_copy(update={"detail_budget": 1})
+    snapshot = provider.fetch_board(_fetcher(tmp_path), request)
+    assert (snapshot.status, snapshot.detail_deferred, len(snapshot.postings)) == ("partial", 1, 1)
+    assert route.call_count == 2 and snapshot.listed_ids == {JOB_1, JOB_2}
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+@pytest.mark.parametrize(("board", "expected"), [
+    (_hosted_board(), BoardHealth.OK),
+    (httpx.Response(200, json={"data": {"jobBoard": {"jobPostings": []}}}), BoardHealth.EMPTY),
+    (httpx.Response(200, content=_fixture_bytes("hosted_absent.json")), BoardHealth.DEAD),
+])
+def test_health_of_a_board_whose_api_is_off(
+    tmp_path: Path, board: httpx.Response, expected: BoardHealth
+) -> None:
+    _hosted(board)
+    assert provider.healthcheck(_fetcher(tmp_path), "acme") == expected
+
+
+@respx.mock
+@pytest.mark.usefixtures("no_real_sleep")
+def test_one_job_is_re_read_from_the_hosted_page(tmp_path: Path) -> None:
+    _hosted(_hosted_board(), {JOB_1: _hosted_job(JOB_1), JOB_2: GONE_JOB})
+    fetcher = _fetcher(tmp_path)
+    scanned = provider.fetch_board(fetcher, _request()).postings[0]
+    assert provider.fetch_posting(fetcher, "acme", JOB_1) == scanned
+    assert provider.fetch_posting(fetcher, "acme", JOB_2) is None
 
 
 def test_huge_board_parses_under_memory_ceiling(capsys: pytest.CaptureFixture[str]) -> None:

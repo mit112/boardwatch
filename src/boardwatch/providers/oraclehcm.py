@@ -928,6 +928,14 @@ def _body_text(detail: dict[str, Any]) -> str:
     return "\n\n".join(parts)
 
 
+def ad_html(content: bytes) -> str:
+    """The ad's HTML in a detail resource's answer, the sections `_body_text` reads (T466)."""
+    detail = json.loads(content)["items"][0]
+    return "".join(
+        f"<div>{unescape_html_field(str(detail.get(key) or ''))}</div>" for key in _BODY_SECTIONS
+    )
+
+
 def _department(listed: dict[str, Any], detail: dict[str, Any]) -> str | None:
     """`Department` first -- it is the only field NAMED for this and BOTH endpoints carry it --
     then the list row's `JobFamily`.

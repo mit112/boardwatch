@@ -820,6 +820,9 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-788 | DECISIONS.md | macOS tests run nightly and on demand only, as Windows does; the retry is removed (T461) |
 | D-789 | DECISIONS.md | The index of the program logs holds no line numbers; the lookup finds the heading (T464) |
 | D-790 | DECISIONS.md | A years bar abstains when another stated route is met or it belongs to a higher level of the ad; a route needs an explicit OR and its own years (T474) |
+| D-791 | DECISIONS.md | An Ashby board whose posting API answers 404 is read through its hosted page; only an explicit null there is dead (T455) |
+| D-792 | DECISIONS.md | An empty 404 from LinkedIn's guest endpoint is a removed job and a closing signal; a 404 with a page is not (T467, amends D-653) |
+| D-793 | DECISIONS.md | The live text is read on Oracle HCM and Ashby pages too; Apple, ADP, UKG and Amazon readers are not built (T466) |
 
 ---
 
@@ -38938,3 +38941,45 @@ rung. A line that addresses all applicants belongs to no rung. Only the family t
 
 **Alternatives.** Reading a met route as `met`: refused, its field and skill are not compared. Ladders of words (junior, senior, staff): refused, in this population they labelled pay tables. "With over 40 years of experience, chipmakers rely on KLA": built, measured and removed, because without that row 18 KLA jobs read `eligible` on a doctorate's
 "0 years" while the master's route asks for three in words no pattern reads (T482).
+
+## D-791 — An Ashby board whose posting API answers 404 is read through its hosted page; only an explicit null there is dead (T455)
+
+**Context.** Whatnot and EvenUp answer 404 on `posting-api/job-board/<slug>` while `jobs.ashbyhq.com/<slug>` serves 125 and 43 jobs (asked again 2026-12-22). Both read as dead boards.
+
+**Choice.** Only a 404 on the API leads to the hosted page's own query, `non-user-graphql`: `ApiJobBoardWithTeams` for the ids, then one `ApiJobPosting` for each id the store does not hold open, under the detail budget and the board's clock.
+A job is rebuilt as the API's own job object, so `parse_job` and every reader of an Ashby `raw_json` see one shape. The endpoint is undocumented, so it may add jobs and its failure may not close one: `dead` needs its explicit
+`jobBoard: null` with no GraphQL error, and a refusal, a timeout, an error or an unknown shape is a plain `failed` scan. A list it does serve closes absent jobs under the ordinary two-miss rule. `healthcheck` and `postings refetch` follow the same path.
+
+**Measured** 2026-12-22. On four boards that serve both paths (linear, ramp, openai, notion) the ids are the same, 1,278 of 1,278. On 15 linear jobs title, link, places, department and body are equal; the date has no time of day, and pay is display text, so there are no salary scalars.
+On a clone of the store: EvenUp complete, 43 listed and 40 read in 45 s; Whatnot complete, 125 listed and 117 read. Of 58 open lane copies of the two, 3 had an employer link and the D-689 step links 29 more; 11 failed only because the
+old Ashby row was stored without a place, and `postings refetch` of those rows links them. The other 15 are not on the boards now. The `cross_host` key matches 1 of the 58: it needs the whole list of places to be equal.
+
+**Differs from the API on purpose.** The API says `isRemote: true` for a Hybrid job (866 of the 1,278); the hosted path counts only `Remote`. The API side is T484.
+
+**Alternatives.** Reading every job on every scan (refused: 168 requests a pass to an undocumented endpoint, up to ten passes a day; the price is that a stored body is not refreshed, as on SmartRecruiters). `dead` when the hosted page also answers 404 (refused: that is the endpoint gone).
+
+## D-792 — An empty 404 from LinkedIn's guest endpoint is a removed job and a closing signal; a 404 with a page is not (T467, amends D-653)
+
+**Context.** D-653 left a guest 404 `unknown` because it had been seen once. An `unknown` lead is served.
+
+**Measured** 2026-12-22, in a signed-in browser: 15 of 15 jobs that answered 404 read "the job posting has been removed"; of 4 jobs the endpoint called open, 0 did, and 1 it called closed read closed. Fourteen of the 15 ids come from earlier dead-lead checks and one from a sample of delivered leads.
+A removed job and an id that never existed answer 404 with an EMPTY body. A path LinkedIn does not serve answers 404 with an HTML page of 320 KB.
+
+**Choice.** A 404 with an empty body, not reached through a redirect, is `dead` (`refetch_gone`), under the two-strike rule. A 404 with a body stays `unknown`, so an endpoint that LinkedIn moves cannot close every LinkedIn lead in two runs.
+
+**Alternatives.** Any 404 (refused for that reason). A signal of its own (refused: `refetch_gone` already means a 404 from the resource asked, as for Workday, and the funnel counts guest 404s apart).
+
+## D-793 — The live text is read on Oracle HCM and Ashby pages too; Apple, ADP, UKG and Amazon readers are not built (T466)
+
+**Context.** D-785 puts the live page's text to the rules, for postings of unwatched companies. T466 asked how many leads a reader for each other page would reach.
+
+**Measured** over the leads first delivered 2026-12-08 to 12-22 (2,101 jobs), unwatched companies only, by reading each live page and putting it to the rules, old text against new:
+
+- Oracle HCM: 14 leads, 13 open, **4 rejected** on the live text (three copies of two Honeywell ads whose stored text stopped before "U.S. citizen", and a Cummins ad with 2 years).
+- Ashby: 22 leads, 20 open, **2 rejected** (both Snowflake, 2 and 5 years).
+- amazon.jobs: 35 leads, about 20 readable from the page's HTML, 2 rejected, both already closed by then.
+- Apple: 6 leads, 0 rejected; its text also fails the lanes' body check, which looks for section headings. ADP: 7 leads, 4 readable, 0 rejected. UKG: 3 leads.
+
+**Choice.** Readers for Oracle HCM and Ashby: about 3 wrong deliveries a week, from answers the probe already downloads. Each refuses a redirect or a page of another job. The rest are not built.
+
+**Alternatives.** Leaving the text of a watched board's page to this check as well (refused by D-785).

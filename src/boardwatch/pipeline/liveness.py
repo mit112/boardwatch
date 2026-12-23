@@ -58,13 +58,14 @@ from boardwatch.lanes.linkedin import description_html, guest_posting_url
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.providers.adp import requisition_url_for_page
 from boardwatch.providers.apple import detail_position_id, hydration_data
-from boardwatch.providers.ashby import embedded_job_url
+from boardwatch.providers.ashby import embedded_ad_html, embedded_job_url
 from boardwatch.providers.eightfold import (
     board_api,
     position_page_target,
 )
 from boardwatch.providers.greenhouse import job_api_target
 from boardwatch.providers.oraclehcm import FRONT_END_HOSTS, details_url_for_page
+from boardwatch.providers.oraclehcm import ad_html as oracle_ad_html
 from boardwatch.providers.smartrecruiters import posting_api_target
 from boardwatch.providers.workday import cxs_job_url
 from boardwatch.store.application_destinations import verified_application_url
@@ -303,9 +304,10 @@ def build_prober(
             (final.hostname, final.path, unquote(final.query))
             != (asked.hostname, asked.path, unquote(asked.query))
         )
-        return verdict_for_oracle_details(
+        verdict = verdict_for_oracle_details(
             posting_id, result.status_code, result.content, redirected=moved
         )
+        return verdict if moved else _with_ad(verdict, result.content, oracle_ad_html)
 
     def probe_linkedin(posting_id: int, guest_url: str) -> Liveness:
         nonlocal linkedin_refused
@@ -431,8 +433,11 @@ def build_prober(
             verdict, result = fetch_page(posting_id, embed_url)
             if result is None:
                 return verdict
-            return verdict_for_ashby_job(
+            verdict = verdict_for_ashby_job(
                 posting_id, result.content, job_id=ashby_id, embed_url=embed_url
+            )
+            return _with_ad(
+                verdict, result.content, lambda content: embedded_ad_html(content, ashby_id)
             )
         job = job_api_target(page)
         if job is not None:
