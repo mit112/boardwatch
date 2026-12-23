@@ -2341,6 +2341,8 @@ def test_a_url_that_does_not_parse_is_still_asked_side_by_side(workers: int) -> 
     "This position is not accepting applications please apply through our website.",
     "This role is not available, however, to residents of Colorado.",
     "This role is not available or suitable for remote work.",
+    "This position is not accepting applications<br>from third-party recruiters.",
+    "This role is closed<br>to external applicants.",
 ])
 def test_a_statement_about_who_may_apply_is_no_closed_job(sentence: str) -> None:
     from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
@@ -2359,6 +2361,7 @@ def test_a_statement_about_who_may_apply_is_no_closed_job(sentence: str) -> None
     "This job is no longer available and has been removed.",
     "This job is closed or no longer available.",
     "This job is no longer available, please see our other jobs.",
+    "This position has been filled<br>See our other jobs",
 ])
 def test_a_closed_statement_that_ends_there_is_a_closed_job(sentence: str) -> None:
     from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
