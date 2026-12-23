@@ -34,7 +34,7 @@ from boardwatch.delivery.review_gate import REVIEW_DIR
 from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.final_gate import gate_effort_key
 from boardwatch.eligibility.preflight import current_judge_inputs
-from boardwatch.eligibility.read import current_gate_seniority, current_gate_verdicts
+from boardwatch.eligibility.read import current_gate_verdicts, current_level_readings
 from boardwatch.store.queries import current_posting_versions
 
 SLATE_CUT_PREFIX = "slate-cut-"
@@ -61,8 +61,9 @@ def gate_readings(
             model=settings.gate.model, effort=gate_effort_key(settings.gate.effort),
             target_band=target_band,
         )
-        seniority = current_gate_seniority(
-            conn, version_ids, facts, model=settings.gate.model, target_band=target_band
+        seniority = current_level_readings(
+            conn, version_ids, facts, model=settings.gate.model, target_band=target_band,
+            config_dir=settings.config_dir,
         )
     return decisions, seniority, target_band
 

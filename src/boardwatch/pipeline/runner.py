@@ -67,6 +67,7 @@ from boardwatch.eligibility.read import (
     NO_REQUIREMENT_FLAGS,
     current_gate_seniority,
     current_gate_verdicts,
+    current_level_readings,
     current_requirement_flags,
     current_verdicts,
 )
@@ -2103,8 +2104,9 @@ def _lead_lanes(
         # The runner's twin of `delivery_queries`' gate point: same flag, same inert default, so
         # the lane this run tailors for cannot disagree with the one `sync_queue` files under.
         gate_seniority = (
-            current_gate_seniority(
-                conn, version_ids, facts, model=settings.gate.model, target_band=target_band
+            current_level_readings(
+                conn, version_ids, facts, model=settings.gate.model, target_band=target_band,
+                config_dir=settings.config_dir,
             )
             if settings.gate.seniority_hold
             else {}

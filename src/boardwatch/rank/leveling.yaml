@@ -93,7 +93,18 @@ fields:
     entry_body_exclusions: ["across levels", "varying levels", "senior", "staff", "experts",
                             "or experienced", "or an experienced", "and experienced",
                             "whether you", "not intended", "mentor", "mentoring", "seasoned",
-                            "no new grads", "separate"]
+                            "no new grads", "separate", "years in business"]
+    # Body sentences that say the job takes someone starting out, matched like `entry_body_markers`
+    # and dropped by the same exclusions. One of these, or a plain entry title, releases a lead the
+    # judge read above level (T475); it never moves a tier. Read on 2026-12-22 against every one of
+    # the 4,021 postings the judge had read above level and not called ineligible. Left out because
+    # they are not about the person hired: "early career" (award names, pay bands, "mentor early
+    # career engineers"), bare "new grad" ("see our Campus/New Grad openings") and "entry level".
+    # A one-year bar is left to the judge as well: it is not an entry statement.
+    entry_statements: ["0 1 years", "0 to 1 years", "0 2 years", "0 to 2 years", "0 3 years",
+                       "0 to 3 years", "0 4 years", "0 to 4 years", "0 5 years", "0 to 5 years",
+                       "new college grad", "new college graduate", "open to new graduates",
+                       "new graduates with"]
     # A title naming one of these earns tier 0 through NO marker, title or body: an internship,
     # co-op or working-student post is a student role, and "Graduate Intern" or a body's "recent
     # graduates" does not make it a new-grad one. Whole words, so "Internal Tools" is not vetoed.

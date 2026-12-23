@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import NamedTuple
 
 from sqlalchemy import Connection, and_, func, or_, select, text
@@ -25,6 +26,7 @@ from boardwatch.eligibility.final_gate import (
     gate_facts_key,
 )
 from boardwatch.eligibility.oracle import is_allowed_reason
+from boardwatch.rank.title_band import entry_tier_for
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.quarantine_queries import held_version_ids
 from boardwatch.store.tables import (
@@ -32,6 +34,7 @@ from boardwatch.store.tables import (
     eligibility_inputs,
     eligibility_requirements,
     posting_versions,
+    postings,
 )
 
 
@@ -427,6 +430,37 @@ def current_gate_seniority(
         gate = raw_output.get("gate_verdict") if isinstance(raw_output, dict) else None
         value = gate.get("seniority_fit") if isinstance(gate, dict) else None
         readings[posting_id] = str(value) if value in {"yes", "no", "unclear"} else "unclear"
+    return readings
+
+
+def current_level_readings(
+    conn: Connection, posting_version_ids: list[int], facts: Facts | None, *, model: str,
+    target_band: str, config_dir: Path,
+) -> dict[int, str]:
+    """`current_gate_seniority`, with a `no` read as `unclear` where the ad itself says it takes
+    someone starting out (`FieldTier.asks_for_entry`, T475).
+
+    The one read for everything that orders or holds a lead by its level: the ranker, the slate
+    cut, the run's lane split and the standing queue, so they cannot disagree about a released
+    lead (D-332). `unclear` and not `yes`: the judge did not say the job fits, so nothing may
+    count it as cleared. The stored reading is not touched, and the other holds still apply.
+    """
+    readings = current_gate_seniority(
+        conn, posting_version_ids, facts, model=model, target_band=target_band
+    )
+    above = {pid for pid, value in readings.items() if value == "no"}
+    entry_tier = entry_tier_for(config_dir, target_band) if above else None
+    if entry_tier is None:
+        return readings
+    by_version = _posting_by_version(conn, posting_version_ids)
+    for chunk in id_chunks([vid for vid, pid in by_version.items() if pid in above]):
+        for row in conn.execute(
+            select(posting_versions.c.posting_id, posting_versions.c.body_text, postings.c.title)
+            .join(postings, postings.c.id == posting_versions.c.posting_id)
+            .where(posting_versions.c.id.in_(chunk))
+        ):
+            if entry_tier.asks_for_entry(row.title, row.body_text):
+                readings[int(row.posting_id)] = "unclear"
     return readings
 
 

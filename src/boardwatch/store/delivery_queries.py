@@ -64,8 +64,8 @@ from boardwatch.eligibility.read import (
     NO_REQUIREMENT_FLAGS,
     RequirementFlags,
     current_check_counts,
-    current_gate_seniority,
     current_gate_verdicts,
+    current_level_readings,
     current_requirement_flags,
     current_verdicts,
 )
@@ -1511,8 +1511,9 @@ def delivered_unapplied(
     # alternative, each call site checking the flag itself, is exactly the second opinion
     # `_review` exists to prevent (D-332). It also skips the query entirely when off.
     seniority = (
-        current_gate_seniority(
-            conn, version_ids, facts, model=settings.gate.model, target_band=target_band
+        current_level_readings(
+            conn, version_ids, facts, model=settings.gate.model, target_band=target_band,
+            config_dir=settings.config_dir,
         )
         if settings.gate.seniority_hold
         else {}
@@ -2072,8 +2073,9 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
     # inert `"unclear"` default is what keeps them agreeing (D-332). `settings` is already bound
     # above, so this needs no second `load_settings()`.
     seniority = (
-        current_gate_seniority(
-            conn, version_ids, facts, model=settings.gate.model, target_band=target_band
+        current_level_readings(
+            conn, version_ids, facts, model=settings.gate.model, target_band=target_band,
+            config_dir=settings.config_dir,
         )
         if settings.gate.seniority_hold
         else {}

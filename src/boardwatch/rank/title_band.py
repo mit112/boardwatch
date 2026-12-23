@@ -91,8 +91,13 @@ def title_band_reader(settings: Settings, target_band: TargetBand) -> TitleBandR
 def load_entry_tier(config_dir: Path, profile: object) -> FieldTier | None:
     """The tier whose entry markers this user's titles are read with (`leveling.entry_first_tier`),
     from their config and `profile` row. One catalog parse; call it once per pass."""
+    return entry_tier_for(config_dir, profile_target_band(profile))
+
+
+def entry_tier_for(config_dir: Path, target_band: str) -> FieldTier | None:
+    """`load_entry_tier` for a caller that already holds the profile's target band."""
     return entry_first_tier(
-        profile_target_band(profile),
+        target_band,
         field_tier(load_leveling(config_dir), declared_field(load_role_taxonomy(config_dir))),
     )
 
