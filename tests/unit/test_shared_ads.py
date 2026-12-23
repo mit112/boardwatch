@@ -83,6 +83,7 @@ def _every_lead_is_cleared(monkeypatch: pytest.MonkeyPatch) -> None:
 def _post(
     conn: Connection, company: str, *, text: str = AD, provider: str = "indeed",
     status: str = "open", delivered: bool = True, seen: float = 5,
+    places: tuple[str, ...] = ("Boston, MA",),
 ) -> int:
     """One job of `company`, whose board is `provider`; `seen` is its age in days."""
     assert len(AD) == 1000
@@ -98,7 +99,7 @@ def _post(
     posting_id = int(insert_posting(
         conn, company_id=company_id, job_id=job_id, provider_posting_id=f"p{n}",
         title="Software Engineer", normalized_title="software engineer",
-        url=f"https://boards.test/{n}", locations_json=["Boston, MA"], remote_policy="onsite",
+        url=f"https://boards.test/{n}", locations_json=list(places), remote_policy="onsite",
         posted_at=first_seen, updated_at=None, first_seen_at=first_seen, last_seen_at=NOW,
         status=status, consecutive_missing=0, content_hash=digest, body_text=text,
     ))
@@ -129,6 +130,29 @@ def test_five_employer_names_hold_the_ad_and_four_do_not(engine: Engine) -> None
         assert _held(conn) == set()
         held.add(_post(conn, RING[4]))
         assert _held(conn) == held
+
+
+def test_branches_of_one_franchise_each_in_its_own_city_are_not_held(engine: Engine) -> None:
+    """Independent owners may honestly post their franchise's text; a ring posts in one city."""
+    towns = ("Boston, MA", "Austin, TX", "Denver, CO", "Miami, FL", "Reno, NV", "Omaha, NE")
+    with engine.begin() as conn:
+        for name, town in zip([*RING, "Thistlemoor"], towns, strict=True):
+            _post(conn, name, places=(town,))
+        assert _held(conn) == set()
+
+
+def test_the_five_names_are_counted_in_the_leads_own_city(engine: Engine) -> None:
+    spellings = (
+        ("Austin, TX",), ("Austin, Texas, United States",), ("Austin, TX, USA",), ("Austin, TX",),
+        ("Austin, TX", "Dallas, TX"),
+    )
+    with engine.begin() as conn:
+        ring = {
+            _post(conn, name, places=place) for name, place in zip(RING, spellings, strict=True)
+        }
+        _post(conn, "Thistlemoor", places=("Boston, MA",))
+        _post(conn, "Pellworth", places=())
+        assert _held(conn) == ring
 
 
 def test_closed_postings_count_toward_the_five(engine: Engine) -> None:
