@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **An aggregator's copy of a job the employer's own ad rules out is no longer delivered (T514).** The copy is often shorter than the employer's ad and
+  leaves out a requirement, so it was cleared while the full ad was rejected. When every open posting of the same requisition on the employer's own board
+  reads ineligible, the copy is now held and counted as `same-requisition`, and it does not wait for a free place. It returns when the employer's posting
+  closes or reads otherwise. A copy delivered before is left as it is.
 - **One ad written with and without markdown marks is one job (T261).** An aggregator's copy carries `**` and `\-` where the employer's page has
   none, and the two were counted as different texts. The copy rule now compares the words alone, and reads the years and pay of a marked text too.
   Two ads that ask for different degrees, or give different job numbers, are two jobs, however alike their text.

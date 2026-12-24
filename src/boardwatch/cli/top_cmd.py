@@ -427,6 +427,8 @@ class RankedResults:
     # on this slate (`lanes.dereference.requisition_key`). A genuine DROP and part of the identity
     # above. Never folded into `hidden_duplicate` (no dedup survivor is elected) or into
     # `hidden_lane_copy` (it reaches board-vs-board pairs: one Oracle requisition on two sites).
+    # T514: also a LANE copy whose requisition the employer's own board posting states, where every
+    # open board posting of it reads `ineligible` (rules or judge): already answered for.
     hidden_requisition_twin: int = 0
     # T451: the job's own text limits applications to its employer and every place is taken.
     # Like the caps above: no `seen` is written, so the lead ranks again when a place opens.
@@ -1221,14 +1223,41 @@ def rank_open_postings(
     # elected among postings that would otherwise have been visible, so a group can never be
     # annihilated by electing a survivor an upstream filter had already hidden.
     eligible: list[RankedPosting] = []
+    # T514: the postings on an employer's own board, and the requisitions this hide takes from one.
+    board_ids = {int(row.id) for row in rows if row.provider in PROVIDER_NAMES}
+    barred: set[tuple[str, str, str]] = set()
     for posting in scored:
         if not include_ineligible and (
             posting.verdict == "ineligible"
             or gate_verdicts.get(posting.posting_id) == "ineligible"
         ):
             hidden += 1
+            # A `--fresh-hours` window cannot see every board posting, so it bars nothing.
+            if first_seen_since is None and posting.posting_id in board_ids:
+                key = posting_requisition_key(*posting_urls[posting.posting_id])
+                if key is not None:
+                    barred.add(key)
             continue
         eligible.append(posting)
+    # T514: an aggregator's text can leave out the bar the employer's full ad states, so a lane copy
+    # of a barred requisition is held beside the requisition-twin rule below. One open board posting
+    # of it that reads otherwise releases it, whether or not that posting ranks. A copy delivered
+    # before is not held. So no board posting is ever held here: one still in `eligible` has just
+    # taken its key out of `barred`.
+    barred_copies: set[int] = set()
+    if barred:
+        barred.difference_update(
+            posting_requisition_key(row.url, row.employer_url, row.verified_url)
+            for row in rows
+            if int(row.id) in board_ids
+            and verdicts.get(int(row.id)) != "ineligible"
+            and gate_verdicts.get(int(row.id)) != "ineligible"
+        )
+        barred_copies = {
+            p.posting_id for p in eligible
+            if p.posting_id not in requisition_delivered
+            and posting_requisition_key(*posting_urls[p.posting_id]) in barred
+        }
 
     # After the ineligible hide, so a hidden row takes no reserved position. Reorders WITHIN each
     # tier only; every filter, counter and refill below is untouched. `postings.url` is the link
@@ -1528,9 +1557,10 @@ def rank_open_postings(
             # stronger claim: one requisition, not one JD. Not surfaced and not counted against
             # `limit`, so the slot refills; no `seen` is written, so the row ranks again once its
             # holder closes or is reported. A row that was itself delivered is never held.
+            # `barred_copies` (T514, above) is held here too: the requisition is answered for.
             url = posting_urls.get(posting.posting_id)
             requisition = posting_requisition_key(*url) if url is not None else None
-            if (
+            if posting.posting_id in barred_copies or (
                 requisition is not None
                 and posting.posting_id not in requisition_delivered
                 and any(
@@ -1674,7 +1704,11 @@ def rank_open_postings(
             hidden_below_cutoff += 1
             if trace is not None:
                 trace.drop("capped_by_top_n", posting.tier, posting.posting_id)
-            if posting.tier <= 1 and posting.judged == IN_BAND:
+            if (
+                posting.tier <= 1
+                and posting.judged == IN_BAND
+                and posting.posting_id not in barred_copies
+            ):
                 # The holds above, read for a list that takes no slot: a copy of a delivered lead,
                 # or of one already in this list, is no job that waits (T489). Past the cutoff no
                 # lead is admitted again, so adding to the holders moves nothing above.
