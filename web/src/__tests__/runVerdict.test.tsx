@@ -125,6 +125,19 @@ describe("the run verdict", () => {
     expect(own({ kind: "delivery", boards_failed: 0 }).label).toBe("Not known");
   });
 
+  it("says an upkeep run made résumés, and brought no jobs", () => {
+    const upkeep = (leads: number | null) =>
+      verdict({ kind: "maintenance", boards_attempted: 0, boards_failed: null, leads }, "absent").detail;
+    expect(upkeep(19)).toContain("Upkeep reads no boards. It made 19 résumés and brought no new jobs.");
+    expect(upkeep(19)).not.toContain("delivers nothing");
+    expect(upkeep(1)).toContain("It made 1 résumé and brought no new jobs.");
+    expect(upkeep(0)).toContain("Upkeep reads no boards and delivers nothing.");
+    expect(upkeep(null)).toContain("Upkeep reads no boards and delivers nothing.");
+    const withDetails = verdict({ kind: "maintenance", boards_attempted: 0, boards_failed: 0, leads: 19 }, {}, false);
+    expect(withDetails.detail).not.toContain("delivered 19 jobs");
+    expect(withDetails.detail).toContain("and made 19 résumés. It brought no new jobs.");
+  });
+
   it("reads a judge batch that failed open as a gap", () => {
     const base = runFunnel().gate;
     if (base === null) throw new Error("fixture has a gate");

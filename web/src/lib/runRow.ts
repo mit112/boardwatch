@@ -1,7 +1,7 @@
 import type { RowFact } from "../components/desk/contracts";
 import type { ListItem } from "../components/desk/RecordList";
 import type { RunSummary } from "../api/types";
-import type { VerdictKind } from "./runVerdict";
+import { resumesMade, type VerdictKind } from "./runVerdict";
 
 /*
  * One run as a row of the list: the day in words, which sort of run it was, when it ended and how
@@ -57,7 +57,11 @@ export function runRow(run: RunSummary, kind: VerdictKind): ListItem {
     title: day === null ? `Run ${String(run.id)}` : day.toLocaleDateString(undefined, DAY),
     meta: what === null ? meta : `${what} · ${meta}`,
     // A scan and an upkeep run deliver nothing by design: "0 jobs" would read as a failure.
-    when: run.leads == null || (run.leads === 0 && (run.kind === "scan" || run.kind === "maintenance")) ? "" : `${run.leads.toLocaleString()} ${run.leads === 1 ? "job" : "jobs"}`,
+    when:
+      resumesMade(run) ??
+      (run.leads == null || (run.leads === 0 && (run.kind === "scan" || run.kind === "maintenance"))
+        ? ""
+        : `${run.leads.toLocaleString()} ${run.leads === 1 ? "job" : "jobs"}`),
     fact: FACT[kind] ?? null,
   };
 }

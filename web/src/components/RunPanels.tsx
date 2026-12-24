@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import type { FunnelStage, RunFunnel, RunSummary } from "../api/types";
 import { formatFraction } from "../lib/format";
+import { resumesMade } from "../lib/runVerdict";
 import { Pager } from "./desk/Pager";
 import { Panel } from "./desk/DeskFrame";
 import { type Col, DataTable, Explain, plain } from "./PanelParts";
@@ -427,7 +428,7 @@ export function RunSummaryPanel({ run }: { run: RunSummary }) {
   const made: [string, ReactNode | null][] = [
     ...boards,
     ["New jobs", run.new_count?.toLocaleString() ?? null],
-    ["Jobs delivered", run.leads == null ? null : run.leads > 0 ? link(run.leads) : "0"],
+    [resumesMade(run) === null ? "Jobs delivered" : "Résumés made", run.leads == null ? null : run.leads > 0 ? link(run.leads) : "0"],
   ];
   const cells: [string, ReactNode][] = [
     ...(run.finished === null ? ([["Status", "Running"]] as [string, ReactNode][]) : []),
