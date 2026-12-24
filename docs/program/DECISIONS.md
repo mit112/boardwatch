@@ -833,6 +833,8 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-801 | DECISIONS.md | One ad text under five or more employer names is a likely fake employer and is held (T497) |
 | D-802 | DECISIONS.md | An aggregator's copy is matched to the same job by its text when the employer's name or the place is written another way; Workday's repeat counter is not part of the number (T498) |
 | D-803 | DECISIONS.md | No employer is stored without a name: a board is asked what it is called (T499) |
+| D-804 | DECISIONS.md | A board that failed every scan for three days is listed apart, with the day it last worked, first in the run's alerts (T502) |
+| D-805 | DECISIONS.md | When every verdict is pending, the delivered leads are judged first; an old verdict is never shown as a current one (T488) |
 
 ---
 
@@ -39144,3 +39146,21 @@ Closed ads count, because the older names are taken down as new ones appear. A j
 
 **Choice.** The lane asks the board what it is called, else uses a label from the slug. The one insert, `upsert_lane_company`, never stores a name with no letter or digit. `companies names` lists such rows, `--ask-boards` prefers the name each board states, and `companies rename` sets one by hand (an Oracle pod code names nobody). A rename rebuilds that company's identities. An employer whose name normalizes to
 nothing gets no `cross_host` identity: absence is not evidence of sameness.
+
+## D-804 — A board that failed every scan for three days is listed apart, with the day it last worked, first in the run's alerts (T502)
+
+**Context.** On 2026-12-23, 34 watched boards had failed their last three scans, some since September, among 123 errors in which one night's 429 and a dead board looked the same. The older list ("dead for 3+ scans", D-669) sees only a 404, which was none of the 28 Workday and Jibe boards.
+
+**Choice.** A board is silent when it failed in this run and in every board scan since a day three or more days ago. The days count from the first failure after the last scan that did not fail, so a week with the machine off is not a week of failures. The run's report lists each with the day it last worked and its error, the newest first, and one line stands at the head of the run's alerts, because the morning report prints only the first eight.
+Silent boards leave the night's own errors, and a long-dead 404 board is named on this list and not on the other. `follow_board_moves` still acts on every dead board. Nothing is unwatched or closed by it. Read on the live store for run 3098: 71 boards, 1.8 s.
+
+**Alternatives.** Count scans, not days (refused: the light boards are scanned three times a day, so one bad day is three scans). Drop a board after N days (refused: AMD, State Farm and Garmin failed for a week because their provider, iCIMS, was down, and every one of them comes back).
+
+## D-805 — When every verdict is pending, the delivered leads are judged first; an old verdict is never shown as a current one (T488)
+
+**Context.** A change to `rules.yaml` or the engine gives every stored verdict an old identity. A lead without a current one is held as "unevaluated", so the Apply list was empty (0 of 1,432 on 2026-12-23) until a run had read all open postings again.
+
+**Choice.** `eligibility/preflight._pending` puts the postings that have a tailored résumé before the others. On the live store that is 6,743 of 674,012 pending postings, and all 1,344 listed leads are among them; in id order half of them came after 512,000 others. The step after a rules deploy is `boardwatch eligibility run`: it can be stopped once the list is back, and the next run goes on from there.
+
+**Alternatives.** Show the last verdict, marked as old (refused: every reader of a verdict would need to know about a second kind, and the rule was changed because the old verdict could be wrong). An option that reads only the delivered leads (not needed: the order gives the same, and the rest has to be read anyway).
+
