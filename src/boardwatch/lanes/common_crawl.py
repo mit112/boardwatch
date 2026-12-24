@@ -282,10 +282,16 @@ _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 # names (2026-11-26, T356): "AccuWeather Careers", "Sony Music Global Job Board", "Upbound - Job
 # Posting", "Businessolver - Invitation Only Job Board", "Exadel Inc (Website)", a bare "Referral
 # Board". A " - " segment goes with the furniture it ends in; a hyphen inside a name has no spaces.
+# Then the names 625 boards stated on 2026-12-23 (T501): "Raft Company Website", "Liventus - US",
+# "Perpay - Career's Page", and who owns the employer or what it was called before.
 _BOARD_FURNITURE = re.compile(
-    r"(?:\s+[-\u2013|]\s+[^-\u2013|]*?)?\s*\b(?:(?:job|jobs|referral|linkedin)\s+board"
-    r"|job\s+posting|careers\s+marketplace|careers|jobs)\s*$"
-    r"|\s*\((?:website|alternative)\)\s*$",
+    r"(?:\s*[-\u2013|]\s+[^-\u2013|]*?)?\s*\b(?:(?:job|jobs|referral|linkedin)\s+board"
+    r"|job\s+posting|careers\s+marketplace|careers|jobs|career'?s?\s+page"
+    r"|(?:company|external)\s+website|(?:us\s+)?external|corporate)\s*$"
+    r"|\s+[-\u2013|]\s+us\s*$"
+    r"|\s*\((?:website|alternative)\)\s*$"
+    r"|(?:\s*\(|,\s+)(?:an?\s[^()]*\s(?:company|lab)|part\s+of\s[^()]+|formerly\s[^()]+"
+    r"|via\s[^()]+)\)?\s*$",
     re.IGNORECASE,
 )
 
@@ -298,7 +304,9 @@ def _clean_name(value: object) -> str | None:
     """The name, whitespace folded and the board's furniture stripped; None if nothing is left."""
     if not isinstance(value, str):
         return None
-    name = _BOARD_FURNITURE.sub("", " ".join(value.split())).strip()
+    name, dressed = " ".join(value.split()), ""
+    while name != dressed:  # "Radical Health Careers Jobs"
+        name, dressed = _BOARD_FURNITURE.sub("", name).strip(), name
     return name if 0 < len(name) <= 120 else None
 
 

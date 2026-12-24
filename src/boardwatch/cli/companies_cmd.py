@@ -303,8 +303,9 @@ def names(
     nor (with `--ask-boards`) stated by its board is LEFT ALONE and listed as such. A wrong
     employer name merges two different companies' postings, which is far worse than a duplicate,
     so nothing here guesses. A nameless row has nothing to lose and gets a label from its slug.
-    Rows named by the registry or by a lane are not touched at all: they are already employer
-    names, and `upsert_lane_company` records that overwriting one is unrecoverable.
+    Rows named by the registry, by a lane or by hand are not touched at all: they are already
+    employer names, and `upsert_lane_company` records that overwriting one is unrecoverable. A
+    name that is the slug but for its capitals (`Chime` on `chime`) is such a name (T501).
 
     --apply also rebuilds the renamed companies' posting identities.
 
@@ -318,7 +319,11 @@ def names(
     fetcher = Fetcher(app_ctx.settings) if ask_boards else None
     planned: list[tuple[Row[Any], str | None, bool]] = []
     for row in rows:
-        stated = employer_name(row.provider, row.slug, [], fetcher) if fetcher else None
+        # A slug with capitals of its own is still a slug when it is a path or an encoded name.
+        written = row.name != row.name.lower() and not set("/%") & set(row.name)
+        stated = (
+            employer_name(row.provider, row.slug, [], fetcher) if fetcher and not written else None
+        )
         if stated and has_name(stated):
             # The board's own spelling, so a change of letter case alone counts.
             planned.append((row, stated, stated != row.name))

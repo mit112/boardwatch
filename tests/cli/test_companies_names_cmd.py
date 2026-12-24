@@ -366,6 +366,32 @@ def test_ask_boards_prefers_the_stated_name_and_survives_a_failed_lookup(
     }
 
 
+def test_ask_boards_keeps_a_name_somebody_wrote_and_does_not_ask_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T501: "Chime" on `chime` is a name, and what the board states ("Chime Financial, Inc") lost
+    23 matches. A slug keeps being asked for when its capitals are the address's own."""
+    workday = "acme.wd1.myworkdayjobs.com/acme/Acme_External_Site"
+    _seed(tmp_path, [
+        _board("greenhouse", "chime", "Chime"),
+        _board("ashby", "Turbo", "Turbo"),
+        _board("greenhouse", "raft", "raft"),
+        _board("ashby", "Kobalt%20Labs", "Kobalt%20Labs"),
+        _board("workday", workday, workday),
+    ])
+    # A slug that is not here must not be asked: the lookup raises on it.
+    _Boards(monkeypatch, {"raft": "Raft", "Kobalt%20Labs": "Kobalt Labs", workday: "Acme"})
+    result = _cli(tmp_path, ["names", "--ask-boards", "--apply"])
+    assert result.exit_code == 0, result.output
+    assert _names(tmp_path) == {
+        "greenhouse:chime": "Chime",
+        "ashby:Turbo": "Turbo",
+        "greenhouse:raft": "Raft",
+        "ashby:Kobalt%20Labs": "Kobalt Labs",
+        f"workday:{workday}": "Acme",
+    }
+
+
 @pytest.mark.parametrize("args", [
     ["names", "--apply"],
     ["rename", "greenhouse:acme", "Acme Widgets"],
