@@ -12,7 +12,7 @@ import respx
 from boardwatch.core.models import BoardRequest, ResponseValidators
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import Settings
-from boardwatch.providers.ashby import AshbyProvider
+from boardwatch.providers.ashby import AshbyProvider, parse_job
 from boardwatch.providers.base import BoardHealth
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "ashby"
@@ -166,6 +166,36 @@ def test_no_compensation_leaves_scalars_null(tmp_path: Path) -> None:
         assert posting.salary_currency is None and posting.salary_period is None
 
 
+@pytest.mark.parametrize(
+    ("job", "expected"),
+    [
+        ({"workplaceType": "Hybrid", "isRemote": True}, "hybrid"),
+        ({"workplaceType": "Remote", "isRemote": True}, "remote"),
+        ({"workplaceType": "OnSite", "isRemote": False}, "onsite"),
+        ({"isRemote": True}, "remote"),
+        ({"workplaceType": "Contract", "isRemote": True}, "remote"),
+    ],
+    ids=[
+        "hybrid-is-remote-true",
+        "remote-is-remote-true",
+        "onsite-is-remote-false",
+        "workplace-type-absent",
+        "workplace-type-unknown",
+    ],
+)
+def test_workplace_type_is_read_before_is_remote(
+    job: dict[str, Any], expected: str
+) -> None:
+    posting = parse_job({
+        "id": "00000000-0000-4000-8000-000000000009",
+        "title": "Engineer",
+        "jobUrl": "https://jobs.ashbyhq.com/acme/00000000-0000-4000-8000-000000000009",
+        "location": "Austin, TX",
+        **job,
+    })
+    assert posting.remote_policy == expected
+
+
 @respx.mock
 def test_empty_board_is_complete_empty(tmp_path: Path) -> None:
     respx.get(BOARD_URL).mock(return_value=httpx.Response(200, content=_fixture_bytes("empty.json")))
@@ -289,7 +319,7 @@ def test_a_board_whose_api_is_off_is_read_from_its_hosted_page(tmp_path: Path) -
     assert first.posted_at == datetime(2026, 12, 1)
     assert "build the Acme widget platform & its services." in first.body_text
     assert first.raw_json["employmentType"] == "FullTime"  # the review gate reads it
-    assert (first.remote_policy, second.remote_policy) == ("unknown", "remote")
+    assert (first.remote_policy, second.remote_policy) == ("hybrid", "remote")
     assert first.salary_min is None
 
 

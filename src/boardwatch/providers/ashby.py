@@ -47,6 +47,14 @@ _INTERVALS = {
     "1 HOUR": "hour",
 }
 
+# `workplaceType` is Ashby's structured signal; `isRemote` is true on Hybrid jobs too, so it
+# is only a fallback when `workplaceType` is absent or outside this closed catalog.
+_WORKPLACE_POLICY: dict[str, RemotePolicy] = {
+    "Remote": "remote",
+    "Hybrid": "hybrid",
+    "OnSite": "onsite",
+}
+
 
 _JOB_PATH = re.compile(
     r"/([^/]+)/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:/application)?/?", re.IGNORECASE
@@ -346,11 +354,16 @@ def parse_job(job: dict[str, Any]) -> RawPosting:
     department = str(job["department"]) if job.get("department") else None
     body_text = html_to_text(unescape_html_field(str(job.get("descriptionHtml") or "")))
     is_remote = job.get("isRemote") is True  # structured boolean, not text mining (deviation 4)
-    remote_policy: RemotePolicy = (
-        "remote"
-        if is_remote or any("remote" in loc.casefold() for loc in locations)
-        else "unknown"
-    )
+    workplace = job.get("workplaceType")
+    policy = _WORKPLACE_POLICY.get(workplace) if isinstance(workplace, str) else None
+    if policy is not None:
+        remote_policy: RemotePolicy = policy
+    else:
+        remote_policy = (
+            "remote"
+            if is_remote or any("remote" in loc.casefold() for loc in locations)
+            else "unknown"
+        )
     salary = _map_compensation(job.get("compensation"))
     return RawPosting(
         provider_posting_id=posting_id,
