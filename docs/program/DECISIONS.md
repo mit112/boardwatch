@@ -838,6 +838,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-806 | DECISIONS.md | A name with capitals of its own is somebody's and is kept; a board's stated name loses its site words (T501, amends D-803) |
 | D-807 | DECISIONS.md | A detail that answers 404 or 410 says that job is gone and nothing about its board; more than three with none read still fail it (T504) |
 | D-808 | DECISIONS.md | A built lead whose ad changed is held only past 1% of the words, or past half of them when the judge has cleared the new text (T486, amends T119) |
+| D-809 | DECISIONS.md | A years bar abstains where the ad prices the profile's degree, states the years in lieu of it, names a second route as accepted, or offers ability instead (T490, T483, extends D-797) |
 
 ---
 
@@ -39198,3 +39199,18 @@ Silent boards leave the night's own errors, and a long-dead 404 board is named o
 **Measured** on the 58: 42 are released, each with its PDF; the 9 that have only a stub stay held. The 20 pairs with the largest change among those the judge had cleared were read. Of the five that changed by more than half, one had become another role and two résumés had been built on a careers site's settings and not on an ad; those three stay held, and so do two that fit. Of the other 15, 14 fit and one fits in part. Reading the queue costs 0.1 s more (3.6 to 3.7 s).
 
 **Alternatives.** Aligning the words with `difflib` (one lead of the 58 changes group, and it is slower). A limit of 35%, which would hold that one lead (refused: fitted to one example). Building the résumé again (not in this ticket: 12 leads need it).
+
+## D-809 — A years bar abstains where the ad prices the profile's degree, states the years in lieu of it, names a second route as accepted, or offers ability instead (T490, T483, extends D-797)
+
+**Context.** After D-797 12% of the sampled entry-titled software jobs that only a years rule rejects were still wrong, and each was a wording of its own. T490 had one more: an ad that says what a master's is worth was not read against its own bar.
+
+**Choice.** Five shapes, read only for a bar that would reject. Each gives `unknown`, never `met`. The words are catalog data (`credit_worth_verb`, `each_higher_degree`, `degree_replaced`, `route_link`, `ability_route`), the structure is in `other_paths.py`, and a degree the profile does not state abstains by name.
+- **A priced credit:** the ad's own number, for a degree above the lowest one the bar's statement names. "Each higher-level degree" counts once for each degree above that.
+- **Years in lieu of a degree** are the route of a person without it. The words speak of ONE count: the one after them when they open a line or a sentence or a comma or colon introduces a count, else the one before, with no other duration, no "or" and no break in between. So "a Bachelor's degree plus 6 years. In lieu of a degree: 10 years" waives the 10 and keeps the 6.
+- **"The employer will accept", "also accepts"** joins two routes as an OR does. **"Or equivalent evidence of exceptional ability"** is a closed list.
+- **No bar at all,** so no row: a stock plan's look-back, a code base's age, "the first 3 years of their career in 3 rotations".
+
+**Measured** on the 127,822 frozen postings, null control 0, every changed verdict read by the lead: 45 leave `ineligible` for `uncertain`, 2 for `eligible` (a look-back was their only unmet row), none becomes stricter. By form: 9 priced credits, 19 in lieu, 8 accepted routes, 5 that are no bar, 4 by the window, 2 ability. The first build of "in lieu" waived three real bars, all marked right by its builder; the one-count rule is from that reading.
+A new sample of 60 of the 412 distinct jobs a years rule alone rejects: 9 wrong on the first build, 6 on the final rules (10%, 95% range 5 to 20%). The target of 5% is not met. What is left are single wordings: a ladder whose rung is named after the bar, "College Graduate - 2 years", a master's as an item of its own.
+
+**Alternatives.** A higher degree alone as an item before "or equivalent experience" (built, moved 1 posting, removed). Letting "in lieu of" reach over an "or" (refused: it costs one Peraton job, and without the bound a master's own three-year bar is waived).
