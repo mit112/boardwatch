@@ -116,10 +116,12 @@ from boardwatch.core.models import (
 )
 from boardwatch.core.politeness import Fetcher, FetchFailure, host_key
 from boardwatch.providers.base import (
+    GONE_STATUSES,
     HEAD_QUIET_PAGES,
     BoardHealth,
     apply_listing_gate,
     count_or_none,
+    detail_phase_failed_board,
     detail_phase_stops,
     head_shadow,
     health_from_failure,
@@ -1381,6 +1383,7 @@ class WorkdayProvider:
         postings: list[RawPosting] = []
         detail_failures = 0
         first_failure: str | None = None
+        gone = 0  # failures that say only that the job is gone
         outcomes: dict[str, PendingDetailOutcome] = {}
 
         def _record(pid: str, row: dict[str, Any], kind: PendingKind,
@@ -1418,6 +1421,7 @@ class WorkdayProvider:
                 detail_res = fetcher.get(self._detail_url(host, tenant, site, path))
             except FetchFailure as exc:
                 detail_failures += 1
+                gone += exc.status_code in GONE_STATUSES
                 errors.append(f"posting {pid} detail: {exc}")
                 first_failure = first_failure or errors[-1]
                 _record(pid, row, "failed", "failed", exc.status_code, failed=True)
@@ -1446,7 +1450,7 @@ class WorkdayProvider:
             if pid not in attempted and pid not in outcomes:
                 _record(pid, row, "deferred", "deferred", None, failed=False)
 
-        if unseen and detail_failures == len(unseen):
+        if detail_phase_failed_board(attempted=len(unseen), unread=detail_failures, gone=gone):
             # T354 follow-up (a): a pending row LISTED tonight still earns its
             # sighting even though this board is failed and its retry sweep never
             # runs — the listing saw it, whatever the ordinary details did. Only

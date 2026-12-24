@@ -974,7 +974,7 @@ def test_all_details_failing_fails_the_board(tmp_path: Path) -> None:
 def test_a_board_whose_every_detail_fails_keeps_the_first_failures_text(
     tmp_path: Path, first_status: int, first_body: bytes, first_text: str
 ) -> None:
-    """T324: the first detail fails one way and the rest answer 410, so the error can only name
+    """T324: the first detail fails one way and the rest answer 403, so the error can only name
     the first failure by carrying it — not the last, and not a summary of all of them. Both
     failure sites are pinned: a refused fetch and a 200 whose body cannot be read."""
     paths = [row["externalPath"] for row in _fx("list_normal.json")["jobPostings"]]
@@ -982,13 +982,13 @@ def test_a_board_whose_every_detail_fails_keeps_the_first_failures_text(
     first_url = _detail_url(paths[0])
     respx.get(first_url).mock(return_value=httpx.Response(first_status, content=first_body))
     for path in paths[1:]:
-        respx.get(_detail_url(path)).mock(return_value=httpx.Response(410))
+        respx.get(_detail_url(path)).mock(return_value=httpx.Response(403))
     snapshot = provider.fetch_board(_fetcher(tmp_path), _request())
     assert snapshot.status == "failed"
     assert snapshot.error is not None
     assert snapshot.error.startswith("all 3 detail fetches failed; ")
     assert first_text.format(url=first_url) in snapshot.error
-    assert "HTTP 410" not in snapshot.error
+    assert "HTTP 403" not in snapshot.error
 
 
 @pytest.mark.usefixtures("no_real_sleep")
@@ -1002,7 +1002,7 @@ def test_a_board_whose_every_detail_fails_still_reports_what_it_listed_and_defer
     listing = _fx("list_normal.json")
     respx.post(LIST_URL).mock(return_value=httpx.Response(200, json=listing))
     for row in listing["jobPostings"]:
-        respx.get(_detail_url(row["externalPath"])).mock(return_value=httpx.Response(410))
+        respx.get(_detail_url(row["externalPath"])).mock(return_value=httpx.Response(403))
     snapshot = provider.fetch_board(_fetcher(tmp_path), _request(budget=2))
     assert snapshot.status == "failed"
     assert snapshot.error is not None and snapshot.error.startswith("all 2 detail fetches failed")
@@ -1904,3 +1904,53 @@ def test_listing_gate_keeps_missing_title_and_location_count(
     snap = provider.fetch_board(_fetcher(tmp_path), _request().model_copy(update={"listing_gate": gate}))
     assert route.called
     assert len(snap.postings) == 1 and not snap.gated_listings
+
+
+# T504: what one scan's detail reads say about the BOARD. 404/410 say only that the job is gone.
+_GONE_CASES = [
+    pytest.param([404], False, id="one-404"),
+    pytest.param([410], False, id="one-410"),
+    pytest.param([404, 410, 404], False, id="three-gone"),
+    pytest.param([404] * 4, True, id="four-404"),
+    pytest.param([410] * 4, True, id="four-410"),
+    pytest.param([503], True, id="503"),
+    pytest.param([403], True, id="403"),
+    pytest.param(["timeout"], True, id="timeout"),
+    pytest.param([404, 503], True, id="404-and-503"),
+]
+
+
+def _detail_outcome(route: respx.Route, outcome: int | str) -> None:
+    if outcome == "timeout":
+        route.mock(side_effect=httpx.ReadTimeout("slow"))
+    else:
+        route.mock(return_value=httpx.Response(int(outcome)))
+
+
+@pytest.mark.parametrize(("outcomes", "failed"), _GONE_CASES)
+@pytest.mark.usefixtures("no_real_sleep")
+@respx.mock
+def test_a_gone_job_alone_does_not_fail_the_board(
+    tmp_path: Path, outcomes: list[int | str], failed: bool
+) -> None:
+    template = _fx("list_normal.json")["jobPostings"][0]
+    paths = [f"/job/Austin/Engineer_R-{9000 + n}" for n in range(6)]
+    ids = [_posting_id(path) for path in paths]
+    known = frozenset(ids[len(outcomes) :])
+    listing = {"total": 6, "jobPostings": [{**template, "externalPath": p} for p in paths]}
+    respx.post(LIST_URL).mock(return_value=httpx.Response(200, json=listing))
+    for path, outcome in zip(paths, outcomes, strict=False):
+        _detail_outcome(respx.get(_detail_url(path)), outcome)
+
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request(known=known))
+
+    assert snapshot.status == ("failed" if failed else "partial")
+    assert snapshot.postings == []
+    # the retry ledger still remembers every job that was asked, gone or not
+    assert [(o.provider_posting_id, o.disposition, o.last_status) for o in
+            snapshot.pending_outcomes] == [
+        (pid, "failed", None if outcome == "timeout" else outcome)
+        for pid, outcome in zip(ids, outcomes, strict=False)
+    ]
+    if not failed:
+        assert snapshot.listed_ids == frozenset(ids)

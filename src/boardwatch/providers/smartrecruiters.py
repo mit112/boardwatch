@@ -45,8 +45,11 @@ from boardwatch.core.html_text import html_to_text, unescape_html_field
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting, RemotePolicy
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.providers.base import (
+    GONE_STATUSES,
+    MAX_GONE_DETAILS,
     BoardHealth,
     apply_listing_gate,
+    detail_phase_failed_board,
     detail_phase_stops,
     has_id,
     head_shadow,
@@ -230,6 +233,7 @@ class SmartRecruitersProvider:
         postings: list[RawPosting] = []
         detail_failures = 0
         first_failure: str | None = None
+        gone = 0  # failures that say only that the job is gone
         inactive_ids: set[str] = set()
         for index, entry in enumerate(unseen):
             # T243: past here the board's clock could fail the board and discard every detail
@@ -244,6 +248,7 @@ class SmartRecruitersProvider:
                 detail_res = fetcher.get(self._detail_url(request.slug, posting_id))
             except FetchFailure as exc:
                 detail_failures += 1
+                gone += exc.status_code in GONE_STATUSES
                 errors.append(f"posting {posting_id} detail: {exc}")
                 first_failure = first_failure or errors[-1]
                 continue
@@ -264,7 +269,7 @@ class SmartRecruitersProvider:
         # A window's `totalFound` and ids are the slice's, never the board's (see `BoardSnapshot`).
         board_total = total if window is None else None
         board_enumerated = len(listed_ids) if window is None else None
-        if unseen and detail_failures == len(unseen):
+        if detail_phase_failed_board(attempted=len(unseen), unread=detail_failures, gone=gone):
             return _failed(
                 request.url, f"all {len(unseen)} detail fetches failed; {first_failure}",
                 board_reported_total=board_total, board_enumerated=board_enumerated,
@@ -276,7 +281,14 @@ class SmartRecruitersProvider:
         # detail confirmed inactive. Known/skipped ids stay in it so they are not closed.
         board_ids = frozenset(listed_ids - inactive_ids)
         if errors:
-            status, error = "partial", f"{len(errors)} issue(s): " + "; ".join(errors[:3])
+            # Closing an absent job depends on the LISTING having been read whole, which a few gone
+            # details say nothing against. Workday remembers a dead job and stops asking here; this
+            # provider asks again every scan, so `partial` would mean no closes and no watermark for
+            # ever. A window stays partial: its watermark holds, so a job whose page was not up yet
+            # is asked for again.
+            only_gone = window is None and len(errors) == gone <= MAX_GONE_DETAILS
+            status = "complete" if only_gone else "partial"
+            error = f"{len(errors)} issue(s): " + "; ".join(errors[:3])
         else:
             status, error = ("complete" if window is None else "head"), None
         return BoardSnapshot(

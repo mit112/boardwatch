@@ -45,6 +45,7 @@ class _Board:
 
     full: list[str]
     window: list[str] = field(default_factory=list)
+    gone: list[str] = field(default_factory=list)  # listed, and its detail answers 404
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,8 @@ def _host(boards: dict[str, _Board]) -> Iterator[list[_Sent]]:
                 headers={"ETag": '"v2"'},
             )
         pid = request.url.path.rsplit("/", 1)[-1]
+        if pid in boards[request.url.path.split("/")[3]].gone:
+            return httpx.Response(404)
         return httpx.Response(200, json={**DETAIL, "id": pid, "name": f"Job {pid}"})
 
     with respx.mock(assert_all_called=False) as mock:
@@ -380,3 +383,41 @@ def test_a_board_unwatched_during_the_scan_lists_in_full_and_the_scan_goes_on(
         _list_url("beta"),
     ])
     assert summary.errors == []
+
+
+def test_a_gone_detail_in_a_full_listing_still_closes_and_moves_the_watermark(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acme = _company(engine, "acme")
+    sweep_night = _night_on_slot(sweep_slots([(acme, 1)], 7)[acme])
+    settings = _settings(tmp_path)
+    first = _at(sweep_night - timedelta(days=2))
+    _scan(engine, settings, monkeypatch, first, {"acme": _Board(["a", "b"])})
+
+    for misses, night in ((("open", 1), 0), (("closed", 2), 7)):
+        started = _at(sweep_night + timedelta(days=night))
+        summary, _ = _scan(engine, settings, monkeypatch, started,
+                           {"acme": _Board(["a", "g"], gone=["g"])})
+        assert (summary.complete, summary.partial, summary.failed) == (1, 0, 0)
+        # "b" left the listing; "g" wrote no row, so it has nothing to close
+        assert _misses(engine) == {"a": ("open", 0), "b": misses}
+        assert _window_row(engine, acme) == (
+            _list_url("acme"), LISTING_GATE_OFF_KEY, started, started
+        )
+        assert "posting g detail: HTTP 404" in _last_scan(engine, acme).error
+
+
+def test_a_gone_detail_in_a_window_holds_the_watermark(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acme = _company(engine, "acme")
+    sweep_night = _night_on_slot(sweep_slots([(acme, 1)], 7)[acme])
+    settings = _settings(tmp_path)
+    first = _at(sweep_night - timedelta(days=2))
+    _scan(engine, settings, monkeypatch, first, {"acme": _Board(["a"])})
+
+    summary, _ = _scan(engine, settings, monkeypatch, _at(sweep_night - timedelta(days=1)),
+                       {"acme": _Board(["a", "g"], window=["g"], gone=["g"])})
+
+    assert (summary.head, summary.partial) == (0, 1)
+    assert _window_row(engine, acme) == (_list_url("acme"), LISTING_GATE_OFF_KEY, first, first)
