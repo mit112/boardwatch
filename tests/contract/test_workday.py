@@ -576,6 +576,41 @@ def test_a_repeat_right_after_the_last_stated_row_is_the_end_of_the_listing(
         assert snapshot.listed_ids == known
 
 
+def _numbered_page(jobs: list[str], stated: int) -> httpx.Response:
+    """A listing page whose rows are named here: `JR07@Austin` is job JR07 at the path of Austin."""
+    full = _fx("list_page_full.json")
+    rows = [
+        {**full["jobPostings"][0], "externalPath": f"/job/{place or 'Remote'}/Engineer_{job}"}
+        for job, _, place in (name.partition("@") for name in jobs)
+    ]
+    return httpx.Response(200, json={**full, "total": stated, "jobPostings": rows})
+
+
+@respx.mock
+def test_a_repeat_of_another_page_is_no_end_the_listing_moved(tmp_path: Path) -> None:
+    """20 jobs were posted while the board was read, so its old page 2 stands where page 3 was.
+    They are not listed, and a scan called complete would count them as missing."""
+    one, two = ([f"JR{n:02}" for n in range(start, start + 20)] for start in (0, 20))
+    respx.post(LIST_URL).mock(side_effect=[_numbered_page(p, 40) for p in (one, two, two)])
+    snapshot = provider.fetch_board(
+        _fetcher(tmp_path), _request(known=frozenset([*one, *two, "JR99"]))
+    )
+    assert snapshot.status == "partial"
+
+
+@respx.mock
+def test_a_job_read_twice_under_two_places_hides_another_one(tmp_path: Path) -> None:
+    """JR39 moved to another city between two pages and took the place of JR40 in what was read:
+    60 rows, 59 jobs. JR40 is still open."""
+    one, two = ([f"JR{n:02}" for n in range(start, start + 20)] for start in (0, 20))
+    three = ["JR39@Austin", *(f"JR{n:02}" for n in range(41, 60))]
+    respx.post(LIST_URL).mock(side_effect=[_numbered_page(p, 60) for p in (one, two, three, one)])
+    known = frozenset(f"JR{n:02}" for n in range(60))
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request(known=known))
+    assert known - (snapshot.listed_ids or frozenset()) == {"JR40"}
+    assert snapshot.status == "partial"
+
+
 @respx.mock
 def test_page_cap_bounds_a_board_that_keeps_yielding_new_full_pages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

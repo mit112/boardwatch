@@ -760,6 +760,10 @@ class _Listing:
         self.page_ends.append(len(self.listed))
 
 
+def _paths(rows: list[dict[str, Any]]) -> list[str]:
+    return [str(row.get("externalPath") or "") for row in rows]
+
+
 def _page_query(
     fetcher: Fetcher,
     post_url: str,
@@ -784,8 +788,9 @@ def _page_query(
     last row with page 1 again instead of a short page when the query's size is a multiple of 20
     (the Intel tail; live on genpt's 240-row Production child, 2026-11-24, and on 345 whole boards
     from 2026-12-10 to 12-23, which closed nothing on such a night, T505). A repeat at exactly
-    `offset == stated`, with that many distinct rows already listed, is therefore the query's
-    end. A repeat anywhere else is still the wrap.
+    `offset == stated`, with that many distinct jobs already listed, is therefore the query's
+    end. A repeat anywhere else is still the wrap. So is a repeat of another page, or fewer jobs
+    than rows: the listing moved while it was read, and a job it hid would be closed (T505).
 
     `stop` is a head scan's rule (T340): asked after each full page that added rows, with those
     rows, and True ends the query as "head", a complete ending for a head scan. A repeated page is
@@ -802,7 +807,10 @@ def _page_query(
             # and offset >= 2000 wraps to page 1, so that loop never terminates.
             return "short", scope
         if len(scope) == before:
-            if stated is not None and offset == stated == len(scope) < _TOTAL_CENSOR:
+            if (
+                offset == stated == len(scope) == len({_posting_id(path) for path in scope})
+                and stated < _TOTAL_CENSOR and _paths(rows) == _paths(first_rows)
+            ):
                 return "short", scope
             # A FULL page that added no new externalPath is the offset-wrap tail: Workday
             # serves byte-identical full pages past a board's real count (Intel; and every
