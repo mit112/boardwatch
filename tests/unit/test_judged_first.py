@@ -271,7 +271,7 @@ def test_an_unread_job_found_this_week_leads_a_cleared_older_one(env: Path) -> N
         engine, settings, limit=1, record_surfaced=False,
         output_console=Console(file=StringIO(), width=200),
     )
-    assert ranked.below_cutoff_cleared == (ids["agg2"], ids["agg1"])
+    assert [p.posting_id for p in ranked.below_cutoff_cleared] == [ids["agg2"], ids["agg1"]]
 
 
 def test_the_share_and_the_last_hosts_work_inside_one_part() -> None:
@@ -317,4 +317,4 @@ def test_a_copy_of_a_waiting_job_is_not_listed_as_a_second_one(env: Path) -> Non
     )
     assert [p.posting_id for p in ranked.visible] == [ids["dir1"]]
     assert (len(ranked.below_cutoff_cleared), ranked.hidden_duplicate) == (1, 0)
-    assert set(ranked.below_cutoff_cleared) < {ids["agg1"], ids["agg2"]}
+    assert {p.posting_id for p in ranked.below_cutoff_cleared} < {ids["agg1"], ids["agg2"]}

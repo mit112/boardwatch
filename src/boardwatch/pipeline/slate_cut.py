@@ -11,7 +11,8 @@ So every gated run writes `slate-cut-<run>.json` beside the funnel: every surviv
 order with its position, shortlist rank, tier, title role (T425), its age band (T489), the
 gate's reading, whether that reading was judged this run or already stood, whether it made the
 slate, and, once the lane split has run, its lane. The header says whether the run scanned
-(`scan_ran`), so a nightly can be told from an intraday pass sharing its day folder.
+(`scan_ran`), so a nightly can be told from an intraday pass sharing its day folder, and what the
+refill of open places asked and took (`refill`, T511).
 `tools.slate_cut_replay` reads N of these files.
 
 **Nothing reads this back.** The readings come through the same two reads `_lead_lanes` makes,
@@ -95,6 +96,7 @@ class SlateCutRecord:
         top_n: int,
         slate_size: int,
         scan_ran: bool,
+        refill: Mapping[str, int] | None,
     ) -> None:
         """Record `survivors` (the post-gate list in ranker order, BEFORE the cut) with their
         readings. Read-only: the same two reads `_lead_lanes` makes, over every survivor."""
@@ -132,6 +134,8 @@ class SlateCutRecord:
                 "top_n": top_n,
                 "slate_ceiling": settings.slate_ceiling,
                 "slate_size": slate_size,
+                # T511: what the run asked of the waiting jobs; None when it could not refill.
+                "refill": None if refill is None else dict(refill),
                 "target_band": target_band,
                 "survivors": rows,
             }

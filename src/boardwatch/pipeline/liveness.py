@@ -678,17 +678,22 @@ def check_leads(
     indeed_prober: IndeedStatusProber | None = None,
     workers: int = 1,
     console: Console | None = None,
+    indeed_requests: int = INDEED_SHORTLIST_REQUESTS,
+    ads_as_pages: bool = True,
 ) -> dict[int, Liveness]:
     """Probe each posting once, answers in the order given. Reads URLs; writes nothing, ever.
 
     A lead whose page is an Indeed ad is asked by key when `indeed_prober` is given (D-800): the
-    page refuses this client, so a new Indeed lead was delivered without an answer."""
+    page refuses this client, so a new Indeed lead was delivered without an answer. At most
+    `indeed_requests` requests are made that way. An ad past them is asked as a page, or with
+    `ads_as_pages=False` is answered `unknown` with no request at all (T511)."""
     if not posting_ids:
         return {}
     with engine.connect() as conn:
         # NOT chunked, and that is a precondition rather than an oversight: `posting_ids` is
         # `ranked.visible`, which `runner.py` bounds by `top_n` because it calls
-        # `rank_open_postings` with every `include_*` at its False default. Open ONE of those
+        # `rank_open_postings` with every `include_*` at its False default, or a refill batch
+        # of three per open place (T511). Open ONE of those
         # flags from the pipeline and `visible` becomes corpus-scaled — ~19k — and this binds
         # past SQLite's parameter cap and dies exactly as run 70 did (D-287/D-289). If that
         # ever changes, this needs `store.param_chunks.id_chunks` like the rest.
@@ -708,11 +713,18 @@ def check_leads(
         if not urls.get(posting_id)
     }
     progress = StageProgress("shortlist probe", len(posting_ids), console=console)
+    ads = [(pid, urls[pid]) for pid in posting_ids if pid not in results and _is_ad(urls[pid])]
     if indeed_prober is not None:
-        ads = [(pid, urls[pid]) for pid in posting_ids if pid not in results and _is_ad(urls[pid])]
-        ads = ads[: INDEED_SHORTLIST_REQUESTS * STATUS_KEYS_PER_REQUEST]
-        for start in range(0, len(ads), STATUS_KEYS_PER_REQUEST):
-            results |= indeed_answers(ads[start : start + STATUS_KEYS_PER_REQUEST], indeed_prober)
+        by_key = ads[: indeed_requests * STATUS_KEYS_PER_REQUEST]
+        for start in range(0, len(by_key), STATUS_KEYS_PER_REQUEST):
+            chunk = by_key[start : start + STATUS_KEYS_PER_REQUEST]
+            results |= indeed_answers(chunk, indeed_prober)
+    if not ads_as_pages:
+        results |= {
+            pid: verdict_for_failure(pid, None, "Indeed ad not asked: no status request left")
+            for pid, _url in ads
+            if pid not in results
+        }
     progress.advance(len(results))
     questions = [(pid, urls[pid]) for pid in posting_ids if pid not in results]
     for posting_id, _url, answer, _seconds in ask_side_by_side(
