@@ -19,6 +19,7 @@ from boardwatch.core.board_urls import UnknownBoardURL, parse_board_target
 from boardwatch.core.models import BoardRequest, ResponseValidators
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import Settings
+from boardwatch.providers import workday
 from boardwatch.providers.base import BoardHealth
 from boardwatch.providers.workday import (
     FacetBucket,
@@ -609,6 +610,23 @@ def test_a_job_read_twice_under_two_places_hides_another_one(tmp_path: Path) -> 
     snapshot = provider.fetch_board(_fetcher(tmp_path), _request(known=known))
     assert known - (snapshot.listed_ids or frozenset()) == {"JR40"}
     assert snapshot.status == "partial"
+
+
+@respx.mock
+@pytest.mark.parametrize(("censor", "ending"), [(2000, "short"), (40, "wrap")])
+def test_a_repeat_at_workdays_own_cap_is_never_the_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, censor: int, ending: str
+) -> None:
+    """At 2000 the stated total is the cap and not the size, and page 1 comes back there on every
+    bigger board. The cap is shrunk to 40 so the fixture stays small."""
+    monkeypatch.setattr(workday, "_TOTAL_CENSOR", censor)
+    one, two = ([f"JR{n:02}" for n in range(start, start + 20)] for start in (0, 20))
+    respx.post(LIST_URL).mock(side_effect=[_numbered_page(p, 40) for p in (two, one)])
+    first = json.loads(_numbered_page(one, 40).content)["jobPostings"]
+    got, _ = workday._page_query(
+        _fetcher(tmp_path), LIST_URL, {}, first, workday._Listing(requests=1), stated=40
+    )
+    assert got == ending
 
 
 @respx.mock
