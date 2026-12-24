@@ -375,17 +375,19 @@ def test_ask_boards_keeps_a_name_somebody_wrote_and_does_not_ask_for_it(
     _seed(tmp_path, [
         _board("greenhouse", "chime", "Chime"),
         _board("ashby", "Turbo", "Turbo"),
+        _board("ashby", "sign", "\u24c7"),  # changes case, and names nobody
         _board("greenhouse", "raft", "raft"),
         _board("ashby", "Kobalt%20Labs", "Kobalt%20Labs"),
         _board("workday", workday, workday),
     ])
     # A slug that is not here must not be asked: the lookup raises on it.
-    _Boards(monkeypatch, {"raft": "Raft", "Kobalt%20Labs": "Kobalt Labs", workday: "Acme"})
+    _Boards(monkeypatch, {"raft": "Raft", "sign": "Sign", "Kobalt%20Labs": "Kobalt Labs", workday: "Acme"})
     result = _cli(tmp_path, ["names", "--ask-boards", "--apply"])
     assert result.exit_code == 0, result.output
     assert _names(tmp_path) == {
         "greenhouse:chime": "Chime",
         "ashby:Turbo": "Turbo",
+        "ashby:sign": "Sign",
         "greenhouse:raft": "Raft",
         "ashby:Kobalt%20Labs": "Kobalt Labs",
         f"workday:{workday}": "Acme",
