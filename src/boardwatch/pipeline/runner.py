@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING
 
 from rich.console import Console
 from sqlalchemy import Connection as SAConnection
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, func, or_, select
 
 from boardwatch.cli.top_cmd import _held_lane_copy_ids
 from boardwatch.core.clock import utcnow
@@ -242,6 +242,7 @@ from boardwatch.store.queries import (
     jobapps_employer_url,
     posting_slugs,
     reap_stale_runs,
+    run_kind,
     upsert_lane_company,
     watched_company_names,
 )
@@ -876,11 +877,13 @@ def _rotation_index(engine: Engine, run_id: int) -> int:
     off the run row, which is the reproducibility the old docstring actually argued for; the
     date was never the load-bearing part.
     """
-    # D-670: a scoped pass searches no lane cells, so it consumes no rotation slot.
+    # D-670: a scoped pass searches no lane cells, so it consumes no rotation slot. Neither does
+    # an upkeep run: the résumé sweep makes one after most nightlies, a CONSTANT stride of two.
     with engine.connect() as conn:
         skipped = conn.execute(
             select(func.count()).select_from(runs).where(
-                runs.c.id <= run_id, runs.c.incremental.is_(True)
+                runs.c.id <= run_id,
+                or_(runs.c.incremental.is_(True), run_kind() == "maintenance"),
             )
         ).scalar_one()
     return run_id - int(skipped)

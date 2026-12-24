@@ -13,7 +13,7 @@ from boardwatch.notify.delivery_drought import check_delivery_drought
 from boardwatch.notify.intake_death import check_intake_death
 from boardwatch.store import tables
 from boardwatch.store.buried_queries import BuriedLeads
-from boardwatch.store.queries import RUN_KIND_PREFIX, set_state
+from boardwatch.store.queries import RUN_KIND_PREFIX, insert_run, set_state
 from tests.unit.test_delivery_drought import _run, _seed_input
 
 
@@ -148,6 +148,19 @@ def test_incremental_rows_do_not_advance_lane_rotation(engine: Engine) -> None:
     _mark(engine, extra)
     assert _rotation_index(engine, first) == first
     assert _rotation_index(engine, second) == first + 1
+
+
+def test_an_upkeep_run_after_each_nightly_does_not_advance_lane_rotation(engine: Engine) -> None:
+    """The résumé sweep makes one after a nightly. Counted, every nightly would step by two, and
+    a matrix of 24 cells searched 12 at a time would never leave its first half."""
+    from boardwatch.pipeline.runner import _rotation_index
+
+    nightlies = []
+    for _ in range(3):
+        nightlies.append(insert_run(engine, kind="delivery"))
+        insert_run(engine)  # the sweep's own: `maintenance`
+    first = _rotation_index(engine, nightlies[0])
+    assert [_rotation_index(engine, run) for run in nightlies] == [first, first + 1, first + 2]
 
 
 def test_the_fresh_filter_adds_no_time_index_the_applied_page_would_scan_from(
