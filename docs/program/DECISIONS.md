@@ -839,6 +839,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-807 | DECISIONS.md | A detail that answers 404 or 410 says that job is gone and nothing about its board; more than three with none read still fail it (T504) |
 | D-808 | DECISIONS.md | A built lead whose ad changed is held only past 1% of the words, or past half of them when the judge has cleared the new text (T486, amends T119) |
 | D-809 | DECISIONS.md | A years bar abstains where the ad prices the profile's degree, states the years in lieu of it, names a second route as accepted, or offers ability instead (T490, T483, extends D-797) |
+| D-810 | DECISIONS.md | A full run renders the résumé of a lead that left review with only a stub, under a maintenance run of its own; a lead that was never built is not "revised since build" (T259, T263, amends D-808) |
 
 ---
 
@@ -39214,3 +39215,18 @@ Silent boards leave the night's own errors, and a long-dead 404 board is named o
 A new sample of 60 of the 412 distinct jobs a years rule alone rejects: 9 wrong on the first build, 6 on the final rules (10%, 95% range 5 to 20%). The target of 5% is not met. What is left are single wordings: a ladder whose rung is named after the bar, "College Graduate - 2 years", a master's as an item of its own.
 
 **Alternatives.** A higher degree alone as an item before "or equivalent experience" (built, moved 1 posting, removed). Letting "in lieu of" reach over an "or" (refused: it costs one Peraton job, and without the bound a master's own three-year bar is waived).
+
+## D-810 — A full run renders the résumé of a lead that left review with only a stub, under a maintenance run of its own; a lead that was never built is not "revised since build" (T259, T263, amends D-808)
+
+**Context.** A lead that goes to review is delivered as a stub with no PDF (T43). When the judge, the rules or the owner later let it onto the Apply list, nothing rendered it: 87 of 490 leads on 2026-09-26, 13 of 1,382 on 2026-12-23, where the bar is none. The stub named `tailor run`, which renders another résumé into another folder.
+
+**Choice.**
+- **`_render_released_leads` runs in every full run,** after the last step that moves a lane and before the funnel and the queue sync. It takes the leads of the Apply list and of apply-by-hand whose only résumé artifact is a stub, newest delivery first, 40 at most, by the path a fresh lead takes: projection approval, checks, one page. A daytime pass leaves it out, as it does the other upkeep.
+- **Its artifacts go under a `maintenance` run,** made only when something is due. Under the nightly's own id they would count as leads it delivered and break the funnel's reconciliation.
+- **A lead that fails goes after every untried one** the next time (`app_state`), and a fault of the whole run (no renderer, a refused template) stops the sweep. The funnel's `resume_sweep` block counts due, rendered, failed, untailored, left over, and leads without a PDF for another reason.
+- **A lead with a stub and no build is not "revised since build"** (D-808 held nine of them): there is no résumé the ad could have moved away from.
+- **The Runs page opens on the newest run that delivers.** It opened on the newest row, which after a sweep is the upkeep run.
+
+**Measured** on a clone, three leads with the real projection: 3 s each, one page each, in the lead's own folder, and the live folders did not change. 20 leads were due. Finding them costs about 8 s a run.
+
+**Alternatives.** Rendering in the page when a lead is opened (refused: the page would need the renderer and the approval). Taking every lead with no readable PDF (refused: a missing drive would make the whole list due).
