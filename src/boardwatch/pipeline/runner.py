@@ -4118,8 +4118,9 @@ def _run_pipeline_leased(
         # The mark sits ABOVE the `finish_run` attempt rather than below the form sweep (T129),
         # and that move costs nothing and buys the one alert that most needed the channel:
         # NOTHING between here and the funnel write below appends to `summary.errors` except
-        # the terminal-persistence failure itself and a form sweep that RAISED (T134) — the
-        # coverage load still only prints — so the slice gains those notes and no stage error.
+        # the terminal-persistence failure itself, a form sweep that RAISED (T134) and the résumé
+        # sweep, whose per-lead failures are marked `not_escalated` — the coverage load still only
+        # prints — so the slice gains those notes and no stage error.
         # Both belong in it: a run row left `running` is the most consequential thing this block
         # can report, and a sweep that asked no board anything is the second.
         escalatable_from = len(summary.errors)
@@ -4215,8 +4216,9 @@ def _run_pipeline_leased(
         # the queue sync, which copies the PDF. Full runs only, and never on a run that is already
         # failing.
         if fresh_hours is None and summary.fatal is None:
+            sweep_failures: list[str] = []
             try:
-                summary.resume_sweep, sweep_errors = _render_released_leads(
+                summary.resume_sweep, sweep_failures, sweep_fault = _render_released_leads(
                     engine,
                     settings,
                     console,
@@ -4227,13 +4229,21 @@ def _run_pipeline_leased(
                     run_id=run_id,
                 )
             except Exception as exc:  # noqa: BLE001 - never mask the run's own outcome
-                sweep_errors = [f"not run: {exc}"]
-            if sweep_errors:
-                # Capped as the queue's note is: a systemic fault fails every lead.
-                shown = "; ".join(sweep_errors[:3])
-                if len(sweep_errors) > 3:
-                    shown += f"; +{len(sweep_errors) - 3} more"
+                sweep_fault = f"not run: {exc}"
+            if sweep_failures:
+                # Capped as the queue's note is.
+                shown = "; ".join(sweep_failures[:3])
+                if len(sweep_failures) > 3:
+                    shown += f"; +{len(sweep_failures) - 3} more"
                 note = f"résumé sweep: {shown}"
+                console.print(f"  ! {note}", markup=False)
+                # Not escalated, as a fresh lead's failure is not: the sweep tries the lead again
+                # every night, and one résumé that does not fit would raise the alert each time.
+                not_escalated.add(len(summary.errors))
+                summary.errors.append(note)
+                _record_run_error(engine, run_id, note)
+            if sweep_fault is not None:
+                note = f"résumé sweep: {sweep_fault}"
                 console.print(f"  ! {note}", markup=False)
                 summary.errors.append(note)
                 _record_run_error(engine, run_id, note)
@@ -5628,9 +5638,10 @@ def _render_released_leads(
     out_root: Path,
     day_dir: Path,
     run_id: int,
-) -> tuple[ResumeSweepCounts, list[str]]:
+) -> tuple[ResumeSweepCounts, list[str], str | None]:
     """Render the résumé of each lead that left the review lane holding only its stub, by the
-    tailor loop's own path. Returns the counts and one line per failure.
+    tailor loop's own path. Returns the counts, one line per lead that failed, and the fault that
+    stopped the sweep, if one did.
 
     Its artifacts go under a `maintenance` run of their own: under `run_id` they would count as
     leads this run delivered. This run's own deliveries are left to the next one. No ledger row is
@@ -5648,9 +5659,10 @@ def _render_released_leads(
     counts = ResumeSweepCounts(
         due=len(rows), over_cap=len(rows) - len(batch), pdf_missing_other=missing_other
     )
-    errors: list[str] = []
+    failures: list[str] = []
+    fault: str | None = None
     if not batch:
-        return counts, errors
+        return counts, failures, fault
 
     rendered = failed = degraded = 0
     sweep_run = insert_run(engine)
@@ -5690,15 +5702,15 @@ def _render_released_leads(
             except (
                 RenderToolMissingError, TemplateArtifactError, ResumeLoadError, PersonaError
             ) as exc:
-                errors.append(f"stopped: {exc}")
+                fault = f"stopped: {exc}"
                 break
             except Exception as exc:  # noqa: BLE001 - one lead failing is not the sweep failing
                 _remove_if_empty(dest)
                 if projecting and _every_lead_would_fail(exc):
-                    errors.append(f"stopped: {exc}")
+                    fault = f"stopped: {exc}"
                     break
                 failed += 1
-                errors.append(f"posting {row.posting_id}: {_oneline(str(exc))}")
+                failures.append(f"posting {row.posting_id}: {_oneline(str(exc))}")
                 with engine.begin() as conn:
                     set_state(
                         conn,
@@ -5710,8 +5722,8 @@ def _render_released_leads(
                 degraded += int(result.degraded)
         progress.finish()
     finally:
-        finish_run(engine, sweep_run, errors=errors or None)
-    return replace(counts, rendered=rendered, failed=failed, degraded=degraded), errors
+        finish_run(engine, sweep_run, errors=[*failures, *([fault] if fault else [])] or None)
+    return replace(counts, rendered=rendered, failed=failed, degraded=degraded), failures, fault
 
 
 def _oneline(text: str) -> str:

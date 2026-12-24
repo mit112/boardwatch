@@ -39224,6 +39224,8 @@ A new sample of 60 of the 412 distinct jobs a years rule alone rejects: 9 wrong 
 - **`_render_released_leads` runs in every full run,** after the last step that moves a lane and before the funnel and the queue sync. It takes the leads of the Apply list and of apply-by-hand whose only résumé artifact is a stub, newest delivery first, 40 at most, by the path a fresh lead takes: projection approval, checks, one page. A daytime pass leaves it out, as it does the other upkeep.
 - **Its artifacts go under a `maintenance` run,** made only when something is due. Under the nightly's own id they would count as leads it delivered and break the funnel's reconciliation.
 - **A lead that fails goes after every untried one** the next time (`app_state`), and a fault of the whole run (no renderer, a refused template) stops the sweep. The funnel's `resume_sweep` block counts due, rendered, failed, untailored, left over, and leads without a PDF for another reason.
+- **One lead's failure is not an alert; a stopped sweep is.** The failure is on the run and in the digest, as a fresh lead's is. The sweep tries the lead again every night, so an alert would repeat each time.
+- **An upkeep run takes no place in the lane rotation.** One after every nightly would make the rotation step by two, and a matrix of 24 cells searched 12 at a time would never leave its first half.
 - **A lead with a stub and no build is not "revised since build"** (D-808 held nine of them): there is no résumé the ad could have moved away from.
 - **The Runs page opens on the newest run that delivers.** It opened on the newest row, which after a sweep is the upkeep run.
 

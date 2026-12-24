@@ -81,6 +81,15 @@ def _sweep(env: Path, tmp_path: Path, *, run_id: int, projection_ctx: object = N
     )
 
 
+def _escalated(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every alert the next run sends to the owner's monitor."""
+    sent: list[str] = []
+    monkeypatch.setattr(
+        runner, "escalate_alerts", lambda run_id, alerts, **kwargs: sent.extend(alerts)
+    )
+    return sent
+
+
 def _rows(env: Path, table: object) -> list[object]:
     with get_engine(env).connect() as conn:
         return list(conn.execute(select(table)).all())  # type: ignore[call-overload]
@@ -148,7 +157,7 @@ def test_a_review_lane_or_closed_stub_is_not_due(
     with get_engine(env).begin() as conn:
         conn.execute(update(tables.postings).values(**change))
 
-    counts, _ = _sweep(env, tmp_path, run_id=-1)
+    counts, _, _ = _sweep(env, tmp_path, run_id=-1)
 
     assert (counts.due, counts.rendered) == (0, 0)
 
@@ -158,16 +167,16 @@ def test_a_built_lead_and_this_runs_own_stub_are_not_due(env: Path, tmp_path: Pa
     first = _run(env, tmp_path)
     runs = len(_rows(env, tables.runs))
 
-    built, _ = _sweep(env, tmp_path, run_id=-1)
+    built, _, _ = _sweep(env, tmp_path, run_id=-1)
     assert (built.due, built.pdf_missing_other) == (0, 0)
     assert len(_rows(env, tables.runs)) == runs, "no maintenance run when nothing is due"
 
     # A PDF outside the applications root is one the page cannot open, and it is not a stub.
-    moved, _ = _sweep(env, tmp_path / "elsewhere", run_id=-1)
+    moved, _, _ = _sweep(env, tmp_path / "elsewhere", run_id=-1)
     assert (moved.due, moved.pdf_missing_other) == (0, 1)
 
     _stubify(env)
-    own, _ = _sweep(env, tmp_path, run_id=first.run_id)
+    own, _, _ = _sweep(env, tmp_path, run_id=first.run_id)
     assert own.due == 0
 
 
@@ -184,12 +193,67 @@ def test_a_failed_lead_yields_to_an_untried_one(
 
     monkeypatch.setattr(runner, "run_tailor", refuse)
 
-    first, errors = _sweep(env, tmp_path, run_id=-1)
+    first, failures, fault = _sweep(env, tmp_path, run_id=-1)
     _sweep(env, tmp_path, run_id=-1)
 
     assert (first.due, first.failed, first.over_cap) == (2, 1, 1)
-    assert errors and f"posting {tried[0]}" in errors[0]
+    assert failures and f"posting {tried[0]}" in failures[0]
+    assert fault is None
     assert sorted(tried) == [posting for posting, _ in _jobs(env)]
+
+
+@pytest.mark.parametrize("newest", [0, 1])
+def test_the_newest_delivery_is_rendered_first(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, newest: int
+) -> None:
+    _delivered(env, tmp_path, count=2)
+    posting_ids = [posting for posting, _ in _jobs(env)]
+    with get_engine(env).begin() as conn:
+        later = conn.execute(
+            tables.runs.insert().values(started_at=utcnow(), boards_attempted=0)
+        ).inserted_primary_key[0]
+        versions = select(tables.posting_versions.c.id).where(
+            tables.posting_versions.c.posting_id == posting_ids[newest]
+        )
+        conn.execute(
+            update(tables.artifacts)
+            .where(tables.artifacts.c.posting_version_id.in_(versions))
+            .values(run_id=later)
+        )
+    tried: list[int] = []
+
+    def tailor(engine, settings, posting_id, **kwargs):  # type: ignore[no-untyped-def]
+        tried.append(posting_id)
+        return SimpleNamespace(degraded=False)
+
+    monkeypatch.setattr(runner, "run_tailor", tailor)
+
+    _sweep(env, tmp_path, run_id=-1)
+
+    assert tried == [posting_ids[newest], posting_ids[1 - newest]]
+
+
+def test_one_lead_that_fails_is_recorded_and_does_not_page_the_owner(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep tries it again every night, so an alert would repeat for as long as it fails."""
+    _delivered(env, tmp_path)
+    ((posting_id, _),) = _jobs(env)
+    sent = _escalated(monkeypatch)
+
+    def refuse(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise LeadArtifactError("too long", tailored=None, untailored=None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runner, "run_tailor", refuse)
+
+    second = _run(env, tmp_path)
+
+    note = f"résumé sweep: posting {posting_id}: too long"
+    assert second.resume_sweep is not None and second.resume_sweep.failed == 1
+    assert note in second.errors
+    recorded = {row.id: row.errors_json for row in _rows(env, tables.runs)}
+    assert note in recorded[second.run_id]
+    assert not [alert for alert in sent if "résumé sweep" in alert]
 
 
 def test_a_missing_render_tool_stops_the_sweep_and_blames_no_lead(
@@ -203,12 +267,14 @@ def test_a_missing_render_tool_stops_the_sweep_and_blames_no_lead(
         raise RenderToolMissingError("tectonic not found")
 
     monkeypatch.setattr(runner, "run_tailor", missing)
+    sent = _escalated(monkeypatch)
 
     second = _run(env, tmp_path)
 
     assert len(tried) == 1
     assert second.fatal is None
     assert any(error.startswith("résumé sweep: stopped") for error in second.errors)
+    assert any(alert.startswith("résumé sweep: stopped") for alert in sent), "a fault is an alert"
     keys = [row.key for row in _rows(env, tables.app_state)]
     assert not [key for key in keys if key.startswith(runner.RESUME_SWEEP_FAILED_PREFIX)]
 
@@ -230,9 +296,10 @@ def test_a_lead_decided_after_selection_is_not_rendered(
         runner, "run_tailor", lambda *a, **k: pytest.fail("rendered a skipped lead")
     )
 
-    counts, errors = _sweep(env, tmp_path, run_id=-1)
+    counts, failures, fault = _sweep(env, tmp_path, run_id=-1)
 
-    assert (counts.due, counts.rendered, counts.failed, errors) == (1, 0, 0, [])
+    assert (counts.due, counts.rendered, counts.failed) == (1, 0, 0)
+    assert (failures, fault) == ([], None)
 
 
 def test_a_projected_run_renders_the_projected_document_with_its_lineage(
@@ -254,7 +321,7 @@ def test_a_projected_run_renders_the_projected_document_with_its_lineage(
 
     monkeypatch.setattr(runner, "run_tailor", tailor)
 
-    counts, _ = _sweep(env, tmp_path, run_id=-1, projection_ctx=object())
+    counts, _, _ = _sweep(env, tmp_path, run_id=-1, projection_ctx=object())
 
     assert (seen["resume_path"], seen["source_lineage"]) == (source, lineage)
     assert (counts.rendered, counts.degraded) == (1, 1)
