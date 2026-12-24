@@ -305,7 +305,7 @@ def names(
     so nothing here guesses. A nameless row has nothing to lose and gets a label from its slug.
     Rows named by the registry, by a lane or by hand are not touched at all: they are already
     employer names, and `upsert_lane_company` records that overwriting one is unrecoverable. A
-    name that is the slug but for its capitals (`Chime` on `chime`) is such a name (T501).
+    name that is the slug but for its capitals (`Chime` on `chime`) is such a name.
 
     --apply also rebuilds the renamed companies' posting identities.
 
