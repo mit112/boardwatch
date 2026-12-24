@@ -550,6 +550,7 @@ class ShortlistCounts:
     # D-654: the same EMPLOYER REQUISITION as a posting delivered or applied to, or as one
     # already on this slate. A genuine DROP and part of the identity above, never folded into
     # `hidden_duplicate` or `hidden_lane_copy`. Not gated on identity completeness, so 0 means 0.
+    # T514: also a lane copy of a requisition whose open board postings all read `ineligible`.
     hidden_requisition_twin: int = 0
     # T451: the job's own text limits applications to its employer, and every place is taken by an
     # application or a waiting lead. A DROP and part of the identity above.
@@ -2739,7 +2740,8 @@ def build_run_funnel(
                         "already on this slate. Reaches board copies too: one Oracle "
                         "requisition on two career sites. No `seen` row is written, so a held "
                         "posting returns once every delivered holder is closed or reported; an "
-                        "applied requisition holds for good"
+                        "applied requisition holds for good. Also an aggregator copy whose "
+                        "every open employer-board posting of that requisition reads ineligible"
                     ),
                 ),
                 Drop(
