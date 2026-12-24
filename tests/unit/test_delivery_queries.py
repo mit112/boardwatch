@@ -1624,6 +1624,26 @@ def test_the_text_of_the_newest_resume_is_the_one_compared(engine: Engine) -> No
     assert not _listed_as_revised(engine)
 
 
+def test_a_stub_without_a_resume_is_not_a_build(engine: Engine) -> None:
+    """A review-lane stub written on the new text would otherwise release a lead whose résumé
+    was built on another ad; a lead with nothing but a stub has no résumé to compare at all."""
+    with engine.begin() as conn:
+        posting_id, _, version_id = _revision(conn, new=_changed(120))
+        _write_gate_verdict(conn, posting_id, version_id, decision="eligible")
+        _artifact(
+            conn, version_id=version_id, created_at=NOW + timedelta(days=3),
+            meta={"pdf_uri": None, "pending_tailor": True},
+        )
+    assert _listed_as_revised(engine)
+
+
+def test_a_lead_with_only_a_stub_stays_held(engine: Engine) -> None:
+    with engine.begin() as conn:
+        _revision(conn, new=_changed(1))
+        conn.execute(artifacts.update().values(meta_json={"pdf_uri": None, "pending_tailor": True}))
+    assert _listed_as_revised(engine)
+
+
 _CLEARED_BY_THE_RULES = "Bachelor's degree preferred."
 
 

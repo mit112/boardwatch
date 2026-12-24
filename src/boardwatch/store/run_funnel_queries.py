@@ -586,9 +586,13 @@ def lead_provenance(conn: Connection, posting_ids: list[int]) -> dict[int, Prove
 
 
 def built_resume_texts(conn: Connection, posting_ids: list[int]) -> dict[int, str]:
-    """posting_id -> the text its newest tailored résumé was built on, where one names a version."""
+    """posting_id -> the text its newest tailored résumé was built on, where one names a version.
+
+    A review-lane stub (`pending_tailor`) renders no résumé, so it is not a build (T310)."""
     stmt = (
-        select(posting_versions.c.posting_id, posting_versions.c.body_text)
+        select(
+            posting_versions.c.posting_id, posting_versions.c.body_text, artifacts.c.meta_json
+        )
         .join(artifacts, artifacts.c.posting_version_id == posting_versions.c.id)
         .where(artifacts.c.kind == TAILORED_KIND)
         # Ascending, so the newest résumé is the one the dict keeps.
@@ -598,6 +602,7 @@ def built_resume_texts(conn: Connection, posting_ids: list[int]) -> dict[int, st
         int(row.posting_id): str(row.body_text)
         for chunk in id_chunks(posting_ids)
         for row in conn.execute(stmt.where(posting_versions.c.posting_id.in_(chunk))).all()
+        if not (isinstance(row.meta_json, dict) and row.meta_json.get("pending_tailor"))
     }
 
 
