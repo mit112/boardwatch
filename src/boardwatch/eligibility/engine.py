@@ -32,7 +32,11 @@ from boardwatch.eligibility.hashing import InputIdentity, verify_identity
 from boardwatch.eligibility.other_paths import (
     ability_route,
     combination,
+    degree_alone,
+    entry_line,
     higher_rung,
+    later_level,
+    preference_list,
     priced_credit,
     replaced_degree,
     second_route,
@@ -218,7 +222,8 @@ def _other_path(
     route of the same alternative that it meets, a count that is itself a credit's worth, an
     accepted combination of education and experience its degree completes, a credit the posting
     prices, a degree these years stand in for, ability offered instead, or a higher rung of the
-    level ladder."""
+    level ladder; for a required bar also an entry-level line, a preference list, a degree alone
+    or a later level."""
     degrees = {ranks[choice]: rx for choice, rx in family.route_degrees.items()}
     if degrees and facts.total_years_experience is not None:
         route = second_route(
@@ -301,6 +306,36 @@ def _other_path(
         rung = higher_rung(body_text, units, detection.span, family.ladder_label, degrees)
         if rung is not None:
             return f"the bar belongs to a higher level of this posting: {rung}"
+    if detection.pattern.requiredness != "required":
+        return None
+    if family.entry_route is not None:
+        line = entry_line(body_text, detection.span, family.entry_route)
+        if line is not None:
+            return f"the posting offers another route: {line}"
+    if family.preference_heading is not None:
+        assert family.preference_section_end is not None  # the catalog declares them together
+        assert family.preference_mandate is not None
+        heading = preference_list(
+            body_text,
+            detection.span,
+            family.preference_heading,
+            family.preference_section_end,
+            family.preference_mandate,
+        )
+        if heading is not None:
+            return f"the bar stands under a preference heading: {heading}"
+    if family.degree_alone_or is not None:
+        alone = degree_alone(body_text, units, detection.span, family.degree_alone_or, degrees)
+        if alone is not None:
+            attained = ranks.get(facts.highest_degree or "")
+            if attained is None:
+                return "missing_profile_field:highest_degree"
+            if attained >= alone[0]:
+                return f"the posting offers another route: {alone[1]}"
+    if family.later_rung is not None:
+        later = later_level(body_text, detection.span, family.later_rung)
+        if later is not None:
+            return f"the bar belongs to a higher level of this posting: {later}"
     return None
 
 

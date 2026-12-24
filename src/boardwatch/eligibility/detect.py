@@ -449,8 +449,9 @@ def jd_locator(detection: Detection) -> dict[str, object]:
 # piece after it opens on a LARGER number that a time unit follows within two words. So a real
 # inline bullet keeps its cut: `Python - 5 years`, `10047 - 3+ years`, `Level 7 - 2+ years`.
 _RANGE_LOW = re.compile(
-    r"(?<![\w.,$])(?<!option\s)(?<!level\s)(?<!grade\s)(?<!tier\s)(?<!step\s)(?<!phase\s)"
-    r"(?<!stage\s)(?P<low>\d{1,2}(?:\.\d{1,2})?)\s*\+?(?:\s*(?P<months>months?))?[ \t]*\Z",
+    r"(?<![\w.,$])(?<!option\s)(?<!(?<!entry[- ])level\s)(?<!grade\s)(?<!tier\s)(?<!step\s)"
+    r"(?<!phase\s)(?<!stage\s)(?P<low>\d{1,2}(?:\.\d{1,2})?)\s*\+?"
+    r"(?:\s*(?P<months>months?))?[ \t]*\Z",
     re.IGNORECASE,
 )
 _RANGE_HIGH = re.compile(

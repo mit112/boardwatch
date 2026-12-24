@@ -137,7 +137,8 @@ def test_the_bundled_catalog_loads(tmp_path: Path) -> None:
     # Two authorization forms, five clearance fields, seven degree forms and two date forms.
     # T422: 87 -> 89, `master_in_field_listed_or_above` and its preferred carrier.
     # T482: 89 -> 90, `years_after_experience_minimum`, the count after the noun.
-    assert sum(len(f.patterns) for f in catalog.families) == 90
+    # T413: 90 -> 92, `master_in_field_listed` and its preferred carrier.
+    assert sum(len(f.patterns) for f in catalog.families) == 92
 
 
 def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> None:
@@ -176,14 +177,16 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # T221: +2, the two degree-length patterns' hedge lists.
         # D-651: +1, `bachelor_in_field_listed`'s hedge list.
         # T422: +1, the degree `or above` twin's hedge list.
-        "suppressed_by_unit": 35,
+        # T413: +1, the bare master's list item's hedge list.
+        "suppressed_by_unit": 36,
         # 2026-09-22 (T157): +13 sentence, one per experience pattern carrying
         # `company_side_years`. That anchor reaches only a subject BEFORE the bar;
         # `company_tenure_after_bar` is its narrow after-span complement.
         # T200: +2, the domain range twins.
         # D-651: +1, `bachelor_in_field_listed`'s alternative and who-may-apply stand-downs.
         # T422: +1, the same twin's who-may-apply stand-downs.
-        "suppressed_by_sentence": 33,
+        # T413: +1, the bare master's list item.
+        "suppressed_by_sentence": 34,
         # T201: one per experience pattern carrying `company_tenure_after_bar`, the same set. A
         # credit or substitution rule whose subject is the bar ("One year of experience will be
         # credited ...") is matched at the span's end, which a sentence scope cannot express.

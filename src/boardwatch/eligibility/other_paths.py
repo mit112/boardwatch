@@ -22,6 +22,12 @@ All structural, and all read only for a bar that would otherwise reject:
   a replaced degree  "or 2 years of experience in lieu of a degree": the route of a person who
                    does not have that degree.
   an ability route  "..., or standout evidence of exceptional ability" after the bar, on its line.
+  a wished-for list  the bar is in the list under a preference heading, and states no mandate of
+                   its own. The list ends where another section or its own shape says it does.
+  a degree alone   a route that is a degree with no years, above the degree of the bar's own route,
+                   opened by an uppercase OR at a line start or after a semicolon.
+  a later level    "... for the Software Engineer 2", where the posting also hires level 1.
+  an entry line    the count stands on an entry-level college-graduate line.
 
 Every answer is `unknown`, never `met`: a route's degree field and skill are not compared here.
 The words that name a degree, a level label and a combination are the catalog's (`route_degrees`,
@@ -41,6 +47,8 @@ from boardwatch.eligibility.detect import (
     _COUNT_WORDS,
     _SECTION_BREAK,
     _looks_like_header,
+    governing_headings,
+    split_units,
 )
 
 _LINK = r"(?:or|alternatively)(?!\w)"
@@ -466,6 +474,118 @@ def ability_route(text: str, span: tuple[int, int], phrase: re.Pattern[str]) -> 
     if found is None or _durations(text[span[1] : found.start()]):
         return None
     return " ".join(found.group().split())
+
+
+def preference_list(
+    text: str,
+    span: tuple[int, int],
+    heading: re.Pattern[str],
+    section_end: re.Pattern[str],
+    mandate: re.Pattern[str],
+) -> str | None:
+    """The preference heading whose own list the bar at `span` stands in, or None.
+
+    The heading is a whole line above the bar, and detection must give the bar to it: every line
+    detection knows to end a heading's reach ends this list too. So does a line `section_end`
+    knows. A bar that states its own mandate on its line, or stands behind a label of its own
+    there, is no wish.
+    """
+    start = text.rfind("\n", 0, span[0]) + 1
+    end = text.find("\n", span[0])
+    bar_line = text[start : len(text) if end < 0 else end]
+    if ":" in text[start : span[1]] or mandate.search(bar_line):
+        return None
+    above = text[:start].split("\n")[:-1]
+    for index in range(len(above) - 1, -1, -1):
+        line = above[index].strip()
+        # An unbalanced `**` is no emphasis detection reads as this heading.
+        if heading.fullmatch(line) and not line.count("**") % 2:
+            break
+        if section_end.match(line):
+            return None
+    else:
+        return None
+    at = sum(len(entry) + 1 for entry in above[:index])
+    stop = at + len(above[index])
+    # "Additional or preferred qualifications" is a heading detection does not know. It is read as
+    # `Preferred` here only, at the same length, so no other bar's reach moves.
+    if line.lower().startswith("additional or preferred"):
+        text = f"{text[:at]}{'Preferred'.ljust(stop - at)}{text[stop:]}"
+    offsets, governing = _governors(text)
+    governor = governing[bisect_right(offsets, span[0]) - 1]
+    if governor is None or not at <= offsets[governor] < stop:
+        return None
+    return line
+
+
+# Read once for a posting and kept for its next bar, as `_linked_by_or` is.
+@lru_cache(maxsize=1)
+def _governors(text: str) -> tuple[list[int], list[int | None]]:
+    units = [unit for unit in split_units(text, "sentence") if unit[1].strip()]
+    return [offset for offset, _ in units], governing_headings(text, units)
+
+
+# A route that is a degree alone is one short phrase; a longer piece holds other requirements.
+_MAX_DEGREE_ALONE = 260
+
+
+def degree_alone(
+    text: str,
+    units: list[tuple[int, str]],
+    span: tuple[int, int],
+    link: re.Pattern[str],
+    degrees: Mapping[int, re.Pattern[str]],
+) -> tuple[int, str] | None:
+    """The cheapest OTHER route beside the bar at `span` that is a degree with no years, above the
+    lowest degree of the bar's own route, as (its rank, its text), or None. `link` is the OR that
+    opens such a route. The caller compares the degree."""
+    first, last = _linked(text, units, span, degrees)
+    base = units[first][0]
+    group = text[base : units[last][0] + len(units[last][1])]
+    links = [found.span() for found in link.finditer(group)]
+    starts = [0, *(end for _, end in links)]
+    ends = [*(start for start, _ in links), len(group)]
+    pieces = [group[a:z] for a, z in zip(starts, ends, strict=True)]
+    here = bisect_right(starts, span[0] - base) - 1
+    own = [rank for rank, rx in degrees.items() if rx.search(pieces[here])]
+    if not own:
+        return None
+    found: list[tuple[int, str]] = []
+    for index, piece in enumerate(pieces):
+        ranks = [rank for rank, rx in degrees.items() if rx.search(piece)]
+        if (
+            index != here
+            and ranks
+            and min(own) < min(ranks)
+            and len(piece) < _MAX_DEGREE_ALONE
+            and not _durations(piece)
+            and _WISH.search(piece) is None
+        ):
+            found.append((min(ranks), " ".join(piece.split())))
+    return min(found, default=None)
+
+
+def later_level(text: str, span: tuple[int, int], phrase: re.Pattern[str]) -> str | None:
+    """The words after the bar at `span`, in its sentence, that give it to a later level of a role
+    the posting also hires at level 1, or None."""
+    stop = _STATEMENT_END.search(text, span[1])
+    found = phrase.search(text, span[1], stop.start() if stop else len(text))
+    if found is None:
+        return None
+    # "May guide software engineer I in ..." names a colleague, not a level the posting hires.
+    lowest = rf"(?<!\w){re.escape(found['noun'])}\s+(?:1|(?-i:I))(?!\w|\.\w|\s+(?-i:[a-z]))"
+    if re.search(lowest, text, re.IGNORECASE) is None:
+        return None
+    return " ".join(found.group().split())
+
+
+def entry_line(text: str, span: tuple[int, int], label: re.Pattern[str]) -> str | None:
+    """The line the count at `span` stands on, when `label` introduces it there, or None."""
+    start = text.rfind("\n", 0, span[0]) + 1
+    if label.search(text, start, span[0]) is None:
+        return None
+    end = text.find("\n", span[0])
+    return " ".join(text[start : len(text) if end < 0 else end].split())
 
 
 def _rung(name: str) -> int | None:

@@ -25,6 +25,14 @@ All notable changes to this project are documented here. The format follows
 - **A job released from review gets its résumé.** A job held in Set aside has no PDF, and it kept none after it moved to the Apply list. A full run now
   renders up to 40 of them, for the Apply list and for apply-by-hand, and the run report says how many were due, rendered and failed. A job with no
   résumé is also no longer held because its ad changed.
+- **Five more places where a years count rejected a job it should not have (T483, T244).** A required years bar inside a list headed as preferred, a
+  degree alone offered as its own route, a bar stated for a later level of a role also hired at level 1, and an "Entry Level Position: College
+  Graduate" line now leave the job uncertain, never cleared. "Entry-level 0 - 2 years" is read as a range from 0. "A 10 year enterprise security
+  commitment" and "a 20 year operating life" are no years requirement.
+- **More graduation windows are read (T258).** "Will graduate in", "graduation within", "graduation timeframe between" and "graduation dates ranging"
+  now reject a posting whose window does not hold your graduation date.
+- **A listed "Master's degree in X" is read (T413).** It counts for a person who has one, and never rejects a person who has not: the job is then
+  uncertain. Under a "Preferred" heading it is a wish and changes nothing, also when the line says "or equivalent".
 - **A years requirement the ad itself waives no longer rejects the job.** Read now: what the ad says a degree is worth ("a Master's degree may substitute for two years"), years "in lieu of a degree" for a person who
   has one, "the employer will also accept" before a second route, and "or equivalent evidence of exceptional ability". Such a job is shown as uncertain and never as cleared. A stock plan's "2 year look back", a "10+ year codebase"
   and "the first 3 years of their career in 3 rotations" are no years requirement at all.

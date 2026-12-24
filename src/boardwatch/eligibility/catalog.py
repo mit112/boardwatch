@@ -230,6 +230,17 @@ class FamilySpec:
     degree_replaced: re.Pattern[str] | None = None
     route_link: re.Pattern[str] | None = None
     ability_route: re.Pattern[str] | None = None
+    # T483. A whole line that heads a list of wishes, a line that opens some other section, and the
+    # words by which a bar states its own mandate. Declared together or not at all.
+    preference_heading: re.Pattern[str] | None = None
+    preference_section_end: re.Pattern[str] | None = None
+    preference_mandate: re.Pattern[str] | None = None
+    # T483. The OR that opens a route of a degree alone, a bar stated for a later level, and an
+    # entry-level line whose count is another route.
+    degree_alone_or: re.Pattern[str] | None = None
+    later_rung: re.Pattern[str] | None = None
+    entry_route: re.Pattern[str] | None = None
+
     @property
     def ranks(self) -> dict[str, int]:
         """The rank map, if this family declares one. The degree family carries a rank
@@ -469,6 +480,12 @@ def _parse_rules(text: str, source: str, origin: str) -> RulesCatalog:
             "degree_replaced": family.degree_replaced,
             "route_link": family.route_link,
             "ability_route": family.ability_route,
+            "preference_heading": family.preference_heading,
+            "preference_section_end": family.preference_section_end,
+            "preference_mandate": family.preference_mandate,
+            "degree_alone_or": family.degree_alone_or,
+            "later_rung": family.later_rung,
+            "entry_route": family.entry_route,
         }
         declared = [key for key, value in years_only.items() if value]
         if declared and family.fact != "total_years_experience":
@@ -492,6 +509,18 @@ def _parse_rules(text: str, source: str, origin: str) -> RulesCatalog:
             raise CatalogError(
                 f"{origin}: family {family.id!r} credit_worth_verb and each_higher_degree go "
                 "together, and they, degree_replaced and route_link need route_degrees"
+            )
+        preference = (
+            family.preference_heading,
+            family.preference_section_end,
+            family.preference_mandate,
+        )
+        if any(preference) != all(preference) or (
+            family.degree_alone_or and not family.route_degrees
+        ):
+            raise CatalogError(
+                f"{origin}: family {family.id!r} preference_heading, preference_section_end and "
+                "preference_mandate go together, and degree_alone_or needs route_degrees"
             )
         if bool(family.combination_escape) != bool(family.combination_years) or (
             family.combination_escape and not family.route_degrees
@@ -741,6 +770,12 @@ def _family(
         degree_replaced=_one_regex(raw, "degree_replaced", where),
         route_link=_one_regex(raw, "route_link", where),
         ability_route=_one_regex(raw, "ability_route", where),
+        preference_heading=_one_regex(raw, "preference_heading", where),
+        preference_section_end=_one_regex(raw, "preference_section_end", where),
+        preference_mandate=_one_regex(raw, "preference_mandate", where),
+        degree_alone_or=_one_regex(raw, "degree_alone_or", where),
+        later_rung=_later_rung(raw.get("later_rung"), where),
+        entry_route=_one_regex(raw, "entry_route", where),
     )
 
 
@@ -773,6 +808,15 @@ def _ladder_label(raw: object, where: str) -> re.Pattern[str] | None:
     if "rung" not in label.groupindex:
         raise CatalogError(f"{where}: 'ladder_label' must capture the level in a group 'rung'")
     return label
+
+
+def _later_rung(raw: object, where: str) -> re.Pattern[str] | None:
+    if raw is None:
+        return None
+    rung = _regex_list([raw], where, "later_rung")[0]
+    if "noun" not in rung.groupindex:
+        raise CatalogError(f"{where}: 'later_rung' must capture the role in a group 'noun'")
+    return rung
 
 
 #: F9's closed hemisphere vocabulary. A `season_months` table under any other key is a catalog

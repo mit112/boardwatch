@@ -6,6 +6,7 @@ and the catalog's refusals.
 """
 
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -310,3 +311,149 @@ def test_a_credit_of_additional_years_is_quoted_to_its_end(tmp_path: Path) -> No
         "the posting states what the profile's degree is worth: A Master's degree may substitute "
         "for three additional years",
     ) in rows
+
+
+# ---- T483: a degree alone, a preference list, a later level, an entry line ------------------
+
+_ALONE = "Bachelor's degree\nOR Associate's degree and 5 years of experience"
+_ALONE_LISTED = (
+    "Bachelor's degree Computer Science, Information Systems, or related field\n"
+    "OR Associate\u2019s degree (or 18 semester hours of military coursework) and five (5) years of "
+    "relevant experience;\nOR High school diploma/GED and eight (8) years of relevant experience"
+)
+
+
+def test_a_degree_alone_names_the_missing_field(tmp_path: Path) -> None:
+    rows = _rationales(tmp_path, _ALONE_LISTED, total_years_experience=1)
+    assert ("unknown", "missing_profile_field:highest_degree") in rows
+
+
+def _alone(tmp_path: Path, body: str) -> tuple[int, str] | None:
+    family = load_rules(tmp_path).family("experience_years")
+    assert family.degree_alone_or is not None
+    ranks = load_rules(tmp_path).degree_ranks
+    degrees = {ranks[choice]: rx for choice, rx in family.route_degrees.items()}
+    at = body.index("5 years")
+    units = [unit for unit in split_units(body, "sentence") if unit[1].strip()]
+    return other_paths.degree_alone(
+        body, units, (at, at + 7), family.degree_alone_or, degrees
+    )
+
+
+def test_a_degree_alone_is_the_route_above_the_bars_own(tmp_path: Path) -> None:
+    found = _alone(tmp_path, _ALONE)
+    assert found is not None and found[1] == "Bachelor's degree"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Bachelor's degree\nor Associate's degree and 5 years of experience",
+        "Associate's degree and 5 years of experience\nOR Bachelor's degree preferred",
+        "Associate's degree\nOR Bachelor's degree and 5 years of experience",
+        "A Bachelor's or Master's Degree with a minimum of 5 years of experience",
+        "Bachelor's degree and Associate's degree and 5 years of experience",
+    ],
+    ids=["lowercase-or", "preferred", "lower-degree", "one-route", "and"],
+)
+def test_what_is_no_degree_alone(tmp_path: Path, body: str) -> None:
+    assert _alone(tmp_path, body) is None
+
+
+@pytest.mark.parametrize(
+    ("heading", "preference"),
+    [
+        ("Preferred Qualifications:", True),
+        ("Additional or preferred qualifications", True),
+        ("PREFERRED SKILLS AND EXPERIENCE:", True),
+        ("Preferred Education, Experience, & Skills", True),
+        ("**Nice to Haves:**", True),
+        ("Desired Qualifications", True),
+        ("Bonus Points If You Have:", True),
+        ("Education & Preferred Qualifications", False),
+        ("Qualifications & Desired Skills", False),
+        ("Desired Skills and Requirements", False),
+        ("Preferred and Mandatory Skills", False),
+        ("Preferred Skills Experience:", False),
+        ("Preferred: Java", False),
+        ("Preferred Skills, and Experience", True),
+        ("Preferred Skills, andExperience", False),
+    ],
+)
+def test_which_lines_head_a_preference_list(
+    tmp_path: Path, heading: str, preference: bool
+) -> None:
+    family = load_rules(tmp_path).family("experience_years")
+    assert family.preference_heading is not None
+    assert (family.preference_heading.fullmatch(heading) is not None) is preference
+
+
+def test_a_long_list_of_nouns_is_no_slow_heading(tmp_path: Path) -> None:
+    family = load_rules(tmp_path).family("experience_years")
+    assert family.preference_heading is not None
+    start = time.perf_counter()
+    assert family.preference_heading.fullmatch("preferred skills" + ", skills" * 24 + " x") is None
+    # Two readings of each comma's space took seconds here; one takes microseconds.
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        "What this role is not",
+        "Practical details",
+        "Required Qualifications",
+        "What you will bring",
+        "- Rust\nOur team ships weekly",
+        "Rust\n\nOur team ships weekly",
+    ],
+)
+def test_a_preference_list_ends_before_the_next_section(tmp_path: Path, between: str) -> None:
+    body = f"Nice to have\n{between}\nBachelor's degree and 5 years of experience"
+    rows = _rationales(tmp_path, body, total_years_experience=1, highest_degree="master")
+    assert rows == [("unmet", "1 < 5")]
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["preference_section_end", "preference_mandate", "preference_heading", "later_rung"],
+)
+def test_the_catalog_refuses_half_a_preference_list_and_a_rung_with_no_noun(
+    tmp_path: Path, key: str
+) -> None:
+    document = yaml.safe_load(bundled_rules_text())
+    family = next(f for f in document["families"] if f["id"] == "experience_years")
+    if key == "later_rung":
+        family[key] = "for the engineer 2"
+    else:
+        del family[key]
+    (tmp_path / "rules.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    with pytest.raises(CatalogError, match=key):
+        load_rules(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("bar", "read"),
+    [
+        ("Bachelor's degree and 5 years of experience", True),
+        ("Minimum Experience: 5 years", False),
+        ("5 years of experience is required.", False),
+        ("Minimum 5 years of experience", False),
+    ],
+    ids=["a-wish", "its-own-label", "required", "minimum"],
+)
+def test_a_bar_with_a_label_or_a_mandate_of_its_own_is_no_wish(
+    tmp_path: Path, bar: str, read: bool
+) -> None:
+    family = load_rules(tmp_path).family("experience_years")
+    assert family.preference_heading and family.preference_section_end and family.preference_mandate
+    body = f"Preferred Qualifications:\n{bar}"
+    at = body.index("5 years") if "Experience:" not in bar else body.index("Experience:")
+    found = other_paths.preference_list(
+        body,
+        (at, body.index("5 years") + 7),
+        family.preference_heading,
+        family.preference_section_end,
+        family.preference_mandate,
+    )
+    assert (found is not None) is read
