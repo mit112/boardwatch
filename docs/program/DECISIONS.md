@@ -842,6 +842,8 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-810 | DECISIONS.md | A full run renders the résumé of a lead that left review with only a stub, under a maintenance run of its own; a lead that was never built is not "revised since build" (T259, T263, amends D-808) |
 | D-811 | DECISIONS.md | A full run fills the places its slate lost from the cleared jobs waiting below the cutoff, asking each whether it is still open (T511) |
 | D-812 | DECISIONS.md | The nightly has one macOS job, on GitHub's Intel machines, with poppler from conda-forge (T513, amends D-788) |
+| D-813 | DECISIONS.md | The text copy rule compares words, and two postings that name other degrees or other job numbers are two jobs; "Network Engineer" alone is not software (T261, T253, T254, T266, amends D-802) |
+| D-814 | DECISIONS.md | A lane copy is held while every open posting of its requisition on the employer's own board reads ineligible (T514, extends D-654) |
 
 ---
 
@@ -39283,3 +39285,28 @@ Later the same day the Intel label was short as well: of eight jobs asked for ov
 **Alternatives.** `macos-26` (refused: the same scarce machines, and it waited five of the 15 minutes GitHub allows). Three Python versions (refused: on 2026-12-24 one of three got a machine, and all three have to). No macOS job (refused while a label works: CI is the only macOS run that does not depend on one person's machine). A self-hosted runner (refused: the repository is public).
 
 **Consequence.** The nightly is the measurement from here on. If the job never starts on more than two of the first seven nights, it goes, and `make check` on a Mac is the macOS test by decision. GitHub will retire its Intel machines some day; the setup already handles both kinds, so moving back is the label alone. The nightly of 2026-12-24 was red for a real fault too, on all three Windows versions: a test of #992 read the run report without naming UTF-8. It is fixed with this change.
+
+## D-813 — The text copy rule compares words, and two postings that name other degrees or other job numbers are two jobs; "Network Engineer" alone is not software (T261, T253, T254, T266, amends D-802)
+
+**Context.** 40 jobs stood on the Apply list more than once, 41 rows too many of 1,172. The copy rule by text (D-802) compared the raw text, and an aggregator's body carries markdown marks: one ad scored 0.4 to 0.9 against its own copy, where 0.9 is needed. The rule saw 10 of the pairs.
+
+**Choice.**
+- **`text_copies` compares the words alone.** 568 pairs are joined that were not. Every pair with a difference in words was read: 561 are one job, 7 unclear, none two. The 36 new employer links were read as well.
+- **Two postings are two jobs when both name degrees and share none, or both state a job number and share none.** The first measurement joined a Master's and a Bachelor's programme with nearly the same text, and linked one ad to another job's form; these two facts tell them apart. The rule also parts 12 pairs that were joined before, all of them different openings.
+- **Two postings of employers' own boards are never told apart by number.** Each always has an id, and one text under two ids is one job (D-757).
+- **"Network Engineer" alone is not read as software:** 15 of 15 sampled ads were network work. Such a job waits in review. "Software Eng" and "Dev-Ops" are read as software.
+- **A British postcode after `GBR`, and Cochrane without a US state, are not in the US.**
+
+**Alternatives.** A new `cross_host` key by company alias and city spelling (refused: it hides at most 13 of the 41 rows and re-keys the identity store). A lower text threshold (refused: it joins ads that differ in one requirement). "Application Engineer" as not software (refused: about one in six is, and those would leave the list).
+
+**Consequence.** A stated number with a dash ("2024-12345") does not match a board id of the same form, so that pair stays visible twice. "Scrum master in ..." can read as a degree. Both errors show a job twice; neither hides one.
+
+## D-814 — A lane copy is held while every open posting of its requisition on the employer's own board reads ineligible (T514, extends D-654)
+
+**Context.** An aggregator often carries a shorter text than the employer. When the employer's own posting is in the store and its full text states a bar, the copy without that line was still cleared and delivered: about 29 in 14 days. All 24 bars read by hand were right for the profile.
+
+**Choice.** While the ranker hides the ineligible postings it notes the requisitions of those on an employer's own board. A lane copy with such a requisition is held where the requisition-twin rule (D-654) holds, in the same count, and it is not on the list of waiting jobs a run fills its places from (D-811). It is held only while **every** open board posting of that requisition reads `ineligible`, by the rules or by the judge. Nothing is recorded, so it ranks again when the board posting closes or reads otherwise. A copy that was delivered before is left alone, and a daytime pass, which cannot see every board posting, holds nothing.
+
+**Alternatives.** Giving the copy the board posting's verdict (refused: a verdict carries evidence from its own text). A counter of its own (refused: the claim is the one the twin rule makes, that this requisition is already answered for).
+
+**Consequence.** A wrong rule now loses the job on both sides, where the copy used to be a second chance. That is the reason to keep the sample of wrong rejections small (T483).
