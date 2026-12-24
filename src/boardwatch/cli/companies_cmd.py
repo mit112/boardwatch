@@ -320,7 +320,9 @@ def names(
     planned: list[tuple[Row[Any], str | None, bool]] = []
     for row in rows:
         # A slug with capitals of its own is still a slug when it is a path or an encoded name.
-        written = row.name != row.name.lower() and not set("/%") & set(row.name)
+        written = (
+            has_name(row.name) and row.name != row.name.lower() and not set("/%") & set(row.name)
+        )
         stated = (
             employer_name(row.provider, row.slug, [], fetcher) if fetcher and not written else None
         )

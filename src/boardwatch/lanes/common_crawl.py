@@ -283,15 +283,14 @@ _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 # Posting", "Businessolver - Invitation Only Job Board", "Exadel Inc (Website)", a bare "Referral
 # Board". A " - " segment goes with the furniture it ends in; a hyphen inside a name has no spaces.
 # Then the names 625 boards stated on 2026-12-23 (T501): "Raft Company Website", "Liventus - US",
-# "Perpay - Career's Page", and who owns the employer or what it was called before.
+# "Perpay - Career's Page", "CLEAR - Corporate". Who owns the employer stays in the name: without
+# "(A Ryder Technology Lab)" one Baton is another.
 _BOARD_FURNITURE = re.compile(
     r"(?:\s*[-\u2013|]\s+[^-\u2013|]*?)?\s*\b(?:(?:job|jobs|referral|linkedin)\s+board"
     r"|job\s+posting|careers\s+marketplace|careers|jobs|career'?s?\s+page"
-    r"|(?:company|external)\s+website|(?:us\s+)?external|corporate)\s*$"
-    r"|\s+[-\u2013|]\s+us\s*$"
-    r"|\s*\((?:website|alternative)\)\s*$"
-    r"|(?:\s*\(|,\s+)(?:an?\s[^()]*\s(?:company|lab)|part\s+of\s[^()]+|formerly\s[^()]+"
-    r"|via\s[^()]+)\)?\s*$",
+    r"|(?:company|external)\s+website|(?:us\s+)?external)\s*$"
+    r"|\s+[-\u2013|]\s+(?:us|corporate)\s*$"
+    r"|\s*\((?:website|alternative)\)\s*$",
     re.IGNORECASE,
 )
 
@@ -302,7 +301,7 @@ def _compact(value: str) -> str:
 
 def _clean_name(value: object) -> str | None:
     """The name, whitespace folded and the board's furniture stripped; None if nothing is left."""
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > 300:  # a page's text, and slow to clean
         return None
     name, dressed = " ".join(value.split()), ""
     while name != dressed:  # "Radical Health Careers Jobs"

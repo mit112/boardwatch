@@ -11,9 +11,9 @@ All notable changes to this project are documented here. The format follows
 - **The run report says which boards went silent, and since when (T502).** A board that failed every scan for three days or more is listed apart from
   the night's other errors, with the day it last worked and its error, the newest first. One night's fault stays among the night's errors.
 - **`companies names --ask-boards` keeps a name somebody wrote (T501).** "Chime" on the board `chime` stays, and its board is not asked. A name a board states loses
-  its site words and its owner: "Raft Company Website" is Raft, "MaintainX (An Autodesk Company)" is MaintainX. Boards watched from now on get the same.
+  its site words: "Raft Company Website" is Raft, "CLEAR - Corporate" is CLEAR. Boards watched from now on get the same.
 - **After a changed rule, the jobs already delivered are read first (T488).** Every stored verdict is out of date then, and a lead without a current one is
-  off the Apply list. `boardwatch eligibility run` brings the list back in the first minutes; before, the last lead came back only with the last posting.
+  off the Apply list. `boardwatch eligibility run` brings the list back in about three minutes; before, the last lead came back only with the last posting.
 - **A job leaves the list as soon as its page says it is gone (T496).** The nightly check now reads what a careers page says and not only its HTTP code, asks many
   sites at once so every job on the list is asked every night, and asks Indeed which of its ads have expired. A job that answers gone once leaves the list
   at once, and comes back by itself if the next answer is that it is open.

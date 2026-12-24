@@ -835,7 +835,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-803 | DECISIONS.md | No employer is stored without a name: a board is asked what it is called (T499) |
 | D-804 | DECISIONS.md | A board that failed every scan for three days is listed apart, with the day it last worked, first in the run's alerts (T502) |
 | D-805 | DECISIONS.md | When every verdict is pending, the delivered leads are judged first; an old verdict is never shown as a current one (T488) |
-| D-806 | DECISIONS.md | A name with capitals of its own is somebody's and is kept; a board's stated name loses its site words and its owner (T501, amends D-803) |
+| D-806 | DECISIONS.md | A name with capitals of its own is somebody's and is kept; a board's stated name loses its site words (T501, amends D-803) |
 
 ---
 
@@ -39161,15 +39161,14 @@ Silent boards leave the night's own errors, and a long-dead 404 board is named o
 
 **Context.** A change to `rules.yaml` or the engine gives every stored verdict an old identity. A lead without a current one is held as "unevaluated", so the Apply list was empty (0 of 1,432 on 2026-12-23) until a run had read all open postings again.
 
-**Choice.** `eligibility/preflight._pending` puts the postings that have a tailored résumé before the others. On the live store that is 6,743 of 674,012 pending postings, and all 1,344 listed leads are among them; in id order half of them came after 512,000 others. The step after a rules deploy is `boardwatch eligibility run`: it can be stopped once the list is back, and the next run goes on from there.
+**Choice.** `eligibility/preflight._pending` puts the postings that have a tailored résumé before the others. On the live store that is 6,743 of 674,012 pending postings, and all 1,344 listed leads are among them; in id order half of them came after 512,000 others. Rehearsed on a copy of that store with a changed policy: the whole list was back after 179 s, 133 of them before the first verdict. The step after a rules deploy is `boardwatch eligibility run`: it can be stopped once the list is back, and the next run goes on from there.
 
 **Alternatives.** Show the last verdict, marked as old (refused: every reader of a verdict would need to know about a second kind, and the rule was changed because the old verdict could be wrong). An option that reads only the delivered leads (not needed: the order gives the same, and the rest has to be read anyway).
 
-## D-806 — A name with capitals of its own is somebody's and is kept; a board's stated name loses its site words and its owner (T501, amends D-803)
+## D-806 — A name with capitals of its own is somebody's and is kept; a board's stated name loses its site words (T501, amends D-803)
 
 **Context.** `companies names --ask-boards` took every name that equals the slug but for its letters' case as a slug, asked the board, and preferred the answer. On the live store it planned 625 names; 61 were worse and were set by hand ("Chime" to "Chime Financial, Inc" lost all 23 titles it shared with aggregator copies), and a second run would have undone them.
 
-**Choice.** A stored name with a capital letter is a name, unless it is an address (`/` or `%` in it), and its board is not asked: 143 of 5,052 boards still are, and none of the 61. A stated name loses the board's furniture as before, and now also the forms those 625 showed: "Company Website", "US External", "Career's Page", "- US", "Corporate", and the owner or former name after it ("(An Autodesk Company)", "formerly ...").
-Read against all 14,430 stored names, the new forms change 22, all of them rightly. "Billtrust US" and "Frontier Power USA" stay as they are, because a country can be part of a name.
+**Choice.** A stored name with a capital letter is a name, unless it is an address (`/` or `%` in it), and its board is not asked: 143 of 5,052 boards still are, and none of the 61. A stated name loses the board's furniture as before, and now also the forms those 625 showed: "Company Website", "US External", "Career's Page", "- US" and "- Corporate". "Billtrust US" and "TeamWork Corporate" stay as they are, because without the dash the word can be part of a name.
 
-**Alternatives.** Mark a name set by hand in a column (not needed yet: the capital says it, and a migration would not know who wrote the old ones).
+**Alternatives.** Drop the owner too, "Baton (A Ryder Technology Lab)" to "Baton" (built, and refused in review: another employer is called Baton, and the owner is what tells them apart). Mark a name set by hand in a column (not needed yet: the capital says it, and a migration would not know who wrote the old ones).
