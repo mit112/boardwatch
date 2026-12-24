@@ -407,10 +407,32 @@ _FURNISHED = [
     ("Upbound - Job Posting", "Upbound"),
     ("YipitData (Alternative)", "YipitData"),
     ("Referral Board", None),  # nothing but furniture: the slug fallback stands
+    # Measured on the names 625 boards stated on 2026-12-23 (T501).
+    ("Raft Company Website", "Raft"),
+    ("Backblaze External Website", "Backblaze"),
+    ("Bluestaq US External", "Bluestaq"),
+    ("SanMar- External", "SanMar"),
+    ("Perpay - Career's Page", "Perpay"),
+    ("CLEAR - Corporate", "CLEAR"),
+    ("PLACE Corporate", "PLACE"),
+    ("Liventus - US", "Liventus"),
+    ("Radical Health Careers Jobs", "Radical Health"),
+    ("MaintainX (An Autodesk Company)", "MaintainX"),
+    ("Baton (A Ryder Technology Lab)", "Baton"),
+    ("Teleo, a Havoc Company", "Teleo"),
+    ("NeuraFlash, Part of Accenture", "NeuraFlash"),
+    ("Convey (formerly Message Broadcast)", "Convey"),
     # Controls: a name whose furniture words are not at its end, or not separate words, stays.
     ("Rolls-Royce", "Rolls-Royce"),
     ("Jobs for Humanity", "Jobs for Humanity"),
     ("Hyperjobs", "Hyperjobs"),
+    ("Frontier Power USA", "Frontier Power USA"),
+    ("Toyota Boshoku US", "Toyota Boshoku US"),
+    ("Chime Financial, Inc", "Chime Financial, Inc"),
+    ("The Walt Disney Company", "The Walt Disney Company"),
+    ("Federal IT Consulting (FEDITC)", "Federal IT Consulting (FEDITC)"),
+    ("Corporate Tools", "Corporate Tools"),
+    ("Not a Software Company", "Not a Software Company"),
     ("24 Hour Home Care - Corporate Division", "24 Hour Home Care - Corporate Division"),
 ]
 
