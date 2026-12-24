@@ -16,6 +16,15 @@ from boardwatch.providers import registry
         ("https://jobs.eu.lever.co/globex/abc-123-def", ("lever", "globex")),
         ("https://jobs.ashbyhq.com/initech?utm=x", ("ashby", "initech")),
         ("https://jobs.ashbyhq.com/initech/job/abc", ("ashby", "initech")),
+        # T503: Workday spells the tenant with `_` where its host has `-`.
+        (
+            "https://vhr-otsuka.wd1.myworkdayjobs.com/en-US/External/job/Remote/Eng_JR1",
+            ("workday", "vhr-otsuka.wd1.myworkdayjobs.com/vhr_otsuka/External"),
+        ),
+        (
+            "https://sallie-mae.wd5.myworkdayjobs.com/wday/cxs/sallie_mae/Careers/jobs",
+            ("workday", "sallie-mae.wd5.myworkdayjobs.com/sallie_mae/Careers"),
+        ),
     ],
 )
 def test_parses_known_targets(value, expected) -> None:

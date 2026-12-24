@@ -796,6 +796,14 @@ def test_eightfold_page_target_takes_any_well_formed_host() -> None:
             "https://acme.wd5.myworkdayjobs.com/en-US/AcmeCareers/job/Remote/Eng_JR1",
             "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/AcmeCareers/job/Remote/Eng_JR1",
         ),
+        (  # T503: a host cannot hold the tenant's `_`; the site keeps its own hyphen
+            "https://vhr-otsuka.wd1.myworkdayjobs.com/External-US/job/Remote/Eng_JR1",
+            "https://vhr-otsuka.wd1.myworkdayjobs.com/wday/cxs/vhr_otsuka/External-US/job/Remote/Eng_JR1",
+        ),
+        (  # this family writes the tenant in the path, so it is taken as written
+            "https://wd5.myworkdaysite.com/recruiting/acme-us/AcmeCareers/job/Remote/Eng_JR1",
+            "https://wd5.myworkdaysite.com/wday/cxs/acme-us/AcmeCareers/job/Remote/Eng_JR1",
+        ),
     ],
 )
 def test_workday_cxs_job_url_shapes(value: str, expected: str) -> None:

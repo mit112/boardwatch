@@ -278,6 +278,13 @@ _PENDING_COOLDOWN = timedelta(days=7)
 _SITE_HOST_SUFFIX = ".myworkdaysite.com"
 
 
+def _tenant_of(host: str) -> str:
+    """The tenant a career-site host names: its first label, with `_` for `-`. A host name cannot
+    hold the `_` the tenant is spelled with, so `vhr-otsuka.wd1...` is the tenant `vhr_otsuka`:
+    all 13 such boards stored answered 422 to the hyphen and answer to this (2026-12-23, T503)."""
+    return host.split(".", 1)[0].replace("-", "_")
+
+
 def cxs_job_url(url: str) -> str | None:
     """The CXS JSON endpoint for one posting's public page, or None if `url` is not one.
 
@@ -307,7 +314,7 @@ def cxs_job_url(url: str) -> str | None:
     if parts and _is_locale(parts[0]):
         parts = parts[1:]
     if host.endswith(_HOST_SUFFIX):
-        tenant, rest = host.split(".", 1)[0], parts
+        tenant, rest = _tenant_of(host), parts
     elif host.endswith(_SITE_HOST_SUFFIX) and len(parts) >= 2 and parts[0].lower() == "recruiting":
         tenant, rest = parts[1], parts[2:]
     else:
@@ -1117,7 +1124,7 @@ class WorkdayProvider:
     @staticmethod
     def slug_from_path(host: str, parts: list[str]) -> str | None:
         """Composite slug from a pasted career-site URL, read by GRAMMAR rather than by
-        skipping chrome. The tenant is the first host label.
+        skipping chrome. The tenant is the first host label (`_tenant_of`).
 
         Workday serves two path shapes and each names the career site at a fixed position:
         the CXS API form `/wday/cxs/{tenant}/{site}/jobs`, and the public form
@@ -1150,7 +1157,7 @@ class WorkdayProvider:
         slice is asked for through the qualified `workday:host/tenant/site#group=Descriptor`
         form, which is the only form that carries a fragment as far as `normalize_slug`.
         """
-        tenant = host.split(".", 1)[0]
+        tenant = _tenant_of(host)
         lowered = [part.lower() for part in parts]
         if lowered[:2] == ["wday", "cxs"]:
             return f"{host}/{tenant}/{parts[3]}" if len(parts) >= 4 else None
