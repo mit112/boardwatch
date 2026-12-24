@@ -780,9 +780,10 @@ def _page_query(
     ran, so it sends the same requests and records the same notes; only a split watches the
     board's deadline, because only a split can spend more than a blind read did.
 
-    `stated` is a split child's own uncensored `total`. Workday answers the page past a query's
+    `stated` is the query's own `total`. Workday answers the page past a query's
     last row with page 1 again instead of a short page when the query's size is a multiple of 20
-    (the Intel tail; live on genpt's 240-row Production child, 2026-11-24). A repeat at exactly
+    (the Intel tail; live on genpt's 240-row Production child, 2026-11-24, and on 345 whole boards
+    from 2026-12-10 to 12-23, which closed nothing on such a night, T505). A repeat at exactly
     `offset == stated`, with that many distinct rows already listed, is therefore the query's
     end. A repeat anywhere else is still the wrap.
 
@@ -1274,7 +1275,11 @@ class WorkdayProvider:
             _run_split(fetcher, post_url, applied, plan, listing, 1, "split ", first)
         else:
             stop = _HeadStop(request, utcnow().date()) if request.head_scan else None
-            ending, _ = _page_query(fetcher, post_url, applied, rows, listing, stop=stop)
+            ending, _ = _page_query(
+                fetcher, post_url, applied, rows, listing, stop=stop,
+                # T505. Not for a head scan, which reads no repeated page as the listing's end.
+                stated=total if stop is None else None,
+            )
             if ending == "cap":
                 errors.append(
                     f"page cap of {_MAX_PAGES} pages reached; listing may be incomplete, "

@@ -547,6 +547,36 @@ def test_a_repeated_full_page_stops_at_the_offset_wrap_not_the_page_cap(tmp_path
 
 
 @respx.mock
+@pytest.mark.parametrize(("stated", "status"), [
+    (40, "complete"),  # both pages read, and the repeat stands where the third would begin
+    (60, "partial"),  # the board says it has a page more than it gave
+    (20, "partial"),  # it gave more than it says: the count is no proof of anything
+])
+def test_a_repeat_right_after_the_last_stated_row_is_the_end_of_the_listing(
+    tmp_path: Path, stated: int, status: str
+) -> None:
+    """T505: a board whose size is a multiple of 20 has no short page. Workday answers page 1 again
+    after its last row, and read as a wrap the board could close no job that had left it."""
+    full = _fx("list_page_full.json")
+    pages = [
+        {**full, "total": stated, "jobPostings": [
+            row | {"externalPath": f"/job/Remote/P{page}-{i}_JR{page}{i:02}"}
+            for i, row in enumerate(full["jobPostings"])
+        ]} for page in (0, 1)
+    ]
+    route = respx.post(LIST_URL).mock(side_effect=[
+        httpx.Response(200, json=body) for body in (*pages, pages[0])
+    ])
+    known = frozenset(f"JR{page}{i:02}" for page in (0, 1) for i in range(20))
+    snapshot = provider.fetch_board(_fetcher(tmp_path), _request(known=known))
+    assert route.call_count == 3
+    assert snapshot.status == status, snapshot.error
+    if status == "complete":
+        assert snapshot.error is None
+        assert snapshot.listed_ids == known
+
+
+@respx.mock
 def test_page_cap_bounds_a_board_that_keeps_yielding_new_full_pages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
