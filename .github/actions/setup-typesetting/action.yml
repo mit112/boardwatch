@@ -57,12 +57,29 @@ runs:
         chmod +x "$HOME/.local/bin/tectonic"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-    - name: macos — poppler from brew, tectonic from the pinned release
+    - name: macos — poppler from brew or conda-forge, tectonic from the pinned release
       if: runner.os == 'macOS'
       shell: bash
       run: |
         set -euxo pipefail
-        brew install poppler
+        mkdir -p "$HOME/.local/bin"
+        if [ "$(uname -m)" = arm64 ]; then
+          brew install poppler
+        else
+          # Homebrew ships no Intel build of poppler, and compiling it took over 20 minutes on each
+          # job (T513). conda-forge ships one. Only the two programs the suite runs are put on PATH,
+          # so nothing else in that environment stands in front of the runner's own tools.
+          mamba="$RUNNER_TEMP/micromamba"
+          curl -fsSL --retry 3 -o "$mamba" \
+            "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-1/micromamba-osx-64"
+          echo "0d6a447ffb45a422089b10da0ee284a975e3c511e8445d561ce527626c542324  $mamba" | shasum -a 256 -c -
+          chmod +x "$mamba"
+          "$mamba" create -y -q -p "$RUNNER_TEMP/poppler" --override-channels -c conda-forge "poppler=26.12"
+          for tool in pdfinfo pdftotext; do
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$RUNNER_TEMP/poppler/bin/$tool" > "$HOME/.local/bin/$tool"
+            chmod +x "$HOME/.local/bin/$tool"
+          done
+        fi
         # Homebrew's tectonic is 0.17.0 today and is not a pin; the release tarball is. The macOS
         # binary links only against system frameworks, so it needs nothing else installed.
         case "$(uname -m)" in
@@ -70,7 +87,6 @@ runs:
           x86_64) target=x86_64-apple-darwin ;;
           *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
         esac
-        mkdir -p "$HOME/.local/bin"
         curl -fsSL -o /tmp/tectonic.tar.gz \
           "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40${{ inputs.tectonic-version }}/tectonic-${{ inputs.tectonic-version }}-${target}.tar.gz"
         tar -xzf /tmp/tectonic.tar.gz -C "$HOME/.local/bin"
