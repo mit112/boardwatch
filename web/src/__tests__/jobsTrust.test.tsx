@@ -515,5 +515,6 @@ describe("a random walk", () => {
     }
     expect(checked).toBeGreaterThan(90);
     expect(decisions).toBeGreaterThan(20);
-  }, 60_000);
+    // A walk takes about 20 s on an ordinary CI runner; the limit is only there to end a hang.
+  }, 240_000);
 });

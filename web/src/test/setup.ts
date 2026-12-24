@@ -1,4 +1,4 @@
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 /*
@@ -26,6 +26,10 @@ function stubMediaQueryList(query: string): MediaQueryList {
 }
 
 window.matchMedia = stubMediaQueryList;
+
+// A CI runner can be five times slower than usual, and no test here is about speed: one second for
+// an element to appear, the default, then fails a page that is only late.
+configure({ asyncUtilTimeout: 5_000 });
 
 // `globals` is off, so React Testing Library cannot register this for itself.
 //
