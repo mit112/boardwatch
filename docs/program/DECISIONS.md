@@ -841,6 +841,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-809 | DECISIONS.md | A years bar abstains where the ad prices the profile's degree, states the years in lieu of it, names a second route as accepted, or offers ability instead (T490, T483, extends D-797) |
 | D-810 | DECISIONS.md | A full run renders the résumé of a lead that left review with only a stub, under a maintenance run of its own; a lead that was never built is not "revised since build" (T259, T263, amends D-808) |
 | D-811 | DECISIONS.md | A full run fills the places its slate lost from the cleared jobs waiting below the cutoff, asking each whether it is still open (T511) |
+| D-812 | DECISIONS.md | The nightly macOS tests run on GitHub's Intel machines, with poppler from conda-forge (T513, amends D-788) |
 
 ---
 
@@ -39263,3 +39264,20 @@ At a ceiling of 100 the first eight still had enough. At 150, eight of the nine 
 **Alternatives.** A larger `gate.depth` (refused: the owner keeps it at 200, it spends judge calls on unread jobs, and any fixed depth is short again when more links are dead). Asking the whole waiting list every night (refused: LinkedIn answers one lead in three seconds, so some 14 minutes for jobs that mostly get no place). Serving `unknown` to fill up (refused: a night LinkedIn refuses would deliver a slate of dead jobs).
 
 **Consequence.** A full run takes longer: up to three seconds for each waiting LinkedIn job asked, and more résumés to render. `slate-cut-<run>.json` holds `refill` with the open places, asked, taken, gone and unknown.
+
+## D-812 — The nightly macOS tests run on GitHub's Intel machines, with poppler from conda-forge (T513, amends D-788)
+
+**Context.** D-788 moved macOS to the nightly and said that a night when macOS never starts fails that night. On 2026-12-23 and 2026-12-24 none of the three `macos-latest` jobs got a machine, so the nightly could not pass whatever the code did, and #953 could not close. A probe on 2026-12-24 at 15:14 UTC asked for one machine of each label:
+
+| Label | Machine after |
+|---|---|
+| `macos-latest` | never, given up after 15 minutes |
+| `macos-15` | never, given up after 15 minutes |
+| `macos-26` | 5 minutes |
+| `macos-15-intel` | 5 seconds |
+
+**Choice.** `test-macos` runs on `macos-15-intel`, all three Python versions. `make check` on the maintainer's Mac runs the suite on Apple silicon before every merge, so between the two both kinds of Mac are tested. Homebrew has no Intel build of poppler and compiled it for over 20 minutes on each job, so on Intel the setup takes `pdfinfo` and `pdftotext` from conda-forge, through an installer pinned by version and checksum: 29 seconds. Apple silicon keeps Homebrew.
+
+**Alternatives.** `macos-26` (refused: the same scarce machines, and it waited five of the 15 minutes GitHub allows). One Python version instead of three (refused: with no machine, one job fails the night as well as three do). No macOS job (refused while a label works: CI is the only macOS run that does not depend on one person's machine). A self-hosted runner (refused: the repository is public).
+
+**Consequence.** One probe is one reading: the nightly itself is the measurement from here on. GitHub will retire its Intel machines some day; the setup already handles both kinds, so moving back is the label alone. The nightly of 2026-12-24 was red for a real fault too, on all three Windows versions: a test of #992 read the run report without naming UTF-8. It is fixed with this change.
