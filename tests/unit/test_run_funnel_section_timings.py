@@ -156,6 +156,8 @@ def test_a_scanning_runs_artifact_is_unchanged_apart_from_the_timing_key() -> No
         payload.pop("section_timings")
         # T340's additive key, measured 0 on a run without head scans; everything else as before
         assert payload["scan"].pop("boards_head") == 0  # type: ignore[union-attr]
+        # T502's additive key, empty on a run with no board failing for days
+        assert payload["scan"].pop("silent_boards") == []  # type: ignore[union-attr]
         # T354's additive key, absent (None) on a funnel that did not measure the pending retry
         assert payload["scan"].pop("pending_details") is None  # type: ignore[union-attr]
         # T453's additive keys, None on a funnel whose run read no live page

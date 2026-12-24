@@ -45,7 +45,14 @@ from boardwatch.rank.listing_gate import (
 from boardwatch.rank.role_taxonomy import RoleTaxonomy, RoleTaxonomyError, load_role_taxonomy
 from boardwatch.rank.title_band import load_entry_tier
 from boardwatch.scan.apply import apply_board
-from boardwatch.scan.board_moves import DeadBoard, dead_boards_alert, dead_for_three_scans
+from boardwatch.scan.board_moves import (
+    DeadBoard,
+    SilentBoard,
+    dead_boards_alert,
+    dead_for_three_scans,
+    silent_boards,
+    silent_boards_alert,
+)
 from boardwatch.scan.resume import (
     ResumePoint,
     require_current_schema,
@@ -248,9 +255,17 @@ class ScanSummary:
     listing_gated: Counter[str] = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
     dead_boards: list[DeadBoard] = field(default_factory=list)
+    #: T502: failing for days, whatever the reason, so a long-dead board is in both lists.
+    silent_boards: list[SilentBoard] = field(default_factory=list)
     # Set once the runs row exists. The pipeline reads it rather than minting its own, so the
     # INSERT stays inside the scan lock (see pipeline/runner.py).
     run_id: int = 0
+
+    @property
+    def newly_dead(self) -> list[DeadBoard]:
+        """`dead_boards` without the silent ones: a report names each board once."""
+        silent = {board.company_id for board in self.silent_boards}
+        return [board for board in self.dead_boards if board.company_id not in silent]
 
 
 _GateInputs = tuple[ProfileView, RoleTaxonomy | None, str]
@@ -856,7 +871,7 @@ def _carry_settled(
     company_rows: Sequence[Any],
     resume: ResumePoint,
     finish: bool,
-    dead_errors: dict[int, str],
+    board_errors: dict[int, str],
 ) -> set[str]:
     """Count the boards a continued run already committed into this attempt's summary, so the
     run's final counts cover the whole scan, and return their providers.
@@ -885,8 +900,8 @@ def _carry_settled(
             summary.head += 1
         else:
             summary.failed += 1
-            if not finish and board.dead:
-                dead_errors[board.company_id] = f"{slug}: {board.error}"
+            if not finish:
+                board_errors[board.company_id] = f"{slug}: {board.error}"
             else:
                 summary.errors.append(f"{slug}: {board.error}")
     with engine.connect() as conn:
@@ -915,12 +930,12 @@ def _scan_body(
     resume: ResumePoint | None = None,
 ) -> ScanSummary:
 
-    dead_errors: dict[int, str] = {}
+    board_errors: dict[int, str] = {}
     settled_providers: set[str] = set()
     if resume is not None:
         # T353: the boards this run already committed are counted, never fetched again.
         settled_providers = _carry_settled(
-            engine, summary, company_rows, resume, finish, dead_errors
+            engine, summary, company_rows, resume, finish, board_errors
         )
         settled = {board.company_id for board in resume.settled}
         company_rows = [row for row in company_rows if row.id not in settled]
@@ -1216,8 +1231,8 @@ def _scan_body(
                     summary.head += 1
                 else:
                     summary.failed += 1
-                    if not finish and snapshot.dead:
-                        dead_errors[row.id] = f"{row.slug}: {snapshot.error}"
+                    if not finish:
+                        board_errors[row.id] = f"{row.slug}: {snapshot.error}"
                     else:
                         summary.errors.append(f"{row.slug}: {snapshot.error}")
                 progress.advance(item=row.slug)
@@ -1232,8 +1247,9 @@ def _scan_body(
 
     progress.finish()
     with engine.connect() as conn:
-        if not finish and dead_errors:
+        if board_errors:
             summary.dead_boards = dead_for_three_scans(conn, active_run_id)
+            summary.silent_boards = silent_boards(conn, active_run_id, utcnow())
         summary.open_postings = int(
             conn.execute(
                 select(func.count()).select_from(postings).where(postings.c.status == "open")
@@ -1243,10 +1259,14 @@ def _scan_body(
     # fresh connection — every board's reconcile has committed by now, so the count
     # describes the store, not the tally above.
     summary.pending_open = count_pending_records(engine)
-    collapsed = {board.company_id for board in summary.dead_boards}
-    summary.errors.extend(note for cid, note in dead_errors.items() if cid not in collapsed)
-    if summary.dead_boards:
-        summary.errors.append(dead_boards_alert(summary.dead_boards))
+    collapsed = {b.company_id for b in summary.dead_boards}
+    collapsed |= {b.company_id for b in summary.silent_boards}
+    summary.errors.extend(note for cid, note in board_errors.items() if cid not in collapsed)
+    if summary.newly_dead:
+        summary.errors.insert(0, dead_boards_alert(summary.newly_dead))
+    # First of all: the morning report prints only the first few lines.
+    if summary.silent_boards:
+        summary.errors.insert(0, silent_boards_alert(summary.silent_boards))
     outage = is_systemic_scan_outage(
         attempted=summary.companies,
         complete=summary.complete,

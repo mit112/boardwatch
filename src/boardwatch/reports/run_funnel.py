@@ -66,6 +66,7 @@ from boardwatch.reports.board_coverage import (
     board_coverage_table,
     board_coverage_to_dict,
 )
+from boardwatch.scan.board_moves import SILENT_DAYS
 from boardwatch.store.buried_queries import BuriedLeads
 from boardwatch.store.delivery_queries import LanePlacement
 from boardwatch.store.run_funnel_queries import (
@@ -2041,6 +2042,8 @@ class ScanContext:
     # closes nothing. 0 until a head scan is armed, which is measured, not absent.
     boards_head: int = 0
     dead_boards: tuple[str, ...] = ()
+    #: T502: each board that failed every scan for days, when it last worked, and its error.
+    silent_boards: tuple[tuple[str, str], ...] = ()
     postings_seen: int = 0
     # T39. A SUBSET of `boards_complete`, not a partition member: `apply_board`'s guard
     # (`_empty_complete_is_evidence_of_nothing`) still counts the board `complete`, it only
@@ -3584,6 +3587,9 @@ def funnel_to_dict(funnel: RunFunnel) -> dict[str, object]:
             "boards_failed": funnel.scan.boards_failed,
             "boards_head": funnel.scan.boards_head,
             "dead_boards": list(funnel.scan.dead_boards),
+            "silent_boards": [
+                {"board": board, "error": error} for board, error in funnel.scan.silent_boards
+            ],
             # `None` on a `--no-scan` run: nothing was attempted, so there is no identity to
             # check, and 0 == 0 would report a pass the run never earned.
             "boards_reconciled": funnel.scan.boards_reconciled,
@@ -4059,6 +4065,12 @@ def funnel_to_markdown(funnel: RunFunnel) -> str:
         "",
     ]
     if funnel.scan.ran:
+        if funnel.scan.silent_boards:
+            lines += [
+                f"Boards that failed every scan for {SILENT_DAYS}+ days, the newest first:", ""
+            ]
+            lines += [f"- {board}: {error}" for board, error in funnel.scan.silent_boards]
+            lines.append("")
         if funnel.scan.dead_boards:
             lines += ["Boards dead for 3+ pipeline scans:", ""]
             lines += [f"- {board}" for board in funnel.scan.dead_boards]
