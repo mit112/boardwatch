@@ -230,11 +230,9 @@ describe("the session is what comes up", () => {
     server.wait = (call) => (call === "write" ? 3_000 : 0);
     await press("s"); // B, still on its way
     await press("z");
-    expect(screen.getByText("Still saving the last change. Press z again in a moment")).toBeTruthy();
+    expect(screen.getByText("Still saving the last change. It will be undone as soon as it is saved")).toBeTruthy();
     await pass(8_000);
-    expect(undecided()).toEqual(["C job", "D job"]);
-    server.wait = () => 0;
-    await press("z");
+    // The press counted: B is back with no second one, and A stays decided.
     expect(undecided()).toEqual(["B job", "C job", "D job"]);
 
     server.wait = (call) => (call === "write" ? 3_000 : 0);
@@ -244,6 +242,54 @@ describe("the session is what comes up", () => {
     await pass(5_000);
     await press("z");
     expect(undecided()).toEqual(["C job", "D job"]);
+  });
+
+  /** A skipped and saved, then B skipped with its answer held back. */
+  async function skipWithBHeld() {
+    const opened = await openOn(["A", "B", "C", "D"].map((name) => queueRow({ title: `${name} job` })));
+    await press("s");
+    opened.server.wait = (call) => (call === "write" ? 3_000 : 0);
+    return {
+      ...opened,
+      undecided: () => queueOnScreen(opened.byId).map((row) => row.title),
+      unskips: () => opened.server.writes.filter((write) => write.startsWith("unskip")),
+      id: (title: string) => [...opened.byId.values()].find((row) => row.title === title)?.posting_id ?? 0,
+    };
+  }
+
+  it("z while the change is being saved undoes it once saved, and never the one before", async () => {
+    const { server, undecided, unskips, id } = await skipWithBHeld();
+    await press("s");
+    await press("z");
+    await press("z");
+    await pass(8_000);
+    expect(unskips()).toEqual([`unskip ${String(id("B job"))}`]);
+    expect([...server.decided.keys()]).toEqual([id("A job")]);
+    expect(undecided()).toEqual(["B job", "C job", "D job"]);
+  });
+
+  it("z on a change that is then refused sends no undo", async () => {
+    const { server, undecided, unskips } = await skipWithBHeld();
+    server.refuse = () => true;
+    await press("s");
+    await press("z");
+    await pass(8_000);
+    expect(undecided()).toEqual(["B job", "C job", "D job"]);
+    expect(unskips()).toEqual([]);
+    expect(screen.getByText(/The store is busy/)).toBeTruthy();
+  });
+
+  it("z on a change still being saved undoes that one, after another was started too", async () => {
+    const { server, undecided, id } = await skipWithBHeld();
+    await press("s"); // B, held back
+    await press("z");
+    server.wait = () => 0;
+    await press("s"); // C, answered first
+    await pass(8_000);
+    expect([...server.decided.keys()]).toEqual([id("A job"), id("C job")]);
+    expect(undecided()).toEqual(["B job", "D job"]);
+    await press("z");
+    expect(undecided()).toEqual(["B job", "C job", "D job"]);
   });
 
   it("Undo after Later brings that job back, and leaves the skip before it", async () => {

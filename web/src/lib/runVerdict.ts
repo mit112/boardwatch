@@ -82,6 +82,13 @@ function plural(n: number, one: string, many: string): string {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }
 
+/** An upkeep run's `leads` are the résumés it made, not jobs it brought. Null for any other run, and
+ *  for an upkeep run that made none. */
+export function resumesMade(run: RunSummary): string | null {
+  const made = run.kind === "maintenance" ? (run.leads ?? 0) : 0;
+  return made > 0 ? plural(made, "résumé", "résumés") : null;
+}
+
 /** Whether a stored funnel says the run lost anything. Pure, and tolerant of an older artifact. */
 function gaps(run: RunSummary, funnel: RunFunnel) {
   const boardsFailed = run.boards_failed ?? funnel.scan?.boards_failed ?? null;
@@ -117,7 +124,9 @@ export function newestNight(runs: readonly RunSummary[]): RunSummary | null {
 function ownWords(run: RunSummary, finished: string, usual: number | null): Verdict {
   const ended = `Run ${String(run.id)} finished ${finished}`;
   if (run.kind === "maintenance") {
-    return { kind: "worked", label: "Finished", detail: `${ended}. Upkeep reads no boards and delivers nothing.`, todo: [] };
+    const made = resumesMade(run);
+    const did = made === null ? " and delivers nothing." : `. It made ${made} and brought no new jobs.`;
+    return { kind: "worked", label: "Finished", detail: `${ended}. Upkeep reads no boards${did}`, todo: [] };
   }
   const kind = nightKind(run, usual);
   const failed = run.boards_failed;
@@ -234,11 +243,16 @@ export function runVerdict(input: {
       todo: [],
     };
   }
+  const made = resumesMade(run);
   return {
     kind: "worked",
     label: VERDICT_LABEL.worked,
     detail: `Run ${String(run.id)} finished ${finished ?? ""}${
-      run.leads == null ? "." : ` and delivered ${plural(run.leads, "job", "jobs")}.`
+      made !== null
+        ? ` and made ${made}. It brought no new jobs.`
+        : run.leads == null
+          ? "."
+          : ` and delivered ${plural(run.leads, "job", "jobs")}.`
     }`,
     todo: [],
   };

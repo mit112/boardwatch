@@ -209,6 +209,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`z` pressed while a change is still being saved now counts (T510).** On the Jobs screen the press was lost and the page asked for it again. The change is now
+  undone as soon as it is saved, and the one before it is never touched.
+- **An upkeep run that made résumés no longer says it delivered jobs (T509).** The Runs page now counts them as résumés made.
 - **Five small faults of the Jobs page (T457).** The same job listed once in "San Francisco" and once in "San Francisco, CA" is shown once. Undo of several jobs brings back
   only those that can come back, and names the others. Pasting a new link into an open tab no longer brings back a job you just decided. "Posted 3 days ago" moves on in
   a tab left open. After a restart the job list is built before the folders are synced, so the page waits less for it.

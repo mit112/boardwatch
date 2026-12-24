@@ -184,6 +184,24 @@ it("links a run's jobs to that run's slice of the queue", async () => {
   expect(screen.getByRole("link", { name: "8" }).getAttribute("href")).toBe("#/queue?run=5");
 });
 
+it.each([
+  [19, "19 résumés"],
+  [1, "1 résumé"],
+])("counts an upkeep run's %i as résumés made, not jobs delivered", async (leads, words) => {
+  vi.mocked(getRuns).mockResolvedValue({
+    runs: [runSummary({ id: 5, kind: "maintenance", boards_attempted: 0, boards_failed: null, leads })],
+  });
+  vi.mocked(getFunnel).mockRejectedValue(notFound(5));
+  render(<RunsPage />);
+  const summary = await screen.findByRole("region", { name: "Run summary" });
+
+  expect(rowOf(5).textContent).toContain(words);
+  expect(rowOf(5).textContent).not.toMatch(/jobs?\b/);
+  expect(valueFor(summary, "Résumés made")).toBe(String(leads));
+  expect(within(summary).queryByText("Jobs delivered")).toBeNull();
+  expect(within(summary).getByRole("link", { name: String(leads) }).getAttribute("href")).toBe("#/queue?run=5");
+});
+
 it("calls a run nothing has closed running, in the list and in the summary", async () => {
   await renderRuns(runFunnel(), [runSummary({ id: 5, finished: null, status: "running" })]);
 

@@ -191,9 +191,12 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
   /** The last change started, and what `z` does about it, even after its message has gone. */
   const last = useRef<{ undo: () => void } | null>(null);
   const change = useCallback(() => {
+    /** `z` was pressed before the answer: the undo runs as soon as there is one. */
+    let asked = false;
     const mine = {
       undo: () => {
-        push({ message: "Still saving the last change. Press z again in a moment" });
+        asked = true;
+        push({ message: "Still saving the last change. It will be undone as soon as it is saved" });
       },
     };
     last.current = mine;
@@ -212,6 +215,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
         undo();
       };
       push({ ...request, undo: mine.undo });
+      if (asked) mine.undo();
     };
   }, [push]);
 

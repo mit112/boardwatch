@@ -125,6 +125,27 @@ test("skipping, putting off and several at once, with the server agreeing each t
   await expect(page.getByRole("checkbox")).toHaveCount(5);
 });
 
+test("z pressed before the skip is answered undoes it once it is", async ({ page, viewer }) => {
+  await openJobs(page, viewer);
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // The server writes at once; only its answer is late.
+  await page.route("**/api/queue/*/skipped", async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.keyboard.press("s");
+  await expect.poll(() => queued(page, viewer)).toEqual(APPLY.filter((name) => name !== "ML Engineer"));
+  await page.keyboard.press("z");
+  await expect(page.getByText("It will be undone as soon as it is saved")).toBeVisible();
+  release();
+  await expect.poll(() => queued(page, viewer)).toEqual(APPLY);
+  await expect(title(page)).toHaveText("ML Engineer");
+});
+
 test("Undo of several leaves out a job applied to in another window since, and names it", async ({ page, viewer }) => {
   await openJobs(page, viewer);
   const { rows } = await api<{ rows: { posting_id: number; title: string }[] }>(page, viewer, "/api/queue");
