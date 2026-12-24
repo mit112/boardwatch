@@ -1,13 +1,14 @@
-"""D-669, D-775: consecutive dead pipeline scans and opt-in watch repairs."""
+"""D-669, D-775, D-804: boards that stopped answering, and opt-in watch repairs."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date, datetime
 from shlex import join
 from urllib.parse import unquote
 
-from sqlalchemy import Connection, Engine, func, select, update
+from sqlalchemy import Connection, Engine, func, or_, select, update
 
 from boardwatch.core.board_urls import UnknownBoardURL, parse_board_target
 from boardwatch.core.models import ResponseValidators
@@ -66,6 +67,82 @@ def dead_boards_alert(boards: list[DeadBoard]) -> str:
     names = ", ".join(b.label for b in boards[:10])
     rest = f"; {len(boards) - 10} more" if len(boards) > 10 else ""
     return f"{len(boards)} boards dead for 3+ scans: {names}{rest}; full list in the funnel"
+
+
+#: A board on the silent list has done nothing but fail for this many days (T502).
+SILENT_DAYS = 3
+
+
+@dataclass(frozen=True)
+class SilentBoard:
+    company_id: int
+    provider: str
+    slug: str
+    name: str
+    #: The day of its last scan that did not fail, or None when it never had one.
+    last_worked: date | None
+    #: The day of the first failure after that.
+    failing_since: date
+    error: str
+
+    @property
+    def label(self) -> str:
+        worked = (
+            f"never worked, first tried {self.failing_since}" if self.last_worked is None
+            else f"last worked {self.last_worked}"
+        )
+        return f"{self.name} ({self.provider}:{self.slug}), {worked}"
+
+
+def silent_boards(conn: Connection, run_id: int, now: datetime) -> list[SilentBoard]:
+    """Boards that failed in this run, and in every scan since a day `SILENT_DAYS` or more ago.
+
+    Counted from the first failure, not from the last good scan: after a week with the machine off,
+    one bad night is still one bad night. A lane's read says nothing about the board, so it neither
+    counts as a failure nor ends one. The board that went silent last comes first, because it is the
+    one nobody has looked at yet.
+    """
+    failed = board_scans.alias()
+    is_failure = (failed.c.status == "failed", failed.c.scan_kind == "board")
+    tonight = select(failed.c.company_id, failed.c.error).where(
+        *is_failure, failed.c.run_id == run_id
+    )
+    this_run = {r.company_id: r.error or "" for r in conn.execute(tonight)}
+    worked = select(
+        board_scans.c.company_id, func.max(board_scans.c.finished_at).label("at"),
+    ).where(
+        # Named, not `!= 'failed'`: the index on status is what keeps this off the whole table.
+        board_scans.c.status.in_(["complete", "partial", "unchanged", "head"]),
+        board_scans.c.scan_kind == "board", board_scans.c.company_id.in_(this_run),
+    ).group_by(board_scans.c.company_id).subquery()
+    rows = conn.execute(select(
+        companies.c.id, companies.c.provider, companies.c.slug, companies.c.name,
+        worked.c.at.label("worked"), func.min(failed.c.finished_at).label("since"),
+    ).select_from(
+        failed.join(companies, companies.c.id == failed.c.company_id)
+        .outerjoin(worked, worked.c.company_id == failed.c.company_id)
+    ).where(
+        *is_failure, failed.c.company_id.in_(this_run),
+        or_(worked.c.at.is_(None), failed.c.finished_at > worked.c.at),
+    ).group_by(companies.c.id).order_by(
+        func.min(failed.c.finished_at).desc(), companies.c.provider, companies.c.slug,
+    ))
+    return [
+        SilentBoard(
+            r.id, r.provider, r.slug, r.name, r.worked.date() if r.worked else None,
+            r.since.date(), this_run[r.id],
+        )
+        for r in rows if (now.date() - r.since.date()).days >= SILENT_DAYS
+    ]
+
+
+def silent_boards_alert(boards: list[SilentBoard]) -> str:
+    names = "; ".join(b.label for b in boards[:10])
+    rest = f"; {len(boards) - 10} more" if len(boards) > 10 else ""
+    return (
+        f"{len(boards)} boards failed every scan for {SILENT_DAYS}+ days: {names}{rest}; "
+        "full list in the funnel"
+    )
 
 
 def _unwatch_id(conn: Connection, company_id: int) -> None:

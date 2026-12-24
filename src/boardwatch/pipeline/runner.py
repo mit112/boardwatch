@@ -5061,7 +5061,11 @@ def _emit_funnel(
             boards_unchanged=scan_summary.unchanged if scan_summary else 0,
             boards_head=scan_summary.head if scan_summary else 0,
             boards_failed=summary.scan_boards_failed,
-            dead_boards=tuple(b.label for b in scan_summary.dead_boards) if scan_summary else (),
+            dead_boards=tuple(b.label for b in scan_summary.newly_dead) if scan_summary else (),
+            silent_boards=(
+                tuple((b.label, b.error) for b in scan_summary.silent_boards)
+                if scan_summary else ()
+            ),
             postings_seen=summary.scan_postings_seen,
             # Read off `summary`, not `scan_summary` directly: unlike `boards_partial`/
             # `boards_unchanged` above, the run log (`cli/run_cmd.py`) needs this too, and

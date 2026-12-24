@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The run report says which boards went silent, and since when (T502).** A board that failed every scan for three days or more is listed apart from
+  the night's other errors, with the day it last worked and its error, the newest first. One night's fault stays among the night's errors.
 - **A job leaves the list as soon as its page says it is gone (T496).** The nightly check now reads what a careers page says and not only its HTTP code, asks many
   sites at once so every job on the list is asked every night, and asks Indeed which of its ads have expired. A job that answers gone once leaves the list
   at once, and comes back by itself if the next answer is that it is open.
