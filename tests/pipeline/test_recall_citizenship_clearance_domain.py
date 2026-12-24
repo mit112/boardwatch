@@ -142,6 +142,181 @@ def test_citizenship_non_requirement_fires_nothing(catalog: RulesCatalog, body: 
 
 
 # --------------------------------------------------------------------------------------
+# T518 — `only` states the bar from behind, and "no dual citizenship" is no negation of it
+# --------------------------------------------------------------------------------------
+
+#: A permanent resident and an EAD holder who needs no sponsor. With EAD and CITIZEN they tell the
+#: three bars apart: citizen only, citizen or permanent resident, US person.
+LPR = EAD.model_copy(update={"work_authorization": WorkAuthFact(
+    status="permanent_resident", jurisdiction="us", needs_sponsorship=False)})
+EAD_NO_SPONSOR = EAD.model_copy(update={"work_authorization": WorkAuthFact(
+    status="ead_or_similar", jurisdiction="us", needs_sponsorship=False)})
+
+CITIZEN_ONLY, CITIZEN_OR_LPR, US_PERSON = "citizen", "citizen or permanent resident", "US person"
+#: (person, disposition) for each bar, from what the words admit and not from the catalog.
+ADMITS = {
+    CITIZEN_ONLY: {"unmet": [EAD, EAD_NO_SPONSOR, LPR], "met": [CITIZEN], "unknown": []},
+    CITIZEN_OR_LPR: {"unmet": [EAD, EAD_NO_SPONSOR], "met": [CITIZEN, LPR], "unknown": []},
+    # An EAD holder who needs no sponsor may be a refugee or asylee, who is a US person.
+    US_PERSON: {"unmet": [EAD], "met": [CITIZEN, LPR], "unknown": [EAD_NO_SPONSOR]},
+}
+
+#: Lines of open ads, labelled by hand from their own words. Each wrote no row on 2026-12-24.
+ONLY_LINES = [
+    ("Eligibility Requirements:\nUS Citizens only (no dual citizenship)\nAbility to obtain a secret"
+     " clearance", CITIZEN_ONLY),
+    ("Clearance required: US Citizens Only & Must have an Active Secret or higher clearance.",
+     CITIZEN_ONLY),
+    ("Clearance: US Citizens Only; must have an active Secret or higher clearance.", CITIZEN_ONLY),
+    ("U.S. Citizens only for Federal Clearance Requirement.", CITIZEN_ONLY),
+    ("VISA :US Citizen Only", CITIZEN_ONLY),
+    ("Visa Status: US Citizens Only", CITIZEN_ONLY),
+    ("The incumbent has to be a US citizen only", CITIZEN_ONLY),
+    ("Location: Remote ( EST Candidate & US Citizen only)", CITIZEN_ONLY),
+    ("Citizenship Requirement: U.S. Citizens Only; must be eligible to obtain a clearance.",
+     CITIZEN_ONLY),
+    ("National Security Compliance: Strictly US Citizens only (dual citizenship is not permitted due"
+     " to NOFORN/CUI requirements).", CITIZEN_ONLY),
+    ("*Visa sponsorship not available, US Citizens only.", CITIZEN_ONLY),
+    ("Preferred Skills:\nU.S. Citizens only for Federal Clearance Requirement.", CITIZEN_ONLY),
+    ("Who can take it: US citizens only, as the employer states.", CITIZEN_ONLY),
+    ("GC or US citizen only", CITIZEN_OR_LPR),
+    ("Green Card Holders or US Citizen only.", CITIZEN_OR_LPR),
+    ("Client is looking for GC & US Citizen ONLY.", CITIZEN_OR_LPR),
+    ("Green card holders/ US Citizens Only", CITIZEN_OR_LPR),
+    ("Visa- US Citizen only & Green card only !", CITIZEN_OR_LPR),
+    ("US Citizens & Green Card Holders Only", CITIZEN_OR_LPR),
+    ("Visa: US Citizen/ GC only", CITIZEN_OR_LPR),
+    ("U.S. citizens or lawful permanent residents only.", CITIZEN_OR_LPR),
+    ("US citizens, permanent residents, and green card holders only.", CITIZEN_OR_LPR),
+    ("US Persons only.", US_PERSON),
+    ("ITAR eligible US persons only.", US_PERSON),
+    ("US Persons Only (US citizens, lawful permanent residents, refugee or asylee).", US_PERSON),
+    ("Who can take it: a US person (a US citizen or national, a green card holder, or someone with "
+     "refugee status or asylum), or someone the employer can get an export license for.", US_PERSON),
+]
+
+#: The `no` or `not` belongs to the second citizenship and leaves the first one required.
+DUAL_LINES = [
+    "US Citizen (no dual citizenship)",
+    "US Citizen (dual citizenship is not allowed).",
+    "U.S. Citizenship required (no dual citizenship)",
+    "U.S. citizenship only (dual citizenship not permitted) is required, as access is restricted.",
+    "Must be a U.S. Citizen (No Dual Citizenship)",
+    "Must be a U.S. citizen who is not a dual citizen of any other country.",
+    "Must be a U.S. citizen (U.S. born or naturalized) who does not hold dual citizenship.",
+    "This position requires U.S. citizenship (without dual citizenship).",
+]
+
+
+def _dispositions(catalog: RulesCatalog, body: str, facts: Facts) -> set[str]:
+    return {
+        r.disposition
+        for r in evaluate(body, facts, BLOCKER_ALL, catalog).requirements
+        if (r.rule_id or "").startswith("work_auth:us_")
+    }
+
+
+@pytest.mark.parametrize(
+    ("body", "bar"), ONLY_LINES + [(line, CITIZEN_ONLY) for line in DUAL_LINES]
+)
+def test_each_person_reads_the_bar_the_line_states(
+    catalog: RulesCatalog, body: str, bar: str
+) -> None:
+    for disposition, people in ADMITS[bar].items():
+        for person in people:
+            assert _dispositions(catalog, body, person) == {disposition}, person.work_authorization
+
+
+#: The first two are one employer's sentence on 94 open ads, about bars its OTHER postings state.
+ONLY_NON_REQUIREMENTS = [
+    "Stricter U.S. Citizen ONLY requirements (needed for some Engineering or R&D roles) will be "
+    "included in the Required Qualifications section of the posted position.",
+    "Stricter U.S. Citizen ONLY\nrequirements (needed for some Engineering or R&D roles) will be "
+    "included in the Required Qualifications section of the posted position.",
+    "This role is not limited to US citizens only.",
+    "Non-US citizens only: attach a copy of your visa.",
+    "Non-U.S. persons only: complete form W-8BEN.",
+    "This role may require work with U.S. persons only, and may be restricted to the United States.",
+    "US citizenship is not required (no dual citizenship restrictions apply).",
+    "U.S. citizens only requirements apply to some of our other openings.",
+    "US CITIZENS, GREEN CARD AND EAD GREEN CARD HOLDERS ONLY",
+]
+
+
+@pytest.mark.parametrize("body", ONLY_NON_REQUIREMENTS)
+def test_an_only_line_that_states_no_bar_fires_nothing(catalog: RulesCatalog, body: str) -> None:
+    assert _rules(catalog, body, EAD, "work_auth") == set()
+
+
+#: A bar for some openings, or one that lets a third status in as well. A citizen passes each; whether
+#: anybody else does is not for the line to decide.
+UNDECIDED_ONLY_LINES = [
+    "Some positions are for US citizens only.",
+    "Some roles are open to US persons only.",
+    "EAD, GC or US citizens only",
+    "GC/EAD/US Citizen only",
+    "H1B, Green Card or US Citizens only",
+    "H4 EAD or US Citizens only",
+    "TN visa or US citizens only",
+    "Work authorization: OPT/CPT, GC, US Citizen only",
+    "Asylees, refugees or US citizens only",
+    # The `no` refuses C2C and nobody's status.
+    "No C2C, EAD, GC or US citizens only",
+    "Candidates must be on W2 (no C2C), EAD, GC or US citizens only",
+    "Unable to sponsor H1B; EAD, GC or US citizens only",
+    # Shorthand no list grammar holds.
+    "L2S, GC, US Citizens only",
+    "EAD (H4/L2), GC or US Citizens only",
+    "EAD holders with valid work permit, GC or US citizens only",
+    "EAD/GC/USC or US Citizen only",
+]
+
+
+@pytest.mark.parametrize("body", UNDECIDED_ONLY_LINES)
+def test_an_only_bar_that_may_admit_others_is_undecided(catalog: RulesCatalog, body: str) -> None:
+    assert _dispositions(catalog, body, EAD) == {"unknown"}
+    assert _dispositions(catalog, body, CITIZEN) == {"met"}
+
+
+#: A green card in a form the wider bar does not read. Its holder may pass, so the line rejects none.
+GREEN_CARD_BESIDE_LINES = [
+    "Green Card (GC) or US Citizen only",
+    "Permanent Resident (Green Card) or US Citizens only",
+    "Lawful Permanent Residents (LPR) or US Citizens only",
+    "GC's or US Citizens only",
+    "Green Card holders as well as US citizens only",
+    "US Citizens only (Green Card holders also accepted)",
+    "US Citizens only; Green Card holders are welcome too.",
+]
+
+
+@pytest.mark.parametrize("body", GREEN_CARD_BESIDE_LINES)
+def test_a_green_card_beside_the_bar_rejects_no_permanent_resident(
+    catalog: RulesCatalog, body: str
+) -> None:
+    assert _dispositions(catalog, body, LPR) == {"unknown"}
+    assert _dispositions(catalog, body, CITIZEN) == {"met"}
+
+
+#: A status the line refuses, a state and a support level: none of them lets anybody else in.
+NOT_ADMITTED_LINES = [
+    "No H1B or OPT, US citizens only",
+    "No C2C/H1B, US Citizens only",
+    "No GC or EAD, US Citizens only",
+    "We do not sponsor H1B visas or OPT, US Citizens only",
+    "We can't sponsor H1B, US citizens only.",
+    "Location: Nashville, TN, US Citizens only",
+    "L2 support engineer, US Citizens only",
+]
+
+
+@pytest.mark.parametrize("body", NOT_ADMITTED_LINES)
+def test_a_status_that_is_not_admitted_leaves_the_bar(catalog: RulesCatalog, body: str) -> None:
+    assert "unmet" in _dispositions(catalog, body, EAD)
+
+
+# --------------------------------------------------------------------------------------
 # clearance — the ADJECTIVE STACK, 11 apply-lane postings
 # --------------------------------------------------------------------------------------
 
