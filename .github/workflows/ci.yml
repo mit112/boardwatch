@@ -171,14 +171,18 @@ jobs:
   # machine for it: it gives up after 15 minutes, and one job that never started fails the whole
   # run, whatever a retry then does (D-788). So a red `main` said nothing about the code. A night
   # when macOS never starts fails that night's run, and `nightly-watch` names the jobs.
+  #
+  # The Intel label, because GitHub has machines for it: on the nights of 2026-12-23 and 12-24 no
+  # `macos-latest` job started at all, while this one started in seconds (T513). Apple silicon is
+  # what `make check` runs on before every merge, so the two cover both kinds of Mac.
   test-macos:
-    name: test (${{ matrix.python }}, macos-latest)
+    name: test (${{ matrix.python }}, macos-15-intel)
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
         python: ["3.11", "3.12", "3.13"]
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps: &full-suite
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

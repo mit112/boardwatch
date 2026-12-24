@@ -132,7 +132,8 @@ def test_a_released_stub_is_rendered_and_reaches_its_folder(env: Path, tmp_path:
         "instrumented": True, "due": 1, "rendered": 1, "failed": 0, "degraded": 0,
         "over_cap": 0, "pdf_missing_other": 0,
     }
-    assert "1 without a résumé · 1 rendered" in second.funnel.markdown_path.read_text()
+    report = second.funnel.markdown_path.read_text(encoding="utf-8")
+    assert "1 without a résumé · 1 rendered" in report
 
 
 def test_an_apply_by_hand_stub_is_rendered(env: Path, tmp_path: Path) -> None:
