@@ -140,7 +140,9 @@ CLOSED_DIR = "_closed"
 #: since changed, held on the evidence it was built against. Every other member reports what some
 #: reader concluded about the CURRENT version; this one reports that the version the résumé was
 #: tailored against is no longer the version on the board, which no verdict, span or title can
-#: state. **Measured on the live store read-only, 2026-09-20:** of 887 built-but-unapplied jobs,
+#: state. A small change, or a moderate one the judge clears, is not held:
+#: ``delivery_queries.revised_since_build_ids`` has the limits. **Measured on the live store
+#: read-only, 2026-09-20:** of 887 built-but-unapplied jobs,
 #: 34 (3.8%) carry a ``posting_versions`` row captured after ``job_dispositions.decided_at``;
 #: inverting the date comparison returns all 887, so the test discriminates.
 #:
@@ -284,7 +286,8 @@ def classify(
 
     ``revised_since_build`` (T119) is the one input that is not a reading of the posting's current
     content: it is "this job's live ``built`` disposition is older than a ``revised`` capture of
-    this posting, and nothing has been applied to it". Derived ONCE, in
+    this posting, nothing has been applied to it, and the text moved too far from the one the
+    résumé was built on" (how far depends on the judge's reading of the new text). Derived ONCE, in
     ``store.delivery_queries.revised_since_build_ids``, and passed by both call sites — never
     recomputed here — for the reason every fact beside it is: two derivations of the same
     question disagree the first time one of them is changed (D-332).
@@ -451,7 +454,7 @@ def classify(
     if judge_seniority_above_band:
         return LaneDecision(REVIEW_DIR, "seniority_judged_above_band")
     # T119, and it is the LAST hold: everything above it describes the posting as it reads TODAY,
-    # and this one says the posting is not the one the résumé was built against.
+    # and this one says the posting is no longer close to the one the résumé was built against.
     #
     # BELOW every gate above it, deliberately. A revision makes the engine re-evaluate the NEW
     # version, so `verdict`, `locations`, `title` and both judge readings above already describe

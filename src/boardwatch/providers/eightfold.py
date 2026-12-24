@@ -53,6 +53,7 @@ Eight measured properties drive this design. Each has a regression test; none sh
    indistinguishable from an edge blip, so the id STAYS in `listed_ids` and the posting is
    simply not materialised this run. The cost is that a permanently-404 id is retried every
    scan out of `detail_budget`; the alternative is closing a live requisition on a CDN hiccup.
+   Nor do up to `MAX_GONE_DETAILS` of them fail the board when no other detail failed.
 
 7. HTTP 405 IS A TRANSIENT THROTTLE, NOT A STRUCTURAL REFUSAL. Measured: the exact search URL
    that answered 405 answered HTTP 200 on four consecutive re-probes minutes later, with no
@@ -115,8 +116,10 @@ from boardwatch.core.models import (
 )
 from boardwatch.core.politeness import Fetcher, FetchFailure, FetchResult
 from boardwatch.providers.base import (
+    GONE_STATUSES,
     BoardHealth,
     apply_listing_gate,
+    detail_phase_failed_board,
     detail_phase_stops,
     employer_label_from_host,
     has_id,
@@ -535,6 +538,7 @@ class EightfoldProvider:
         postings: list[RawPosting] = []
         detail_failures = 0
         first_failure: str | None = None
+        gone = 0  # failures that say only that the job is gone
         for index, row in enumerate(unseen):
             # T248: the stop Workday and SmartRecruiters have had since T243 — past here the
             # board's clock could fail the board and discard every detail already fetched.
@@ -550,6 +554,7 @@ class EightfoldProvider:
                 # Includes the 404 "Position not found" signature: a FAILURE, never a close
                 # signal (property 6). The id stays in listed_ids.
                 detail_failures += 1
+                gone += exc.status_code in GONE_STATUSES
                 errors.append(f"posting {posting_id} detail: {exc}")
                 first_failure = first_failure or errors[-1]
                 continue
@@ -564,7 +569,7 @@ class EightfoldProvider:
             except Exception as exc:  # per-posting isolation
                 errors.append(f"posting {posting_id}: {exc}")
 
-        if unseen and detail_failures == len(unseen):
+        if detail_phase_failed_board(attempted=len(unseen), unread=detail_failures, gone=gone):
             return _failed(
                 request.url, f"all {len(unseen)} detail fetches failed; {first_failure}", ledger,
                 board_reported_total=total, board_enumerated=len(listed_ids),

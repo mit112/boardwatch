@@ -23,9 +23,10 @@ import ast
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import Connection, Engine, insert, text
+from sqlalchemy import Connection, Engine, insert, select, text
 
 from boardwatch.core.host_class import classify_host
 from boardwatch.core.settings import load_settings
@@ -39,6 +40,7 @@ from boardwatch.eligibility.facts import Facts, Policy, WorkAuthFact, facts_payl
 from boardwatch.eligibility.hashing import build_identity
 from boardwatch.eligibility.oracle import OracleVerdict
 from boardwatch.eligibility.resolve import declared_fields
+from boardwatch.pipeline import runner
 from boardwatch.store import delivery_queries
 from boardwatch.store.applications import create_application
 from boardwatch.store.db import ensure_schema, get_engine
@@ -1259,6 +1261,10 @@ def test_a_disarmed_hold_never_reads_the_seniority_table(
 # ------------------------------------------------------- T119: revised after the build decision
 
 
+#: An ad that shares no word with `JD`, so the revision hold cannot pass over it as a small change.
+REVISED = "Seeking another kind of worker for unrelated duties elsewhere."
+
+
 def _built(conn: Connection, job_id: int, *, decided_at: datetime) -> None:
     """One live, permanent `built` decision for a job, written through the ledger's own writer.
 
@@ -1280,7 +1286,10 @@ def _revised_since_build(engine: Engine) -> set[int]:
     with engine.connect() as conn:
         rows = delivered_unapplied(conn, skipped=set())
         return revised_since_build_ids(
-            conn, {row.posting_id: row.job_id for row in rows}, now=NOW + timedelta(days=30)
+            conn,
+            {row.posting_id: row.job_id for row in rows},
+            judge={},
+            now=NOW + timedelta(days=30),
         )
 
 
@@ -1304,6 +1313,7 @@ def test_a_built_lead_revised_after_its_build_decision_is_reported(engine: Engin
             conn,
             posting_id=posting_id,
             captured_at=NOW + timedelta(days=2),
+            body=REVISED,
             capture_reason="revised",
         )
     assert _revised_since_build(engine) == {posting_id}
@@ -1340,6 +1350,7 @@ def test_a_revision_BEFORE_the_build_decision_is_not_reported(engine: Engine) ->
             conn,
             posting_id=posting_id,
             captured_at=NOW + timedelta(days=1),
+            body=REVISED,
             capture_reason="revised",
         )
         _built(conn, job, decided_at=NOW + timedelta(days=2))
@@ -1360,17 +1371,22 @@ def test_an_applied_lead_revised_after_its_build_is_not_re_routed(engine: Engine
             conn,
             posting_id=posting_id,
             captured_at=NOW + timedelta(days=2),
+            body=REVISED,
             capture_reason="revised",
         )
     job_of = {posting_id: job}
     with engine.connect() as conn:
-        assert revised_since_build_ids(conn, job_of, now=NOW + timedelta(days=30)) == {
+        assert revised_since_build_ids(
+            conn, job_of, judge={}, now=NOW + timedelta(days=30)
+        ) == {
             posting_id
         }
     with engine.begin() as conn:
         create_application(conn, job_id=job, status="applied", source="test")
     with engine.connect() as conn:
-        assert revised_since_build_ids(conn, job_of, now=NOW + timedelta(days=30)) == set()
+        assert revised_since_build_ids(
+            conn, job_of, judge={}, now=NOW + timedelta(days=30)
+        ) == set()
 
 
 def test_a_job_that_was_never_built_is_not_reported(engine: Engine) -> None:
@@ -1382,6 +1398,7 @@ def test_a_job_that_was_never_built_is_not_reported(engine: Engine) -> None:
             conn,
             posting_id=posting_id,
             captured_at=NOW + timedelta(days=2),
+            body=REVISED,
             capture_reason="revised",
         )
     assert _revised_since_build(engine) == set()
@@ -1398,6 +1415,7 @@ def test_a_reopened_build_decision_no_longer_holds(engine: Engine) -> None:
             conn,
             posting_id=posting_id,
             captured_at=NOW + timedelta(days=2),
+            body=REVISED,
             capture_reason="revised",
         )
     assert _revised_since_build(engine) == {posting_id}
@@ -1425,6 +1443,7 @@ def test_only_a_revised_capture_fires_the_hold(engine: Engine, capture_reason: s
             conn,
             posting_id=posting_id,
             captured_at=NOW + timedelta(days=2),
+            body=REVISED,
             capture_reason=capture_reason,
         )
     assert _revised_since_build(engine) == set()
@@ -1441,6 +1460,7 @@ def test_the_closure_drain_still_outranks_a_revision(engine: Engine) -> None:
             conn,
             posting_id=posting_id,
             captured_at=NOW + timedelta(days=2),
+            body=REVISED,
             capture_reason="revised",
         )
     with engine.connect() as conn:
@@ -1461,6 +1481,7 @@ def test_a_revision_beyond_the_first_chunk_still_holds_its_lead(engine: Engine) 
             conn,
             posting_id=moved,
             captured_at=NOW + timedelta(days=2),
+            body=REVISED,
             capture_reason="revised",
         )
         for index in range(ID_CHUNK_SIZE + 50):
@@ -1485,6 +1506,7 @@ def test_the_detail_pane_reports_the_revision_hold_the_list_reports(engine: Engi
             conn,
             posting_id=posting_id,
             captured_at=NOW + timedelta(days=2),
+            body=REVISED,
             capture_reason="revised",
         )
     with engine.connect() as conn:
@@ -1495,6 +1517,157 @@ def test_the_detail_pane_reports_the_revision_hold_the_list_reports(engine: Engi
     assert delivery_queries.lane_decision(detail.row) == LaneDecision(
         REVIEW_DIR, "revised_since_build"
     )
+
+
+# -------------------------------------------- how far a revision has to move before it holds
+
+#: 200 distinct words, so replacing `n` of them changes exactly `n / 200` of the text.
+_BUILT_TEXT = " ".join(f"word{index}" for index in range(200))
+
+
+def _changed(count: int) -> str:
+    return " ".join([f"new{index}" for index in range(count)] + _BUILT_TEXT.split()[count:])
+
+
+def _revision(
+    conn: Connection, *, new: str, old: str = _BUILT_TEXT, key: str = "moved"
+) -> tuple[int, int, int]:
+    """A lead built on `old` and revised to `new`: (posting_id, job_id, new version id)."""
+    _save_profile(conn)
+    posting_id, job = _deliver(conn, key, version_body=old)
+    _built(conn, job, decided_at=NOW + timedelta(days=1))
+    version_id = _version(
+        conn,
+        posting_id=posting_id,
+        body=new,
+        captured_at=NOW + timedelta(days=2),
+        capture_reason="revised",
+    )
+    return posting_id, job, version_id
+
+
+def _listed_as_revised(engine: Engine) -> bool:
+    with engine.connect() as conn:
+        (row,) = delivered_unapplied(conn, skipped=set())
+    return row.revised_since_build
+
+
+@pytest.mark.parametrize(
+    ("new", "judged", "held"),
+    [
+        pytest.param(_BUILT_TEXT.replace(" ", "\n\n  "), None, False, id="only-whitespace"),
+        pytest.param(" ".join(reversed(_BUILT_TEXT.split())), None, False, id="reordered"),
+        pytest.param(_changed(1), None, False, id="one-word-in-200"),
+        pytest.param(_changed(2), None, False, id="exactly-1-percent"),
+        pytest.param(_changed(3), None, True, id="above-1-percent"),
+        pytest.param(_changed(10), "eligible", False, id="5-percent-cleared"),
+        pytest.param(_changed(10), None, True, id="5-percent-unread"),
+        pytest.param(_changed(10), "uncertain", True, id="5-percent-uncertain"),
+        pytest.param(_changed(10), "ineligible", True, id="5-percent-rejected"),
+        pytest.param(_changed(100), "eligible", False, id="exactly-50-percent-cleared"),
+        pytest.param(_changed(101), "eligible", True, id="above-50-percent-cleared"),
+        pytest.param(_changed(120), "eligible", True, id="60-percent-cleared"),
+        pytest.param("  \n ", "eligible", True, id="new-text-empty"),
+    ],
+)
+def test_a_revision_holds_by_how_much_changed_and_what_the_judge_reads(
+    engine: Engine, new: str, judged: str | None, held: bool
+) -> None:
+    with engine.begin() as conn:
+        posting_id, _, version_id = _revision(conn, new=new)
+        if judged is not None:
+            _write_gate_verdict(conn, posting_id, version_id, decision=judged)
+    assert _listed_as_revised(engine) is held
+
+
+def test_a_judge_that_cleared_only_the_old_text_does_not_release(engine: Engine) -> None:
+    with engine.begin() as conn:
+        posting_id, _, _ = _revision(conn, new=_changed(10))
+        (old_version,) = conn.execute(
+            select(artifacts.c.posting_version_id)
+        ).scalars()
+        _write_gate_verdict(conn, posting_id, old_version, decision="eligible")
+    assert _listed_as_revised(engine)
+
+
+def test_an_empty_old_text_stays_held(engine: Engine) -> None:
+    with engine.begin() as conn:
+        posting_id, _, version_id = _revision(conn, old="", new=_changed(1))
+        _write_gate_verdict(conn, posting_id, version_id, decision="eligible")
+    assert _listed_as_revised(engine)
+
+
+def test_a_lead_with_no_resume_version_stays_held(engine: Engine) -> None:
+    """The list cannot show such a lead, so the read is asked directly. The control is the same
+    posting with its résumé: the same judge releases it."""
+    with engine.begin() as conn:
+        posting_id, job, _ = _revision(conn, new=_changed(10))
+
+    def held() -> set[int]:
+        with engine.connect() as conn:
+            return revised_since_build_ids(
+                conn, {posting_id: job}, judge={posting_id: "eligible"},
+                now=NOW + timedelta(days=30),
+            )
+
+    assert held() == set()
+    with engine.begin() as conn:
+        conn.execute(artifacts.update().values(posting_version_id=None))
+    assert held() == {posting_id}
+
+
+def test_the_text_of_the_newest_resume_is_the_one_compared(engine: Engine) -> None:
+    """A résumé built again on the new text is not stale, whatever the first one was built on."""
+    with engine.begin() as conn:
+        _, _, version_id = _revision(conn, new=_changed(120))
+        _artifact(conn, version_id=version_id, created_at=NOW + timedelta(days=3))
+    assert not _listed_as_revised(engine)
+
+
+def test_a_stub_without_a_resume_is_not_a_build(engine: Engine) -> None:
+    """A review-lane stub written on the new text would otherwise release a lead whose résumé
+    was built on another ad; a lead with nothing but a stub has no résumé to compare at all."""
+    with engine.begin() as conn:
+        posting_id, _, version_id = _revision(conn, new=_changed(120))
+        _write_gate_verdict(conn, posting_id, version_id, decision="eligible")
+        _artifact(
+            conn, version_id=version_id, created_at=NOW + timedelta(days=3),
+            meta={"pdf_uri": None, "pending_tailor": True},
+        )
+    assert _listed_as_revised(engine)
+
+
+def test_a_lead_with_only_a_stub_stays_held(engine: Engine) -> None:
+    with engine.begin() as conn:
+        _revision(conn, new=_changed(1))
+        conn.execute(artifacts.update().values(meta_json={"pdf_uri": None, "pending_tailor": True}))
+    assert _listed_as_revised(engine)
+
+
+_CLEARED_BY_THE_RULES = "Bachelor's degree preferred."
+
+
+@pytest.mark.parametrize(("judged", "held"), [("eligible", False), ("uncertain", True)])
+def test_the_list_the_pane_and_the_run_give_one_answer(
+    engine: Engine, judged: str, held: bool
+) -> None:
+    """At 5% changed only the judge's reading decides, so a caller that did not pass it, or
+    passed another, would answer differently from the other two."""
+    with engine.begin() as conn:
+        posting_id, _, version_id = _revision(conn, new=_changed(10))
+        # Cleared by the rules on the new text, so nothing but this hold can send it to review.
+        assert _write_evaluation(conn, posting_id, version_id, _CLEARED_BY_THE_RULES) == "eligible"
+        _write_gate_verdict(conn, posting_id, version_id, decision=judged)
+    with engine.connect() as conn:
+        (listed,) = delivered_unapplied(conn, skipped=set())
+        detail = queue_detail(conn, posting_id)
+    assert detail is not None
+    # `_lead_lanes` reads two fields of a ranked lead, and publishes its lane, not its reason.
+    lead = SimpleNamespace(posting_id=posting_id, title="Software Engineer")
+    lanes, _, _ = runner._lead_lanes(engine, load_settings(), [lead])  # type: ignore[list-item]
+    assert listed.revised_since_build is held
+    assert detail.row.revised_since_build is held
+    assert (lanes[posting_id][0] == REVIEW_DIR) is held
 
 
 def test_the_detail_pane_reports_the_no_requirements_hold_the_list_reports(

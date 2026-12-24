@@ -396,7 +396,7 @@ def test_all_detail_failures_is_failed(tmp_path: Path) -> None:
 def test_all_detail_failures_keep_the_first_failures_text(
     tmp_path: Path, first_status: int, first_body: bytes, first_text: str
 ) -> None:
-    """T324: the first detail fails one way and the rest answer 410, so the error can only name
+    """T324: the first detail fails one way and the rest answer 403, so the error can only name
     the first failure by carrying it — not the last, and not a summary of all of them. Both
     failure sites are pinned: a refused fetch and a 200 whose body cannot be read."""
     ids = [str(listed["id"]) for listed in _fx_json("list_normal.json")["content"]]
@@ -404,13 +404,13 @@ def test_all_detail_failures_keep_the_first_failures_text(
     first_url = _detail_url(ids[0])
     respx.get(first_url).mock(return_value=httpx.Response(first_status, content=first_body))
     for pid in ids[1:]:
-        respx.get(_detail_url(pid)).mock(return_value=httpx.Response(410))
+        respx.get(_detail_url(pid)).mock(return_value=httpx.Response(403))
     snap = provider.fetch_board(_fetcher(tmp_path), _request())
     assert snap.status == "failed"
     assert snap.error is not None
     assert snap.error.startswith("all 3 detail fetches failed; ")
     assert first_text.format(url=first_url) in snap.error
-    assert "HTTP 410" not in snap.error
+    assert "HTTP 403" not in snap.error
 
 
 @respx.mock
@@ -421,7 +421,7 @@ def test_all_detail_failures_still_report_what_was_listed_and_deferred(tmp_path:
     listing = _fx_json("list_normal.json")
     respx.get(LIST_URL).mock(return_value=httpx.Response(200, content=_fx("list_normal.json")))
     for entry in listing["content"]:
-        respx.get(_detail_url(str(entry["id"]))).mock(return_value=httpx.Response(410))
+        respx.get(_detail_url(str(entry["id"]))).mock(return_value=httpx.Response(403))
     snap = provider.fetch_board(_fetcher(tmp_path), _request(budget=2))
     assert snap.status == "failed"
     assert snap.error is not None and snap.error.startswith("all 2 detail fetches failed")
@@ -536,3 +536,82 @@ def test_a_list_page_that_trickles_past_the_fetch_deadline_is_a_failed_board(
         snap = SmartRecruitersProvider().fetch_board(fetcher, _request())
     assert snap.status == "failed"
     assert snap.error is not None and "fetch deadline 0.5s exceeded" in snap.error
+
+
+# T504: what one scan's detail reads say about the BOARD. 404/410 say only that the job is gone.
+_GONE_CASES = [
+    pytest.param([404], False, id="one-404"),
+    pytest.param([410], False, id="one-410"),
+    pytest.param([404, 410, 404], False, id="three-gone"),
+    pytest.param([404] * 4, True, id="four-404"),
+    pytest.param([410] * 4, True, id="four-410"),
+    pytest.param([503], True, id="503"),
+    pytest.param([403], True, id="403"),
+    pytest.param(["timeout"], True, id="timeout"),
+    pytest.param([404, 503], True, id="404-and-503"),
+]
+
+
+def _detail_outcome(route: respx.Route, outcome: int | str) -> None:
+    if outcome == "timeout":
+        route.mock(side_effect=httpx.ReadTimeout("slow"))
+    else:
+        route.mock(return_value=httpx.Response(int(outcome)))
+
+
+@pytest.mark.parametrize(("outcomes", "failed"), _GONE_CASES)
+@pytest.mark.usefixtures("no_real_sleep")
+@respx.mock
+def test_a_gone_job_alone_does_not_fail_the_board(
+    tmp_path: Path, outcomes: list[int | str], failed: bool
+) -> None:
+    template = _fx_json("list_normal.json")["content"][0]
+    ids = [str(9000 + n) for n in range(6)]
+    new, known = ids[: len(outcomes)], frozenset(ids[len(outcomes) :])
+    listing = {"totalFound": len(ids), "content": [{**template, "id": pid} for pid in ids]}
+    respx.get(LIST_URL).mock(return_value=httpx.Response(200, json=listing))
+    for pid, outcome in zip(new, outcomes, strict=True):
+        _detail_outcome(respx.get(_detail_url(pid)), outcome)
+
+    snap = provider.fetch_board(_fetcher(tmp_path), _request(known=known))
+
+    assert snap.status == ("failed" if failed else "complete")
+    assert snap.postings == []
+    if not failed:
+        assert snap.listed_ids == frozenset(ids)
+        assert snap.error is not None and f"posting {new[0]} detail: " in snap.error
+
+
+@pytest.mark.parametrize(
+    ("gone", "page_two_fails", "status"),
+    [
+        pytest.param(1, False, "complete", id="one-gone-one-read"),
+        pytest.param(3, False, "complete", id="three-gone-one-read"),
+        pytest.param(4, False, "partial", id="four-gone-one-read"),
+        pytest.param(1, True, "partial", id="one-gone-and-a-page-error"),
+    ],
+)
+@pytest.mark.usefixtures("no_real_sleep")
+@respx.mock
+def test_only_a_few_gone_details_leave_a_full_listing_complete(
+    tmp_path: Path, gone: int, page_two_fails: bool, status: str
+) -> None:
+    template = _fx_json("list_normal.json")["content"][0]
+    ids = [str(9000 + n) for n in range(gone + 1)]
+    listing = {
+        "totalFound": 150 if page_two_fails else len(ids),
+        "content": [{**template, "id": pid} for pid in ids],
+    }
+    respx.get(LIST_URL).mock(return_value=httpx.Response(200, json=listing))
+    respx.get(_page_url(100)).mock(return_value=httpx.Response(503))
+    for pid in ids[:gone]:
+        respx.get(_detail_url(pid)).mock(return_value=httpx.Response(404))
+    body = {**_fx_json("detail_normal.json"), "id": ids[-1]}
+    respx.get(_detail_url(ids[-1])).mock(return_value=httpx.Response(200, json=body))
+
+    snap = provider.fetch_board(_fetcher(tmp_path), _request())
+
+    assert snap.status == status
+    assert [p.provider_posting_id for p in snap.postings] == ids[-1:]
+    assert snap.listed_ids == frozenset(ids)
+    assert snap.error is not None and f"posting {ids[0]} detail: HTTP 404" in snap.error

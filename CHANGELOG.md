@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **One job whose page is gone no longer fails its whole board.** A SmartRecruiters, Workday or Eightfold board whose only new job answered "not found" was
+  counted as failed, and one board failed every night for three weeks over one job. A board still fails when the other details fail some other way, or
+  when more than three answer "not found" and none can be read. SmartRecruiters also counts a full listing with up to three such jobs as complete.
+- **A hybrid job on Ashby is no longer stored as remote.** Ashby marks its hybrid jobs as remote as well; the workplace type it states is now read first,
+  so such a job no longer passes a remote-only filter or takes the location score of a remote job.
+- **A job whose ad changed a little after its résumé was built comes back to the Apply list.** Any new wording used to hold it in Set aside for good, because a
+  résumé is not built twice. It is now held only when more than 1% of the words changed and the judge has not cleared the new text, or when more than half
+  of the words changed.
 - **Workday employers whose address has a hyphen can be read (T503).** The board of `vhr-otsuka.wd1.myworkdayjobs.com` was asked for under the tenant `vhr-otsuka`, but Workday
   calls it `vhr_otsuka`, so such a board never listed a job and no check could say that its jobs had closed. A board already watched under the old spelling has to be added again.
 - **A Workday board with exactly 20, 40, 60 ... jobs is read as complete (T505).** Workday then answers page 1 again and not an empty page, and the board counted as

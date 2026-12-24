@@ -11,7 +11,7 @@ The probe has already downloaded the page, so this asks nobody anything.
 **Only a rejection is acted on.** The live text becomes the posting's current version and the lead
 is withheld from this run; the next eligibility pass writes the verdict, with its quoted span,
 against that version. Any other difference is dropped: a stored revision discards the judge's
-reading and sends a built lead to review (`revised_since_build`), and most differences are
+reading and can send a built lead to review (`revised_since_build`), and most differences are
 formatting.
 
 A lane that lists the posting again may put its older copy back. The lead is then read here again

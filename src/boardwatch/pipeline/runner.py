@@ -2153,6 +2153,7 @@ def _lead_lanes(
                 for row in posting_rows
                 if row.job_id is not None
             },
+            judge=gate_verdicts,
             now=utcnow(),
         )
         # T430, read for the reason `revised` above is: the standing queue withdraws both seniority

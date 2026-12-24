@@ -615,7 +615,7 @@ def test_a_board_whose_every_detail_fails_still_reports_what_it_listed_and_defer
     _mock_boot()
     respx.get(_search_url(0)).mock(return_value=httpx.Response(200, json=payload))
     for row in rows:
-        respx.get(_detail_url(str(row["id"]))).mock(return_value=httpx.Response(410))
+        respx.get(_detail_url(str(row["id"]))).mock(return_value=httpx.Response(403))
     snapshot = provider.fetch_board(_fetcher(tmp_path), _request(budget=3))
     assert snapshot.status == "failed"
     assert snapshot.error is not None and snapshot.error.startswith("all 3 detail fetches failed")
@@ -1112,3 +1112,50 @@ def test_fetch_posting_reads_a_legacy_detail(tmp_path: Path) -> None:
     assert posting.body_text == "Body for Software Engineer."
     # a lone detail has no listed row to read the remote option from: unknown, never guessed
     assert posting.remote_policy == "unknown"
+
+
+# T504: what one scan's detail reads say about the BOARD. 404/410 say only that the job is gone.
+_GONE_CASES = [
+    pytest.param([404], False, id="one-404"),
+    pytest.param([410], False, id="one-410"),
+    pytest.param([404, 410, 404], False, id="three-gone"),
+    pytest.param([404] * 4, True, id="four-404"),
+    pytest.param([410] * 4, True, id="four-410"),
+    pytest.param([503], True, id="503"),
+    pytest.param([403], True, id="403"),
+    pytest.param(["timeout"], True, id="timeout"),
+    pytest.param([404, 503], True, id="404-and-503"),
+]
+
+
+def _detail_outcome(route: respx.Route, outcome: int | str) -> None:
+    if outcome == "timeout":
+        route.mock(side_effect=httpx.ReadTimeout("slow"))
+    else:
+        route.mock(return_value=httpx.Response(int(outcome)))
+
+
+@pytest.mark.parametrize(("outcomes", "failed"), _GONE_CASES)
+@pytest.mark.usefixtures("no_real_sleep")
+@respx.mock
+def test_a_gone_job_alone_does_not_fail_the_board(
+    tmp_path: Path, outcomes: list[int | str], failed: bool
+) -> None:
+    payload = _fx("search_normal.json")
+    template = payload["data"]["positions"][0]
+    ids = [str(9000 + n) for n in range(6)]
+    payload["data"]["positions"] = [{**template, "id": int(pid)} for pid in ids]
+    payload["data"]["count"] = len(ids)
+    _mock_boot()
+    respx.get(_search_url(0)).mock(return_value=httpx.Response(200, json=payload))
+    for pid, outcome in zip(ids, outcomes, strict=False):
+        _detail_outcome(respx.get(_detail_url(pid)), outcome)
+
+    snapshot = provider.fetch_board(
+        _fetcher(tmp_path), _request(known=frozenset(ids[len(outcomes) :]))
+    )
+
+    assert snapshot.status == ("failed" if failed else "partial")
+    assert snapshot.postings == []
+    if not failed:
+        assert snapshot.listed_ids == frozenset(ids)

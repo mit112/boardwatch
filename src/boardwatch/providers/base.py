@@ -92,6 +92,20 @@ def board_clock_deferral(deferred: int) -> str:
     )
 
 
+GONE_STATUSES = frozenset({404, 410})
+"""A detail read answering one of these says that job is gone, and nothing about the board."""
+
+MAX_GONE_DETAILS = 3
+"""A listing can lag its details by a few jobs; more than this with none read is a detail service
+that moved, which answers gone for everything and must stay loud."""
+
+
+def detail_phase_failed_board(*, attempted: int, unread: int, gone: int) -> bool:
+    """Whether a scan's detail reads fail the whole board: none of `attempted` was read, and
+    either one of the `unread` failed some other way than `gone` or too many are gone."""
+    return attempted > 0 and unread == attempted and (unread > gone or gone > MAX_GONE_DETAILS)
+
+
 _Listed = TypeVar("_Listed")
 
 HEAD_QUIET_PAGES = 2
