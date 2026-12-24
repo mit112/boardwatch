@@ -361,9 +361,10 @@ class RankedResults:
     # same shape: the backlog judges these before any other candidate.
     below_cutoff_unread_entry: tuple[tuple[int, int], ...] = ()
     # The postings among `hidden_below_cutoff` a judge has cleared, in rank order: good jobs that
-    # wait for a slate place (T489), without the copies the slate holds back too. Threaded out, not
-    # counted, like the two above.
-    below_cutoff_cleared: tuple[int, ...] = ()
+    # wait for a slate place (T489), without the copies the slate holds back too and without those
+    # over their employer's application limit. Threaded out, not counted, like the two above; a
+    # place the run cannot fill from the slate is filled from here (`readmit`, T511).
+    below_cutoff_cleared: tuple[RankedPosting, ...] = ()
     # Narrowed away by `--new`. A scoping choice rather than a rejection, kept as its own
     # bucket so the identity holds for `top --new` too instead of only for the pipeline.
     skipped_not_new: int = 0
@@ -482,6 +483,31 @@ class RankedResults:
     # not the `seen` write actually happened, so a caller that ranked with `record_surfaced=False`
     # can record the decision at the point it genuinely takes one (the pipeline, after tailoring).
     surfaced_job_ids: tuple[int, ...] = ()
+
+
+def readmit(
+    ranked: RankedResults, settled: Sequence[RankedPosting], job_ids: Sequence[int]
+) -> RankedResults:
+    """`ranked` with the waiting jobs a run took back counted as on the list again (T511).
+
+    `settled` are postings of `below_cutoff_cleared` the run got a final answer for (delivered,
+    gone or rejected), so each leaves `hidden_below_cutoff` and joins `visible`, where the run's
+    own buckets account for it. `job_ids` are the canonical jobs it puts in front of the user.
+    """
+    ids = {posting.posting_id for posting in settled}
+    tally = ranked.direct_share
+    if tally is not None and tally.state == "measured":
+        for posting in settled:
+            tally.readmit("capped_by_top_n", posting.tier, posting.posting_id)
+    return replace(
+        ranked,
+        visible=[*ranked.visible, *settled],
+        below_cutoff_cleared=tuple(
+            p for p in ranked.below_cutoff_cleared if p.posting_id not in ids
+        ),
+        hidden_below_cutoff=ranked.hidden_below_cutoff - len(settled),
+        surfaced_job_ids=(*ranked.surfaced_job_ids, *job_ids),
+    )
 
 
 SLATE_CAP_PER_KEY = 1
@@ -1662,7 +1688,14 @@ def rank_open_postings(
                     copies.append(
                         (cluster_held_by.setdefault(cluster_key, []), CLUSTER_CAP_PER_KEY)
                     )
-                if all(sum(h != posting.posting_id for h in ids) < cap for ids, cap in copies):
+                # The employer's application limit holds here too (T511): a run fills places from
+                # this list, and a job over the limit is no job that waits. Asked after the copies,
+                # because an admitted job takes one of the employer's places.
+                if all(
+                    sum(h != posting.posting_id for h in ids) < cap for ids, cap in copies
+                ) and slate_limits.admit(
+                    version_ids.get(posting.posting_id), job_id, posting.company
+                ):
                     for ids, _cap in copies:
                         ids.append(posting.posting_id)
                     below_cutoff_cleared.append(posting)
@@ -1750,7 +1783,7 @@ def rank_open_postings(
         hidden_below_cutoff=hidden_below_cutoff,
         below_cutoff_in_field=tuple(below_cutoff_in_field),
         below_cutoff_unread_entry=tuple(below_cutoff_unread_entry),
-        below_cutoff_cleared=tuple(p.posting_id for p in below_cutoff_cleared),
+        below_cutoff_cleared=tuple(below_cutoff_cleared),
         skipped_not_new=skipped_not_new,
         hidden_duplicate=hidden_duplicate,
         hidden_slate_cap=hidden_slate_cap,

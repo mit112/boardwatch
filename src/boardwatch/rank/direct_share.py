@@ -139,6 +139,14 @@ class DirectShareTally:
         if direct:
             self.dropped_ids.setdefault((tier, step), []).append(posting_id)
 
+    def readmit(self, step: str, tier: int, posting_id: int) -> None:
+        """Undo one `drop`: the run took the lead back onto the ranked list (T511)."""
+        direct = posting_id in self._direct_ids
+        self.removed[(tier, direct, step)] -= 1
+        if direct:
+            self.dropped_ids[(tier, step)].remove(posting_id)
+        self.survivors[posting_id] = (tier, direct)
+
     def finish(self, survivors: Iterable[tuple[int, int]]) -> None:
         """Record the leads still on the ranked list, `(posting_id, tier)` each."""
         self.survivors = {pid: (tier, pid in self._direct_ids) for pid, tier in survivors}

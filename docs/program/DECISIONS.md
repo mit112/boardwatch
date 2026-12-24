@@ -840,6 +840,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-808 | DECISIONS.md | A built lead whose ad changed is held only past 1% of the words, or past half of them when the judge has cleared the new text (T486, amends T119) |
 | D-809 | DECISIONS.md | A years bar abstains where the ad prices the profile's degree, states the years in lieu of it, names a second route as accepted, or offers ability instead (T490, T483, extends D-797) |
 | D-810 | DECISIONS.md | A full run renders the résumé of a lead that left review with only a stub, under a maintenance run of its own; a lead that was never built is not "revised since build" (T259, T263, amends D-808) |
+| D-811 | DECISIONS.md | A full run fills the places its slate lost from the cleared jobs waiting below the cutoff, asking each whether it is still open (T511) |
 
 ---
 
@@ -39232,3 +39233,33 @@ A new sample of 60 of the 412 distinct jobs a years rule alone rejects: 9 wrong 
 **Measured** on a clone, three leads with the real projection: 3 s each, one page each, in the lead's own folder, and the live folders did not change. 20 leads were due. Finding them costs about 8 s a run.
 
 **Alternatives.** Rendering in the page when a lead is opened (refused: the page would need the renderer and the approval). Taking every lead with no readable PDF (refused: a missing drive would make the whole list due).
+
+## D-811 — A full run fills the places its slate lost from the cleared jobs waiting below the cutoff, asking each whether it is still open (T511)
+
+**Context.** A full run ranks `gate.depth` leads and delivers up to `slate_ceiling`. Between the two it loses leads to copies that only show beside the finished slate, to dead links and to the judge, and nothing took those places. The nine full runs from 3047 to 3106, all with a depth of 200:
+
+| Run | Asked | Gone | Rejected by live text | Rejected by the judge | Left for the slate | Delivered | Waiting |
+|---|---|---|---|---|---|---|---|
+| 3047 | 190 | 48 | - | 16 | 126 | 97 | - |
+| 3053 | 188 | 55 | - | 13 | 120 | 97 | - |
+| 3062 | 182 | 56 | - | 10 | 116 | 96 | - |
+| 3069 | 197 | 80 | - | 9 | 108 | 98 | - |
+| 3084 | 196 | 76 | - | 14 | 106 | 98 | - |
+| 3092 | 190 | 71 | - | 3 | 116 | 96 | - |
+| 3097 | 190 | 27 | 3 | 8 | 152 | 95 | 639 |
+| 3098 | 183 | 65 | 3 | 3 | 112 | 95 | 589 |
+| 3106 | 165 | 67 | 5 | 11 | 82 | 78 | 571 |
+
+At a ceiling of 100 the first eight still had enough. At 150, eight of the nine would have left places empty while cleared jobs waited. The loss is mostly old jobs: of the 67 gone on run 3106, 43 were found over 30 days before, and of the leads that old only 18 of 61 were open.
+
+**Choice.**
+- **After the judge and before the cut, the run asks the waiting jobs,** in rank order and three for each open place, until the places are full or none is left. They carry a current reading that cleared them, so it costs no judge call. What is over goes back to waiting through the cut that was there already.
+- **Only a job found open takes a place.** On the ranked slate an `unknown` answer is still served, because a new job gets the benefit of the doubt. An old one is probably gone, so it waits and is asked again another night. Nothing is recorded for it, and a ranked list that reaches it serves it as before.
+- **A dead one is struck** like any other lead asked, so two nights close it and the waiting list cleans itself.
+- **The night's Indeed requests stay the same.** The two the shortlist has cover the first check and every round; an Indeed ad past them is not asked and waits.
+- **A job over its employer's application limit does not wait.** The slate already refused it; the waiting count now does too.
+- **Full runs only.** A daytime pass delivers what was found within hours, and a run told not to use the network cannot know what is open.
+
+**Alternatives.** A larger `gate.depth` (refused: the owner keeps it at 200, it spends judge calls on unread jobs, and any fixed depth is short again when more links are dead). Asking the whole waiting list every night (refused: LinkedIn answers one lead in three seconds, so some 14 minutes for jobs that mostly get no place). Serving `unknown` to fill up (refused: a night LinkedIn refuses would deliver a slate of dead jobs).
+
+**Consequence.** A full run takes longer: up to three seconds for each waiting LinkedIn job asked, and more résumés to render. `slate-cut-<run>.json` holds `refill` with the open places, asked, taken, gone and unknown.

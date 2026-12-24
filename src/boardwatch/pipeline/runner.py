@@ -130,6 +130,7 @@ from boardwatch.pipeline.funnel_writer import (
 )
 from boardwatch.pipeline.live_text import reject_by_live_text
 from boardwatch.pipeline.liveness import (
+    INDEED_SHORTLIST_REQUESTS,
     IndeedStatusProber,
     LivenessProber,
     asks_linkedin_guest,
@@ -302,6 +303,10 @@ if TYPE_CHECKING:
 # it produces no leads at all, so it fails B1 outright and would stall the provisional pass while
 # Gate P3's clean-tick counter kept running.
 DEFAULT_TOP_N = 10
+
+# T511: how many waiting jobs a refill asks about for each open place. They are old: on run 3106,
+# 18 of the 61 leads found over 30 days ago were open.
+_REFILL_ASKS_PER_PLACE = 3
 
 # A lane is constructed from `Settings` rather than from nothing, so the one knob it owns —
 # `lane_posting_budget`, the ceiling on JD-body GETs it may make in a run — reaches it without
@@ -2744,7 +2749,7 @@ def _run_pipeline_leased(
     console = console or Console()
     # Deferred: top_cmd imports from the CLI layer, and importing it at module scope makes
     # pipeline -> cli -> pipeline a cycle the moment run_cmd imports this.
-    from boardwatch.cli.top_cmd import NoProfileError, rank_open_postings
+    from boardwatch.cli.top_cmd import NoProfileError, rank_open_postings, readmit
 
     # T137's code provenance, read FIRST (F11). `_capture_run_start` runs after the scan returns,
     # about an hour in, and a checkout moved in between would be reported as the code that ran.
@@ -3237,12 +3242,18 @@ def _run_pipeline_leased(
         summary.regrouped, regroup_errors = _regroup(engine, ranked.suppressions)
         stage_errors.extend(regroup_errors)
         summary.errors.extend(regroup_errors)
+        # T511: a run that can refill its open places asks about waiting jobs too, after the gate,
+        # and a link must be known before the page is asked.
+        can_refill = fresh_hours is None and liveness_prober is not None
+        linked_ids = [posting.posting_id for posting in ranked.visible]
+        if can_refill:
+            linked_ids += [posting.posting_id for posting in ranked.below_cutoff_cleared]
         # D-690: after the slate is chosen and before the route each lead is delivered with is
         # computed, so a link already on disk reaches this run's queue.
         link_errors, disk_links = _record_on_disk_links(
             engine,
             settings,
-            [posting.posting_id for posting in ranked.visible],
+            linked_ids,
             prober=liveness_prober,
             fetcher=seed_fetcher,
             skip_scan=skip_scan,
@@ -3253,9 +3264,7 @@ def _run_pipeline_leased(
         # D-689: after the ranker chose the slate and before admission reads each lead's link
         # evidence, so a lane lead whose employer posting is already delivered or applied to is
         # withheld by the requisition hold this run, and the rest are delivered with the link.
-        twin_errors, twin_links = _link_local_twins(
-            engine, [posting.posting_id for posting in ranked.visible], console
-        )
+        twin_errors, twin_links = _link_local_twins(engine, linked_ids, console)
         summary.relinked_urls = {**disk_links, **twin_links}
         stage_errors.extend(twin_errors)
         summary.errors.extend(twin_errors)
@@ -3281,28 +3290,50 @@ def _run_pipeline_leased(
         }
         dead_job_ids: set[int] = set()
         live_text_job_ids: set[int] = set()
-        if liveness_prober is not None:
+        indeed_requests_made = 0
+
+        def counted_indeed(keys: Sequence[str]) -> Mapping[str, bool | None]:
+            nonlocal indeed_requests_made
+            assert indeed_prober is not None
+            indeed_requests_made += 1
+            return indeed_prober(keys)
+
+        def check_batch(
+            batch: Sequence[RankedPosting],
+            prober: LivenessProber,
+            *,
+            ads_as_pages: bool = True,
+            unknown_note: str = "unknown is served",
+        ) -> tuple[dict[int, Liveness], set[int]]:
+            """Ask about one batch and record what the answers say: (answers, ids the live text
+            rejected). The counters accumulate, because a refill asks again (T511)."""
             results = check_leads(
                 engine,
-                [p.posting_id for p in leads],
-                prober=liveness_prober,
+                [p.posting_id for p in batch],
+                prober=prober,
                 # A daytime pass delivers jobs found within hours, so it does not ask.
-                indeed_prober=indeed_prober if fresh_hours is None else None,
+                indeed_prober=(
+                    counted_indeed if indeed_prober is not None and fresh_hours is None else None
+                ),
                 workers=settings.scan_workers,
                 console=console,
+                # The night's allowance is one for the run, not one for each batch (T511).
+                indeed_requests=INDEED_SHORTLIST_REQUESTS - indeed_requests_made,
+                ads_as_pages=ads_as_pages,
             )
             link_errors, probed_links = _record_probed_links(engine, results, console)
             summary.relinked_urls.update(probed_links)
             stage_errors.extend(link_errors)
             summary.errors.extend(link_errors)
-            summary.liveness_checked = len(results)
-            summary.liveness_dead = sum(1 for r in results.values() if r.withholds)
-            summary.liveness_unknown = sum(
-                1 for r in results.values() if r.verdict == "unknown"
-            )
-            summary.liveness_gone_after_redirect = sum(
-                1 for r in results.values() if r.gone_but_redirected
-            )
+            dead_ids = {pid for pid, r in results.items() if r.withholds}
+            unknown = sum(1 for r in results.values() if r.verdict == "unknown")
+            redirected = sum(1 for r in results.values() if r.gone_but_redirected)
+            summary.liveness_checked = (summary.liveness_checked or 0) + len(results)
+            summary.liveness_dead = (summary.liveness_dead or 0) + len(dead_ids)
+            summary.liveness_unknown = (summary.liveness_unknown or 0) + unknown
+            summary.liveness_gone_after_redirect = (
+                summary.liveness_gone_after_redirect or 0
+            ) + redirected
             # The sweep's arm, for the same reason: budget 0 means this operator closes nothing
             # by probe. Caught like the sweep: a fault here costs the strikes and nothing else.
             if settings.death_probe_budget > 0 and results:
@@ -3318,9 +3349,11 @@ def _run_pipeline_leased(
                     stage_errors.append(message)
                     summary.errors.append(message)
                 else:
-                    summary.liveness_struck = strikes.struck
-                    summary.liveness_closed = strikes.closed
-                    summary.liveness_strikes_cleared = strikes.cleared
+                    summary.liveness_struck = (summary.liveness_struck or 0) + strikes.struck
+                    summary.liveness_closed = (summary.liveness_closed or 0) + strikes.closed
+                    summary.liveness_strikes_cleared = (
+                        summary.liveness_strikes_cleared or 0
+                    ) + strikes.cleared
                     console.print(
                         f"liveness strikes: {strikes.struck} struck, {strikes.closed} closed, "
                         f"{strikes.cleared} cleared"
@@ -3334,12 +3367,12 @@ def _run_pipeline_leased(
             stage_errors.extend(live_errors)
             summary.errors.extend(live_errors)
             if rewritten:
-                summary.live_text_rejected_ids = sorted(rewritten)
-                leads = [p for p in leads if p.posting_id not in rewritten]
+                summary.live_text_rejected_ids = sorted(
+                    rewritten.union(summary.live_text_rejected_ids)
+                )
                 # Presented to nobody, so no `seen` row, as for a dead lead below.
                 with engine.connect() as anchor_conn:
-                    live_text_job_ids = set(job_anchors(anchor_conn, sorted(rewritten)).values())
-            dead_ids = {pid for pid, r in results.items() if r.withholds}
+                    live_text_job_ids.update(job_anchors(anchor_conn, sorted(rewritten)).values())
             if dead_ids:
                 summary.dead_lead_ids.extend(sorted(dead_ids))
                 for posting_id in sorted(dead_ids):
@@ -3347,21 +3380,26 @@ def _run_pipeline_leased(
                     summary.errors.append(
                         f"liveness: posting {posting_id} withheld as gone ({detail})"
                     )
-                leads = [p for p in leads if p.posting_id not in dead_ids]
                 # The `seen` write below must not name a job whose lead was withheld: nothing was
                 # presented to anybody, so suppressing it for the TTL would hide a posting that
                 # may simply have been behind a broken CDN. Same reasoning as the stage gate.
                 with engine.connect() as anchor_conn:
-                    dead_job_ids = set(job_anchors(anchor_conn, sorted(dead_ids)).values())
+                    dead_job_ids.update(job_anchors(anchor_conn, sorted(dead_ids)).values())
             redirected_note = (
-                f", {summary.liveness_gone_after_redirect} of them gone-after-redirect"
-                if summary.liveness_gone_after_redirect
-                else ""
+                f", {redirected} of them gone-after-redirect" if redirected else ""
             )
             console.print(
-                f"liveness: {summary.liveness_checked} checked, {summary.liveness_dead} gone, "
-                f"{summary.liveness_unknown} unknown (unknown is served){redirected_note}"
+                f"liveness: {len(results)} checked, {len(dead_ids)} gone, "
+                f"{unknown} unknown ({unknown_note}){redirected_note}"
             )
+            return results, rewritten
+
+        if liveness_prober is not None:
+            results, rewritten = check_batch(leads, liveness_prober)
+            leads = [
+                p for p in leads
+                if p.posting_id not in rewritten and not results[p.posting_id].withholds
+            ]
 
         clock.mark("liveness")
 
@@ -3385,6 +3423,78 @@ def _run_pipeline_leased(
         )
         if value_shadow is not None:
             value_shadow.sent_slate(gate_result.sent_ids)
+        # T511 — FILL THE SLATE. Copies found after the cutoff, dead links and the judge all take
+        # places from the ranked list, while jobs a judge has already cleared wait below the cutoff.
+        # Ask about those, in rank order, until the places are full. No judge call: each already
+        # carries a current reading. A surplus is left to the cut below, so it waits.
+        refill: dict[str, int] | None = None
+        refilled = 0
+        if fresh_hours is None and liveness_prober is not None:
+            open_places = max(
+                0, max(top_n, settings.slate_ceiling) - sum(p.tier <= 1 for p in leads)
+            )
+            queue = ranked.below_cutoff_cleared
+            settled: list[RankedPosting] = []
+            fills: list[RankedPosting] = []
+            asked = gone = unanswered = 0
+            while len(fills) < open_places and asked < len(queue):
+                batch = queue[asked : asked + (open_places - len(fills)) * _REFILL_ASKS_PER_PLACE]
+                try:
+                    results, rewritten = check_batch(
+                        batch, liveness_prober, ads_as_pages=False, unknown_note="unknown waits"
+                    )
+                    for posting in batch:
+                        answer = results[posting.posting_id]
+                        # `unknown` takes no place. A new job gets the benefit of the doubt, but
+                        # an old one has a 70% chance of being gone, so it stays waiting,
+                        # unrecorded, and is asked again another night.
+                        if answer.verdict == "unknown":
+                            unanswered += 1
+                            continue
+                        settled.append(posting)
+                        if answer.withholds:
+                            gone += 1
+                        elif posting.posting_id not in rewritten:
+                            fills.append(posting)
+                except Exception as exc:  # noqa: BLE001 - costs the rest of the refill only
+                    # The ranked slate is already checked and judged, so it is still delivered;
+                    # this batch and the jobs behind it keep waiting.
+                    note = (
+                        f"refill: stopped after {asked} of {len(queue)} waiting job(s) asked "
+                        f"({type(exc).__name__}: {exc})"
+                    )
+                    console.print(f"  ! {note}", markup=False)
+                    stage_errors.append(note)
+                    summary.errors.append(note)
+                    break
+                asked += len(batch)
+            refilled = len(fills)
+            if settled:
+                with engine.connect() as anchor_conn:
+                    anchors = job_anchors(anchor_conn, [p.posting_id for p in fills])
+                ranked = readmit(
+                    ranked, settled,
+                    [anchors[p.posting_id] for p in fills if p.posting_id in anchors],
+                )
+                assert summary.shortlist is not None
+                summary.shortlist = replace(
+                    summary.shortlist,
+                    shortlisted=summary.shortlist.shortlisted + len(settled),
+                    hidden_below_cutoff=summary.shortlist.hidden_below_cutoff - len(settled),
+                )
+            for rank, posting in enumerate(fills, start=len(shortlist_ranks) + 1):
+                shortlist_ranks[posting.posting_id] = rank
+            # At the end, which keeps ranker order: a job waits only when every ranked lead is
+            # tier 0-1, as it is.
+            leads = [*leads, *fills]
+            refill = {
+                "open_places": open_places, "asked": asked, "taken": refilled,
+                "gone": gone, "unknown": unanswered,
+            }
+            console.print(
+                f"refill: {open_places} place(s) open, {asked} waiting job(s) asked, "
+                f"{refilled} taken, {gone} gone, {unanswered} unknown"
+            )
         # T63 — THE CUT, and it is the last line at which `leads` is the depth slate. Everything
         # below sees only the delivered slate: the lane split, projection, the tailor loop, the
         # cohort guard and the `seen` write. Taken off the post-gate survivors, so a lead the
@@ -3404,7 +3514,9 @@ def _run_pipeline_leased(
         # is kept up to the ceiling, and undecided leads fill up to `top_n` (`_slate_size`).
         slate_size = _slate_size(leads, top_n=top_n, ceiling=settings.slate_ceiling)
         survivors = leads
-        if rank_limit > top_n and settings.gate.seniority_hold and len(leads) > slate_size:
+        # A refill can pass the places even where the rank depth is `top_n` (T511).
+        may_cut = rank_limit > top_n or refilled > 0
+        if may_cut and settings.gate.seniority_hold and len(leads) > slate_size:
             survivor_ids = [posting.posting_id for posting in survivors]
             decisions, seniority, _ = gate_readings(engine, settings, survivor_ids)
             # An unread new-grad title carries no role here, so the judge alone groups it (T473).
@@ -3418,11 +3530,11 @@ def _run_pipeline_leased(
                 and cut_group(decisions.get(p), seniority.get(p), roles.get(p)) == IN_BAND
             ]
         else:
-            beyond_slate = leads[slate_size:] if rank_limit > top_n else []
+            beyond_slate = leads[slate_size:] if may_cut else []
             if beyond_slate:
                 leads = leads[:slate_size]
             waiting = [p.posting_id for p in beyond_slate if p.judged == IN_BAND]
-        summary.waiting_ids = [*waiting, *ranked.below_cutoff_cleared]
+        summary.waiting_ids = [*waiting, *(p.posting_id for p in ranked.below_cutoff_cleared)]
         beyond_slate_ids = frozenset(posting.posting_id for posting in beyond_slate)
         # T368: every post-gate survivor as the cut saw it, so the cut's order can be replayed.
         # Recorded only; `survivors` is the list the cut sliced, which it never mutates.
@@ -3431,7 +3543,7 @@ def _run_pipeline_leased(
             slate_cut.capture(
                 engine, settings, survivors, shortlist_ranks=shortlist_ranks,
                 sent_ids=gate_result.sent_ids, beyond_slate_ids=beyond_slate_ids,
-                top_n=top_n, slate_size=slate_size, scan_ran=not skip_scan,
+                top_n=top_n, slate_size=slate_size, scan_ran=not skip_scan, refill=refill,
             )
         summary.gate_beyond_slate = len(beyond_slate)
         summary.beyond_slate_ids = sorted(beyond_slate_ids)

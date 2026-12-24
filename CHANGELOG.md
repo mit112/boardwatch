@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A run fills its slate (T511).** The run ranks a fixed number of leads and then loses some to dead links, to copies and to the judge, and nothing
+  took their places. It now asks about the jobs that already cleared the judge and wait below the cutoff, in rank order, until the places are full or none is
+  left. A dead one is dropped, and one that does not answer keeps waiting. No judge call is spent, the night's Indeed requests stay the same, and a job over its
+  employer's application limit does not wait. The slate-cut file records what was asked and taken.
 - **A job released from review gets its résumé.** A job held in Set aside has no PDF, and it kept none after it moved to the Apply list. A full run now
   renders up to 40 of them, for the Apply list and for apply-by-hand, and the run report says how many were due, rendered and failed. A job with no
   résumé is also no longer held because its ad changed.
