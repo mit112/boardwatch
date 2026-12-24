@@ -1252,31 +1252,35 @@ def test_a_reused_connection_does_not_keep_the_deadline_of_the_request_that_open
 
 
 def _read_slowly(conn: socket.socket) -> None:
-    # Reads the request 256 KiB every 0.1s for 4s and never answers: every `send()` makes
+    # Reads the request 256 KiB every 0.2s for 8s and never answers: every `send()` makes
     # progress, so a socket timeout re-armed on each partial send never fires. Smaller reads
     # do not reopen macOS loopback's window often enough, and the send stalls on its own.
     for _ in range(40):
-        time.sleep(0.1)
+        time.sleep(0.2)
         if not conn.recv(256 * 1024):
             return
 
 
-# Loopback buffers take a few MiB in one `send()`; 4s of those reads drain about 10 MiB more.
+# Loopback buffers take a few MiB in one `send()`; 8s of those reads drain about 10 MiB more.
 _LARGE_BODY = {"blob": "x" * 16 * 1024 * 1024}
 
 
 def test_a_slowly_read_request_body_ends_at_the_fetch_deadline(tmp_path: Path) -> None:
     """T209 round 2. httpcore's `write` loops `send()` and re-arms the timeout per partial send,
     so one clamped `write` call let a slow reader hold the worker past the deadline. The wrapper
-    writes bounded slices, each clamped to what is left."""
-    settings = _settings(tmp_path).model_copy(update={"fetch_deadline_seconds": 0.5})
+    writes bounded slices, each clamped to what is left.
+
+    The deadline also covers building the request, which encodes 16 MiB of JSON. At 0.5s a
+    starved Mac spent all of it there and failed before sending a byte (T500), so it is 2s. The
+    one-call write outlasts the reader's 8s, so the 5s bound sits 3s from both outcomes."""
+    settings = _settings(tmp_path).model_copy(update={"fetch_deadline_seconds": 2.0})
     fetcher = Fetcher(settings, pacing=politeness.HostPacing())
     with _local_server(_read_slowly) as url:
         started = time.monotonic()
-        with pytest.raises(FetchFailure, match=r"fetch deadline 0\.5s exceeded") as info:
+        with pytest.raises(FetchFailure, match=r"fetch deadline 2s exceeded") as info:
             fetcher.post_json(url, _LARGE_BODY)
         elapsed = time.monotonic() - started
-    assert elapsed < 1.5, elapsed
+    assert elapsed < 5.0, elapsed
     assert info.value.status_code is None
     _assert_the_backend_fired(info.value)
 
