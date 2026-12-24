@@ -62,7 +62,9 @@ from boardwatch.store.queries import (
     finish_run,
     get_profile,
 )
+from boardwatch.store.run_funnel_queries import TAILORED_KIND
 from boardwatch.store.tables import (
+    artifacts,
     eligibility_evaluations,
     eligibility_inputs,
     posting_versions,
@@ -111,7 +113,11 @@ def _pending(
     first_seen_since: datetime | None = None,
 ) -> list[_Pending]:
     """Current versions of OPEN postings with no evaluation for the CURRENT input identity, as
-    (version id, the countries the posting's location names).
+    (version id, the countries the posting's location names), the DELIVERED ones first.
+
+    Delivered first (T488) because a changed rule leaves every lead without a verdict, and a lead
+    without one is off the apply list: in id order the list was empty until the whole corpus had
+    been read again, half an hour of work, of which the delivered leads are the first two minutes.
 
     Never the bodies: sorting them with the ids cost more than the read itself, and `_with_bodies`
     reads them as they are needed.
@@ -138,11 +144,18 @@ def _pending(
         )
         .exists()
     )
+    # By posting, not by version: the résumé may name an older text of the same ad.
+    tailored = posting_versions.alias("pv_tailored")
+    delivered = postings.c.id.in_(
+        select(tailored.c.posting_id)
+        .join(artifacts, artifacts.c.posting_version_id == tailored.c.id)
+        .where(artifacts.c.kind == TAILORED_KIND)
+    )
     stmt = (
         select(posting_versions.c.id, postings.c.locations_json)
         .join(postings, posting_versions.c.posting_id == postings.c.id)
         .where(current_open_version(first_seen_since), ~evaluated)
-        .order_by(posting_versions.c.id)
+        .order_by(delivered.desc(), posting_versions.c.id)
     )
     with engine.connect() as conn:
         return [
