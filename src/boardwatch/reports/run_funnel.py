@@ -1101,6 +1101,30 @@ def _death_probe_cost_to_dict(rows: tuple[DeathProbeCost, ...]) -> dict[str, obj
     }
 
 
+@dataclass(frozen=True)
+class ResumeSweepCounts:
+    """What one run did for the Apply and apply-by-hand leads that held only a review-lane stub."""
+
+    due: int = 0
+    rendered: int = 0
+    failed: int = 0
+    #: Of `rendered`, how many shipped the untailored master.
+    degraded: int = 0
+    #: Due, and left for a later run by the cap.
+    over_cap: int = 0
+    #: Leads on the same lists with no readable PDF for any other reason. Not swept.
+    pdf_missing_other: int = 0
+
+
+def resume_sweep_to_dict(sweep: ResumeSweepCounts | None) -> dict[str, object]:
+    """The `resume_sweep` block. Nulls when the sweep did not run, never zeros (D-022/D-023)."""
+    counts = ("due", "rendered", "failed", "degraded", "over_cap", "pdf_missing_other")
+    return {
+        "instrumented": sweep is not None,
+        **{name: None if sweep is None else getattr(sweep, name) for name in counts},
+    }
+
+
 def form_questions_to_dict(sweep: FormQuestionSweep | None) -> dict[str, object]:
     """The `form_questions` block (T96). `instrumented: false` and nulls when the sweep did not
     run — never a block of zeros, the same D-022/D-023 rule `death_probe` above obeys.
@@ -2155,6 +2179,7 @@ class RunFunnel:
     # export-control hard stop appears for some requisitions, so a zeroed section would say the
     # delivered slate had been checked.
     form_questions: FormQuestionSweep | None = None
+    resume_sweep: ResumeSweepCounts | None = None
     fresh_hours: int | None = None
     # T42. `None` means the gate was NOT armed this run (`settings.gate.enabled` False) —
     # not the same as an armed run that judged nothing, the same omission direction
@@ -2526,6 +2551,7 @@ def build_run_funnel(
     # T96. Omitted means the Greenhouse application-form sweep did not run and the section
     # reports itself UNMEASURED, never zero — the same omission direction as `death_probe`.
     form_questions: FormQuestionSweep | None = None,
+    resume_sweep: ResumeSweepCounts | None = None,
     # P6. Omitted means the sweep did not run at all, and the `dedup` stage says so rather than
     # reporting zero duplicates — the same omission direction as `liveness` and `death_probe`.
     # A sweep that ran over an incomplete backfill is a DIFFERENT state and carries
@@ -3204,6 +3230,7 @@ def build_run_funnel(
         lanes=tuple(lanes),
         death_probe=death_probe,
         form_questions=form_questions,
+        resume_sweep=resume_sweep,
         gate=gate,
         apply_lane=apply_lane,
         buried=buried,
@@ -3524,6 +3551,7 @@ def funnel_to_dict(funnel: RunFunnel) -> dict[str, object]:
         # (the leads this run DELIVERED, not the corpus and not the shortlist), a different
         # host, and it WRITES a per-version cache. None of its counts add to either neighbour's.
         "form_questions": form_questions_to_dict(funnel.form_questions),
+        "resume_sweep": resume_sweep_to_dict(funnel.resume_sweep),
         # T42. Its own section: a different judge, over a different population (the whole
         # delivered slate, not the shortlist re-fetch), that also WRITES (a persisted
         # `final_gate:` row).
@@ -4408,6 +4436,7 @@ def funnel_to_markdown(funnel: RunFunnel) -> str:
     live = funnel.liveness
     probe = funnel.death_probe
     forms = funnel.form_questions
+    released = funnel.resume_sweep
     stub = funnel.stub_rate
     stub_rate = "not instrumented (empty corpus)" if stub.rate is None else f"{stub.rate:.2%}"
     fab = funnel.fabrication
@@ -4533,6 +4562,17 @@ def funnel_to_markdown(funnel: RunFunnel) -> str:
         "is the knob `form_question_fetch_budget`, not a provider fault. `candidates` counts "
         "the leads this run DELIVERED, so it is a different population from `liveness` (the "
         "shortlist) and from the death probe (the unwatched corpus) and adds to neither.*",
+        "",
+        "## Released leads",
+        "",
+        (
+            "not instrumented — the résumés of leads released from review were not swept this run"
+            if released is None
+            else f"{released.due} without a résumé · {released.rendered} rendered "
+            f"({released.degraded} untailored) · {released.failed} failed · "
+            f"{released.over_cap} left for a later run · "
+            f"{released.pdf_missing_other} missing a PDF for another reason"
+        ),
         "",
         "## Gate",
         "",
@@ -4723,6 +4763,7 @@ __all__ = [
     "build_run_funnel",
     "death_probe_to_dict",
     "form_questions_to_dict",
+    "resume_sweep_to_dict",
     "funnel_to_dict",
     "funnel_to_markdown",
     "gate_to_dict",

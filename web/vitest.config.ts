@@ -16,6 +16,8 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.test.tsx"],
     setupFiles: ["./src/test/setup.ts"],
+    // Above `asyncUtilTimeout` (setup.ts), so a missing element is named instead of "timed out".
+    testTimeout: 15_000,
     // Spies and module mocks are restored between tests, so one test's stub cannot silently
     // satisfy the next one's assertion.
     restoreMocks: true,

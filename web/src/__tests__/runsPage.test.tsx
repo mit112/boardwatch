@@ -527,6 +527,20 @@ describe("the page as a desk", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("opens on the night when an upkeep run came after it, and can still say it did not run", async () => {
+    vi.mocked(getRuns).mockResolvedValue({
+      runs: [runSummary({ id: 208, kind: "maintenance" }), runSummary({ id: 207, kind: "delivery" }), runSummary({ id: 206, kind: "delivery" })],
+    });
+    vi.mocked(getFunnel).mockImplementation((id: number) => (id === 208 ? Promise.reject(notFound(208)) : Promise.resolve(runFunnel({ run_id: id }))));
+    render(<RunsPage />);
+    const verdict = await screen.findByRole("region", { name: "Verdict" });
+    // The fixture's nights are months old, and only the newest night may be called "Did not run".
+    await within(verdict).findByText("Did not run");
+    expect(rowOf(207).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByText(/has none/)).toBeNull();
+    expect(vi.mocked(getFunnel)).not.toHaveBeenCalledWith(208);
+  });
+
   it("selects a run from the list", async () => {
     vi.mocked(getRuns).mockResolvedValue({ runs: [runSummary({ id: 7 }), runSummary({ id: 6 })] });
     vi.mocked(getFunnel).mockImplementation((id: number) => Promise.resolve(runFunnel({ run_id: id })));

@@ -107,6 +107,12 @@ export function keepsDetails(run: RunSummary): boolean {
   return run.kind !== "scan" && run.kind !== "maintenance";
 }
 
+/** The run the page opens on: the newest that delivers. A nightly run can leave an upkeep run of its
+ *  own behind it, which would otherwise stand where last night belongs. */
+export function newestNight(runs: readonly RunSummary[]): RunSummary | null {
+  return runs.find(keepsDetails) ?? runs[0] ?? null;
+}
+
 /** A run that keeps no details, judged on its own row alone. */
 function ownWords(run: RunSummary, finished: string, usual: number | null): Verdict {
   const ended = `Run ${String(run.id)} finished ${finished}`;

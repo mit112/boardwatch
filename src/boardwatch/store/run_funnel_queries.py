@@ -606,6 +606,24 @@ def built_resume_texts(conn: Connection, posting_ids: list[int]) -> dict[int, st
     }
 
 
+def stub_only_posting_ids(conn: Connection, posting_ids: list[int]) -> set[int]:
+    """Which of `posting_ids` hold a review-lane stub (`pending_tailor`) and no résumé build.
+
+    A posting with no artifact at all is not one: nothing says it was never built."""
+    stmt = (
+        select(posting_versions.c.posting_id, artifacts.c.meta_json)
+        .join(artifacts, artifacts.c.posting_version_id == posting_versions.c.id)
+        .where(artifacts.c.kind == TAILORED_KIND)
+    )
+    stubbed: set[int] = set()
+    built: set[int] = set()
+    for chunk in id_chunks(posting_ids):
+        for row in conn.execute(stmt.where(posting_versions.c.posting_id.in_(chunk))):
+            stub = isinstance(row.meta_json, dict) and row.meta_json.get("pending_tailor")
+            (stubbed if stub else built).add(int(row.posting_id))
+    return stubbed - built
+
+
 # Audit-only kinds whose collisions are worth reporting as an UPPER BOUND. `exact_provider`
 # is deliberately absent: `postings` enforces UNIQUE(company_id, provider_posting_id), so its
 # collision count is 0 for every possible database state. Emitting that 0 beside four measured

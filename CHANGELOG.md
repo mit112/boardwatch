@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A job released from review gets its résumé.** A job held in Set aside has no PDF, and it kept none after it moved to the Apply list. A full run now
+  renders up to 40 of them, for the Apply list and for apply-by-hand, and the run report says how many were due, rendered and failed. A job with no
+  résumé is also no longer held because its ad changed.
 - **A years requirement the ad itself waives no longer rejects the job.** Read now: what the ad says a degree is worth ("a Master's degree may substitute for two years"), years "in lieu of a degree" for a person who
   has one, "the employer will also accept" before a second route, and "or equivalent evidence of exceptional ability". Such a job is shown as uncertain and never as cleared. A stock plan's "2 year look back", a "10+ year codebase"
   and "the first 3 years of their career in 3 rotations" are no years requirement at all.

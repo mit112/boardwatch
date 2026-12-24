@@ -1688,7 +1688,8 @@ def test_the_hub_rotation_advances_PER_RUN_and_is_never_a_fixed_constant(
 
     monkeypatch.setattr(runner_mod, "LANE_FACTORIES", {"linkedin": _factory})
     settings = _settings(tmp_path, lanes_enabled=("linkedin",))
-    first, second = insert_run(engine), insert_run(engine)
+    # `delivery`, as the pipeline makes its own: an upkeep run is no step of the rotation.
+    first, second = (insert_run(engine, kind="delivery") for _ in range(2))
     _run_lanes(engine, settings, first)
     _run_lanes(engine, settings, second)
 

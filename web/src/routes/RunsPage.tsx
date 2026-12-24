@@ -27,7 +27,7 @@ import { SourceYield } from "../components/SourceYield";
 import { StoreHygiene } from "../components/StoreHygiene";
 import { useSettled } from "../hooks/useSettled";
 import { runRow } from "../lib/runRow";
-import { keepsDetails, nightKind, runVerdict, usualFailed, type FunnelView, type TodoTarget, type VerdictKind } from "../lib/runVerdict";
+import { keepsDetails, newestNight, nightKind, runVerdict, usualFailed, type FunnelView, type TodoTarget, type VerdictKind } from "../lib/runVerdict";
 
 function RunsNotice({
   title,
@@ -155,7 +155,7 @@ export function RunsPage() {
       .then((response) => {
         if (!live) return;
         setRuns(response.runs);
-        setRunId(response.runs[0]?.id ?? null);
+        setRunId(newestNight(response.runs)?.id ?? null);
         setChoosing(true);
         setSkipped(null);
       })
@@ -226,7 +226,7 @@ export function RunsPage() {
       : runVerdict({
           run: selected,
           funnel: funnelView,
-          newest: runs?.[0]?.id === selected.id,
+          newest: newestNight(runs ?? [])?.id === selected.id,
           usual: usualFailed(selected, runs ?? []),
           now: new Date(),
         });
@@ -244,7 +244,7 @@ export function RunsPage() {
     setChoosing(true);
     setSkipped(null);
     setResult(null);
-    setRunId(runs?.[0]?.id ?? null);
+    setRunId(newestNight(runs ?? [])?.id ?? null);
     setAttempt((value) => value + 1);
   };
   const selectRun = useCallback((run: RunSummary) => {
