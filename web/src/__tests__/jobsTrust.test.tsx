@@ -292,6 +292,20 @@ describe("the session is what comes up", () => {
     expect(undecided()).toEqual(["B job", "C job", "D job"]);
   });
 
+  it("z on a change still being saved leaves the reader on the page they went to meanwhile", async () => {
+    const { server, id } = await skipWithBHeld();
+    await press("s");
+    await press("z");
+    act(() => {
+      window.location.hash = "#/applied";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    await pass(8_000);
+    expect([...server.decided.keys()]).toEqual([id("A job")]);
+    expect(window.location.hash).toBe("#/applied");
+    expect(screen.getByText("Undone. B job is back in your jobs")).toBeTruthy();
+  });
+
   it("Undo after Later brings that job back, and leaves the skip before it", async () => {
     const { server, byId } = await openOn(["A", "B", "C"].map((name) => queueRow({ title: `${name} job` })));
     await press("s");

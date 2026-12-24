@@ -219,6 +219,14 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
     };
   }, [push]);
 
+  /** False once the reader has gone to another page: an undo that lands then must not bring them back. */
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
   const now = useRef({ ask, mode });
   useEffect(() => {
     now.current = { ask, mode };
@@ -238,7 +246,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
         return pick({ ...asked, jobs: every.filter((entry) => here.has(entry.id)), decided }).some((entry) => entry.id === id);
       };
       // The lists were read again since, so this job is on its way back with the next read.
-      if (back === undefined) push({ message: `Undone. ${row.title} is back in your jobs` });
+      if (back === undefined || !onPage.current) push({ message: `Undone. ${row.title} is back in your jobs` });
       else if (holds(back)) {
         // Back where it was, and back on screen, as long as the reader is looking at one job.
         if (now.current.mode === "now") goTo(back.id);
