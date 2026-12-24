@@ -11,8 +11,9 @@ import pytest
 from sqlalchemy import insert
 from sqlalchemy.engine import Engine
 
+from boardwatch.core.near_duplicate import PostingEvidence
 from boardwatch.store.db import ensure_schema, get_engine
-from boardwatch.store.lane_twins import text_copies, title_words
+from boardwatch.store.lane_twins import proven_different, text_copies, title_words
 from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.tables import companies, jobs
 
@@ -63,17 +64,20 @@ def _add(
     body: str = BODY,
     title: str = "Software Engineer",
     locations: list[str] | None = None,
+    provider: str = "linkedin",
+    number: str | None = None,
 ) -> int:
+    """`provider` a registry name makes an employer's own board; `number` is the posting's own id."""
     with engine.begin() as conn:
         company = int(conn.execute(insert(companies).values(
-            name=name, provider="linkedin", slug=name.lower().replace(" ", "-"),
+            name=name, provider=provider, slug=name.lower().replace(" ", "-"),
             source="user", watched=False,
         )).inserted_primary_key[0])
         job = int(conn.execute(insert(jobs).values(created_at=NOW)).inserted_primary_key[0])
         return int(insert_posting(conn,
-            company_id=company, job_id=job, provider_posting_id=name,
+            company_id=company, job_id=job, provider_posting_id=number or name,
             title=title, normalized_title=title.lower(),
-            url=f"https://jobs.example.com/{company}",
+            url=f"https://jobs.example.com/{number or company}",
             locations_json=["Austin, TX"] if locations is None else locations,
             remote_policy="unknown", first_seen_at=NOW, last_seen_at=NOW, status="open",
             consecutive_missing=0, content_hash=f"hash-{name}", body_text=body,
@@ -189,3 +193,207 @@ def test_the_closest_text_comes_first_then_the_lower_id(engine: Engine) -> None:
 def test_a_posting_is_not_its_own_copy(engine: Engine) -> None:
     lane = _add(engine, "Acme")
     assert _copies(engine, lane, lane) == ()
+
+
+# T261: one ad as an employer's board writes it, and as an aggregator writes it in markdown.
+_PARTS = (
+    "About the role",
+    "We build the billing service that our customers use every day to pay their invoices on time",
+    "You join the {team} and ship changes to production every week with a senior mentor",
+    "What you need",
+    "A degree in computer science or a related field and {years} years of experience",
+    "Clear written communication and a habit of testing your own work before review",
+    "Experience with Python SQL and cloud services is helpful but it is not required",
+    "What we offer",
+    "The base salary range is {pay} with health cover a retirement plan and paid leave",
+)
+
+
+def _ad(*, team: str = "payments platform group", years: str = "2+",
+        pay: str = "$120,000 - $140,000", extra: str = "") -> str:
+    head, *rest = (part.format(team=team, years=years, pay=pay) for part in _PARTS)
+    return "\n".join([head, *rest, extra])
+
+
+def _marked(plain: str) -> str:
+    """The same words with the marks a markdown body carries."""
+    lines = plain.replace("-", "\\-").replace("+", "\\+").splitlines()
+    marks = ("## {}", "* {}", "- **{}**", "• {}")
+    return "\n".join(marks[i % len(marks)].format(line) for i, line in enumerate(lines))
+
+
+@pytest.mark.parametrize(
+    ("lane_name", "holder_name", "lane_at", "holder_at"),
+    [
+        ("HPE", "Hewlett Packard Enterprise | HPE", ["San Jose"], ["San Jose, CA"]),
+        ("Hewlett Packard Enterprise | HPE", "HPE", ["San Jose, CA"], ["San Jose"]),
+    ],
+)
+def test_markdown_marks_do_not_make_another_text(
+    engine: Engine, lane_name: str, holder_name: str, lane_at: list[str], holder_at: list[str]
+) -> None:
+    lane = _add(engine, lane_name, body=_marked(_ad()), locations=lane_at)
+    holder = _add(engine, holder_name, body=_ad(), locations=holder_at)
+    assert _copies(engine, lane, holder) == (holder,)
+
+
+def test_a_marked_copy_in_another_city_stays_a_second_job(engine: Engine) -> None:
+    lane = _add(engine, "Acme", body=_marked(_ad()), locations=["San Jose, CA"])
+    holder = _add(engine, "Bolt", body=_ad(), locations=["Austin, TX"])
+    assert _copies(engine, lane, holder) == ()
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"team": "fraud detection group"},
+        {"years": "6+"},
+        {"pay": "$170,000 - $195,000"},
+    ],
+    ids=["team", "years", "salary"],
+)
+def test_one_real_requirement_apart_is_two_jobs(engine: Engine, other: dict[str, str]) -> None:
+    lane = _add(engine, "Acme", body=_marked(_ad(**other)))
+    holder = _add(engine, "Acme Corp", body=_ad())
+    assert _copies(engine, lane, holder) == ()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("years", "6+"), ("pay", "$170,000 - $195,000")],
+)
+def test_a_long_marked_ad_with_another_bar_or_pay_is_two_jobs(
+    engine: Engine, field: str, value: str
+) -> None:
+    """Long enough that the text is over 90% the same: only the years or the pay can say."""
+    tail = _words(400)
+    lane = _add(engine, "Acme", body=_marked(_ad(extra=tail, **{field: value})))
+    holder = _add(engine, "Bolt", body=_ad(extra=tail))
+    assert _copies(engine, lane, holder) == ()
+
+
+def test_a_non_english_ad_matches_its_own_marked_copy(engine: Engine) -> None:
+    plain = " ".join(
+        f"Разработка платёжных сервисов и поддержка клиентов каждый день номер {i}"
+        for i in range(20)
+    )
+    lane = _add(engine, "Acme", body="## " + plain.replace("клиентов", "**клиентов**"))
+    holder = _add(engine, "Bolt", body=plain)
+    assert _copies(engine, lane, holder) == (holder,)
+
+
+def test_a_text_of_marks_only_is_a_copy_of_nothing(engine: Engine) -> None:
+    marks = " ".join(["**", "\\-", "#", "•"] * 40)
+    lane = _add(engine, "Acme", body=marks)
+    holder = _add(engine, "Bolt", body=marks)
+    assert _copies(engine, lane, holder) == ()
+
+
+# T261: two proofs that near-identical texts are two openings. Only a proof: silence joins.
+_LONG = _words(400)
+
+
+def _pair(
+    engine: Engine, lane_says: str, board_says: str, *, tag: str = "", **board: str
+) -> tuple[int, int]:
+    lane = _add(engine, f"Acme{tag}", body=f"{_LONG} {lane_says}", number=f"4471127458{tag}")
+    holder = _add(engine, f"Bolt{tag}", body=f"{_LONG} {board_says}", **board)
+    return lane, holder
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("a Master's degree", "a Bachelor's degree"),
+        ("a master\u2019s degree", "a bachelor\u2019s degree"),
+        ("B.S. in Computer Science", "M.S. in Computer Science"),
+        ("a BS/MS in Computer Science", "a PhD in Computer Science"),
+        ("a **Master\\'s** degree", "a Ph.D."),
+        ("a Doctorate", "Bachelors or Masters"),
+    ],
+)
+def test_degrees_with_none_shared_are_two_openings(engine: Engine, a: str, b: str) -> None:
+    lane, holder = _pair(engine, f"You have {a}.", f"You have {b}.")
+    assert _copies(engine, lane, holder) == ()
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("BS or MS in Computer Science", "MS in Computer Science"),
+        ("a Bachelor's or Master's degree", "a BS degree"),
+        ("a Master's degree", "a degree"),
+        ("work with MS Office daily", "a Bachelor's degree"),
+    ],
+    ids=["BS-or-MS", "either", "one-side-silent", "MS-Office"],
+)
+def test_a_shared_or_missing_degree_proves_nothing(engine: Engine, a: str, b: str) -> None:
+    lane, holder = _pair(engine, f"You have {a}.", f"You have {b}.")
+    assert _copies(engine, lane, holder) == (holder,)
+
+
+@pytest.mark.parametrize(
+    ("number", "copy"), [("10575843", False), ("10505107", True)], ids=["other-job", "this-job"]
+)
+def test_a_stated_job_number_against_the_boards_own(
+    engine: Engine, number: str, copy: bool
+) -> None:
+    lane, holder = _pair(engine, "Job ID: A10505107", "", provider="amazon", number=number)
+    assert _copies(engine, lane, holder) == (() if copy is False else (holder,))
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Requisition ID", "Req #", "Req ID:", "Job number", "Reference number",
+        "**Job Code** :", "Job Requisition \\#",
+    ],
+)
+def test_two_stated_numbers_with_none_shared_are_two_openings(engine: Engine, label: str) -> None:
+    lane, holder = _pair(engine, f"{label} R-266836", f"{label} R-266999")
+    assert _copies(engine, lane, holder) == ()
+
+
+@pytest.mark.parametrize(
+    ("lane_says", "board_says"),
+    [
+        ("Job ID: 266836", "Job ID: 266836"),
+        ("Job ID: 266836", ""),
+        ("", "Job ID: 266836"),
+        ("Job ID: 1234", "Job ID: 5678"),
+    ],
+    ids=["shared", "lane-only", "board-text-only-on-a-lane", "four-digits"],
+)
+def test_a_number_on_one_side_or_shared_proves_nothing(
+    engine: Engine, lane_says: str, board_says: str
+) -> None:
+    lane, holder = _pair(engine, lane_says, board_says)
+    assert _copies(engine, lane, holder) == (holder,)
+
+
+def test_a_lanes_own_number_alone_separates_nothing(engine: Engine) -> None:
+    lane, holder = _pair(engine, "", "", provider="amazon", number="10575843")
+    assert _copies(engine, lane, holder) == (holder,)
+    other_lane, other = _pair(engine, "Job ID: 266836", "", tag="2", number="999999999")
+    assert _copies(engine, other_lane, other) == (other,)
+
+
+@pytest.mark.parametrize(
+    "own", ["7a8f3e6c-d576-41af-a81e-123456789012", "pst_d6f0a2f38c48f77498837dc3"]
+)
+def test_an_opaque_board_id_is_no_job_number(engine: Engine, own: str) -> None:
+    lane, holder = _pair(engine, "Job ID: 266836", "", provider="ashby", number=own)
+    assert _copies(engine, lane, holder) == (holder,)
+
+
+def test_one_text_under_two_ids_of_an_employers_board_is_one_job() -> None:
+    """D-757, held by the rule itself: a posting on a board always has an id, so two always differ.
+    A lane copy that states another number is still another opening."""
+    def posting(board_id: str | None, body: str = _LONG) -> PostingEvidence:
+        return PostingEvidence(
+            posting_id=1, url=None, body_text=body, salary_min=None, salary_max=None,
+            salary_currency=None, salary_period=None, board_id=board_id,
+        )
+
+    assert not proven_different(posting("10530257"), posting("10567489"))
+    assert proven_different(posting(None, f"{_LONG} Job ID: 10530257"), posting("10567489"))

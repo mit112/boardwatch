@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sqlalchemy import Connection, Select, select
@@ -19,7 +19,7 @@ from boardwatch.core.near_duplicate import (
 )
 from boardwatch.core.normalize import normalize_company, normalize_title
 from boardwatch.core.posting_identity import normalized_locations
-from boardwatch.core.text_overlap import body_overlap, shingle_overlap, shingles
+from boardwatch.core.text_overlap import Shingles, body_overlap, shingle_overlap, shingles
 from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.same_place import may_be_same_place
 from boardwatch.store.identity_queries import load_near_duplicate_evidence
@@ -46,6 +46,7 @@ _AUDIENCE = frozenset(
     "remote hybrid onsite".split()
 )
 _YEAR = re.compile(r"20\d\d")
+_WORD = re.compile(r"[^\W_]+")
 
 
 def title_words(title: str) -> frozenset[str]:
@@ -58,14 +59,74 @@ def title_words(title: str) -> frozenset[str]:
     )
 
 
+# The degree levels a body names. The short forms are upper case, and "BS" or "MS" counts only where
+# the words beside it say degree: "MS Office" and "Jackson, MS" are not one.
+_SHORT = (
+    r"(?=\s*(?:/|,\s*(?:MS|PhD|Ph\.D|or\b)|(?:or|and|in|degree|level|required|preferred)\b|\+|\)))"
+)
+_DEGREES = (
+    re.compile(rf"(?i:\bbachelor)|\bB\.\s?(?:S|A|E|Sc|Tech)\b|\b(?:BS|BSc|BSCS|BTech)\b{_SHORT}"),
+    re.compile(
+        r"(?i:\bmaster(?:['\u2019]s|s['\u2019]?)\b"
+        r"|\bmaster(?:\s?s)?\s+(?:degree|of\s+(?:science|engineering)|in)\b)"
+        rf"|\bM\.\s?(?:S|Sc|Eng)\b|\b(?:MS|MSc|MSCS|MEng|MBA)\b{_SHORT}"
+    ),
+    re.compile(r"(?i:\bph\.?\s?d\b|\bdoctora(?:te|l)\b)"),
+)
+# A job number an ad states: a label, then a value of five digits or more.
+_STATED_NUMBER = re.compile(
+    r"(?i)\b(?:job|requisition|req|reference|ref|posting|position|vacancy)\b\.?[ \t]*"
+    r"(?:(?:requisition|req)\b[ \t]*)?(?:id\b|number\b|no\.|code\b|#)?"
+    r"[ \t:#.]*(?:[a-z]{1,4}[-_]?)?(\d+(?:-\d+)*)"
+)
+# An id that only looks like it holds a number.
+_OPAQUE_ID = re.compile(r"(?i)pst_[0-9a-f]+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_OWN_NUMBER = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{0,4}(\d{5,})(?![A-Za-z0-9])")
+
+
+def _degrees(body: str) -> frozenset[int]:
+    return frozenset(level for level, names in enumerate(_DEGREES) if names.search(body))
+
+
+def _digits(value: str) -> str:
+    return value.replace("-", "").lstrip("0")
+
+
+def _job_numbers(evidence: PostingEvidence, body: str) -> frozenset[str]:
+    """The numbers the text states, and on an employer's board the posting's own."""
+    found = {_digits(v) for v in _STATED_NUMBER.findall(body) if len(v.replace("-", "")) >= 5}
+    if evidence.board_id is not None:
+        own = _OPAQUE_ID.sub(" ", f"{evidence.board_id} {evidence.url or ''}")
+        found |= {_digits(v) for v in _OWN_NUMBER.findall(own)}
+    return frozenset(found)
+
+
+def _unmarked(body: str) -> str:
+    return _unescaped(body).replace("*", "")
+
+
+def _none_shared(ours: frozenset[Any], theirs: frozenset[Any]) -> bool:
+    return bool(ours and theirs) and ours.isdisjoint(theirs)
+
+
 def proven_different(a: PostingEvidence, b: PostingEvidence) -> bool:
     """Whether two copies in one `cross_host` group are provably two openings: pay ranges whose low
-    AND high ends both differ, or years bars with nothing in common.
+    AND high ends both differ, or years bars, degrees or job numbers with nothing in common (each
+    stated on both sides: silence proves nothing).
 
     Measured on the labeled held pairs of 2026-12-11 in the queue: pay separated 28 different jobs
-    and 2 copies of one job, years 2 and 0. Two requisition numbers are not proof: on the same
-    pairs they would have released 15 copies for 7 different jobs, and identical text under two
-    requisition ids is one job (D-757)."""
+    and 2 copies of one job, years 2 and 0. The requisition ids in two LINKS are not proof: on the
+    same pairs they would have released 15 copies for 7 different jobs (D-757). A number an ad
+    STATES against another side that states one, or against the employer's own posting, is."""
+    first, second = _unmarked(a.body_text), _unmarked(b.body_text)
+    if _none_shared(_degrees(first), _degrees(second)):
+        return True
+    # Two postings of employers' own boards always carry two ids, and one text under two of them is
+    # one job (D-757), so their numbers are not compared.
+    if (a.board_id is None or b.board_id is None) and _none_shared(
+        _job_numbers(a, first), _job_numbers(b, second)
+    ):
+        return True
     left, right = body_pay_figures(a.body_text), body_pay_figures(b.body_text)
     if left and right and _apart(min(left), min(right)) and _apart(max(left), max(right)):
         return True
@@ -172,6 +233,16 @@ def _titled(conn: Connection, posting_ids: Iterable[int]) -> list[_Titled]:
     return found
 
 
+def _unescaped(body: str) -> str:
+    """The body with no markdown escapes."""
+    return body.replace("\\", "")
+
+
+def _word_runs(body: str) -> Shingles:
+    """Five-word runs of the words alone, so the marks of a markdown body change nothing."""
+    return shingles(" ".join(_WORD.findall(_unescaped(body).lower())))
+
+
 def text_copies(
     conn: Connection, lanes: Iterable[int], holders: Iterable[int]
 ) -> dict[int, tuple[int, ...]]:
@@ -201,7 +272,12 @@ def text_copies(
         )
     }
     evidence = evidence_for(conn, pairs)
-    runs = {posting_id: shingles(e.body_text) for posting_id, e in evidence.items()}
+    runs = {posting_id: _word_runs(e.body_text) for posting_id, e in evidence.items()}
+    # `proven_different` reads years and pay in the text, and "2\\+ years" hides a years bar.
+    evidence = {
+        posting_id: replace(e, body_text=_unescaped(e.body_text))
+        for posting_id, e in evidence.items()
+    }
     out: dict[int, tuple[int, ...]] = {}
     for lane_id, near in pairs.items():
         if len(runs[lane_id]) < MIN_RUNS:

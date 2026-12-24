@@ -23,7 +23,12 @@ from boardwatch.rank.location_data import (
     US_MARKERS,
     US_STATE_NAMES,
 )
-from boardwatch.rank.location_gate import _alternation, classify_location, resolve_countries
+from boardwatch.rank.location_gate import (
+    _alternation,
+    classify_location,
+    location_target,
+    resolve_countries,
+)
 
 
 def _c(*locations: str) -> str:
@@ -583,3 +588,29 @@ class TestLabelledLocationStrings:
     )
     def test_a_string_that_settles_nothing_stays_unread(self, loc: str) -> None:
         assert _c(loc) == "unknown"
+
+
+class TestUkPostcodeAndCochrane:
+    """T253."""
+
+    @pytest.mark.parametrize(
+        "loc",
+        [
+            "Wimborne, GBR, BH21 2BJ",
+            "Slough, GBR, SL14DX",
+            "Cambridge, GBR, CB25 9PB",
+            "Cochrane",
+        ],
+    )
+    def test_a_foreign_office_is_out_of_target(self, loc: str) -> None:
+        assert location_target(["USA"]).classify([loc]) == "out_of_target"
+
+    def test_a_digits_postcode_reads_as_before(self) -> None:
+        assert location_target(["USA"]).classify(["Vantaa, FIN, 01740"]) == "out_of_target"
+
+    @pytest.mark.parametrize(
+        "loc",
+        ["Cochrane, WI", "1041 Cochrane Rd, Morgan Hill, California, United States"],
+    )
+    def test_a_us_state_keeps_cochrane(self, loc: str) -> None:
+        assert location_target(["USA"]).classify([loc]) == "in_target"

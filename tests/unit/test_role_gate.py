@@ -1169,3 +1169,22 @@ class TestT441JobNouns:
     @pytest.mark.parametrize("title", NOT_VETOED_BY_A_JOB_NOUN)
     def test_a_technical_word_or_a_bare_noun_is_not_vetoed(self, title: str) -> None:
         assert role_verdict(title)[0] != "out_of_field"
+
+
+@pytest.mark.parametrize(("title", "role"), [
+    # T254: network work is not software, unless the title says so.
+    ("Network Engineer", "uncertain"),
+    ("Network Engineer I", "uncertain"),
+    ("Network Software Engineer", "in_field"),
+    ("Network Automation Engineer", "in_field"),
+    ("Cloud Network Platform Engineer", "in_field"),
+    # T266: two spellings of words the gate already knew.
+    ("Systems/Software Eng - Graduates", "in_field"),
+    ("Cloud/Dev-Ops Engineer", "in_field"),
+    ("Dev Ops Engineer", "in_field"),
+    ("DevOps Engineer", "in_field"),
+    # Left as they were: about one in six is software, so the phrase is not ruled out.
+    ("Application Engineer I", "in_field"),
+])
+def test_network_work_is_unread_and_two_spellings_are_read(title: str, role: str) -> None:
+    assert role_verdict(title)[0] == role
