@@ -307,10 +307,12 @@ describe("a run that has no stored funnel", () => {
     render(<RunsPage />);
 
     // Up to twelve answers have to arrive first, so a busy machine gets longer than the default second.
-    await screen.findByText(/^No details are stored for run /, {}, { timeout: 5000 });
+    await screen.findByText(/^No details are stored for run /, {}, { timeout: 10_000 });
     // A bounded look-back: a store with none costs a handful of fast 404s, not forty.
     expect(vi.mocked(getFunnel).mock.calls.length).toBeLessThanOrEqual(12);
-  });
+    // T500: 0.9 s on an idle Mac, 5.2 s in a gate beside a game, so the default 5 s limit cut it
+    // off. 20 s leaves the 10 s wait above room to fail first, with its own message.
+  }, 20_000);
 });
 
 describe("a run list that cannot be loaded", () => {

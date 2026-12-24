@@ -9,6 +9,7 @@ import socket
 import sqlite3
 import sys
 import threading
+import warnings
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
@@ -83,18 +84,24 @@ def _operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Source:
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     data, config, queue = tmp_path / "live-data", tmp_path / "live-config", tmp_path / "live-queue"
     monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(config))
-    _ready(data)
-    # The layout this harness is for: `config.toml` names the live store.
-    toml = config / "config.toml"
-    toml.write_text(f'data_dir = "{data}"\n' + (toml.read_text() if toml.exists() else ""))
-    queue.mkdir()
-    get_engine(data).dispose()
-    # The seeding CLI calls leave engines whose pooled connections close only when the cyclic
-    # collector reaches them, and closing a WAL store's last connection deletes its `-wal` and
-    # `-shm`. Left to chance, that lands inside the test and reads as a write to the source.
-    gc.collect()
+    # The seeding CLI calls leave engines whose pooled connections close only when the collector
+    # reaches them, and closing a WAL store's last connection deletes its `-wal` and `-shm`.
+    # Recorded, the `ResourceWarning` of an unclosed connection keeps a reference to it, so under
+    # coverage two of them survived `gc.collect()` and held the source's `-shm` mapped through the
+    # whole test (T500: a loaded gate then saw its mtime move). Ignored, they die here.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ResourceWarning)
+        _ready(data)
+        # The layout this harness is for: `config.toml` names the live store.
+        toml = config / "config.toml"
+        toml.write_text(f'data_dir = "{data}"\n' + (toml.read_text() if toml.exists() else ""))
+        queue.mkdir()
+        get_engine(data).dispose()
+        gc.collect()
     with closing(sqlite3.connect(data / "boardwatch.db")) as db:
         db.execute("pragma wal_checkpoint(TRUNCATE)")
+    held = sorted(p.name for p in data.glob("boardwatch.db-*"))
+    assert held == [], f"the source is not quiet, a seeding connection is still open: {held}"
     return Source(data, config, queue)
 
 
