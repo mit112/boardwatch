@@ -132,8 +132,10 @@ _ISO3_PAREN_RE = re.compile(r"\(([A-Z]{3})\)\s*$")
 # "San Francisco,CRI"). Uppercase-only is what keeps the English words "Can", "Per" and "Ind"
 # from ever reading as Canada, Peru and India. Checked against `NON_US_ISO3_SUFFIX`, a curated
 # inclusion list, because a US location can also end in an uppercase code ("Remote, EST").
-# A postal code may follow it ("Vantaa, FIN, 01740").
-_ISO3_SUFFIX_RE = re.compile(r",\s*([A-Z]{3})\s*(?:,\s*[\d\s-]+)?$")
+# A postal code may follow it ("Vantaa, FIN, 01740"), and after GBR a UK one ("GBR, BH21 2BJ").
+_ISO3_SUFFIX_RE = re.compile(
+    r",\s*([A-Z]{3})\s*(?:,\s*[\d\s-]+|(?<=GBR),\s*[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})?$"
+)
 # A pack's subdivision code where a provider writes it without the comma: before the city
 # ("OH - Lima", "WI-Sun Prairie") or after it ("Olathe KS", "ARP Manchester MI").
 _CODE_FIRST_RE = re.compile(r"^([A-Z]{2})\s?-\s?(?=[A-Z][a-z])")

@@ -66,6 +66,8 @@ class PostingEvidence:
     salary_max: Decimal | None
     salary_currency: str | None
     salary_period: str | None
+    # The posting's own id, on an employer's own board only: an aggregator's id is no job number.
+    board_id: str | None = None
 
 
 # --- requisition_slug -----------------------------------------------------------------

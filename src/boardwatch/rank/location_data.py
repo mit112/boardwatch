@@ -72,10 +72,11 @@ from dataclasses import dataclass
 # 3: US_STATE_NAME_TO_ABBREV added and the two state sets derived from it. The classifier's
 # own tokens are unchanged — the map exists so `core.normalize.canonical_location` can fold
 # "Austin, Texas" and "Austin, TX" to one identity component.
+# 10 (T253): cochrane (Alberta) added to CAN.
 # 9 (T424): every open location string was labelled. Countries with no name here ("Viet Nam",
 # "Kuwait", "Maldives"), cities seen bare in three or more open postings, and the US names a
 # foreign token used to claim ("New London", "South Jordan").
-LOCATION_DATA_VERSION = 9
+LOCATION_DATA_VERSION = 10
 
 # The one source of truth for US states: both sets below are DERIVED from it, so adding a
 # state is one edit, not three that can disagree. Values are USPS abbreviations, which is
@@ -372,9 +373,9 @@ CITIES_BY_ISO3: dict[str, frozenset[str]] = dict(
         "sao paulo", "sorocaba", "são josé dos campos", "são paulo", "varginha",
     }),
     CAN=frozenset({
-        "brossard", "calgary", "edmonton", "gatineau", "kelowna", "kitchener", "longueuil",
-        "mississauga", "montreal", "ottawa", "quebec city", "saguenay", "saskatoon", "toronto",
-        "vancouver", "winnipeg",
+        "brossard", "calgary", "cochrane", "edmonton", "gatineau", "kelowna", "kitchener",
+        "longueuil", "mississauga", "montreal", "ottawa", "quebec city", "saguenay", "saskatoon",
+        "toronto", "vancouver", "winnipeg",
     }),
     CHE=frozenset({
         "basel", "furttal", "geneva", "kaiseraugst", "lausanne", "st. gallen", "zurich", "zürich",

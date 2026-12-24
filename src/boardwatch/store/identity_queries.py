@@ -20,6 +20,7 @@ from boardwatch.core.identity_kinds import (
 from boardwatch.core.ledger import is_live
 from boardwatch.core.near_duplicate import PostingEvidence
 from boardwatch.core.posting_identity import IdentityInputs, PostingIdentity
+from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.posting_blobs import posting_body
 from boardwatch.store.queries import open_as_filter
@@ -510,7 +511,9 @@ def load_near_duplicate_evidence(
         postings.c.salary_max,
         postings.c.salary_currency,
         postings.c.salary_period,
-    )
+        postings.c.provider_posting_id,
+        companies.c.provider,
+    ).join(companies, companies.c.id == postings.c.company_id)
     rows: list[Row[Any]] = []
     for chunk in id_chunks(list(dict.fromkeys(posting_ids))):
         rows.extend(conn.execute(stmt.where(postings.c.id.in_(chunk))).all())
@@ -523,6 +526,7 @@ def load_near_duplicate_evidence(
             salary_max=r[4],
             salary_currency=None if r[5] is None else str(r[5]),
             salary_period=None if r[6] is None else str(r[6]),
+            board_id=str(r[7]) if str(r[8]) in PROVIDER_NAMES else None,
         )
         for r in rows
     )

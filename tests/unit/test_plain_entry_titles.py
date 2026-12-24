@@ -290,7 +290,7 @@ LLM_GRADUATE = "Large Language Model Inference System Engineer Graduate (Applied
 
 
 @pytest.mark.parametrize("title", [
-    LLM_GRADUATE, "Systems/Software Eng - Graduates", "Junior AI Enigneer",
+    LLM_GRADUATE, "Junior AI Enigneer",
     "Junior Business Systems & Automation Developer", "Entry Level QA/Test Developer",
 ])
 def test_an_unread_new_grad_software_title_is_found(title: str, tier: FieldTier) -> None:
@@ -304,6 +304,7 @@ def test_an_unread_new_grad_software_title_is_found(title: str, tier: FieldTier)
     ("Campus Security, Software Building", "uncertain", "software"),  # no plain marker
     ("Engineer I - AI Platform", "uncertain", "software"),          # a rung
     ("Junior Software Developer", "in_field", "software"),          # already read
+    ("Systems/Software Eng - Graduates", "in_field", "software"),   # already read (T266)
     ("AI Workflow Specialist Graduate", "out_of_field", "software"),
     (LLM_GRADUATE, "uncertain", "nursing"),
     (LLM_GRADUATE, "uncertain", None),

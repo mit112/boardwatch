@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **One ad written with and without markdown marks is one job (T261).** An aggregator's copy carries `**` and `\-` where the employer's page has
+  none, and the two were counted as different texts. The copy rule now compares the words alone, and reads the years and pay of a marked text too.
+  Two ads that ask for different degrees, or give different job numbers, are two jobs, however alike their text.
+- **Three job titles are read better (T254, T266).** "Network Engineer" no longer counts as software work by itself. "Software Eng" and "Dev-Ops" now do.
+- **More foreign locations are read (T253).** A British postcode after `GBR` no longer hides the country, and Cochrane is read as a town in Canada
+  unless a US state follows it.
 - **A run fills its slate (T511).** The run ranks a fixed number of leads and then loses some to dead links, to copies and to the judge, and nothing
   took their places. It now asks about the jobs that already cleared the judge and wait below the cutoff, in rank order, until the places are full or none is
   left. A dead one is dropped, and one that does not answer keeps waiting. No judge call is spent, the night's Indeed requests stay the same, and a job over its
