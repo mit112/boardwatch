@@ -173,8 +173,8 @@ jobs:
   # when macOS never starts fails that night's run, and `nightly-watch` names the jobs.
   #
   # The Intel label, because GitHub has machines for it: on the nights of 2026-12-23 and 12-24 no
-  # `macos-latest` job started at all, while this one started in seconds (T513). Apple silicon is
-  # what `make check` runs on before every merge, so the two cover both kinds of Mac.
+  # `macos-latest` job started at all, and asked for on 12-24 this label had one in seconds (D-812).
+  # Apple silicon is what `make check` runs on before every merge, so both kinds of Mac are covered.
   test-macos:
     name: test (${{ matrix.python }}, macos-15-intel)
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
