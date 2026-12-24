@@ -1,6 +1,6 @@
 """A years bar the posting states that is not THIS person's bar (T474, T483).
 
-Three shapes, all structural, and all read only for a bar that would otherwise reject:
+All structural, and all read only for a bar that would otherwise reject:
 
   a second route   "Bachelor's degree and 3 years of experience; or Master's degree and 1 year".
                    The routes are joined by an explicit OR, on one line or across lines, and each
@@ -17,9 +17,16 @@ Three shapes, all structural, and all read only for a bar that would otherwise r
                    experience". It must follow the bar, by an OR or as its own clause; one that
                    follows the degree line belongs to the degree.
 
+  a priced credit  "a Master's degree may substitute for two years": the ad's own number, for a
+                   degree above the one the bar starts from.
+  a replaced degree  "or 2 years of experience in lieu of a degree": the route of a person who
+                   does not have that degree.
+  an ability route  "..., or standout evidence of exceptional ability" after the bar, on its line.
+
 Every answer is `unknown`, never `met`: a route's degree field and skill are not compared here.
 The words that name a degree, a level label and a combination are the catalog's (`route_degrees`,
-`ladder_label`, `combination_escape`); this module holds only the structure.
+`route_link`, `ladder_label`, `combination_escape` and the rest); this module holds only the
+structure.
 """
 
 from __future__ import annotations
@@ -28,6 +35,7 @@ import re
 from bisect import bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 
 from boardwatch.eligibility.detect import (
     _COUNT_WORDS,
@@ -71,6 +79,27 @@ _WISH = re.compile(
     re.IGNORECASE,
 )
 _PAY = re.compile(r"[$€£]")
+# Where the statement before a credit's verb, or after a bar, stops.
+_STATEMENT_END = re.compile(r"[;\n•‣●]|(?<=[a-z)]{2})[.!?]\s")
+_ADDED = re.compile(r"\s+(?:additional|more)(?!\w)", re.IGNORECASE)
+_NEGATED = re.compile(r"(?<!\w)(?:not|no|cannot|never|in\s+lieu\s+of|without)(?!\w)", re.IGNORECASE)
+_EXPERIENCE = re.compile(r"(?<!\w)experience(?!\w)", re.IGNORECASE)
+# Between the words that replace a degree and the count they introduce.
+_INTRODUCES = re.compile(
+    r"[\s,:]*(?:(?:an?\s+)?(?:combined\s+)?(?:minimum(?:\s+of)?|at\s+least)\s*)?", re.IGNORECASE
+)
+# Between a count and the words that say it replaces a degree: one clause. A wrapped line, which
+# goes on in lower case, does not end it; any other line break, a bullet or a sentence does.
+_SAME_CLAUSE = re.compile(r"(?:(?!\n(?![ \t]*[a-z]))[^.;•‣●]){0,200}")
+# The one OR that joins no alternative: the last of a comma list of fields.
+_SERIAL_OR = re.compile(r",[^,.;]{1,40},\s*or(?!\w)")
+_OR = re.compile(r"(?<!\w)or(?!\w)")
+# Words BEFORE a count introduce it only when they open their own statement, or a comma or colon
+# follows them: a run-on list closes one item on them and opens the next with its count.
+_OPENS = re.compile(r"(?:\A|[;:.,\n•‣●(]|(?<!\w)or)\s*\Z", re.IGNORECASE)
+# "3 years, or in lieu of a degree, 7 years": the words open what follows, not the count before.
+_TURNS_AWAY = re.compile(r"(?:(?<!\w)(?:or|and)|[,:(])\W*\Z", re.IGNORECASE)
+_ANOTHER = re.compile(r"(?<!\w)(?:additional|another|degree|bachelor|master)", re.IGNORECASE)
 # A bar for everyone, wherever it stands: the last rung does not own it.
 _EVERYONE = re.compile(
     r"(?<!\w)(?:(?:all|every|each|any|both)\s+(?:applicants?|candidates?|levels?|positions?)"
@@ -207,15 +236,37 @@ def combination(
     return None
 
 
+def _as_or(link: re.Match[str]) -> str:
+    """An OR of the link's own length, so every offset stays."""
+    return "or".ljust(len(link.group()))
+
+
+# A posting is asked about once for each bar it misses, so its whole-body scans are kept for the
+# next bar.
+@lru_cache(maxsize=1)
+def _linked_by_or(link: re.Pattern[str], text: str) -> str:
+    return link.sub(_as_or, text)
+
+
+@lru_cache(maxsize=1)
+def _verbs(verb: re.Pattern[str], text: str) -> tuple[tuple[int, int], ...]:
+    return tuple(found.span() for found in verb.finditer(text))
+
+
 def second_route(
     text: str,
     units: list[tuple[int, str]],
     span: tuple[int, int],
     degrees: Mapping[int, re.Pattern[str]],
     total_years: int,
+    link: re.Pattern[str] | None,
 ) -> tuple[int, str] | None:
     """The cheapest OTHER route beside the bar at `span` whose duration `total_years` meets, as
-    (the degree rank it asks for, its text), or None. The caller compares the degree."""
+    (the degree rank it asks for, its text), or None. The caller compares the degree. `link` is
+    other wording that joins two routes as an OR does."""
+    if link is not None and (linked := _linked_by_or(link, text)) != text:
+        text = linked
+        units = [(offset, link.sub(_as_or, unit)) for offset, unit in units]
     first, last = _linked(text, units, span, degrees)
     base = units[first][0]
     group = text[base : units[last][0] + len(units[last][1])]
@@ -247,6 +298,135 @@ def second_route(
         and total_years >= route.years
     ]
     return min(met, default=None)
+
+
+def priced_credit(
+    text: str,
+    units: list[tuple[int, str]],
+    span: tuple[int, int],
+    verb: re.Pattern[str],
+    each_higher: re.Pattern[str],
+    degrees: Mapping[int, re.Pattern[str]],
+    attained: int | None,
+) -> tuple[float, str] | None:
+    """The most years a degree the profile holds is stated to be worth beside the bar at `span`,
+    as (years, the ad's sentence), or None. With no degree in the profile (`attained` None) every
+    stated credit counts, so the caller can name the missing field.
+
+    The credit counts only for a degree ABOVE the lowest one the bar's own statement names, or,
+    when that names none, the lowest one the posting names outside its credits. "Each higher-level
+    degree" counts once for each degree above that one, which is a bachelor's when none is named.
+    """
+    credits: list[tuple[int, int, int | None, float]] = []
+    for at, to in _verbs(verb, text):
+        start = max((m.end() for m in _STATEMENT_END.finditer(text, 0, at)), default=0)
+        duration = _DURATION.match(_ADDED.sub("", text[to : to + 40]))
+        if duration is None or duration["count"] is None:
+            continue
+        before = text[start:at]
+        each = each_higher.search(before)
+        named = [(m.end(), rank) for rank, rx in degrees.items() for m in rx.finditer(before)]
+        # The degree is what the verb is about: "experience" between them is the subject instead.
+        if each is None and (not named or _EXPERIENCE.search(before, max(named)[0])):
+            continue
+        if _NEGATED.search(before):
+            continue
+        years = _durations(duration.group())[0][1]
+        credited = None if each else min(rank for _, rank in named)
+        credits.append((start, to + duration.end(), credited, years))
+    if not credits:
+        return None
+    first, last = _linked(text, units, span, degrees)
+    low, high = units[first][0], units[last][0] + len(units[last][1])
+    outside = list(text)
+    for start, end, _, _ in credits:
+        outside[start:end] = " " * len(outside[start:end])
+    rest = "".join(outside)
+    base = next(
+        (
+            min(ranks)
+            for scope in (rest[low:high], rest)
+            if (ranks := [rank for rank, rx in degrees.items() if rx.search(scope)])
+        ),
+        None,
+    )
+    held = max(degrees) if attained is None else attained
+    worth: list[tuple[float, str]] = []
+    for start, end, rank, years in credits:
+        if rank is None:
+            floor = base if base is not None else sorted(degrees)[2]
+            times = sum(floor < step <= held for step in degrees)
+        else:
+            times = int((base is None or rank > base) and rank <= held)
+        if times:
+            worth.append((times * years, " ".join(text[start:end].split())))
+    return max(worth, default=None)
+
+
+def replaced_degree(
+    text: str,
+    units: list[tuple[int, str]],
+    span: tuple[int, int],
+    replaces: re.Pattern[str],
+    degrees: Mapping[int, re.Pattern[str]],
+    ordinary: int,
+) -> tuple[int, str] | None:
+    """The degree the bar at `span` stands in for, as (its rank, the words), or None. The words
+    name it; else the bar's statement does; else it is `ordinary`.
+
+    The words speak of ONE count. When they open a line or a sentence, or a comma or colon after
+    them introduces a count, it is the count after them and never one before. A count before them
+    is theirs only with no other duration, no "or" and no line or sentence break in between."""
+    count = _DURATION.search(text, span[0], span[1])
+    ends = count.end() if count else span[1]
+    for found in replaces.finditer(text, max(0, span[0] - 120), span[1] + 260):
+        if found.end() <= span[0]:
+            between = _INTRODUCES.fullmatch(text, found.end(), span[0])
+            opens = _OPENS.search(text, max(0, found.start() - 20), found.start())
+            if between is None or not (opens or re.match(r"\s*[,:]", between.group())):
+                continue
+        else:
+            gap = text[ends : max(ends, found.start())]
+            if (
+                found.start() < ends
+                or _SAME_CLAUSE.fullmatch(gap) is None
+                or _OR.search(_SERIAL_OR.sub(",", gap))
+                or _ANOTHER.search(gap)
+                or _TURNS_AWAY.search(gap)
+                or _durations(gap)
+                or _points_on(text, found)
+            ):
+                continue
+        named = [rank for rank, rx in degrees.items() if rx.search(found.group())]
+        if not named:
+            first, last = _linked(text, units, span, degrees)
+            statement = text[units[first][0] : units[last][0] + len(units[last][1])]
+            # A school-leaving certificate is no degree.
+            named = [r for r, rx in degrees.items() if r > min(degrees) and rx.search(statement)]
+        quote = text[min(span[0], found.start()) : max(span[1], found.end())]
+        return min(named, default=ordinary), " ".join(quote.split())
+    return None
+
+
+def _points_on(text: str, found: re.Match[str]) -> bool:
+    """Whether a comma or colon after the words at `found` introduces a count: then that one is
+    theirs. (A line or sentence they open is kept from the count before by `_SAME_CLAUSE`.)"""
+    follows = re.compile(r"\s*[,:]").match(text, found.end())
+    if follows is None:
+        return False
+    head = _INTRODUCES.match(text, follows.end())
+    assert head is not None  # every part of it is optional
+    return _DURATION.match(text, head.end()) is not None
+
+
+def ability_route(text: str, span: tuple[int, int], phrase: re.Pattern[str]) -> str | None:
+    """The words after the bar at `span`, on its line and in its clause, that offer ability instead
+    of the years, or None."""
+    stop = _STATEMENT_END.search(text, span[1])
+    found = phrase.search(text, span[1], stop.start() if stop else len(text))
+    if found is None or _durations(text[span[1] : found.start()]):
+        return None
+    return " ".join(found.group().split())
 
 
 def _rung(name: str) -> int | None:

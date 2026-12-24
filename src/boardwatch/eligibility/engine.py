@@ -29,7 +29,14 @@ from boardwatch.eligibility.catalog import FamilySpec, RulesCatalog
 from boardwatch.eligibility.detect import Detection, detect, jd_locator, split_units
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.eligibility.hashing import InputIdentity, verify_identity
-from boardwatch.eligibility.other_paths import combination, higher_rung, second_route
+from boardwatch.eligibility.other_paths import (
+    ability_route,
+    combination,
+    higher_rung,
+    priced_credit,
+    replaced_degree,
+    second_route,
+)
 from boardwatch.eligibility.resolve import (
     MET,
     POSTING_LOCATION,
@@ -207,13 +214,20 @@ def _other_path(
     facts: Facts,
     ranks: dict[str, int],
 ) -> str | None:
-    """Why a years bar the profile misses may not be ITS bar (T474, T483), or None: another route
-    of the same alternative that it meets, a credit whose worth it states, an accepted combination
-    of education and experience its degree completes, or a higher rung of the level ladder."""
+    """Why a years bar the profile misses may not be ITS bar (T474, T483, T490), or None: another
+    route of the same alternative that it meets, a count that is itself a credit's worth, an
+    accepted combination of education and experience its degree completes, a credit the posting
+    prices, a degree these years stand in for, ability offered instead, or a higher rung of the
+    level ladder."""
     degrees = {ranks[choice]: rx for choice, rx in family.route_degrees.items()}
     if degrees and facts.total_years_experience is not None:
         route = second_route(
-            body_text, units, detection.span, degrees, facts.total_years_experience
+            body_text,
+            units,
+            detection.span,
+            degrees,
+            facts.total_years_experience,
+            family.route_link,
         )
         if route is not None:
             attained = ranks.get(facts.highest_degree or "")
@@ -248,6 +262,41 @@ def _other_path(
                     f"the posting accepts a combination, and the profile's degree counts as "
                     f"{credit} years of it: {accepted[1]}"
                 )
+    if family.credit_worth_verb is not None and facts.total_years_experience is not None:
+        assert family.each_higher_degree is not None  # the catalog declares them together
+        attained = ranks.get(facts.highest_degree or "")
+        priced = priced_credit(
+            body_text,
+            units,
+            detection.span,
+            family.credit_worth_verb,
+            family.each_higher_degree,
+            degrees,
+            attained,
+        )
+        if priced and facts.total_years_experience + priced[0] >= need_in_years(detection):
+            if attained is None:
+                return "missing_profile_field:highest_degree"
+            return f"the posting states what the profile's degree is worth: {priced[1]}"
+    if family.degree_replaced is not None:
+        replaced = replaced_degree(
+            body_text,
+            units,
+            detection.span,
+            family.degree_replaced,
+            degrees,
+            ranks["bachelor"],
+        )
+        if replaced is not None:
+            attained = ranks.get(facts.highest_degree or "")
+            if attained is None:
+                return "missing_profile_field:highest_degree"
+            if attained >= replaced[0]:
+                return f"the count replaces a degree the profile holds: {replaced[1]}"
+    if family.ability_route is not None:
+        offered = ability_route(body_text, detection.span, family.ability_route)
+        if offered is not None:
+            return f"the posting offers another route: {offered}"
     if family.ladder_label is not None:
         rung = higher_rung(body_text, units, detection.span, family.ladder_label, degrees)
         if rung is not None:

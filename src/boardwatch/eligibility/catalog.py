@@ -221,7 +221,15 @@ class FamilySpec:
     combination_years: Mapping[str, int] = field(default_factory=dict)
     # T483. What stands straight before a count that is a credit's worth and no bar.
     credit_before_count: re.Pattern[str] | None = None
-
+    # T490. What stands between a degree and the years the posting says it is worth, and how it
+    # prices "each higher-level degree". Declared together or not at all.
+    credit_worth_verb: re.Pattern[str] | None = None
+    each_higher_degree: re.Pattern[str] | None = None
+    # T483. Words that make years a substitute for a degree, other wording that joins two routes,
+    # and a route that offers ability instead of years.
+    degree_replaced: re.Pattern[str] | None = None
+    route_link: re.Pattern[str] | None = None
+    ability_route: re.Pattern[str] | None = None
     @property
     def ranks(self) -> dict[str, int]:
         """The rank map, if this family declares one. The degree family carries a rank
@@ -456,6 +464,11 @@ def _parse_rules(text: str, source: str, origin: str) -> RulesCatalog:
             "combination_escape": family.combination_escape,
             "combination_years": family.combination_years,
             "credit_before_count": family.credit_before_count,
+            "credit_worth_verb": family.credit_worth_verb,
+            "each_higher_degree": family.each_higher_degree,
+            "degree_replaced": family.degree_replaced,
+            "route_link": family.route_link,
+            "ability_route": family.ability_route,
         }
         declared = [key for key, value in years_only.items() if value]
         if declared and family.fact != "total_years_experience":
@@ -472,6 +485,14 @@ def _parse_rules(text: str, source: str, origin: str) -> RulesCatalog:
                     f"{origin}: family {family.id!r} {key} names {', '.join(unranked)}, which "
                     "no 'highest_degree' field ranks"
                 )
+        if bool(family.credit_worth_verb) != bool(family.each_higher_degree) or (
+            (family.credit_worth_verb or family.degree_replaced or family.route_link)
+            and not family.route_degrees
+        ):
+            raise CatalogError(
+                f"{origin}: family {family.id!r} credit_worth_verb and each_higher_degree go "
+                "together, and they, degree_replaced and route_link need route_degrees"
+            )
         if bool(family.combination_escape) != bool(family.combination_years) or (
             family.combination_escape and not family.route_degrees
         ):
@@ -715,6 +736,11 @@ def _family(
         combination_escape=_one_regex(raw, "combination_escape", where),
         credit_before_count=_one_regex(raw, "credit_before_count", where),
         combination_years=_combination_years(raw.get("combination_years"), where),
+        credit_worth_verb=_one_regex(raw, "credit_worth_verb", where),
+        each_higher_degree=_one_regex(raw, "each_higher_degree", where),
+        degree_replaced=_one_regex(raw, "degree_replaced", where),
+        route_link=_one_regex(raw, "route_link", where),
+        ability_route=_one_regex(raw, "ability_route", where),
     )
 
 

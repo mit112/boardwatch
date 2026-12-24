@@ -136,13 +136,18 @@ def test_an_undeclared_degree_names_the_missing_field_for_a_combination(tmp_path
 def _override(tmp_path: Path, key: str, value: object) -> Path:
     document = yaml.safe_load(bundled_rules_text())
     family = next(f for f in document["families"] if f["id"] == "experience_years")
-    family[key] = value
+    if value is None:
+        del family[key]
+    else:
+        family[key] = value
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
     return tmp_path
 
 
 @pytest.mark.parametrize("key", ["route_degrees", "ladder_label", "combination_escape", "combination_years",
-                                 "credit_before_count"])
+                                 "credit_before_count", "credit_worth_verb",
+                                 "each_higher_degree", "degree_replaced", "route_link",
+                                 "ability_route"])
 def test_only_the_years_family_may_declare_the_keys(tmp_path: Path, key: str) -> None:
     """Another family's resolver does not declare `highest_degree`, so a changed degree would
     change its verdict under the same input identity."""
@@ -153,6 +158,11 @@ def test_only_the_years_family_may_declare_the_keys(tmp_path: Path, key: str) ->
         "combination_escape": "combination",
         "combination_years": {"master": 2},
         "credit_before_count": "substitutes for",
+        "credit_worth_verb": "substitutes for",
+        "each_higher_degree": "each higher degree",
+        "degree_replaced": "in lieu of a degree",
+        "route_link": "also accepts",
+        "ability_route": "or exceptional ability",
     }[key]
     next(f for f in document["families"] if f["id"] == "clearance")[key] = value
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
@@ -168,6 +178,7 @@ def test_only_the_years_family_may_declare_the_keys(tmp_path: Path, key: str) ->
         ("combination_years", {"diploma": 2}, "combination_years names diploma"),
         ("combination_years", {"master": "two"}, "must map a degree choice to whole years"),
         ("combination_years", {}, "combination_escape needs combination_years"),
+        ("each_higher_degree", None, "credit_worth_verb and each_higher_degree go together"),
         ("ladder_label", r"level\s+\d", "must capture the level in a group 'rung'"),
     ],
 )
@@ -176,3 +187,66 @@ def test_the_catalog_refuses_a_key_the_engine_could_not_read(
 ) -> None:
     with pytest.raises(CatalogError, match=re.escape(message)):
         load_rules(_override(tmp_path, key, value))
+
+
+def test_a_priced_degree_names_the_ads_sentence_and_the_missing_field(tmp_path: Path) -> None:
+    body = (
+        "Bachelor's degree and 4 years of experience. "
+        "A Master's degree may substitute for three years of experience."
+    )
+    rows = _rationales(tmp_path, body, total_years_experience=1, highest_degree="master")
+    assert (
+        "unknown",
+        "the posting states what the profile's degree is worth: A Master's degree may substitute "
+        "for three years",
+    ) in rows
+    assert ("unknown", "missing_profile_field:highest_degree") in _rationales(
+        tmp_path, body, total_years_experience=1
+    )
+
+
+def test_an_undeclared_degree_names_the_missing_field_for_a_replaced_degree(
+    tmp_path: Path,
+) -> None:
+    body = "In lieu of technical degree, 4 years experience in programs of similar scope."
+    assert _rationales(tmp_path, body, total_years_experience=1) == [
+        ("unknown", "missing_profile_field:highest_degree")
+    ]
+
+
+def test_a_route_joined_by_other_wording_keeps_its_own_words_in_the_quote(tmp_path: Path) -> None:
+    """The link is read as an OR only inside the cut; the route quoted is the other one."""
+    body = (
+        "Master's degree and 1 year of experience. Employer also accepts a Bachelor's degree "
+        "and 5 years of experience."
+    )
+    rows = _rationales(tmp_path, body, total_years_experience=1, highest_degree="master")
+    assert (
+        "unknown",
+        "the posting offers another route: Master's degree and 1 year of experience.",
+    ) in rows
+
+
+def _unmet(tmp_path: Path, body: str) -> int:
+    rows = _rationales(tmp_path, body, total_years_experience=1, highest_degree="master")
+    return sum(disposition == "unmet" for disposition, _ in rows)
+
+
+def test_in_lieu_on_its_own_line_leaves_the_degree_holders_bar(tmp_path: Path) -> None:
+    body = (
+        "Northwind asks for a Bachelor's degree, plus at least 6 years of software experience\n"
+        "In lieu of a degree: at least 10 years of relevant experience"
+    )
+    rows = _rationales(tmp_path, body, total_years_experience=1, highest_degree="master")
+    assert sorted(disposition for disposition, _ in rows) == ["unknown", "unmet"]
+
+
+def test_in_lieu_after_an_or_leaves_the_count_before_it(tmp_path: Path) -> None:
+    body = (
+        "Northwind asks for a Bachelor's Degree in Computer Science, Information Technology, "
+        "Engineering or related discipline and 5 years of relevant work experience, Master's Degree "
+        "in Computer Science, Information Technology/Systems, Engineering or related discipline and "
+        "4 years of relevant work experience , or 9 years of experience as a Developer in a "
+        "development environment (such as Java) in lieu of a degree"
+    )
+    assert _unmet(tmp_path, body) >= 1
