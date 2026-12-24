@@ -60,6 +60,7 @@ from boardwatch.delivery.queue import (
     DEFAULT_QUEUE_ROOT,
     QueueLockHeldError,
     refresh_queue,
+    released_stubs,
     standing_queue_rows,
 )
 from boardwatch.delivery.review_gate import REVIEW_DIR, classify
@@ -182,6 +183,7 @@ from boardwatch.reports.run_funnel import (
     LivenessCheck,
     PendingDetailReport,
     ProviderFetchCost,
+    ResumeSweepCounts,
     RunIdentity,
     ScanContext,
     ShortlistCounts,
@@ -201,6 +203,7 @@ from boardwatch.scan.coordinator import (
 )
 from boardwatch.scan.sweep import sweep_nights_by_provider
 from boardwatch.store import tables
+from boardwatch.store.app_state import get_state, set_state
 from boardwatch.store.application_destinations import (
     effective_apply_url,
     read_application_destinations,
@@ -687,6 +690,8 @@ class PipelineSummary:
     # reader of a requirement that is on the FORM and not in the frozen JD, so a block of zeros
     # here would claim the delivered slate was asked about when nobody asked.
     form_questions: FormQuestionSweep | None = None
+    # The résumés rendered for released review-lane stubs. `None` means the sweep did not run.
+    resume_sweep: ResumeSweepCounts | None = None
     # T110 — B8's volume cohort, as the funnel published it. Set by `_emit_funnel` so the alert
     # below and the artifact report ONE number; `None` means the funnel was not collected (it
     # raised and the caller stayed fail-open, D-287), which is silence about the lane rather
@@ -4202,6 +4207,43 @@ def _run_pipeline_leased(
                 markup=False,
             )
         clock.mark("form_sweep", console=console)
+        # A lead released from review holds only a stub. HERE, after everything that moves a lane
+        # (the gate passes, the form sweep) and before the funnel, which carries the counts, and
+        # the queue sync, which copies the PDF. Full runs only, and never on a run that is already
+        # failing.
+        if fresh_hours is None and summary.fatal is None:
+            try:
+                summary.resume_sweep, sweep_errors = _render_released_leads(
+                    engine,
+                    settings,
+                    console,
+                    projection_ctx=projection_ctx,
+                    resume_path=resume_path,
+                    out_root=out_root,
+                    day_dir=day_dir,
+                    run_id=run_id,
+                )
+            except Exception as exc:  # noqa: BLE001 - never mask the run's own outcome
+                sweep_errors = [f"not run: {exc}"]
+            if sweep_errors:
+                # Capped as the queue's note is: a systemic fault fails every lead.
+                shown = "; ".join(sweep_errors[:3])
+                if len(sweep_errors) > 3:
+                    shown += f"; +{len(sweep_errors) - 3} more"
+                note = f"résumé sweep: {shown}"
+                console.print(f"  ! {note}", markup=False)
+                summary.errors.append(note)
+                _record_run_error(engine, run_id, note)
+            if summary.resume_sweep is not None:
+                sweep = summary.resume_sweep
+                console.print(
+                    f"  released leads: {sweep.due} without a résumé, {sweep.rendered} rendered "
+                    f"({sweep.degraded} untailored), {sweep.failed} failed, "
+                    f"{sweep.over_cap} left for later, "
+                    f"{sweep.pdf_missing_other} missing a PDF for another reason",
+                    markup=False,
+                )
+        clock.mark("resume_sweep", console=console)
         try:
             summary.funnel = _emit_funnel(
                 engine, settings, summary, scan_summary, day_dir, console
@@ -5142,6 +5184,7 @@ def _emit_funnel(
         # never a block of zeros. Reachable at all only because the sweep is hoisted above this
         # call; it used to run inside `_sync_queue`, which is downstream of this artifact.
         form_questions=summary.form_questions,
+        resume_sweep=summary.resume_sweep,
         # T42. `None` when `gate.enabled` was False this run — never a block of zeros, which
         # would claim a measurement nobody took.
         gate=(
@@ -5545,6 +5588,129 @@ def _sweep_form_questions(
         return None
 
 
+#: The most released leads one run renders, at 5 to 7 s each.
+RESUME_SWEEP_CAP = 40
+#: `app_state` key prefix: when the sweep last failed to render a posting.
+RESUME_SWEEP_FAILED_PREFIX = "resume_sweep.failed."
+
+
+def _still_due(engine: Engine, row: QueueRow) -> bool:
+    """Whether the owner has not acted on this lead, and it has not closed, since selection."""
+    with engine.connect() as conn:
+        decided = (
+            set(applied_job_ids(conn)) | set(skipped_job_ids(conn))
+            | set(reported_job_ids(conn)) | set(owner_holds(conn))
+        )
+        status = conn.execute(
+            select(postings.c.status).where(postings.c.id == row.posting_id)
+        ).scalar_one_or_none()
+    return row.job_id not in decided and status != "closed"
+
+
+def _every_lead_would_fail(exc: Exception) -> bool:
+    """A projection failure of the run (bundle, template, compiler), not of one posting."""
+    try:
+        return isinstance(_projection_scope(exc), ProjectionAvailability)
+    except AssertionError:  # in neither catalog: treated as this posting's own
+        return False
+
+
+def _render_released_leads(
+    engine: Engine,
+    settings: Settings,
+    console: Console,
+    *,
+    projection_ctx: ProjectionRunContext | None,
+    resume_path: Path,
+    out_root: Path,
+    day_dir: Path,
+    run_id: int,
+) -> tuple[ResumeSweepCounts, list[str]]:
+    """Render the résumé of each lead that left the review lane holding only its stub, by the
+    tailor loop's own path. Returns the counts and one line per failure.
+
+    Its artifacts go under a `maintenance` run of their own: under `run_id` they would count as
+    leads this run delivered. This run's own deliveries are left to the next one. No ledger row is
+    written: the lead is `built` already. A posting that failed before goes after every untried
+    one, so one bad lead cannot take a place in every run.
+    """
+    with engine.connect() as conn:
+        rows, missing_other = released_stubs(conn, out_root=out_root)
+        rows = [row for row in rows if row.delivered_run_id != run_id]
+        failed_at = {
+            row.posting_id: get_state(conn, f"{RESUME_SWEEP_FAILED_PREFIX}{row.posting_id}") or ""
+            for row in rows
+        }
+    batch = sorted(rows, key=lambda row: failed_at[row.posting_id])[:RESUME_SWEEP_CAP]
+    counts = ResumeSweepCounts(
+        due=len(rows), over_cap=len(rows) - len(batch), pdf_missing_other=missing_other
+    )
+    errors: list[str] = []
+    if not batch:
+        return counts, errors
+
+    rendered = failed = degraded = 0
+    sweep_run = insert_run(engine)
+    try:
+        progress = StageProgress("resume sweep", len(batch), console=console)
+        for row in batch:
+            progress.advance(item=row.company)
+            if not _still_due(engine, row):
+                continue
+            dest = day_dir / _slug(row.company, row.posting_id)
+            projecting = False
+            try:
+                source, lineage = resume_path, None
+                if projection_ctx is not None:
+                    projecting = True
+                    projected = project_for_posting(
+                        projection_ctx,
+                        engine,
+                        settings,
+                        row.posting_id,
+                        out_dir=dest,
+                        compile_runner=default_compile_runner(),
+                    )
+                    projecting = False
+                    source, lineage = projected.resume_path, projected.lineage
+                result = run_tailor(
+                    engine,
+                    settings,
+                    row.posting_id,
+                    resume_path=source,
+                    out_dir=_ensure_dir(dest),
+                    run_id=sweep_run,
+                    source_lineage=lineage,
+                )
+            except OwnerHoldError:
+                _remove_if_empty(dest)
+            except (
+                RenderToolMissingError, TemplateArtifactError, ResumeLoadError, PersonaError
+            ) as exc:
+                errors.append(f"stopped: {exc}")
+                break
+            except Exception as exc:  # noqa: BLE001 - one lead failing is not the sweep failing
+                _remove_if_empty(dest)
+                if projecting and _every_lead_would_fail(exc):
+                    errors.append(f"stopped: {exc}")
+                    break
+                failed += 1
+                errors.append(f"posting {row.posting_id}: {_oneline(str(exc))}")
+                with engine.begin() as conn:
+                    set_state(
+                        conn,
+                        f"{RESUME_SWEEP_FAILED_PREFIX}{row.posting_id}",
+                        utcnow().isoformat(),
+                    )
+            else:
+                rendered += 1
+                degraded += int(result.degraded)
+        progress.finish()
+    finally:
+        finish_run(engine, sweep_run, errors=errors or None)
+    return replace(counts, rendered=rendered, failed=failed, degraded=degraded), errors
+
+
 def _oneline(text: str) -> str:
     """Untrusted text flattened to one line for a console print and a Markdown bullet.
 
@@ -5590,14 +5756,14 @@ def _deliver_pending_review_lead(
     than a failure — no new column, no new queue-side branch. `pending_tailor` rides beside it
     in the same `meta_json` so "never rendered by design" reads apart from "rendered and the
     file later went missing", which is `_PDF_FILE_MISSING` and means something different.
-    Promotion needs no explicit clear: `boardwatch tailor run <posting_id>` writes a NEW
-    `resume_tailored` row with neither key, and `delivered_unapplied`'s recency ordering
+    Promotion needs no explicit clear: `_render_released_leads` writes a NEW `resume_tailored` row
+    with neither key once the lead is released, and `delivered_unapplied`'s recency ordering
     (`_supersedes`) already picks the newer row as the lead's current one.
     """
     tex_path = _ensure_dir(dest) / "resume.tex"
     tex_path.write_text(
         "% pending_tailor: this review-lane lead has not been rendered.\n"
-        "% `boardwatch tailor run <posting_id>` renders it on demand.\n",
+        "% A full run renders it once it is on the Apply or apply-by-hand list.\n",
         encoding="utf-8",
     )
     with engine.begin() as conn:

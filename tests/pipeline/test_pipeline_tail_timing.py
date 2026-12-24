@@ -30,6 +30,7 @@ def test_tail_boundaries_charge_the_work_before_them(
     epoch = datetime(2026, 10, 30, 4)
     costs = {
         "form_sweep": 1.0,
+        "resume_sweep": 0.5,
         "funnel": 2.0,
         "near_miss": 3.0,
         "queue_sync": 4.0,
@@ -60,6 +61,7 @@ def test_tail_boundaries_charge_the_work_before_them(
     monkeypatch.setattr(runner, "utcnow", lambda: epoch + timedelta(seconds=elapsed))
     for name, attribute in (
         ("form_sweep", "_sweep_form_questions"),
+        ("resume_sweep", "_render_released_leads"),
         ("funnel", "_emit_funnel"),
         ("queue_sync", "_sync_queue"),
         ("soft_detectors", "check_intake_death"),
@@ -84,7 +86,7 @@ def test_tail_boundaries_charge_the_work_before_them(
     if failure in {"funnel", "morning"}:
         expected_costs["heartbeat"] = 0.0
     assert calls == [name for name in costs if name != "heartbeat" or expected_costs[name]]
-    actual = {stage.name: stage.seconds for stage in summary.stage_durations[-8:]}
+    actual = {stage.name: stage.seconds for stage in summary.stage_durations[-9:]}
     assert actual == expected_costs, "tail durations must include each operation's own cost"
     cumulative = 0.0
     lines = output.getvalue().splitlines()
@@ -103,7 +105,7 @@ def test_tail_boundaries_charge_the_work_before_them(
             payload = json.loads(original)
             assert payload["stage_durations"] == [
                 {"name": stage.name, "seconds": round(stage.seconds, 3)}
-                for stage in summary.stage_durations[:-8]
+                for stage in summary.stage_durations[:-9]
             ], "D-343: the funnel keeps the pre-tail snapshot"
     if failure:
         assert any(f"injected {failure} failure" in error for error in summary.errors)

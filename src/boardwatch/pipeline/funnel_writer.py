@@ -54,6 +54,7 @@ from boardwatch.reports.run_funnel import (
     LaneReport,
     Lead,
     LivenessCheck,
+    ResumeSweepCounts,
     RunFunnel,
     RunIdentity,
     RunManifest,
@@ -335,6 +336,7 @@ def collect_run_funnel(
     # T96. `None` means the Greenhouse application-form sweep did NOT run — no fetcher, a budget
     # of 0, or it raised — never that it found no candidates.
     form_questions: FormQuestionSweep | None = None,
+    resume_sweep: ResumeSweepCounts | None = None,
     # T42. `None` means the gate was NOT armed this run (`settings.gate.enabled` False),
     # never that it judged nothing.
     gate: GateCounters | None = None,
@@ -624,6 +626,7 @@ def collect_run_funnel(
         liveness=liveness,
         death_probe=death_probe,
         form_questions=form_questions,
+        resume_sweep=resume_sweep,
         gate=gate,
         apply_lane=apply_lane,
         buried=buried,

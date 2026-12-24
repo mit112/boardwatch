@@ -96,7 +96,7 @@ from boardwatch.store.delivery_queries import (
 from boardwatch.store.owner_holds import owner_holds
 from boardwatch.store.queries import canonical_job_ids
 from boardwatch.store.queue_state import manual_job_ids, reported_job_ids, skipped_job_ids
-from boardwatch.store.run_funnel_queries import TAILORED_KIND
+from boardwatch.store.run_funnel_queries import TAILORED_KIND, stub_only_posting_ids
 from boardwatch.store.tables import artifacts
 
 #: Where the queue lives unless a caller says otherwise (design §4). A constant rather than a
@@ -416,6 +416,34 @@ def _manual_rows(conn: Connection) -> list[QueueRow]:
         for row in delivered_unapplied(conn, skipped=withheld)
         if row.job_id in manual and not row.closed
     ]
+
+
+def released_stubs(conn: Connection, *, out_root: Path) -> tuple[list[QueueRow], int]:
+    """The leads the owner can apply to that hold only a review-lane stub, newest delivery first,
+    and how many others on the same lists have no readable PDF under `out_root` for another reason.
+
+    The lists are the Apply list and apply-by-hand, whose résumé the owner needs in any lane."""
+    rows = [
+        row
+        for row in standing_queue_rows(conn)
+        if not row.closed and lane_decision(row).lane == ""
+    ] + _manual_rows(conn)
+    stubs = stub_only_posting_ids(conn, [row.posting_id for row in rows])
+    root = out_root.resolve()
+
+    def readable(uri: str | None) -> bool:
+        if uri is None:
+            return False
+        path = Path(uri).resolve()
+        return path.is_relative_to(root) and path.is_file()
+
+    due = sorted(
+        (row for row in rows if row.posting_id in stubs),
+        key=lambda row: row.delivered_run_id or 0,
+        reverse=True,
+    )
+    other = sum(1 for row in rows if row.posting_id not in stubs and not readable(row.pdf_uri))
+    return due, other
 
 
 def reconcile_queue(conn: Connection, *, root: Path, owner_name: str = "") -> ReconcileReport:

@@ -105,6 +105,7 @@ from boardwatch.store.run_funnel_queries import (
     Provenance,
     built_resume_texts,
     lead_provenance,
+    stub_only_posting_ids,
 )
 from boardwatch.store.shared_ads import shared_ad_posting_ids
 from boardwatch.store.tables import (
@@ -1698,7 +1699,8 @@ def revised_since_build_ids(
     revised lead is NOT held when at most `REVISION_MINOR_SHARE` of the words changed, or when the
     judge reads the current text `eligible` and at most `REVISION_CLEARABLE_SHARE` changed. The
     résumé is never built again, so without this the hold had no end. A missing or empty text on
-    either side stays held.
+    either side stays held. A lead with a review-lane stub and no build is never held: there is no
+    résumé that the ad could have moved away from.
 
     This function WRITES NOTHING and reads no ledger decision back into one. The `built` row keeps
     governing: the lead is routed, never reopened.
@@ -1725,6 +1727,8 @@ def revised_since_build_ids(
         for posting_id, captured_at in revised.items()
         if captured_at > built[job_of[posting_id]]
     ]
+    never_built = stub_only_posting_ids(conn, moved)
+    moved = [posting_id for posting_id in moved if posting_id not in never_built]
     # Bodies are read for these alone: this runs on every read of the queue.
     built_text = built_resume_texts(conn, moved)
     current = current_posting_versions(conn, moved)

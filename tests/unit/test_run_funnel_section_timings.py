@@ -163,6 +163,8 @@ def test_a_scanning_runs_artifact_is_unchanged_apart_from_the_timing_key() -> No
         # T453's additive keys, None on a funnel whose run read no live page
         assert payload["liveness"].pop("rejected_by_live_text") is None  # type: ignore[union-attr]
         assert payload["liveness"].pop("swept_by_live_text") is None  # type: ignore[union-attr]
+        # T259's additive key, not instrumented on a funnel no sweep reported into
+        assert payload.pop("resume_sweep")["instrumented"] is False  # type: ignore[index]
 
         assert _canonical(payload) == _PRE_T361_SCANNING_JSON_SHA256
 
