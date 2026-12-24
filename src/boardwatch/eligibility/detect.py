@@ -1543,6 +1543,9 @@ def _suppressed(
             if not (inside or intro):
                 continue
             if before_only:
+                # A frame marked `own_count` ends at the count it frames; it silences no other.
+                if "own_count" in rx.groupindex and match.end() != lo:
+                    continue
                 if match.end() <= lo:
                     return match.group(0)
                 continue

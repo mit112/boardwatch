@@ -11,7 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from boardwatch.eligibility import other_paths
 from boardwatch.eligibility.catalog import CatalogError, bundled_rules_text, load_rules
+from boardwatch.eligibility.detect import split_units
 from boardwatch.eligibility.engine import evaluate
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.eligibility.resolve import declared_fields
@@ -250,3 +252,61 @@ def test_in_lieu_after_an_or_leaves_the_count_before_it(tmp_path: Path) -> None:
         "development environment (such as Java) in lieu of a degree"
     )
     assert _unmet(tmp_path, body) >= 1
+
+
+class _Counted:
+    """A pattern that records how many characters each of its scans may read."""
+
+    def __init__(self, pattern: re.Pattern[str]) -> None:
+        self.pattern = pattern
+        self.scanned = 0
+
+    def finditer(self, text: str, pos: int = 0, endpos: int | None = None) -> object:
+        self.scanned += (len(text) if endpos is None else endpos) - pos
+        return self.pattern.finditer(text, pos, len(text) if endpos is None else endpos)
+
+    def sub(self, repl: object, text: str) -> str:
+        self.scanned += len(text)
+        return self.pattern.sub(repl, text)  # type: ignore[arg-type]
+
+
+_REPEATS = 200
+
+
+def test_a_posting_is_parsed_once_for_all_the_bars_it_misses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One ad may not stall a run: the work of asking about every bar grows with the body, not
+    with the body times its bars."""
+    family = load_rules(tmp_path).family("experience_years")
+    assert family.credit_worth_verb and family.each_higher_degree and family.route_link
+    degrees = {3: family.route_degrees["bachelor"], 4: family.route_degrees["master"]}
+    sentence = "Four years of experience. A Master's degree may substitute for one year. "
+    body = sentence * _REPEATS
+    units = [unit for unit in split_units(body, "sentence") if unit[1].strip()]
+    verb = _Counted(family.credit_worth_verb)
+    ends = _Counted(other_paths._STATEMENT_END)
+    link = _Counted(family.route_link)
+    monkeypatch.setattr(other_paths, "_STATEMENT_END", ends)
+    for repeat in range(_REPEATS):
+        span = (repeat * len(sentence), repeat * len(sentence) + 24)
+        assert other_paths.priced_credit(
+            body, units, span, verb, family.each_higher_degree, degrees, 4  # type: ignore[arg-type]
+        )
+        other_paths.second_route(body, units, span, degrees, 1, link)  # type: ignore[arg-type]
+    assert verb.scanned == len(body)
+    assert ends.scanned <= 400 * _REPEATS
+    assert link.scanned == len(body)
+
+
+def test_a_credit_of_additional_years_is_quoted_to_its_end(tmp_path: Path) -> None:
+    body = (
+        "Bachelor's degree and 4 years of experience. "
+        "A Master's degree may substitute for three additional years of experience."
+    )
+    rows = _rationales(tmp_path, body, total_years_experience=1, highest_degree="master")
+    assert (
+        "unknown",
+        "the posting states what the profile's degree is worth: A Master's degree may substitute "
+        "for three additional years",
+    ) in rows

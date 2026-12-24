@@ -400,6 +400,10 @@ route, ability offered instead of the years, and counts that are no experience (
 Expectations are hand-written from the tickets. Two older rows moved with them. m2471's bar of 6 is what a master's
 reaches with the ad's own 5 (T490). m1090 declares no degree, so the 11 years that stand in for one now abstain on that
 field; its other bar still rejects it.
+
+EIGHT rows were ADDED 2026-12-23 (m2526-m2533) from the review of those: a frame silences only the count it frames, a
+degree between a count and "in lieu of" takes the words, "must have" may stand between the words and their count, and a
+credit of "additional" years. Expectations are hand-written from the review.
 """
 import pytest
 
@@ -3011,6 +3015,14 @@ CASES: list[tuple] = [
     ('m2523:T483 CONTROL: a second duration takes the words', '4 years of Java experience and 2 years of Python experience in lieu of a degree.', {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unknown'], ['experience_years:scoped_years_minimum', 'required', 'unmet']]),
     ("m2524:T483 CONTROL: a count before 'or' something else is not in lieu", '4 years of experience with Java or a certification programme in lieu of a degree.', {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unmet']]),
     ("m2525:T483 CONTROL: the next item's words do not reach back over a line break", '4 years of software experience\nTraining and certifications are accepted in lieu of a degree.', {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unmet']]),
+    ("m2526:T483 CONTROL: a codebase's age does not silence the bar beside it", 'Our 10+ year codebase needs 5+ years of experience.', {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:total_years_minimum', 'required', 'unmet']]),
+    ("m2527:T483 CONTROL: a platform's age does not silence the bar beside it", 'Work on our 15+ year old platform with 5 years of experience in Python.', {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unmet']]),
+    ('m2528:T483 CONTROL: a look back does not silence the bar beside it', 'Our generous 5 year look back policy requires 5 years of experience.', {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:total_years_minimum', 'required', 'unmet']]),
+    ("m2529:T483 rotations inside one year are a programme's length", 'Analysts will spend the first one year of their career in 2 unique, 12-month rotations gaining experience across the product lifecycle.\n1 year of professional experience.', {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'eligible', [['experience_years:total_years_minimum', 'required', 'met']]),
+    ('m2530:T483 CONTROL: a degree between the count and in lieu of takes the words', '5 years of experience required, plus a BS in lieu of an MS degree.', {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:total_years_minimum', 'required', 'unmet']]),
+    ('m2531:T483 CONTROL: a degree after the count takes the words', "5 years of experience with a BS in lieu of a master's degree.", {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'ineligible', [['experience_years:scoped_years_minimum', 'required', 'unmet']]),
+    ('m2532:T483 in lieu of a degree, candidates must have', 'In lieu of a degree, candidates must have 4 years of experience.', {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'uncertain', [['experience_years:total_years_minimum', 'required', 'unknown']]),
+    ('m2533:T490 a credit of additional years', "Bachelor's degree and 4 years of experience. A Master's degree may substitute for three additional years of experience.", {'total_years_experience': 1, 'highest_degree': 'master'}, {'work_auth': 'blocker', 'experience_years': 'blocker', 'clearance': 'blocker', 'degree': 'ignore'}, 'uncertain', [['experience_years:total_years_minimum', 'required', 'unknown']]),
 ]
 
 
@@ -3041,4 +3053,4 @@ def test_corpus_case(catalog, label, body, facts, policy, verdict, rows) -> None
 
 
 def test_the_corpus_is_complete() -> None:
-    assert len(CASES) == 2521
+    assert len(CASES) == 2529

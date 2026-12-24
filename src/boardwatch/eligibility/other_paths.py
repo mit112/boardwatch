@@ -79,6 +79,7 @@ _WISH = re.compile(
     re.IGNORECASE,
 )
 _PAY = re.compile(r"[$€£]")
+_MAX_SENTENCE = 400
 # Where the statement before a credit's verb, or after a bar, stops.
 _STATEMENT_END = re.compile(r"[;\n•‣●]|(?<=[a-z)]{2})[.!?]\s")
 _ADDED = re.compile(r"\s+(?:additional|more)(?!\w)", re.IGNORECASE)
@@ -86,7 +87,9 @@ _NEGATED = re.compile(r"(?<!\w)(?:not|no|cannot|never|in\s+lieu\s+of|without)(?!
 _EXPERIENCE = re.compile(r"(?<!\w)experience(?!\w)", re.IGNORECASE)
 # Between the words that replace a degree and the count they introduce.
 _INTRODUCES = re.compile(
-    r"[\s,:]*(?:(?:an?\s+)?(?:combined\s+)?(?:minimum(?:\s+of)?|at\s+least)\s*)?", re.IGNORECASE
+    r"[\s,:]*(?:(?:[\w']+\s+){0,4}?must\s+(?:have|possess)\s+)?"
+    r"(?:(?:an?\s+)?(?:combined\s+)?(?:minimum(?:\s+of)?|at\s+least)\s*)?",
+    re.IGNORECASE,
 )
 # Between a count and the words that say it replaces a degree: one clause. A wrapped line, which
 # goes on in lower case, does not end it; any other line break, a bullet or a sentence does.
@@ -99,7 +102,7 @@ _OR = re.compile(r"(?<!\w)or(?!\w)")
 _OPENS = re.compile(r"(?:\A|[;:.,\n•‣●(]|(?<!\w)or)\s*\Z", re.IGNORECASE)
 # "3 years, or in lieu of a degree, 7 years": the words open what follows, not the count before.
 _TURNS_AWAY = re.compile(r"(?:(?<!\w)(?:or|and)|[,:(])\W*\Z", re.IGNORECASE)
-_ANOTHER = re.compile(r"(?<!\w)(?:additional|another|degree|bachelor|master)", re.IGNORECASE)
+_ANOTHER = re.compile(r"(?<!\w)(?:additional|another|degree)", re.IGNORECASE)
 # A bar for everyone, wherever it stands: the last rung does not own it.
 _EVERYONE = re.compile(
     r"(?<!\w)(?:(?:all|every|each|any|both)\s+(?:applicants?|candidates?|levels?|positions?)"
@@ -241,16 +244,11 @@ def _as_or(link: re.Match[str]) -> str:
     return "or".ljust(len(link.group()))
 
 
-# A posting is asked about once for each bar it misses, so its whole-body scans are kept for the
-# next bar.
+# A posting is asked about once for each bar it misses, so what its whole body says is read once
+# and kept for the next bar.
 @lru_cache(maxsize=1)
 def _linked_by_or(link: re.Pattern[str], text: str) -> str:
     return link.sub(_as_or, text)
-
-
-@lru_cache(maxsize=1)
-def _verbs(verb: re.Pattern[str], text: str) -> tuple[tuple[int, int], ...]:
-    return tuple(found.span() for found in verb.finditer(text))
 
 
 def second_route(
@@ -266,7 +264,7 @@ def second_route(
     other wording that joins two routes as an OR does."""
     if link is not None and (linked := _linked_by_or(link, text)) != text:
         text = linked
-        units = [(offset, link.sub(_as_or, unit)) for offset, unit in units]
+        units = [(offset, text[offset : offset + len(unit)]) for offset, unit in units]
     first, last = _linked(text, units, span, degrees)
     base = units[first][0]
     group = text[base : units[last][0] + len(units[last][1])]
@@ -300,6 +298,56 @@ def second_route(
     return min(met, default=None)
 
 
+@dataclass(frozen=True)
+class _Credits:
+    """What a posting says degrees are worth: each credit as (start, end, the degree's rank or None
+    for "each higher-level degree", years), the body with those sentences blanked, and the ranks of
+    the degrees it names outside them."""
+
+    stated: tuple[tuple[int, int, int | None, float], ...]
+    rest: str
+    named: tuple[int, ...]
+
+
+@lru_cache(maxsize=1)
+def _credits(
+    verb: re.Pattern[str],
+    each_higher: re.Pattern[str],
+    degrees: tuple[tuple[int, re.Pattern[str]], ...],
+    text: str,
+) -> _Credits:
+    stated: list[tuple[int, int, int | None, float]] = []
+    for found in verb.finditer(text):
+        at, to = found.span()
+        # The sentence is looked for over a bounded stretch: a longer run of words is no sentence.
+        low = max(0, at - _MAX_SENTENCE)
+        start = max((m.end() for m in _STATEMENT_END.finditer(text, low, at)), default=low)
+        # "two additional years": the word is blanked, so every offset stays.
+        duration = _DURATION.match(_ADDED.sub(lambda m: " " * len(m[0]), text[to : to + 40]))
+        if duration is None or duration["count"] is None:
+            continue
+        before = text[start:at]
+        each = each_higher.search(before)
+        named = [(m.end(), rank) for rank, rx in degrees for m in rx.finditer(before)]
+        # The degree is what the verb is about: "experience" between them is the subject instead.
+        if each is None and (not named or _EXPERIENCE.search(before, max(named)[0])):
+            continue
+        if _NEGATED.search(before):
+            continue
+        years = _durations(duration.group())[0][1]
+        credited = None if each else min(rank for _, rank in named)
+        stated.append((start, to + duration.end(), credited, years))
+    kept: list[str] = []
+    done = 0
+    for start, end, _, _ in stated:
+        if end > done:
+            kept += [text[done : max(done, start)], " " * (end - max(done, start))]
+            done = end
+    rest = "".join([*kept, text[done:]])
+    outside = tuple(rank for rank, rx in degrees if rx.search(rest)) if stated else ()
+    return _Credits(tuple(stated), rest, outside)
+
+
 def priced_credit(
     text: str,
     units: list[tuple[int, str]],
@@ -317,50 +365,27 @@ def priced_credit(
     when that names none, the lowest one the posting names outside its credits. "Each higher-level
     degree" counts once for each degree above that one, which is a bachelor's when none is named.
     """
-    credits: list[tuple[int, int, int | None, float]] = []
-    for at, to in _verbs(verb, text):
-        start = max((m.end() for m in _STATEMENT_END.finditer(text, 0, at)), default=0)
-        duration = _DURATION.match(_ADDED.sub("", text[to : to + 40]))
-        if duration is None or duration["count"] is None:
-            continue
-        before = text[start:at]
-        each = each_higher.search(before)
-        named = [(m.end(), rank) for rank, rx in degrees.items() for m in rx.finditer(before)]
-        # The degree is what the verb is about: "experience" between them is the subject instead.
-        if each is None and (not named or _EXPERIENCE.search(before, max(named)[0])):
-            continue
-        if _NEGATED.search(before):
-            continue
-        years = _durations(duration.group())[0][1]
-        credited = None if each else min(rank for _, rank in named)
-        credits.append((start, to + duration.end(), credited, years))
-    if not credits:
+    credits = _credits(verb, each_higher, tuple(degrees.items()), text)
+    if not credits.stated:
         return None
     first, last = _linked(text, units, span, degrees)
-    low, high = units[first][0], units[last][0] + len(units[last][1])
-    outside = list(text)
-    for start, end, _, _ in credits:
-        outside[start:end] = " " * len(outside[start:end])
-    rest = "".join(outside)
-    base = next(
-        (
-            min(ranks)
-            for scope in (rest[low:high], rest)
-            if (ranks := [rank for rank, rx in degrees.items() if rx.search(scope)])
-        ),
-        None,
-    )
+    statement = credits.rest[units[first][0] : units[last][0] + len(units[last][1])]
+    own = [rank for rank, rx in degrees.items() if rx.search(statement)]
+    base = min(own or credits.named, default=None)
     held = max(degrees) if attained is None else attained
-    worth: list[tuple[float, str]] = []
-    for start, end, rank, years in credits:
+    worth: list[tuple[float, int, int]] = []
+    for start, end, rank, years in credits.stated:
         if rank is None:
             floor = base if base is not None else sorted(degrees)[2]
             times = sum(floor < step <= held for step in degrees)
         else:
             times = int((base is None or rank > base) and rank <= held)
         if times:
-            worth.append((times * years, " ".join(text[start:end].split())))
-    return max(worth, default=None)
+            worth.append((times * years, start, end))
+    if not worth:
+        return None
+    most, start, end = max(worth)
+    return most, " ".join(text[start:end].split())
 
 
 def replaced_degree(
@@ -392,6 +417,9 @@ def replaced_degree(
                 or _SAME_CLAUSE.fullmatch(gap) is None
                 or _OR.search(_SERIAL_OR.sub(",", gap))
                 or _ANOTHER.search(gap)
+                # A school-leaving certificate is no degree. Searched in the body, not in `gap`:
+                # "BS" is a degree by the word after it.
+                or _names_degree(text, ends, found.start(), degrees)
                 or _TURNS_AWAY.search(gap)
                 or _durations(gap)
                 or _points_on(text, found)
@@ -406,6 +434,17 @@ def replaced_degree(
         quote = text[min(span[0], found.start()) : max(span[1], found.end())]
         return min(named, default=ordinary), " ".join(quote.split())
     return None
+
+
+def _names_degree(
+    text: str, start: int, end: int, degrees: Mapping[int, re.Pattern[str]]
+) -> bool:
+    """Whether a degree is named between the two offsets."""
+    return any(
+        (held := rx.search(text, start, end + 20)) is not None and held.start() < end
+        for rank, rx in degrees.items()
+        if rank > min(degrees)
+    )
 
 
 def _points_on(text: str, found: re.Match[str]) -> bool:
