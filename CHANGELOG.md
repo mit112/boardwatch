@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A years requirement the ad itself waives no longer rejects the job.** Read now: what the ad says a degree is worth ("a Master's degree may substitute for two years"), years "in lieu of a degree" for a person who
+  has one, "the employer will also accept" before a second route, and "or equivalent evidence of exceptional ability". Such a job is shown as uncertain and never as cleared. A stock plan's "2 year look back", a "10+ year codebase"
+  and "the first 3 years of their career in 3 rotations" are no years requirement at all.
 - **One job whose page is gone no longer fails its whole board.** A SmartRecruiters, Workday or Eightfold board whose only new job answered "not found" was
   counted as failed, and one board failed every night for three weeks over one job. A board still fails when the other details fail some other way, or
   when more than three answer "not found" and none can be read. SmartRecruiters also counts a full listing with up to three such jobs as complete.
