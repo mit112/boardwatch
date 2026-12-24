@@ -21,6 +21,7 @@ from boardwatch.eligibility.engine import engine_version
 from boardwatch.eligibility.facts import parse_facts, parse_policy
 from boardwatch.eligibility.preflight import current_identity, run_eligibility
 from boardwatch.store import tables
+from boardwatch.store.artifacts import record_artifact
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting, update_posting
 from boardwatch.store.queries import get_profile, save_profile
@@ -302,6 +303,57 @@ def _seed_many(data_dir: Path, count: int, bodies: Sequence[str] = (PLAIN_BODY,)
                     captured_at=now, capture_reason="new",
                 )
             )
+
+
+def test_delivered_leads_are_judged_before_the_rest_of_the_corpus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T488: after a changed rule every verdict is pending, and the apply list shows only leads that
+    have one. A pass that is stopped early must have judged the delivered leads, not the oldest ones.
+    One of the two was delivered on an older text of the same ad."""
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(preflight, "BATCH_SIZE", 1)
+    _seed_many(tmp_path / "data", 6)
+    app_ctx = build_context(tmp_path / "data")
+    with app_ctx.engine.begin() as conn:
+        first = conn.execute(select(tables.posting_versions).order_by(tables.posting_versions.c.id)).all()
+        record_artifact(conn, kind="resume_tailored", uri="a", posting_version_id=first[3].id)
+        record_artifact(conn, kind="resume_tailored", uri="b", posting_version_id=first[4].id)
+        # Another kind of file is no delivery.
+        record_artifact(conn, kind="resume_master", uri="c", posting_version_id=first[1].id)
+        revised = int(conn.execute(insert(tables.posting_versions).values(
+            posting_id=first[4].posting_id, content_hash="new", body_text=REVISED_BODY,
+            captured_at=utcnow() + timedelta(seconds=1), capture_reason="revised",
+        )).inserted_primary_key[0])
+
+    judged = 0
+
+    def stopped_after_two(*args: object, **kwargs: object) -> object:
+        nonlocal judged
+        judged += 1
+        if judged > 2:
+            raise KeyboardInterrupt
+        return evaluate(*args, **kwargs)  # type: ignore[arg-type]
+
+    evaluate = preflight.evaluate
+    monkeypatch.setattr(preflight, "evaluate", stopped_after_two)
+    with pytest.raises(KeyboardInterrupt):
+        run_eligibility(app_ctx.engine, app_ctx.settings, Console(quiet=True), workers=1)
+    judged_versions = select(tables.eligibility_inputs.c.posting_version_id).join(
+        tables.eligibility_evaluations,
+        tables.eligibility_evaluations.c.input_id == tables.eligibility_inputs.c.id,
+    )
+    with app_ctx.engine.connect() as conn:
+        done = conn.execute(judged_versions).scalars().all()
+    assert sorted(done) == sorted([first[3].id, revised])
+
+    monkeypatch.setattr(preflight, "evaluate", evaluate)
+    stats = run_eligibility(app_ctx.engine, app_ctx.settings, Console(quiet=True), workers=1)
+    assert stats.evaluated == 4
+    with app_ctx.engine.connect() as conn:
+        done = conn.execute(judged_versions).scalars().all()
+    rest = [first[i].id for i in (0, 1, 2, 5)]
+    assert sorted(done) == sorted([first[3].id, revised, *rest]), "the rest, and nothing twice"
 
 
 def _run_and_count_scans(data_dir: Path, count: int) -> tuple[int, int]:
