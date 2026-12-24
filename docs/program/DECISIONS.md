@@ -845,6 +845,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-813 | DECISIONS.md | The text copy rule compares words, and two postings that name other degrees or other job numbers are two jobs; "Network Engineer" alone is not software (T261, T253, T254, T266, amends D-802) |
 | D-814 | DECISIONS.md | A lane copy is held while every open posting of its requisition on the employer's own board reads ineligible (T514, extends D-654) |
 | D-815 | DECISIONS.md | A years bar in a wished-for list, beside a degree alone or for a later level abstains, and a listed master's is read but never rejects (T483, T413, T244, T258, extends D-809) |
+| D-816 | DECISIONS.md | `only` behind "US citizens", "green card holders" or "US persons" states that bar, and "no dual citizenship" is no negation (T518, applies D-769) |
 
 ---
 
@@ -39330,3 +39331,18 @@ Three riders: "entry-level 0 - 2 years" is a range from 0; a security commitment
 A new sample of 120 of the 344 jobs of that frame the first sample did not hold and the new rules still reject, read by a Sonnet agent and checked by the lead: 7 wrong (5.8%, 95% range 3 to 12%) and 9 that can be read both ways. So "under 5%" is not shown. What is left are single wordings again: "Developer I ... Developer II Required Education and Experience" as two blocks and "Engineer I or II" in prose, "Bachelor's degree - Required or" before the next route, "a Bachelor's and 2+ years, a Master's degree, or equivalent" in one list, and an ad that welcomes recent graduates and asks for five years.
 
 **Alternatives.** A bare master's line that may reject (refused: 351 rejections for a holder of a bachelor's, 6 of 20 sampled were wrong). The range fix kept out because it clears a job (refused: it repairs a misreading and offers no other route).
+
+## D-816 — `only` behind "US citizens", "green card holders" or "US persons" states that bar, and "no dual citizenship" is no negation (T518, applies D-769)
+
+**Context.** Of 114 open ads that say only US citizens or US persons may apply, a `work_auth` rule fired in 29 (T518). Two causes. The pattern for a bare "US Citizens only" was anchored to the start of its sentence, so a label or a bracket before the words hid them. And the `no` of "(no dual citizenship)" was read as the polarity of the bar beside it and deleted the row.
+
+**Choice.** `only` behind the words is a marker of the bar like `must be` before them, without an anchor. Each line gives the bar it states: `us_citizen_required`, `us_citizen_or_lpr_required` ("GC or US citizen only", in either order) or `us_person_export_control_required`.
+- **One reader for each line.** The citizen arm stands down where a green card is named beside it: two values in one exclusive group would dissolve each other to unknown. The bare-line pattern no longer reads `only`.
+- **"No dual citizenship" and "dual citizenship is not ..."** are cue idioms: the cue denies a second citizenship, so it leaves the bar standing. Only a cue that touches `dual citizen(ship)` or `dual national(ity)` counts.
+- **A line that names another status beside the citizens** ("EAD, GC or US citizens only", "Green Card (GC) or US Citizen only") abstains, unless a negation stands right before that status ("No H1B or OPT, US citizens only"). Any status named in the sentence counts, in any order: the first form read the list's grammar, and the review broke it with "No C2C, EAD, GC or US citizens only" and "EAD (H4/L2), GC or US Citizens only", which rejected the people they admit. So does a bar for "some roles" (T426), now with `citizens` and `US persons only` too.
+- **A sentence about such bars is none:** "Stricter U.S. Citizen ONLY requirements (needed for some ... roles)" stands on 94 open ads of one employer and stays silent.
+- **One space job board's two lines** are read as D-769 reads their meaning: "or someone the employer can get an export license for" is no way in.
+
+**Measured** on all open postings: the texts that hold any of these wordings were frozen and read under both rule sets, 9,245 open and closed. The rule fires in all 85 missed ads with the bar that was labelled by hand from their words, and in none of the 94. It gains 407 rows and moves 26 to another pattern, every one read. Of the open ads, 32 become `ineligible` for the maintainer (29 were `uncertain`, 3 `eligible`), none of them on the list. A permanent resident gains 12 cleared ads and loses 18, a citizen gains 26.
+
+**Alternatives.** The other-status line as unmet (refused: it would reject the very person it admits; no open ad has it today, but nothing would show it when one came) or as silence (refused: a stated bar with no row looks cleared). A hedge for "US citizens only preferred", and a stand-down for benefits and programmes open to citizens only (not built: no ad has either beside these words).

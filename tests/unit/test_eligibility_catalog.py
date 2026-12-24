@@ -234,7 +234,8 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # E6: +1, `graduation_window_required`. "..., or graduated within the last 24 months"
         # opens the window for recent graduates in its own sentence only.
         # T422: +1, the degree twin. T426: +2, the citizenship bar and the visa-sponsorship one.
-        "abstain_by_sentence": 30,
+        # T518: +1, the citizen-or-permanent-resident bar.
+        "abstain_by_sentence": 31,
         # T104/D-531: ALL ELEVEN document-scoped escapes moved here, so `abstain_by` above is
         # now ZERO -- the field stays in the loader for an override, but no bundled pattern
         # uses it. The pair must move together: an `abstain_by` that climbs off 0 means a new
@@ -250,7 +251,8 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
     # 2026-09-04: 3 -> 4. `(no|not) (less|fewer) than` is a comparative FLOOR, and the bare
     # cue inside it used to delete the bar it introduces.
     # T422: 4 -> 5, `not eligible for sponsorship/we will not sponsor`, one refusal stated twice.
-    assert all(len(p.cue_idioms) == 5 for p in patterns)
+    # T518: 5 -> 7, `no dual citizenship` and `dual citizenship is not`, which make a bar stricter.
+    assert all(len(p.cue_idioms) == 7 for p in patterns)
 
 
 def test_an_override_wins_and_is_labelled(tmp_path: Path) -> None:

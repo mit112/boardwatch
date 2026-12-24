@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **More "US citizens only" lines are read (T518).** The words now state their bar wherever they stand: after a label ("Clearance required: US Citizens Only
+  & ..."), in a bracket, or before "(no dual citizenship)", which used to cancel the requirement. "GC or US citizen only" and "US Citizens & Green Card
+  Holders Only" are read as the wider bar, which a permanent resident passes, and "US persons only" as the export-control one. A line that names another
+  status as well ("EAD, GC or US citizens only") without refusing it, or speaks of some roles only, leaves the job uncertain.
 - **An aggregator's copy of a job the employer's own ad rules out is no longer delivered (T514).** The copy is often shorter than the employer's ad and
   leaves out a requirement, so it was cleared while the full ad was rejected. When every open posting of the same requisition on the employer's own board
   reads ineligible, the copy is now held and counted as `same-requisition`, and it does not wait for a free place. It returns when the employer's posting

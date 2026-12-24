@@ -282,9 +282,8 @@ PASSIVE_REFUSAL = (
 #: The negator sits between the modal and the copula ("will NOT be"), so neither the
 #: `(is|are|will be)?` arm nor the `(not|no longer|never)` arm could consume it.
 CITIZENS_ONLY_PARENTHETICAL = "US Citizens only (onsite role)."
-#: The clause ends in a parenthetical rather than a full stop, and the terminator is what stops
-#: the standalone pattern swallowing a sentence that merely BEGINS with the phrase -- so it is
-#: widened by one character rather than removed.
+#: The clause ends in a parenthetical rather than a full stop. `only` states the bar wherever it
+#: stands, so `us_citizen_required` reads it without an anchor or a terminator (T518).
 SPONSORSHIP_OFFERED = "Sponsorship will be provided for the right candidate."
 COMPANY_NAMED_VISA = (
     "Visa is a world leader in payments technology, facilitating transactions worldwide."
@@ -305,7 +304,7 @@ class TestSilenceAuditFindings:
     def test_a_citizens_only_clause_ending_in_a_parenthetical_fires(
         self, catalog: RulesCatalog
     ) -> None:
-        assert ("work_auth:us_citizen_standalone_required", "unmet") in _work_auth_rows(
+        assert ("work_auth:us_citizen_required", "unmet") in _work_auth_rows(
             catalog, CITIZENS_ONLY_PARENTHETICAL, EAD_NEEDS_SPONSORSHIP
         )
 
