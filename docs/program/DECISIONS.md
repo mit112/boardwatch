@@ -844,6 +844,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-812 | DECISIONS.md | The nightly has one macOS job, on GitHub's Intel machines, with poppler from conda-forge (T513, amends D-788) |
 | D-813 | DECISIONS.md | The text copy rule compares words, and two postings that name other degrees or other job numbers are two jobs; "Network Engineer" alone is not software (T261, T253, T254, T266, amends D-802) |
 | D-814 | DECISIONS.md | A lane copy is held while every open posting of its requisition on the employer's own board reads ineligible (T514, extends D-654) |
+| D-815 | DECISIONS.md | A years bar in a wished-for list, beside a degree alone or for a later level abstains, and a listed master's is read but never rejects (T483, T413, T244, T258, extends D-809) |
 
 ---
 
@@ -39310,3 +39311,22 @@ Later the same day the Intel label was short as well: of eight jobs asked for ov
 **Alternatives.** Giving the copy the board posting's verdict (refused: a verdict carries evidence from its own text). A counter of its own (refused: the claim is the one the twin rule makes, that this requisition is already answered for).
 
 **Consequence.** A wrong rule now loses the job on both sides, where the copy used to be a second chance. That is the reason to keep the sample of wrong rejections small (T483).
+
+## D-815 — A years bar in a wished-for list, beside a degree alone or for a later level abstains, and a listed master's is read but never rejects (T483, T413, T244, T258, extends D-809)
+
+**Context.** 13 of 120 sampled years rejections of entry-titled software jobs were wrong (10.8%), 6 of the 28 with a new-grad title among them. A listed "Master's degree in X" wrote no row at all, deferred since D-672 on one question: does a preference heading beat "or equivalent" on the line (T175)? The owner ruled on 2026-12-24: ignore it, the heading wins.
+
+**Choice.** Four more shapes of T483, read only for a REQUIRED bar that would reject; each gives `unknown`, never `met`. The words are catalog data, the structure is in `other_paths.py`.
+- **A wished-for list:** the bar stands under a whole-line preference heading. The heading's nouns are a closed list, so "Education & Preferred Qualifications" and "Desired Skills and Requirements" are none. A bar with a mandate or a label of its own on its line stays, and the list ends where detection or a section line ends it.
+- **A degree alone** as a route, above the lowest degree of the bar's own route, only behind an uppercase `OR` at a line start or after a semicolon. A looser OR waived "A Bachelor's or Master's degree with 11 years".
+- **A later level:** "for the Software Engineer 2", where the ad also hires level 1. "May guide software engineer I" is no such level.
+- **"Entry Level Position: College Graduate - 2 years".**
+
+Three riders: "entry-level 0 - 2 years" is a range from 0; a security commitment and an operating life are no years bar (T244); four more lead-ins open a graduation window (T258).
+
+**T413:** `master_in_field_listed`, with a carrier for its preferred row. It clears a holder and abstains for anybody else (`unmet_abstains`), because a bare line under a heading the detector does not know is as often a wish. It declares no equivalence abstain, so under a preference heading the row is a preference, "or equivalent" or not. The bachelor's, the doctorate and the "or above" items keep T175's reading: the owner was asked about this line only.
+
+**Measured** on 38,823 frozen postings. T483 and its riders move 68 verdicts, every one read: 63 leave `ineligible` for `uncertain`, one for `eligible` (the range), four become `ineligible` (graduation windows after the profile's). T413 moves 46 from `uncertain` to `eligible` for the owner and rejects nobody; for a holder of a bachelor's it clears 4, makes 27 uncertain and rejects none.
+A new sample of 120 of the 344 jobs of that frame the first sample did not hold and the new rules still reject, read by a Sonnet agent and checked by the lead: 7 wrong (5.8%, 95% range 3 to 12%) and 9 that can be read both ways. So "under 5%" is not shown. What is left are single wordings again: "Developer I ... Developer II Required Education and Experience" as two blocks and "Engineer I or II" in prose, "Bachelor's degree - Required or" before the next route, "a Bachelor's and 2+ years, a Master's degree, or equivalent" in one list, and an ad that welcomes recent graduates and asks for five years.
+
+**Alternatives.** A bare master's line that may reject (refused: 351 rejections for a holder of a bachelor's, 6 of 20 sampled were wrong). The range fix kept out because it clears a job (refused: it repairs a misreading and offers no other route).

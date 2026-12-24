@@ -105,7 +105,8 @@ _ROWS = (
 # existing key moved or changed meaning, which comparing the output against itself cannot.
 # T422: moved by the two rules it adds; with the earlier catalog the value is unchanged.
 # T482: moved by the one rule it adds (its row and the two counts), and by nothing else.
-_PRE_T361_SCANNING_JSON_SHA256 = "4f1ec4f2d6d13aff24364d78168586fb565a71e7ae2936d3705b729285d7e63f"
+# T413: moved by the two rules it adds (their rows and the two counts), and by nothing else.
+_PRE_T361_SCANNING_JSON_SHA256 = "529825071bd2226c66e1aed66366b7f6aeb0847a06e1fe5233a1481b19c4aba1"
 
 
 def _canonical(payload: dict[str, object]) -> str:

@@ -61,6 +61,8 @@ PU = ["experience_years:total_years_preferred", "preferred", "unknown"]
 CLR_PU = ["clearance:clearance_preferred", "preferred", "unknown"]
 CLR_U1 = ["clearance:clearable_required", "required", "unknown"]
 CLR_U2 = ["clearance:clearable_leveled_required", "required", "unknown"]
+# T413: a listed master's under a preference heading is a wish.
+MP = ["degree:master_in_field_listed_preferred", "preferred", "unmet"]
 RANGE_P = ["experience_years:range_years_preferred", "preferred", "unmet"]
 RANGE_R = ["experience_years:range_years_minimum", "required", "unknown"]
 INTERNSHIP_R = ["internship:internship_role_declared", "required", "unmet"]
@@ -195,7 +197,7 @@ CASES = [
     ("B32-rec", f"Recommended Qualifications\n- Experience: {Y}", "eligible", [P], None),
     ("B33-rec", f"Recommended Qualifications\n- {A}", "uncertain", [U], None),
     ("B33-req", f"Required Qualifications\n- {A}", "uncertain", [U], None),
-    ("B34", "Recommended Qualifications\n- Master's degree in Computer Science.", "uncertain", [], None),
+    ("B34", "Recommended Qualifications\n- Master's degree in Computer Science.", "eligible", [MP], None),
     ("S02-rec", f"Recommended Qualifications\n\n  \n\n\t\n- {Y}", "eligible", [P], None),
     ("S02-req", f"Requirements\n\n  \n\n\t\n- {Y}", "ineligible", [R], None),
     ("S04", f"Recommended Qualifications\n- {G}\nWe require 8 years of experience.", "ineligible", [R], None),
