@@ -754,6 +754,8 @@ def test_a_recognized_board_url_with_no_posting_reference_falls_back_to_the_lane
         ("lever", "acme-co", "99792757-d826-4839-9804-5c122653057d", ("lever", "acme-co")),
         # The store holds an Ashby handle with a space percent-encoded, as its URL spells it.
         ("ashby", "acme labs", "44592585-7df3-47be-acb5-702569a71aaf", ("ashby", "acme%20labs")),
+        # T516: a hit may state the handle encoded already, and it is still the same board.
+        ("ashby", "acme%20labs", "44592585-7df3-47be-acb5-702569a71aaf", ("ashby", "acme%20labs")),
     ],
 )
 def test_a_click_through_hit_is_keyed_on_the_board_its_own_fields_name(

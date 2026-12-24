@@ -122,7 +122,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Any, Protocol, runtime_checkable
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from selectolax.parser import HTMLParser
 
@@ -361,7 +361,8 @@ def _posting_url(source: str, board_token: str, object_id: str) -> str:
         return ""
     # `replace`: JSON may hold half a surrogate pair, and one such row must not cost the lane.
     return template.format(
-        token=quote(board_token, safe="", errors="replace"),
+        # Some hits state the name encoded already (`flowgen%20labs`, run 3106); encode it once.
+        token=quote(unquote(board_token), safe="", errors="replace"),
         ref=quote(object_id.removeprefix(prefix), safe="", errors="replace"),
     )
 

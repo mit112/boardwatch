@@ -585,9 +585,11 @@ _GARMIN_JOB = re.compile(
 )
 # An amazon.jobs posting: `[{locale}/]jobs/{id}[/{title slug}]`. `parse_posting_target` refuses it
 # for want of a BOARD slug (above), and a requisition key needs none: the id alone names the job
-# across amazon.jobs.
+# across amazon.jobs. `atoz.amazon/{locale}/jobs/job/{id}` is the same page: amazon.jobs answers
+# a job address with a 301 to it (5 of 5 asked, 2026-12-24, T517).
 _AMAZON_JOB = re.compile(
-    r"^https?://(?:www\.)?amazon\.jobs/(?:[a-z]{2}(?:-[a-z]{2})?/)?jobs/(\d+)(?:[/?#]|$)",
+    r"^https?://(?:(?:www\.)?amazon\.jobs/(?:[a-z]{2}(?:-[a-z]{2})?/)?jobs"
+    r"|atoz\.amazon/(?:[a-z]{2}-[a-z]{2}/)?jobs/job)/(\d+)(?:[/?#]|$)",
     re.IGNORECASE,
 )
 # A SmartRecruiters reference is the numeric prefix of its last segment. Measured ids are 15 digits;

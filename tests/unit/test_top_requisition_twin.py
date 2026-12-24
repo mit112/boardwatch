@@ -185,6 +185,9 @@ def test_an_apple_garmin_or_wrapped_page_reads_as_its_requisition(
     ("a", "b"),
     [
         (AMAZON.format(req="10530257"), "https://www.amazon.jobs/jobs/10530257/x?cmpid=DA"),
+        # T517: where amazon.jobs sends every job address (301, measured 2026-12-24).
+        (AMAZON.format(req="10625889"), "https://atoz.amazon/en-us/jobs/job/10625889"),
+        (AMAZON.format(req="10625889"), "https://atoz.amazon/en-us/jobs/job/10625889?ss=paid&a=1"),
         (
             "https://jobs.ashbyhq.com/agave/73bd2c98-bf87-4eaa-aea8-35e7b6131d0e",
             "https://jobs.ashbyhq.com/agave/73bd2c98-bf87-4eaa-aea8-35e7b6131d0e/application?x=1",
@@ -208,6 +211,10 @@ def test_an_amazon_id_and_an_apply_form_tail_read_as_their_requisition(a: str, b
         "https://www.indeed.com/viewjob?jk=959e782d161315be",
         "https://jobs.ashbyhq.com/agave",
         "https://www.amazon.jobs/en/search?base_query=engineer",
+        "https://atoz.amazon/en-us/jobs/search?query=10625889",
+        "https://atoz.amazon/en-us/jobs/job/",
+        "https://atoz.amazon/en-us/jobs/job/10625889x",
+        "https://atoz.amazon.example.com/en-us/jobs/job/10625889",
     ],
 )
 def test_a_url_naming_no_requisition_has_no_key(url: str) -> None:

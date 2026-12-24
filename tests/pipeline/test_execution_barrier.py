@@ -245,11 +245,12 @@ def test_later_lead_is_withdrawn_while_first_build_runs(
     def build(*args: Any, **kwargs: Any) -> Any:
         built.append(int(args[2]))
         started.set()
-        assert changed.wait(5)
+        assert changed.wait(60)
         return original(*args, **kwargs)
 
     def withdraw() -> None:
-        assert started.wait(5)
+        # A bound, not a pause: a loaded machine took over 5 s to reach the build (2026-12-24).
+        assert started.wait(60)
         change(engine, next(pid for pid in ids if pid != built[0]), "skip")
         changed.set()
 
@@ -263,7 +264,7 @@ def test_later_lead_is_withdrawn_while_first_build_runs(
             resume_path=settings.config_dir / "resume.yaml", skip_scan=True,
         )
     finally:
-        worker.join(6)
+        worker.join(61)
     assert not worker.is_alive()
     assert {p.posting_id for p in summary.tailored} == {built[0]}
     assert len(built) == 1

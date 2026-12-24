@@ -231,6 +231,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Amazon's second address is read as the same job (T517).** amazon.jobs now sends every job page to `atoz.amazon`, and a link stored in that form named no
+  job number, so one Amazon job could stand on the Apply list twice or three times. Both forms now give the same number.
+- **A hiring.cafe job keeps its employer when the employer's Ashby name holds a space (T516).** Some hits state the name encoded already, it was encoded
+  a second time, and the board asked did not exist, so the job was lost.
 - **`z` pressed while a change is still being saved now counts (T510).** On the Jobs screen the press was lost and the page asked for it again. The change is now
   undone as soon as it is saved, and the one before it is never touched.
 - **An upkeep run that made résumés no longer says it delivered jobs (T509).** The Runs page now counts them as résumés made.

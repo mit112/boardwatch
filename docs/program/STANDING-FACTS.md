@@ -553,7 +553,10 @@ caveat (D-294) is what makes 0.00% a structural reading rather than a clean one.
 - **What the URL probe can close, per host, measured 2026-10-27** (each against a known-closed AND a known-open
   control): Workday through its CXS endpoint, 80/80 and 0 false deaths in 76 (D-647); Oracle HCM through its
   requisition detail resource, 33/40 and 0 in 38 (D-648); amazon.jobs by a plain 404, 39/39 and 0 in 38, but 740 of
-  768 unwatched amazon rows had never been probed (T284). Eightfold's page answers 200 either way and its
+  768 unwatched amazon rows had never been probed (T284). **No longer a 404 (2026-12-24):** amazon.jobs
+  answers a job address, an invented one too, with a 301 (5 of 5 asked) to `atoz.amazon/en-us/jobs/job/{id}`, Amazon's public job page, which is always a 200. A
+  closed job says "Sorry, the job you're looking for is not available" (40 of 40 closed, 0 of 40 open; the open ones carry `JobPosting` data), and
+  D-800's `page_says_closed` reads it. An invented number shows only "Loading..." and reads `alive`. Eightfold's page answers 200 either way and its
   `og:title` split 80/80 on two tenants only, so it is not a signal yet (T285). A LinkedIn job page almost never
   answers gone, which is why `linkedin` rows with a LinkedIn URL are probed last.
   **Superseded in part by D-684 (2026-11-09):** Eightfold's `position_details` 404 `Position not found` split 10/10
