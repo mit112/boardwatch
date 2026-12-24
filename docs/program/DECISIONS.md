@@ -836,6 +836,8 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-804 | DECISIONS.md | A board that failed every scan for three days is listed apart, with the day it last worked, first in the run's alerts (T502) |
 | D-805 | DECISIONS.md | When every verdict is pending, the delivered leads are judged first; an old verdict is never shown as a current one (T488) |
 | D-806 | DECISIONS.md | A name with capitals of its own is somebody's and is kept; a board's stated name loses its site words (T501, amends D-803) |
+| D-807 | DECISIONS.md | A detail that answers 404 or 410 says that job is gone and nothing about its board; more than three with none read still fail it (T504) |
+| D-808 | DECISIONS.md | A built lead whose ad changed is held only past 1% of the words, or past half of them when the judge has cleared the new text (T486, amends T119) |
 
 ---
 
@@ -39172,3 +39174,27 @@ Silent boards leave the night's own errors, and a long-dead 404 board is named o
 **Choice.** A stored name with a capital letter is a name, unless it is an address (`/` or `%` in it), and its board is not asked: 143 of 5,052 boards still are, and none of the 61. A stated name loses the board's furniture as before, and now also the forms those 625 showed: "Company Website", "US External", "Career's Page", "- US" and "- Corporate". "Billtrust US" and "TeamWork Corporate" stay as they are, because without the dash the word can be part of a name.
 
 **Alternatives.** Drop the owner too, "Baton (A Ryder Technology Lab)" to "Baton" (built, and refused in review: another employer is called Baton, and the owner is what tells them apart). Mark a name set by hand in a column (not needed yet: the capital says it, and a migration would not know who wrote the old ones).
+
+## D-807 — A detail that answers 404 or 410 says that job is gone and nothing about its board; more than three with none read still fail it (T504)
+
+**Context.** SmartRecruiters, Workday and Eightfold call a board failed when every detail read of the scan failed, also when "every" is one. From 2026-12-01 to 12-23 that was 63 scans, 57 of them over a single job; 25 of the 57 were a 404, the other 32 a throttle, a refusal or an unreadable body. Christian Brothers (SmartRecruiters, 471 listed) failed all its 20 scans over one posting that its own list still names.
+
+**Choice.** A 404 or 410 on a detail is not counted toward "every detail failed". The board still fails when none was read and another detail failed some other way, or when more than three (`MAX_GONE_DETAILS`) are gone: a detail service that moved answers 404 for everything, and that must stay loud. It is never a close signal: the id stays listed, and nothing is written for it.
+- **A full SmartRecruiters listing whose only errors are one to three such jobs is `complete`,** with the error text kept. Closing an absent job depends on the listing having been read whole, and it was. This provider remembers no dead job, so `partial` would repeat every night: no closes and no watermark, for ever. A window stays `partial`, so its watermark holds.
+- Workday and Eightfold stay `partial` there. Workday remembers the job and asks for it apart.
+
+**Cost.** A real new job whose page answers 404 once is asked again after a day at most on a board with stored validators, and at the next full sweep, seven nights at most, on a board read by window.
+
+**Measured** 2026-12-23 on the live board, nothing written: with 81479377 the only job left to read, the scan is `complete` and 471 of 471 are listed.
+
+**Alternatives.** No limit on the gone jobs (refused: it hides a moved endpoint). The same rule on Oracle HCM (built and removed: Oracle never had the fault, and it only made that board stricter). Apple states no typed "gone" and never fails a board for it.
+
+## D-808 — A built lead whose ad changed is held only past 1% of the words, or past half of them when the judge has cleared the new text (T486, amends T119)
+
+**Context.** T119 holds a built, unapplied lead for review when its posting got any new text, because the résumé was built on the old one. A résumé is not built twice, so only an application, a closed job or the owner ended the hold. On 2026-12-23 58 leads stood there, 52 for that reason alone. In 26 at most 1% of the words had changed: a pay figure, a tracking code, a heading.
+
+**Choice.** The text the newest résumé was built on is compared with the current one, as counts of words, so an ad that was only reordered has not changed. At most 1% changed releases the lead. At most half releases it when the judge's reading of the CURRENT text is `eligible`. Above half it stays held whatever the judge says: the judge reads the ad and not the résumé. No readable text on either side stays held.
+
+**Measured** on the 58: 46 are released, 43 of them to the apply list. The 20 pairs with the largest change among those the judge had cleared were read. Of the five that changed by more than half, one had become another role and two résumés had been built on a careers site's settings and not on an ad; those three stay held, and so do two that fit. Of the 15 released, 14 fit and one fits in part. Reading the queue costs 0.1 s more (3.6 to 3.7 s).
+
+**Alternatives.** Aligning the words with `difflib` (one lead of the 58 changes group, and it is slower). A limit of 35%, which would hold that one lead (refused: fitted to one example). Building the résumé again (not in this ticket: 12 leads need it).
