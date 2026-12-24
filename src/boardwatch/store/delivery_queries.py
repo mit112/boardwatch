@@ -44,6 +44,7 @@ write: `load_settings` creates no directory, and neither does `load_rules`.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -99,7 +100,12 @@ from boardwatch.store.queue_state import (
     reported_job_ids,
     skipped_job_ids,
 )
-from boardwatch.store.run_funnel_queries import TAILORED_KIND, Provenance, lead_provenance
+from boardwatch.store.run_funnel_queries import (
+    TAILORED_KIND,
+    Provenance,
+    built_resume_texts,
+    lead_provenance,
+)
 from boardwatch.store.shared_ads import shared_ad_posting_ids
 from boardwatch.store.tables import (
     application_events,
@@ -1555,7 +1561,7 @@ def delivered_unapplied(
     # per row: the ledger and the version history are two more tables, and a per-row derivation
     # would be one query per lead against both.
     revised = revised_since_build_ids(
-        conn, {int(row.posting_id): int(row.job_id) for row in ordered}, now=now
+        conn, {int(row.posting_id): int(row.job_id) for row in ordered}, judge=gate, now=now
     )
     dormant = dormant_board_posting_ids(
         conn, [int(row.posting_id) for row in ordered], days=settings.dormant_board_days, now=now
@@ -1622,15 +1628,42 @@ def _past_application_limit(conn: Connection) -> set[int]:
     }
 
 
+#: A change of at most this share of the words is a pay figure, a tracking code or a heading.
+REVISION_MINOR_SHARE = 0.01
+#: Above this share the ad may describe another role, so a judge that clears it says nothing about
+#: the résumé.
+REVISION_CLEARABLE_SHARE = 0.5
+
+
+def _words_changed_share(old: str, new: str) -> float | None:
+    """The share of words that differ between two texts, or None when either has no words.
+
+    Words are counted and not aligned, so an ad that was only reordered has not changed."""
+    before, after = old.split(), new.split()
+    if not before or not after:
+        return None
+    total = len(before) + len(after)
+    # One division of two counts, so a share that sits exactly on a limit compares as equal to it.
+    return (total - 2 * (Counter(before) & Counter(after)).total()) / total
+
+
 def revised_since_build_ids(
-    conn: Connection, job_of: Mapping[int, int], *, now: datetime
+    conn: Connection,
+    job_of: Mapping[int, int],
+    *,
+    judge: Mapping[int, str | None],
+    now: datetime,
 ) -> set[int]:
-    """Which of `job_of`'s postings are BUILT, UNAPPLIED leads whose posting has moved since (T119).
+    """Which of `job_of`'s postings are BUILT, UNAPPLIED leads whose posting has moved since (T119),
+    far enough that the résumé may no longer fit it.
 
     `job_of` is `posting_id -> job_id`, supplied by the caller rather than looked up here, for
     the reason this module binds no id list of its own: both callers already hold the pairing —
     `delivered_unapplied` off its own winner rows, `_lead_lanes` off the select it already issues
     for locations — and re-reading it would be a third query for a fact twice in hand.
+
+    `judge` is `posting_id -> the final gate's verdict on the CURRENT version`, the caller's own
+    `current_gate_verdicts` read, so a verdict about the text the résumé was built on never counts.
 
     PUBLIC because it has two readers and they must not each have their own, exactly as
     `form_question_hits` below does: `delivered_unapplied` (the standing queue, the folder tree
@@ -1661,6 +1694,12 @@ def revised_since_build_ids(
       at only one of two call sites is the drift T109 was written to stop.
     * **A `revised` capture only** — see `queries.REVISION_CAPTURE_REASON`.
 
+    **Then the two texts are compared**, the one the résumé was built on and the current one. A
+    revised lead is NOT held when at most `REVISION_MINOR_SHARE` of the words changed, or when the
+    judge reads the current text `eligible` and at most `REVISION_CLEARABLE_SHARE` changed. The
+    résumé is never built again, so without this the hold had no end. A missing or empty text on
+    either side stays held.
+
     This function WRITES NOTHING and reads no ledger decision back into one. The `built` row keeps
     governing: the lead is routed, never reopened.
     """
@@ -1681,11 +1720,25 @@ def revised_since_build_ids(
     revised = latest_revision_at(
         conn, [posting_id for posting_id, job_id in job_of.items() if job_id in built]
     )
-    return {
+    moved = [
         posting_id
         for posting_id, captured_at in revised.items()
         if captured_at > built[job_of[posting_id]]
-    }
+    ]
+    # Bodies are read for these alone: this runs on every read of the queue.
+    built_text = built_resume_texts(conn, moved)
+    current = current_posting_versions(conn, moved)
+    held: set[int] = set()
+    for posting_id in moved:
+        share = _words_changed_share(built_text.get(posting_id, ""), current[posting_id].body_text)
+        limit = (
+            REVISION_CLEARABLE_SHARE
+            if judge.get(posting_id) == "eligible"
+            else REVISION_MINOR_SHARE
+        )
+        if share is None or share > limit:
+            held.add(posting_id)
+    return held
 
 
 def form_question_hits(
@@ -2112,7 +2165,9 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
     # times what happens when one is missed: the pane published `review_reason: null` for a lead
     # the LIST held, on the surface where the reader decides whether to apply. `row.job_id` is
     # non-`None` by the guard at the top of this function.
-    revised = revised_since_build_ids(conn, {posting_id: int(row.job_id)}, now=utcnow())
+    revised = revised_since_build_ids(
+        conn, {posting_id: int(row.job_id)}, judge=gate, now=utcnow()
+    )
     limit = None if version is None else read_application_limit(version.body_text)
     return QueueDetail(
         row=replace(_queue_row(

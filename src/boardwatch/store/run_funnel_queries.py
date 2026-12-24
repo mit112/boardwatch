@@ -585,6 +585,22 @@ def lead_provenance(conn: Connection, posting_ids: list[int]) -> dict[int, Prove
     }
 
 
+def built_resume_texts(conn: Connection, posting_ids: list[int]) -> dict[int, str]:
+    """posting_id -> the text its newest tailored résumé was built on, where one names a version."""
+    stmt = (
+        select(posting_versions.c.posting_id, posting_versions.c.body_text)
+        .join(artifacts, artifacts.c.posting_version_id == posting_versions.c.id)
+        .where(artifacts.c.kind == TAILORED_KIND)
+        # Ascending, so the newest résumé is the one the dict keeps.
+        .order_by(artifacts.c.created_at, artifacts.c.id)
+    )
+    return {
+        int(row.posting_id): str(row.body_text)
+        for chunk in id_chunks(posting_ids)
+        for row in conn.execute(stmt.where(posting_versions.c.posting_id.in_(chunk))).all()
+    }
+
+
 # Audit-only kinds whose collisions are worth reporting as an UPPER BOUND. `exact_provider`
 # is deliberately absent: `postings` enforces UNIQUE(company_id, provider_posting_id), so its
 # collision count is 0 for every possible database state. Emitting that 0 beside four measured
