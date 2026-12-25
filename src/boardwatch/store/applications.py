@@ -177,6 +177,20 @@ def applied_job_ids(conn: Connection) -> dict[int, str]:
     return {int(row.job_id): str(row.status) for row in rows}
 
 
+def applied_dates(conn: Connection) -> dict[int, datetime]:
+    """job_id -> when the owner last applied to it, naive UTC, for `applied_job_ids`' jobs. An
+    import can carry no `submitted_at`; the day it was recorded stands in for it."""
+    at = func.max(func.coalesce(applications.c.submitted_at, applications.c.created_at))
+    return {
+        int(row.job_id): row.at
+        for row in conn.execute(
+            select(applications.c.job_id, at.label("at"))
+            .where(applications.c.status.in_(APPLIED_STATUSES))
+            .group_by(applications.c.job_id)
+        )
+    }
+
+
 @dataclass(frozen=True)
 class AppliedTwin:
     """A posting on ANOTHER job, already applied to, whose current body is byte-identical."""

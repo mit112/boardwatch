@@ -91,6 +91,7 @@ from boardwatch.store.applications import (
     applied_job_ids,
     create_application,
     mark_job_applied,
+    mark_job_unapplied,
     set_application_status,
 )
 from boardwatch.store.db import ensure_schema, get_engine, get_readonly_engine
@@ -123,6 +124,7 @@ from boardwatch.store.queue_state import (
     unmark_job_skipped,
 )
 from boardwatch.store.tables import (
+    applications,
     artifacts,
     board_scans,
     companies,
@@ -5676,6 +5678,88 @@ def test_applied_requisition_holder_defeats_every_standing_copy(
         conn.execute(update(postings).where(postings.c.id == applied).values(status=holder_status))
     with engine.connect() as conn:
         assert queue.standing_queue_rows(conn) == []
+
+
+_AD = " ".join(f"duty{n} builds service{n} for team{n}." for n in range(40))
+_OTHER_AD = " ".join(f"task{n} tests device{n} at site{n}." for n in range(40))
+
+
+@pytest.mark.parametrize(
+    ("applied_on", "standing_on", "standing", "stays"),
+    [
+        ("linkedin", "greenhouse", {}, False),
+        ("greenhouse", "linkedin", {}, False),
+        ("linkedin", "indeed", {}, False),
+        ("linkedin", "indeed", {"company": "Acme Corporation of America"}, False),
+        ("greenhouse", "lever", {}, True),
+        ("linkedin", "indeed", {"locations": ("Austin, TX",)}, True),
+        ("linkedin", "indeed", {"title": "Data Engineer"}, True),
+        ("linkedin", "indeed", {"body": _OTHER_AD}, True),
+    ],
+    ids=["board-copy", "lane-copy", "two-lanes", "other-name", "two-boards", "other-city",
+         "other-title", "other-text"],
+)
+def test_a_copy_of_a_job_already_applied_to_leaves_the_list(
+    engine: Engine, apps: Path, applied_on: str, standing_on: str, standing: dict[str, Any],
+    stays: bool,
+) -> None:
+    """T520. The two carry no requisition number and no shared `cross_host` key, only one text."""
+    with engine.begin() as conn:
+        copy, _ = _deliver(
+            conn, apps, "copy", url="https://jobs.test/a", provider=standing_on,
+            delivered_at=NOW - timedelta(days=1), **{"body": _AD, **standing},
+        )
+        applied, _ = _deliver(
+            conn, apps, "applied", url="https://jobs.test/b", provider=applied_on, body=_AD,
+        )
+    with engine.connect() as conn:
+        assert {r.posting_id for r in queue.standing_queue_rows(conn)} == {copy, applied}, (
+            "premise: with no application both are listed"
+        )
+    with engine.begin() as conn:
+        mark_job_applied(conn, posting_id=applied, source="test")
+    with engine.connect() as conn:
+        assert [r.posting_id for r in queue.standing_queue_rows(conn)] == ([copy] if stays else [])
+
+
+@pytest.mark.parametrize("applied_on", ["linkedin", "greenhouse"])
+@pytest.mark.parametrize("applied_status", ["open", "closed"])
+@pytest.mark.parametrize(("found_after", "stays"), [(-1, False), (1, True)], ids=["before", "after"])
+def test_a_copy_found_after_the_application_can_be_a_new_opening(
+    engine: Engine, apps: Path, found_after: int, stays: bool, applied_status: str, applied_on: str
+) -> None:
+    """T125. An aggregator's row stays `open` after the job is gone (D-314), so the day decides."""
+    with engine.begin() as conn:
+        copy, _ = _deliver(
+            conn, apps, "copy", url="https://jobs.test/a", provider="indeed", body=_AD,
+        )
+        applied, _ = _deliver(
+            conn, apps, "applied", url="https://jobs.test/b", provider=applied_on, body=_AD,
+        )
+        mark_job_applied(conn, posting_id=applied, source="test")
+        applied_at = conn.execute(select(applications.c.submitted_at)).scalar_one()
+        conn.execute(update(postings).where(postings.c.id == copy).values(
+            first_seen_at=applied_at + timedelta(days=found_after)))
+        conn.execute(update(postings).where(postings.c.id == applied).values(status=applied_status))
+    with engine.connect() as conn:
+        assert [r.posting_id for r in queue.standing_queue_rows(conn)] == ([copy] if stays else [])
+
+
+def test_the_copy_returns_when_the_mark_is_undone(engine: Engine, apps: Path) -> None:
+    with engine.begin() as conn:
+        copy, _ = _deliver(
+            conn, apps, "copy", url="https://jobs.test/a", provider="indeed", body=_AD,
+        )
+        applied, _ = _deliver(
+            conn, apps, "applied", url="https://jobs.test/b", provider="linkedin", body=_AD,
+        )
+        mark_job_applied(conn, posting_id=applied, source="test")
+    with engine.connect() as conn:
+        assert queue.standing_queue_rows(conn) == []
+    with engine.begin() as conn:
+        mark_job_unapplied(conn, posting_id=applied, source="test")
+    with engine.connect() as conn:
+        assert copy in [r.posting_id for r in queue.standing_queue_rows(conn)]
 
 
 @pytest.mark.parametrize("verified", [False, True])

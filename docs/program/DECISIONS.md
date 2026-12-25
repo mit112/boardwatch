@@ -847,6 +847,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-815 | DECISIONS.md | A years bar in a wished-for list, beside a degree alone or for a later level abstains, and a listed master's is read but never rejects (T483, T413, T244, T258, extends D-809) |
 | D-816 | DECISIONS.md | `only` behind "US citizens", "green card holders" or "US persons" states that bar, and "no dual citizenship" is no negation (T518, applies D-769) |
 | D-817 | DECISIONS.md | A bonus heading, and one behind markdown marks, ends a years bar whatever its capitals (T519, extends D-815, keeps T433) |
+| D-818 | DECISIONS.md | A job applied to holds every delivered copy with its text that was there on that day, not only one with its requisition number (T520, extends D-655 and D-802, keeps T125) |
 
 ---
 
@@ -39359,3 +39360,15 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Measured** on all 127,807 open software ads with a text, 47,243 of them with a catalogued heading: 13 ads change a row and three leave `ineligible` for `uncertain`. None becomes `ineligible`. Every moved bar was read in its ad, and each stands in the list under its heading.
 
 **Alternatives.** Teaching detection the headings (refused: it moves the reach of every family's bars, and "Design and build pipelines" is a skill line, not a heading). More wish headings, such as "Ways to stand out" or "Even better if you have" (not built: of 2,845 rejected software ads with such a heading, read as `Preferred` in a trial, three more would move: two copies of one job outside the US and one clearance bar).
+
+## D-818 — A job applied to holds every delivered copy with its text that was there on that day, not only one with its requisition number (T520, extends D-655 and D-802, keeps T125)
+
+**Context.** On 2026-12-24 ten of 1,123 leads on the maintainer's Apply list were jobs already applied to through another copy. The ranker holds such a copy only before its first delivery (D-802). For leads already delivered, D-655 holds by requisition number, which most aggregator links do not carry, and the lane-copy drain holds by a `cross_host` key, which differed in eight of the ten because one side listed more places.
+
+**Choice.** `requisition_copy_posting_ids` also defers a standing lead that `text_copies` calls the same job as one applied to: the same title words, a place that can be the same, nearly the same words, and nothing that proves two openings. The function is the one the page, the folders, the cohort and the application limits already ask, so they cannot disagree. The lead goes to `_lane_copy` and nothing is written to the store.
+- **Only a copy found before the application.** The same text under a later id can be a new opening, and T125 rules that the owner is told and not overruled. The first form asked whether the job applied to is still open, and the review showed that this protects nothing: a scan never closes an aggregator's row (D-314). Three of the ten were found later and stay.
+- **One of the two is a lane row.** Two postings of employers' own boards with one text can be two openings.
+
+**Measured** on the live store: eight leads are deferred and none released, seven of them on the Apply list. A read of the list takes about one second more.
+
+**Alternatives.** The same rule between two leads neither of which was applied to: 34 pairs stand twice (not built, T521: the two can be read differently, and in a trial the employer's posting was set aside while its copy was on the Apply list, so keeping "the better one" would have hidden the job).
