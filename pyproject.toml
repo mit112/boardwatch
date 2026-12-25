@@ -102,7 +102,10 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-m 'not perf' --cov=boardwatch --cov-fail-under=85"
-markers = ["perf: performance smoke tests (dedicated CI job, excluded by default)"]
+markers = [
+    "perf: performance smoke tests (dedicated CI job, excluded by default)",
+    "real_stub_floor: keeps the shipped length floor under which an ad is not sent to the judge",
+]
 
 [tool.coverage.run]
 branch = true

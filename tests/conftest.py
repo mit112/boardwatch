@@ -482,3 +482,13 @@ def fetcher_clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
         )
         monkeypatch.setattr(politeness, "time", coarse)
     return str(request.param)
+
+
+@pytest.fixture(autouse=True)
+def _short_test_ads_reach_the_judge(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate does not send a stub (T528), and nearly every synthetic ad in the suite is one.
+    `real_stub_floor` keeps the shipped floor for the tests about it."""
+    if request.node.get_closest_marker("real_stub_floor") is None:
+        monkeypatch.setattr("boardwatch.eligibility.gate_handshake.STUB_BODY_CHARS", 0)

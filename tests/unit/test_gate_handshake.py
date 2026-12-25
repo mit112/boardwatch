@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import pytest
 from sqlalchemy import Connection, Engine, create_engine, insert, select
 from typer.testing import CliRunner
 
@@ -102,6 +103,27 @@ def test_build_gate_request_one_item_per_visible_posting_label_is_posting_id(tmp
     for item in items:
         assert "expected_verdict" not in item
         assert "hint" not in item
+
+
+@pytest.mark.real_stub_floor
+@pytest.mark.parametrize(("body", "sent"), [
+    ("Web Developer\nLong Beach, CA", False),
+    ("x" * 499, False),
+    ("x" * 499 + "   \n", False),
+    ("x" * 500, True),
+])
+def test_build_gate_request_does_not_send_a_stub(tmp_path: Path, body: str, sent: bool) -> None:
+    # T528: nothing in a title and a city refuses anybody, so a judge clears it.
+    versions = {
+        1: CurrentVersion(posting_version_id=10, posting_id=1, body_text=body, captured_at=utcnow()),
+    }
+
+    request = build_gate_request(
+        [_FakeRankedPosting(posting_id=1)], versions, Facts(), _catalog(tmp_path),
+        request_id="req", target_band="entry",
+    )
+
+    assert bool(request["items"]) is sent
 
 
 def test_build_gate_request_skips_a_posting_missing_from_versions(tmp_path: Path) -> None:
