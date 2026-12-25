@@ -81,9 +81,14 @@ from boardwatch.rank.role_taxonomy import RoleTaxonomy, load_role_taxonomy
 from boardwatch.rank.title_band import TitleBandReader, profile_target_band, title_band_reader
 from boardwatch.store.application_destinations import effective_apply_url, verified_application_url
 from boardwatch.store.application_limit_queries import limit_standing
-from boardwatch.store.applications import APPLIED_STATUSES, STATE_EVENTS, applied_job_ids
+from boardwatch.store.applications import (
+    APPLIED_STATUSES,
+    STATE_EVENTS,
+    applied_dates,
+    applied_job_ids,
+)
 from boardwatch.store.dormant_boards import dormant_board_posting_ids
-from boardwatch.store.lane_twins import evidence_for, proven_different
+from boardwatch.store.lane_twins import evidence_for, proven_different, text_copies
 from boardwatch.store.ledger_queries import live_dispositions
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.quarantine_queries import held_version_ids, is_quarantined
@@ -1106,7 +1111,8 @@ def requisition_copy_posting_ids(
     standing: Sequence[QueueRow] | None = None,
     lane_copy: set[int] | None = None,
 ) -> set[int]:
-    """Delivered copies deferred by employer requisition, across DISTINCT jobs (D-655).
+    """Delivered copies deferred by employer requisition, across DISTINCT jobs (D-655), and
+    those with the text of a job the owner applied to after they were found (T520).
 
     Applied requisitions hold permanently, including closed or never-delivered postings.
     Otherwise elect only among the queue's per-job representatives, after the lane-copy drain.
@@ -1131,10 +1137,12 @@ def requisition_copy_posting_ids(
     withheld = (
         set(skipped_job_ids(conn)) | set(reported_job_ids(conn)) | set(manual_job_ids(conn))
     )
+    applied_postings = [
+        row for row in conn.execute(_applied_postings_select()).all() if int(row.job_id) in applied
+    ]
     applied_keys = {
         key
-        for row in conn.execute(_applied_postings_select()).all()
-        if int(row.job_id) in applied
+        for row in applied_postings
         if (key := posting_requisition_key(row.url, row.employer_url, row.verified_url)) is not None
     }
     if lane_copy is None:
@@ -1165,6 +1173,24 @@ def requisition_copy_posting_ids(
             int(row.job_id) for row in rows
             if key in applied_keys or int(row.job_id) != int(first.job_id)
         }
+    # T520. Most copies carry no requisition number, so a job applied to also holds a copy with its
+    # text (`text_copies`), as the ranker holds one not delivered yet (D-802). Only a copy that was
+    # there when the owner applied: the same text under a later id can be a new opening (T125), and
+    # an aggregator's row is not closed by a scan, so its status does not say so (D-314). One of
+    # the two is a LANE row: two employers' board postings with one text can be two openings.
+    # Copies with no application among them all stay: they can be read differently, and the one
+    # held back could be the only one on the apply list.
+    dates = applied_dates(conn)
+    holders = {
+        int(row.posting_id): (row.provider in PROVIDER_NAMES, dates[int(row.job_id)])
+        for row in applied_postings
+    }
+    copies = text_copies(conn, representatives, holders)
+    for lead in standing:
+        on_board = lead.provider in PROVIDER_NAMES
+        for held_on_board, applied_at in map(holders.__getitem__, copies.get(lead.posting_id, ())):
+            if lead.first_seen <= applied_at and not (on_board and held_on_board):
+                deferred_jobs.add(lead.job_id)
     return {int(row.posting_id) for row in deliveries if row.job_id in deferred_jobs}
 
 

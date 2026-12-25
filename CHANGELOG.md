@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A copy of a job you already applied to leaves the list (T520).** The copy rule by text ran only before a job was first delivered, so a copy that was
+  on the list already stayed there after you applied to its twin. It now moves to the copies, and comes back if you undo the mark. A copy found after you
+  applied stays, because it can be a new opening. Two postings on employers' own boards are never taken for one job.
 - **"Bonus points if you have" is read like "Bonus Points If You Have" (T519).** A years bar in the list under the second was read as a wish, and the same
   list under the first, or under a heading behind markdown marks ("### **Nice-to-Haves**"), still rejected the job.
 - **More "US citizens only" lines are read (T518).** The words now state their bar wherever they stand: after a label ("Clearance required: US Citizens Only
