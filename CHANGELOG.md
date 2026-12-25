@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **"Bonus points if you have" is read like "Bonus Points If You Have" (T519).** A years bar in the list under the second was read as a wish, and the same
+  list under the first, or under a heading behind markdown marks ("### **Nice-to-Haves**"), still rejected the job.
 - **More "US citizens only" lines are read (T518).** The words now state their bar wherever they stand: after a label ("Clearance required: US Citizens Only
   & ..."), in a bracket, or before "(no dual citizenship)", which used to cancel the requirement. "GC or US citizen only" and "US Citizens & Green Card
   Holders Only" are read as the wider bar, which a permanent resident passes, and "US persons only" as the export-control one. A line that names another

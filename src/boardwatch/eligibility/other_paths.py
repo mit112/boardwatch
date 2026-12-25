@@ -507,10 +507,16 @@ def preference_list(
         return None
     at = sum(len(entry) + 1 for entry in above[:index])
     stop = at + len(above[index])
-    # "Additional or preferred qualifications" is a heading detection does not know. It is read as
-    # `Preferred` here only, at the same length, so no other bar's reach moves.
-    if line.lower().startswith("additional or preferred"):
-        text = f"{text[:at]}{'Preferred'.ljust(stop - at)}{text[stop:]}"
+    # Three headings detection does not know: "Additional or preferred qualifications", a bonus list
+    # ("Bonus points if you have") and one it knows behind markdown marks. Each is read as `Bonus`
+    # here only, so no other bar's reach moves. That is the shortest heading the catalog lists: a
+    # longer word would move every offset after it. "Preferred skills" in sentence case stays
+    # unread (T433).
+    bare = line.strip(" \t•‣●-*#_:")
+    if not _looks_like_header(line) and (
+        bare.lower().startswith(("additional or preferred", "bonus")) or _looks_like_header(bare)
+    ):
+        text = f"{text[:at]}{'Bonus'.ljust(stop - at)}{text[stop:]}"
     offsets, governing = _governors(text)
     governor = governing[bisect_right(offsets, span[0]) - 1]
     if governor is None or not at <= offsets[governor] < stop:
