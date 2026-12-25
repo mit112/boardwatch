@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **One job stands once in a list (T521).** Two copies of one ad, found by two sources before the copy rule could join them, both stayed on the Apply list.
+  The one with the best link now stays: the employer's own board, then another link of the employer's, then the copy found last. The other moves to the
+  copies and comes back when the first is closed, skipped, reported or set aside. Two copies in different lists both stay, because they were read
+  differently, and so do two postings on employers' own boards.
 - **A copy of a job you already applied to leaves the list (T520).** The copy rule by text ran only before a job was first delivered, so a copy that was
   on the list already stayed there after you applied to its twin. It now moves to the copies, and comes back if you undo the mark. A copy found after you
   applied stays, because it can be a new opening. Two postings on employers' own boards are never taken for one job.

@@ -45,7 +45,7 @@ write: `load_settings` creates no directory, and neither does `load_rules`.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -54,6 +54,7 @@ from sqlalchemy import Connection, Row, Select, func, null, select
 from sqlalchemy.sql import Subquery
 
 from boardwatch.core.clock import to_naive_utc, utcnow
+from boardwatch.core.host_class import classify_host
 from boardwatch.core.identity_kinds import IDENTITY_ALGORITHM_VERSION
 from boardwatch.core.normalize import content_hash
 from boardwatch.core.settings import Settings, load_settings
@@ -90,6 +91,7 @@ from boardwatch.store.applications import (
 from boardwatch.store.dormant_boards import dormant_board_posting_ids
 from boardwatch.store.lane_twins import evidence_for, proven_different, text_copies
 from boardwatch.store.ledger_queries import live_dispositions
+from boardwatch.store.owner_holds import owner_holds
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.quarantine_queries import held_version_ids, is_quarantined
 from boardwatch.store.queries import (
@@ -1111,8 +1113,9 @@ def requisition_copy_posting_ids(
     standing: Sequence[QueueRow] | None = None,
     lane_copy: set[int] | None = None,
 ) -> set[int]:
-    """Delivered copies deferred by employer requisition, across DISTINCT jobs (D-655), and
-    those with the text of a job the owner applied to after they were found (T520).
+    """Delivered copies deferred by employer requisition, across DISTINCT jobs (D-655), those
+    with the text of a job the owner applied to after they were found (T520), and those with the
+    text of a better lead in the same list (T521).
 
     Applied requisitions hold permanently, including closed or never-delivered postings.
     Otherwise elect only among the queue's per-job representatives, after the lane-copy drain.
@@ -1178,20 +1181,58 @@ def requisition_copy_posting_ids(
     # there when the owner applied: the same text under a later id can be a new opening (T125), and
     # an aggregator's row is not closed by a scan, so its status does not say so (D-314). One of
     # the two is a LANE row: two employers' board postings with one text can be two openings.
-    # Copies with no application among them all stay: they can be read differently, and the one
-    # held back could be the only one on the apply list.
     dates = applied_dates(conn)
     holders = {
         int(row.posting_id): (row.provider in PROVIDER_NAMES, dates[int(row.job_id)])
         for row in applied_postings
     }
-    copies = text_copies(conn, representatives, holders)
+    copies = text_copies(conn, representatives, {*holders, *representatives})
     for lead in standing:
         on_board = lead.provider in PROVIDER_NAMES
-        for held_on_board, applied_at in map(holders.__getitem__, copies.get(lead.posting_id, ())):
+        for held_on_board, applied_at in (
+            holders[other] for other in copies.get(lead.posting_id, ()) if other in holders
+        ):
             if lead.first_seen <= applied_at and not (on_board and held_on_board):
                 deferred_jobs.add(lead.job_id)
+    # T521. With no application, one job stands once in a LIST. Never across the two lists: the
+    # copies were read differently, and holding one could take the job off the apply list. Only a
+    # lead that stands itself holds another, so an owner-held one does not, nor one held here.
+    # The lane is read without the employer's application limit: `limit_standing` asks this
+    # function before it sets that hold, and a copy let go because its holder reached the limit
+    # would stand on the apply list in its place.
+    on_hold = owner_holds(conn)
+    kept: dict[int, tuple[str, bool]] = {}
+    for lead in _best_link_first(
+        lead for lead in standing
+        if lead.posting_id in representatives
+        and lead.posting_id in copies
+        and lead.job_id not in deferred_jobs
+        and lead.job_id not in on_hold
+    ):
+        lane = lane_decision(replace(lead, application_limit_reached=False)).lane
+        on_board = lead.provider in PROVIDER_NAMES
+        if any(
+            kept[other][0] == lane and not (on_board and kept[other][1])
+            for other in copies[lead.posting_id] if other in kept
+        ):
+            deferred_jobs.add(lead.job_id)
+        else:
+            kept[lead.posting_id] = (lane, on_board)
     return {int(row.posting_id) for row in deliveries if row.job_id in deferred_jobs}
+
+
+def _best_link_first(leads: Iterable[QueueRow]) -> list[QueueRow]:
+    """Which of several copies to keep, best first: the employer's own board, which a scan closes;
+    then a link that is not a job site's; then the one found last, because no scan closes an
+    aggregator's row and the older one is likelier to be gone (D-314)."""
+    newest = sorted(leads, key=lambda lead: (lead.first_seen, lead.posting_id), reverse=True)
+    return sorted(
+        newest,
+        key=lambda lead: (
+            lead.provider not in PROVIDER_NAMES,
+            lead.apply_url is None or classify_host(lead.apply_url) == "aggregator",
+        ),
+    )
 
 
 def lane_copy_posting_ids(conn: Connection) -> set[int]:
