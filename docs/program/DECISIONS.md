@@ -849,6 +849,9 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-817 | DECISIONS.md | A bonus heading, and one behind markdown marks, ends a years bar whatever its capitals (T519, extends D-815, keeps T433) |
 | D-818 | DECISIONS.md | A job applied to holds every delivered copy with its text that was there on that day, not only one with its requisition number (T520, extends D-655 and D-802, keeps T125) |
 | D-819 | DECISIONS.md | Two standing leads with one text in one list are one job, and the one with the best link stays (T521, extends D-802 and D-818) |
+| D-820 | DECISIONS.md | What an employer states in fields beside the ad opens the stored text, worded so that the shipped rules read it (T526) |
+| D-821 | DECISIONS.md | A lead whose level reads `unclear` is asked one narrower question, and only a quoted no counts (T527, extends D-477) |
+| D-822 | DECISIONS.md | A stub is not sent to the judge, and a UKG page without its job is closed (T528, T529, extends D-406 and D-800) |
 
 ---
 
@@ -39388,3 +39391,28 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Measured** on the live store on 2026-12-25: 31 of 1,083 leads leave the Apply list and 5 leave review; each has its twin standing open in the same list. All 37 pairs were read word by word, and each is one job. A read of the list takes 0.4 s more.
 
 **Alternatives.** Keep the first delivery (refused, above). Hold a review copy of a lead on the Apply list (refused: two pairs, and they are the TriNet ad). Hold one of two board postings (refused: ten pairs, and two requisitions can share a text). Close the copy in the store (refused: it is a judgement about the list, and it has to undo itself).
+
+## D-820 — What an employer states in fields beside the ad opens the stored text, worded so that the shipped rules read it (T526)
+
+**Context.** Oracle sites state "Years", "Does this position require a security clearance?" and a sponsorship rule in `requisitionFlexFields`; Lockheed Martin's Eightfold site states the clearance in two fields of its own. The body held only the ad, so the rules and the judge cleared jobs whose page rules the candidate out.
+
+**Choice.** The deciding fields become sentences at the top of the text. They stand first so that no heading of the ad governs them. The sentence is ours where the employer's words match no rule: "Years: 3 to 5+ years" names no experience, and "Yes" quotes nothing. Six prompts are read, all that decide who may apply among 14,000 open postings; a value that states no bar gives no line. The rules do not change, so nothing is evaluated again except the ads that gain a line.
+
+**Alternatives.** A rule for each raw field (refused: a change to the catalog re-keys every posting). Every field (refused: shift and pay codes would revise ads for nothing). Apple's `responsibilities` (not built, T526).
+
+## D-821 — A lead whose level reads `unclear` is asked one narrower question, and only a quoted no counts (T527, extends D-477)
+
+**Context.** `unclear` holds nothing, by design: a lead is never withheld because a reading is missing. But the judge also answers it for ads that ask for a specialist or for project leadership without a number, and 256 of 820 Apply leads read so.
+
+**Choice.** In the run that judges a lead, `unclear` is asked again with three closed grounds: seniority, specialist, not an opening. A `no` needs a ground in the catalog and a sentence that stands in the ad; it is then recorded as the level `no`, which `seniority_hold` sends to review and which an ad that says it takes beginners still overrides (T475). A second-read `yes` changes nothing, because it is the weaker of the two. The policy version is not bumped, so no stored verdict is judged again.
+
+**Alternatives.** Hold every `unclear` lead (refused: 9 of 23 were good). A sharper first question (refused: it re-opens every stored verdict). Ask it of `yes` leads too (refused: it was wrong on 4 to 5 good jobs of 36).
+
+## D-822 — A stub is not sent to the judge, and a UKG page without its job is closed (T528, T529, extends D-406 and D-800)
+
+**Context.** A body of 119 characters was judged `eligible`, because nothing in it refuses anybody. And three UKG pages read as alive, because the closed sentence is written by a script.
+
+**Choice.** Under 500 characters a body is not sent, and no usage is spent. The rules alone then decide the list: with no requirement read, which is the usual stub, the lead waits in review; one whose few lines state a bar the candidate meets can still reach the Apply list. A stub judged before this keeps its verdict. For UKG the raw page decides: the message element and no job data is closed. All 13 leads split cleanly.
+
+**Alternatives.** Quarantine the stub (refused: that withholds the rules' verdict too, and a stub can state a bar). Render the UKG page in a browser (refused: the raw page already answers).
+

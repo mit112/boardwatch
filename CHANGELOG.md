@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **What an employer states beside the ad is read (T526).** Oracle career sites show the years, the clearance and the sponsorship rule in their own
+  fields, and Eightfold sites (Lockheed Martin) the clearance. The ad's text left them out, so a job asking for "3 to 5+ years" or an interim Secret was
+  cleared. They now open the stored text, for watched boards and for the live check of a job found elsewhere.
+- **An unclear level gets a second read (T527).** With `gate.second_read` on, a job whose level the judge could not place is asked one narrower
+  question: does the ad require a specialist or an experienced engineer, or is it no opening at all? A "no" that quotes the ad holds the job for review
+  before its résumé is built. Off by default, asked once per ad, and only for a target band of `entry`.
+- **A stub is not judged (T528).** An ad text under 500 characters names no requirement, so the judge cleared it. It is no longer sent, and a job
+  in whose few lines the rules read nothing waits in review.
+- **Two more closed pages are recognised (T529):** a UKG page that carries its "opportunity unavailable" message and no job, and "We are currently not
+  accepting any further applicants for this role."
 - **One job stands once in a list (T521).** Two copies of one ad, found by two sources before the copy rule could join them, both stayed on the Apply list.
   The one with the best link now stays: the employer's own board, then another link of the employer's, then the copy found last. The other moves to the
   copies and comes back when the first is closed, skipped, reported or set aside. Two copies in different lists both stay, because they were read
