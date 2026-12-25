@@ -106,6 +106,8 @@ from boardwatch.store.delivery_queries import (
     queue_folder_sources,
 )
 from boardwatch.store.form_question_queries import cached_form_questions
+from boardwatch.store.lane_twins import text_copies
+from boardwatch.store.owner_holds import hold_job
 from boardwatch.store.posting_blobs import insert_posting, update_posting
 from boardwatch.store.quarantine_queries import record_quarantine
 from boardwatch.store.queries import (
@@ -5713,8 +5715,9 @@ def test_a_copy_of_a_job_already_applied_to_leaves_the_list(
             conn, apps, "applied", url="https://jobs.test/b", provider=applied_on, body=_AD,
         )
     with engine.connect() as conn:
-        assert {r.posting_id for r in queue.standing_queue_rows(conn)} == {copy, applied}, (
-            "premise: with no application both are listed"
+        listed = {r.posting_id for r in queue.standing_queue_rows(conn)}
+        assert listed == {copy, applied} if stays else len(listed) == 1, (
+            "premise: with no application the job is listed, once (T521)"
         )
     with engine.begin() as conn:
         mark_job_applied(conn, posting_id=applied, source="test")
@@ -5746,9 +5749,11 @@ def test_a_copy_found_after_the_application_can_be_a_new_opening(
 
 
 def test_the_copy_returns_when_the_mark_is_undone(engine: Engine, apps: Path) -> None:
+    """The copy is the better link of the two, so with no application it is the one listed (T521).
+    Were it still held as a copy of a job applied to, the other would stand in its place."""
     with engine.begin() as conn:
         copy, _ = _deliver(
-            conn, apps, "copy", url="https://jobs.test/a", provider="indeed", body=_AD,
+            conn, apps, "copy", url="https://jobs.test/a", provider="greenhouse", body=_AD,
         )
         applied, _ = _deliver(
             conn, apps, "applied", url="https://jobs.test/b", provider="linkedin", body=_AD,
@@ -5759,7 +5764,187 @@ def test_the_copy_returns_when_the_mark_is_undone(engine: Engine, apps: Path) ->
     with engine.begin() as conn:
         mark_job_unapplied(conn, posting_id=applied, source="test")
     with engine.connect() as conn:
-        assert copy in [r.posting_id for r in queue.standing_queue_rows(conn)]
+        assert [r.posting_id for r in queue.standing_queue_rows(conn)] == [copy]
+
+
+#: `_AD` states no requirement, so it is held for review; with `JD` it goes to the apply list.
+_CLEAR_AD = f"{_AD} {JD}"
+_OWN, _INDEED = "https://careers.acme.test/jobs/7", "https://www.indeed.com/viewjob?jk=7"
+_LINKEDIN = "https://www.linkedin.com/jobs/view/7"
+
+
+def _lists(conn: Connection) -> dict[int, str]:
+    """Posting id -> the list it stands in, "" for Apply, read as the page and the folders do."""
+    return {r.posting_id: lane_decision(r).lane for r in queue.standing_queue_rows(conn)}
+
+
+def _found(conn: Connection, posting_id: int, days_ago: int) -> None:
+    conn.execute(update(postings).where(postings.c.id == posting_id).values(
+        first_seen_at=NOW - timedelta(days=days_ago)))
+
+
+@pytest.mark.parametrize("body", [_CLEAR_AD, _AD], ids=["apply", "review"])
+@pytest.mark.parametrize("kept_first", [True, False], ids=["kept-first", "kept-last"])
+@pytest.mark.parametrize(
+    ("kept", "other"),
+    [
+        # The employer's own board, though it was found first and its copy has a link of its own.
+        (("greenhouse", _OWN, 9), ("linkedin", _OWN + "?src=li", 1)),
+        # No board: the employer's own link, though it was found first.
+        (("indeed", _OWN, 9), ("jobapps", _INDEED, 1)),
+        # Two links of job sites: the one found last, for a scan closes neither (D-314).
+        (("linkedin", _LINKEDIN, 1), ("indeed", _INDEED, 9)),
+        (("indeed", _OWN, 1), ("jobapps", _OWN + "?src=ja", 9)),
+    ],
+    ids=["board", "own-link", "newest-site-link", "newest-own-link"],
+)
+def test_one_job_stands_once_in_a_list_by_its_best_link(
+    engine: Engine, apps: Path, kept: tuple[str, str, int], other: tuple[str, str, int],
+    kept_first: bool, body: str,
+) -> None:
+    """T521. No requisition number and no `cross_host` key says that the two are one job."""
+    ids = {}
+    with engine.begin() as conn:
+        for name in ("kept", "other") if kept_first else ("other", "kept"):
+            provider, url, days_ago = kept if name == "kept" else other
+            ids[name], _ = _deliver(
+                conn, apps, name, provider=provider, url=url, body=body,
+                company=f"Acme {name}", locations=("Remote",) if name == "kept" else ("Remote, US",),
+            )
+            _found(conn, ids[name], days_ago)
+    with engine.connect() as conn:
+        assert _lists(conn) == {ids["kept"]: "" if body == _CLEAR_AD else REVIEW_DIR}
+
+
+@pytest.mark.parametrize(
+    ("first_on", "second_on", "second"),
+    [
+        ("greenhouse", "lever", {}),
+        ("linkedin", "indeed", {"locations": ("Austin, TX",)}),
+        ("linkedin", "indeed", {"title": "Backend Engineer"}),
+        ("linkedin", "indeed", {"body": f"{_OTHER_AD} {JD}"}),
+    ],
+    ids=["two-boards", "other-city", "other-title", "other-text"],
+)
+def test_two_openings_both_stand(
+    engine: Engine, apps: Path, first_on: str, second_on: str, second: dict[str, Any]
+) -> None:
+    with engine.begin() as conn:
+        ids = {
+            _deliver(conn, apps, "first", provider=first_on, url=_OWN, body=_CLEAR_AD)[0],
+            _deliver(
+                conn, apps, "second", provider=second_on, url=_INDEED,
+                **{"body": _CLEAR_AD, **second},
+            )[0],
+        }
+    with engine.connect() as conn:
+        assert _lists(conn) == dict.fromkeys(ids, "")
+
+
+def test_a_copy_in_the_other_list_takes_no_lead_away(engine: Engine, apps: Path) -> None:
+    """The two were read differently, so the difference is something the owner may need: an ad that
+    says "US citizens only" beside its copy that does not."""
+    ad = f"{_AD} {_OTHER_AD}"
+    with engine.begin() as conn:
+        board, _ = _deliver(conn, apps, "board", provider="greenhouse", url=_OWN, body=ad)
+        lane, _ = _deliver(conn, apps, "lane", provider="indeed", url=_INDEED, body=f"{ad} {JD}")
+        assert board in text_copies(conn, [lane], [board])[lane], "premise: one job by its text"
+    with engine.connect() as conn:
+        assert _lists(conn) == {board: REVIEW_DIR, lane: ""}
+
+
+def test_a_copy_is_held_only_by_a_lead_that_stands(engine: Engine, apps: Path) -> None:
+    """The middle ad is a copy of both ends and the ends are not copies of each other. The end
+    whose only copy is held must stay, or its job is on no list."""
+    def ad(changed: range) -> str:
+        return " ".join(
+            f"{'task' if n in changed else 'duty'}{n} builds service{n} for team{n}."
+            for n in range(80)
+        ) + f" {JD}"
+
+    with engine.begin() as conn:
+        best, _ = _deliver(conn, apps, "best", provider="greenhouse", url=_OWN, body=ad(range(3)))
+        middle, _ = _deliver(conn, apps, "middle", provider="linkedin", url=_OWN, body=ad(range(0)))
+        last, _ = _deliver(
+            conn, apps, "last", provider="indeed", url=_INDEED, body=ad(range(77, 80)))
+        copies = text_copies(conn, [middle, last], [best, middle, last])
+        assert set(copies[middle]) == {best, last} and copies[last] == (middle,), "premise"
+    with engine.connect() as conn:
+        assert _lists(conn) == {best: "", last: ""}
+
+
+@pytest.mark.parametrize(
+    "release", ["closed", "reported", "skipped", "manual", "ineligible", "owner-hold"])
+def test_the_copy_returns_when_the_kept_one_leaves_the_list(
+    engine: Engine, apps: Path, release: str
+) -> None:
+    with engine.begin() as conn:
+        kept, job = _deliver(conn, apps, "kept", provider="greenhouse", url=_OWN, body=_CLEAR_AD)
+        copy, _ = _deliver(conn, apps, "copy", provider="indeed", url=_INDEED, body=_CLEAR_AD)
+    with engine.connect() as conn:
+        assert list(_lists(conn)) == [kept]
+    with engine.begin() as conn:
+        if release == "closed":
+            _set_status(conn, kept, "closed")
+        elif release == "ineligible":
+            _make_ineligible(conn, kept)
+        elif release == "owner-hold":
+            hold_job(conn, job_id=job, reason="owner: later", at=NOW)
+        else:
+            {"reported": mark_job_reported, "skipped": mark_job_skipped,
+             "manual": mark_job_manual}[release](conn, job_id=job, at=NOW)
+    with engine.connect() as conn:
+        assert copy in _lists(conn)
+
+
+def test_a_copy_does_not_get_past_the_employers_application_limit(
+    engine: Engine, apps: Path
+) -> None:
+    """The limit holds the kept lead in review. Its copy must not take its place on the apply list."""
+    body = f"{_CLEAR_AD} Please note we accept only one application per candidate."
+    with engine.begin() as conn:
+        sent, _ = _deliver(
+            conn, apps, "sent", title="Data Engineer", url="https://careers.acme.test/jobs/1",
+            body=f"{_OTHER_AD} {JD} Please note we accept only one application per candidate.",
+        )
+        kept, _ = _deliver(conn, apps, "kept", provider="greenhouse", url=_OWN, body=body)
+        _deliver(conn, apps, "copy", provider="indeed", url=_INDEED, body=body)
+    with engine.connect() as conn:
+        assert _lists(conn)[kept] in ("", REVIEW_DIR) and len(_lists(conn)) == 2, "premise"
+    with engine.begin() as conn:
+        mark_job_applied(conn, posting_id=sent, source="test")
+    with engine.connect() as conn:
+        assert _lists(conn) == {kept: REVIEW_DIR}
+
+
+def test_the_page_the_folders_and_the_cohort_show_the_job_once(
+    engine: Engine, root: Path, apps: Path
+) -> None:
+    from boardwatch.delivery.api import queue_payload  # noqa: PLC0415
+    from boardwatch.store.delivery_queries import apply_lane_cohort  # noqa: PLC0415
+
+    with engine.begin() as conn:
+        copy, _ = _deliver(conn, apps, "copy", provider="indeed", url=_INDEED, body=_CLEAR_AD)
+    with engine.connect() as conn:
+        sync_queue(conn, root=root, owner_name=OWNER)
+    assert _details(_sole_folder(root))["posting_id"] == copy, "premise: the copy has a folder"
+    with engine.begin() as conn:
+        kept, _ = _deliver(conn, apps, "kept", provider="linkedin", url=_OWN, body=_CLEAR_AD)
+    queue.refresh_queue(engine, root=root, owner_name=OWNER)
+    assert [_details(root / name)["posting_id"] for name in _folders(root)] == [kept]
+    assert _details(_sole_folder(root / LANE_COPY_DIR))["posting_id"] == copy
+    ctx = ApiContext(
+        settings=load_settings(), out_root=apps.resolve(), queue_root=root.resolve(),
+        owner_name=OWNER, platform="darwin",
+    )
+    with engine.connect() as conn:
+        page = queue_payload(conn, ctx)
+        runs_of = {r.delivered_run_id for r in delivered_unapplied(conn, skipped=set())
+                   if r.delivered_run_id is not None}
+        cohort = apply_lane_cohort(conn, run_ids=runs_of)
+    assert [r["posting_id"] for r in page["rows"] + page["review"]] == [kept]
+    assert page["counts"]["lane_copy"] == 1
+    assert [p.posting_id for rows in cohort.values() for p in rows] == [kept]
 
 
 @pytest.mark.parametrize("verified", [False, True])

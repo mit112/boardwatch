@@ -848,6 +848,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-816 | DECISIONS.md | `only` behind "US citizens", "green card holders" or "US persons" states that bar, and "no dual citizenship" is no negation (T518, applies D-769) |
 | D-817 | DECISIONS.md | A bonus heading, and one behind markdown marks, ends a years bar whatever its capitals (T519, extends D-815, keeps T433) |
 | D-818 | DECISIONS.md | A job applied to holds every delivered copy with its text that was there on that day, not only one with its requisition number (T520, extends D-655 and D-802, keeps T125) |
+| D-819 | DECISIONS.md | Two standing leads with one text in one list are one job, and the one with the best link stays (T521, extends D-802 and D-818) |
 
 ---
 
@@ -39372,3 +39373,18 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Measured** on the live store: eight leads are deferred and none released, seven of them on the Apply list. A read of the list takes about one second more.
 
 **Alternatives.** The same rule between two leads neither of which was applied to: 34 pairs stand twice (not built, T521: the two can be read differently, and in a trial the employer's posting was set aside while its copy was on the Apply list, so keeping "the better one" would have hidden the job).
+
+## D-819 — Two standing leads with one text in one list are one job, and the one with the best link stays (T521, extends D-802 and D-818)
+
+**Context.** D-818 left 34 pairs on the maintainer's Apply list: one job, found by two sources, both delivered before the copy rule could join them. The ranker holds such a copy only before its first delivery (D-802). A trial that kept "the better one" of any pair was refused, because it set the employer's posting aside while its copy was on the Apply list.
+
+**Choice.** `requisition_copy_posting_ids` also defers a standing lead that `text_copies` calls the same job as a better lead **in the same list**.
+- **Same list only.** Two copies in two lists were read differently, and the difference can be what the owner needs: one TriNet ad says "only open to green card holders and US citizens" on LinkedIn and not in its two other copies. Holding one could also take the job off the Apply list.
+- **The best link stays:** the employer's own board, which a scan closes; then a link that is not a job site's; then the copy found last. D-655 keeps the first delivery instead. Here most rows are an aggregator's, no scan closes them (D-314), and the older one is likelier to be gone.
+- **Only a lead that stands holds another.** A lead that is closed, ineligible, skipped, reported, by hand, owner-held or itself a copy holds nothing, so the job is always on the list once. When the kept lead leaves, its copy returns, as under D-655.
+- **The list is read without the employer's application limit.** `limit_standing` asks this function before it sets that hold. Read with it, a copy would be let go when its holder reached the limit, and would stand on the Apply list past the limit.
+- **Two postings on employers' own boards never hold each other,** as in D-818.
+
+**Measured** on the live store on 2026-12-25: 31 of 1,083 leads leave the Apply list and 5 leave review; each has its twin standing open in the same list. All 37 pairs were read word by word, and each is one job. A read of the list takes 0.4 s more.
+
+**Alternatives.** Keep the first delivery (refused, above). Hold a review copy of a lead on the Apply list (refused: two pairs, and they are the TriNet ad). Hold one of two board postings (refused: ten pairs, and two requisitions can share a text). Close the copy in the store (refused: it is a judgement about the list, and it has to undo itself).
