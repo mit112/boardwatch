@@ -238,6 +238,9 @@ _GATE_IRRELEVANT: frozenset[str] = frozenset(
         # relevant classification would also re-stamp every stored disposition the moment the
         # field was ADDED, at its inert default, for a routing knob nothing had yet turned on.
         "seniority_hold",
+        # OUT for the same reason: it can only turn an `unclear` level into the `no` that
+        # `seniority_hold` reads, and no eligibility verdict moves (T527).
+        "second_read",
     }
 )
 
@@ -348,6 +351,8 @@ _ROUTING_RELEVANT: frozenset[str] = frozenset(
         # inputs, and nothing else — no verdict moves, which is exactly why `config_hash` is
         # right to leave it out and why it needs covering somewhere.
         "gate.seniority_hold",
+        # T527. It decides which leads carry the `no` that hold reads.
+        "gate.second_read",
         # T452. The age at which a quiet board's old jobs are held: a `classify` input.
         "dormant_board_days",
         # The three knobs that decide which delivered leads carry a GATE VERDICT when the lane

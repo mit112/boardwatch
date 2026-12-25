@@ -10,7 +10,7 @@ import hashlib
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 from typer.testing import CliRunner
 
 from boardwatch.cli.app import app
@@ -301,3 +301,29 @@ def test_a_missing_store_is_reported_and_not_created(tmp_path: Path, monkeypatch
     result = CliRunner().invoke(app, ["--data-dir", str(tmp_path / "nope"), "eligibility", "leveling"])
     assert result.exit_code == 1
     assert not (tmp_path / "nope").exists()
+
+
+@pytest.mark.parametrize(("ground", "fit"), [
+    ("specialist", "unclear"), ("not_an_opening", "unclear"), ("seniority", "no"),
+])
+def test_a_second_read_that_is_not_about_the_level_is_no_evidence_for_one(
+    env: Path, ground: str, fit: str
+) -> None:
+    # T527: a specialist's job is held through the level field, and says nothing of its level.
+    engine, settings = _stack(env)
+    pid = _plant(engine, settings, "Redoco", "5", "no", 1)[0]
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TEMP TABLE copy AS SELECT * FROM eligibility_evaluations "
+            "WHERE engine_kind = 'llm' ORDER BY id DESC LIMIT 1"
+        ))
+        conn.execute(text(
+            "UPDATE copy SET id = id + 1, raw_output_json = "
+            "json_set(raw_output_json, '$.gate_verdict.second_read_ground', :g)"
+        ), {"g": ground})
+        conn.execute(text("INSERT INTO eligibility_evaluations SELECT * FROM copy"))
+        conn.execute(text("DROP TABLE copy"))
+
+    readings, _ = current_readings(engine, settings)
+
+    assert pid and [r.seniority_fit for r in readings] == [fit]

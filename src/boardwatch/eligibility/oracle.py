@@ -247,6 +247,10 @@ class OracleVerdict:
     #: a judge that omits it, and a gate answering under the old policy all read the same way —
     #: as no seniority signal — so nothing is held on a field's absence.
     seniority_fit: str = "unclear"
+    #: Why a second read turned `unclear` into `no`, and the ad's own sentence (T527). `None` when
+    #: no second read refused the lead; kept for a person who asks why it is held.
+    second_read_ground: str | None = None
+    second_read_quote: str | None = None
 
 
 @dataclass(frozen=True)

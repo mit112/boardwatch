@@ -48,6 +48,7 @@ from boardwatch.eligibility.read import (
     fresh_gate_verdicts,
     newest_gate_verdicts,
 )
+from boardwatch.llm import second_read
 from boardwatch.llm.codex_gate import call_codex as _call_codex
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.rank.slate_order import SLATE_NEW_DAYS
@@ -303,6 +304,21 @@ def _in_vocabulary(value: object, vocabulary: frozenset[str], field: str) -> str
     return text
 
 
+def _answer_array(stdout: str) -> object:
+    """The JSON value in the judge's text, out of the `--output-format json` envelope."""
+    envelope = json.loads(stdout)
+    if not isinstance(envelope, Mapping):
+        # Established BEFORE any key is read: a top-level `[]` or `null` used to reach
+        # `.get("is_error")` and raise `AttributeError`, which the caller does not catch.
+        raise TypeError(f"expected a JSON object envelope, got {type(envelope).__name__}")
+    if envelope.get("is_error"):
+        raise ValueError(f"claude reported is_error: {envelope.get('result')!r}")
+    result_text = envelope["result"]
+    if not isinstance(result_text, str):
+        raise TypeError(f"expected envelope['result'] to be a string, got {type(result_text)}")
+    return _leading_array(_unfence(result_text))
+
+
 def _parse_verdicts(
     stdout: str, expected_labels: Sequence[str], *, seniority_asked: bool = True
 ) -> tuple[list[OracleVerdict], tuple[str, ...], tuple[str, ...]]:
@@ -322,17 +338,7 @@ def _parse_verdicts(
     about, a label answered twice, or more verdicts than items: those are responses this
     stage cannot trust, and coercing one is the direction that drops a real job.
     """
-    envelope = json.loads(stdout)
-    if not isinstance(envelope, Mapping):
-        # Established BEFORE any key is read: a top-level `[]` or `null` used to reach
-        # `.get("is_error")` and raise `AttributeError`, which the caller does not catch.
-        raise TypeError(f"expected a JSON object envelope, got {type(envelope).__name__}")
-    if envelope.get("is_error"):
-        raise ValueError(f"claude reported is_error: {envelope.get('result')!r}")
-    result_text = envelope["result"]
-    if not isinstance(result_text, str):
-        raise TypeError(f"expected envelope['result'] to be a string, got {type(result_text)}")
-    parsed = _leading_array(_unfence(result_text))
+    parsed = _answer_array(stdout)
     if not isinstance(parsed, list) or len(parsed) > len(expected_labels):
         raise ValueError(
             f"expected a JSON array of at most {len(expected_labels)} verdicts, got "
@@ -400,20 +406,9 @@ def _failure_detail(exc: subprocess.CalledProcessError) -> str:
     return ((exc.stderr or "").strip() or stdout.strip())[:300]
 
 
-def _judge_batch(
-    batch: list[dict[str, object]], judging_policy: str, settings: Settings,
-    *, seniority_asked: bool = True,
-) -> tuple[list[OracleVerdict] | None, str | None, tuple[str, ...]]:
-    """Run one batch through the selected subscription CLI. `(verdicts, None, ...)` on success,
-    `(None, note, ())` on any failure this stage must fail open on — a note describing WHAT
-    failed, never a traceback, so the run's soft alert and funnel error line are readable —
-    and `(verdicts, note, ...)` when the response answered SOME of the batch: the note names
-    the leads it skipped, which stay unjudged and on the slate exactly as a failed batch's do.
-
-    The third element is one `_SENIORITY_*` token per verdict returned (T107), and it is EMPTY
-    on every fail-open path: a batch that answered nothing contributes nothing to the field
-    coverage denominator, or a process outage would read as a parse-quality failure."""
-    prompt = _prompt(judging_policy, batch, seniority_asked=seniority_asked)
+def _ask(prompt: str, settings: Settings) -> tuple[str | None, str | None]:
+    """One call of the selected subscription CLI: `(stdout, None)`, or `(None, note)` on any
+    failure this stage must fail open on."""
     codex = settings.gate.model.startswith("codex:")
     binary = "codex" if codex else "claude"
     try:
@@ -431,23 +426,38 @@ def _judge_batch(
                 effort=settings.gate.effort,
             )
     except FileNotFoundError:
-        return None, f"{binary} binary not found on PATH", ()
+        return None, f"{binary} binary not found on PATH"
     except subprocess.TimeoutExpired:
-        return None, f"{binary} timed out after {settings.gate.call_timeout_s}s", ()
+        return None, f"{binary} timed out after {settings.gate.call_timeout_s}s"
     except subprocess.CalledProcessError as exc:
-        return None, f"{binary} exited {exc.returncode}: {_failure_detail(exc)}", ()
+        return None, f"{binary} exited {exc.returncode}: {_failure_detail(exc)}"
     except OSError as exc:
         # Everything else `subprocess.run` can raise launching a process: EACCES on a binary
         # that is not executable, ENOMEM under fork. `FileNotFoundError` is an `OSError` too, so
         # it is handled above and keeps its own note; this is the readable fallback, never an
         # escape.
-        return (
-            None,
-            f"{binary} could not be launched ({type(exc).__name__}, errno {exc.errno})",
-            (),
-        )
+        return None, f"{binary} could not be launched ({type(exc).__name__}, errno {exc.errno})"
     except (ValueError, TypeError, KeyError) as exc:
-        return None, f"unusable {binary} response ({type(exc).__name__}): {exc}", ()
+        return None, f"unusable {binary} response ({type(exc).__name__}): {exc}"
+    return stdout, None
+
+
+def _judge_batch(
+    batch: list[dict[str, object]], judging_policy: str, settings: Settings,
+    *, seniority_asked: bool = True,
+) -> tuple[list[OracleVerdict] | None, str | None, tuple[str, ...]]:
+    """Run one batch through the selected subscription CLI. `(verdicts, None, ...)` on success,
+    `(None, note, ())` on any failure this stage must fail open on — a note describing WHAT
+    failed, never a traceback, so the run's soft alert and funnel error line are readable —
+    and `(verdicts, note, ...)` when the response answered SOME of the batch: the note names
+    the leads it skipped, which stay unjudged and on the slate exactly as a failed batch's do.
+
+    The third element is one `_SENIORITY_*` token per verdict returned (T107), and it is EMPTY
+    on every fail-open path: a batch that answered nothing contributes nothing to the field
+    coverage denominator, or a process outage would read as a parse-quality failure."""
+    stdout, note = _ask(_prompt(judging_policy, batch, seniority_asked=seniority_asked), settings)
+    if stdout is None:
+        return None, note, ()
     try:
         verdicts, missing, seniority = _parse_verdicts(
             stdout, [str(item["label"]) for item in batch], seniority_asked=seniority_asked
@@ -468,6 +478,25 @@ def _judge_batch(
             "those leads were left unchanged, never dropped"
         ), seniority
     return verdicts, None, seniority
+
+
+def _second_read(
+    verdicts: list[OracleVerdict], batch: list[dict[str, object]], settings: Settings
+) -> tuple[list[OracleVerdict], str | None]:
+    """The batch's verdicts after the second read (T527), and a note when the call failed: then
+    every verdict stands as it was."""
+    labels = second_read.to_ask(verdicts)
+    items = [item for item in batch if str(item["label"]) in labels]
+    if not items:
+        return verdicts, None
+    stdout, note = _ask(second_read.prompt(items), settings)
+    if stdout is None:
+        return verdicts, note
+    try:
+        refused = second_read.refusals(_answer_array(stdout), items)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        return verdicts, f"unusable response ({type(exc).__name__}): {exc}"
+    return second_read.apply(verdicts, refused), None
 
 
 def _accepted(
@@ -639,6 +668,12 @@ def run_gate_stage(
             continue
         if note is not None:
             errors.append(f"gate: batch {index + 1}/{len(batches)} partly failed open: {note}")
+        if settings.gate.second_read and request["target_band"] == "entry":
+            batch_verdicts, note = _second_read(batch_verdicts, batch, settings)
+            if note is not None:
+                errors.append(
+                    f"gate: second read of batch {index + 1}/{len(batches)} failed open: {note}"
+                )
         verdicts.extend(batch_verdicts)
 
     verdicts, refused = _accepted(verdicts, versions, catalog)

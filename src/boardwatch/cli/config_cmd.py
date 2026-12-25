@@ -334,6 +334,10 @@ _GATE_KEYS: dict[str, str] = {
         "share of the backlog budget drawn at random as the value order's control, 0-1; "
         "next run"
     ),
+    "second_read": (
+        "ask a second, narrower question about a lead whose level the judge read as unclear; a "
+        "quoted no is held as seniority_hold holds one; next run"
+    ),
     "seniority_hold": (
         "hold a lead for review when the judge reads its BODY as above the target band; "
         "off = the reading is still recorded, just not acted on; next run"
