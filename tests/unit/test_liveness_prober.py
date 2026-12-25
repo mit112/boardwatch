@@ -1999,6 +1999,7 @@ def _page(line: str, extra: str = "") -> str:
         "This job opportunity is no longer available.",
         "We are no longer accepting applications.",
         "Sorry, This Job is currently unavailable.",
+        "Thank you for your interest.  We are currently not accepting any further applicants for this role.",
     ],
 )
 @respx.mock
@@ -2343,6 +2344,7 @@ def test_a_url_that_does_not_parse_is_still_asked_side_by_side(workers: int) -> 
     "This role is not available or suitable for remote work.",
     "This position is not accepting applications<br>from third-party recruiters.",
     "This role is closed<br>to external applicants.",
+    "We are currently not accepting any further applicants for this role from agencies.",
 ])
 def test_a_statement_about_who_may_apply_is_no_closed_job(sentence: str) -> None:
     from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
@@ -2444,3 +2446,21 @@ def test_the_shortlist_asks_indeed_at_most_twice() -> None:
 
     assert INDEED_STATUS_REQUESTS + INDEED_SHORTLIST_REQUESTS == 15  # what the owner approved
 
+
+
+_UKG_MESSAGE = '<h3 data-i18n="Opportunity.OpportunityError.OpportunityUnavailableMessage"></h3>'
+_UKG_DATA = "<script>new US.Opportunity.CandidateOpportunityDetail({\"Id\": 1});</script>"
+
+
+@pytest.mark.parametrize(("html", "expected"), [
+    (_UKG_MESSAGE, ("dead", "page_says_closed")),
+    (_UKG_DATA, ("alive", "refetch_ok")),
+    (_UKG_MESSAGE + _UKG_DATA, ("alive", "refetch_ok")),
+], ids=["closed", "open", "both"])
+@respx.mock
+def test_a_ukg_page_is_closed_when_it_carries_the_message_and_no_job(
+    tmp_path: Path, html: str, expected: tuple[str, str]
+) -> None:
+    result = _ordinary(tmp_path, f"<html><body>{html}</body></html>")
+
+    assert (result.verdict, result.signal) == expected
