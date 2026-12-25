@@ -398,6 +398,44 @@ def test_a_long_list_of_nouns_is_no_slow_heading(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("heading", "disposition"),
+    [
+        ("Bonus Points If You Have:", "unknown"),
+        ("Bonus points if you have:", "unknown"),
+        ("Bonus points", "unknown"),
+        ("bonus:", "unknown"),
+        ("- bonus", "unknown"),
+        ("### **Nice-to-Haves**", "unknown"),
+        ("Additional or preferred qualifications", "unknown"),
+        ("Preferred experience", "unmet"),
+        ("Desired qualifications", "unmet"),
+        ("### Preferred skills", "unmet"),
+        ("Education and preferred qualifications", "unmet"),
+        ("Bonus points are paid each quarter", "unmet"),
+        ("Our stack", "unmet"),
+    ],
+)
+def test_a_bar_under_a_bonus_or_marked_heading_rejects_nobody_however_it_is_spelled(
+    tmp_path: Path, heading: str, disposition: str
+) -> None:
+    """T519. The catalog lists each; detection knows a heading only bare and with capitals. A
+    sentence-case "Preferred ..." or "Desired ..." was measured and left as it is (T433)."""
+    body = f"Requirements:\nPython\n\n{heading}\n5 years of experience with Java"
+    rows = _rationales(tmp_path, body, total_years_experience=1, highest_degree="master")
+    assert [row[0] for row in rows] == [disposition]
+
+
+@pytest.mark.parametrize("heading", ["bonus", "bonus:", "- bonus", "Bonus"])
+def test_a_bar_after_the_wish_list_still_rejects_however_short_the_heading_is(
+    tmp_path: Path, heading: str
+) -> None:
+    """T519. A heading replaced by a longer word moved the bar into the list above it."""
+    body = f"Requirements:\n- Python\n\n{heading}\n- Kubernetes\n\n5+ years of experience with Java"
+    rows = _rationales(tmp_path, body, total_years_experience=1, highest_degree="master")
+    assert [row[0] for row in rows] == ["unmet"]
+
+
+@pytest.mark.parametrize(
     "between",
     [
         "What this role is not",

@@ -846,6 +846,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-814 | DECISIONS.md | A lane copy is held while every open posting of its requisition on the employer's own board reads ineligible (T514, extends D-654) |
 | D-815 | DECISIONS.md | A years bar in a wished-for list, beside a degree alone or for a later level abstains, and a listed master's is read but never rejects (T483, T413, T244, T258, extends D-809) |
 | D-816 | DECISIONS.md | `only` behind "US citizens", "green card holders" or "US persons" states that bar, and "no dual citizenship" is no negation (T518, applies D-769) |
+| D-817 | DECISIONS.md | A bonus heading, and one behind markdown marks, ends a years bar whatever its capitals (T519, extends D-815, keeps T433) |
 
 ---
 
@@ -39346,3 +39347,15 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Measured** on all open postings: the texts that hold any of these wordings were frozen and read under both rule sets, 9,245 open and closed. The rule fires in all 85 missed ads with the bar that was labelled by hand from their words, and in none of the 94. It gains 407 rows and moves 26 to another pattern, every one read. Of the open ads, 32 become `ineligible` for the maintainer (29 were `uncertain`, 3 `eligible`), none of them on the list. A permanent resident gains 12 cleared ads and loses 18, a citizen gains 26.
 
 **Alternatives.** The other-status line as unmet (refused: it would reject the very person it admits; no open ad has it today, but nothing would show it when one came) or as silence (refused: a stated bar with no row looks cleared). A hedge for "US citizens only preferred", and a stand-down for benefits and programmes open to citizens only (not built: no ad has either beside these words).
+
+## D-817 — A bonus heading, and one behind markdown marks, ends a years bar whatever its capitals (T519, extends D-815, keeps T433)
+
+**Context.** D-815 reads a required years bar in the list under a preference heading as a wish. The catalog matches the heading without regard to case, but the list's reach comes from detection, and detection takes a line for a heading only when it stands bare and each word has a capital. So "Bonus Points If You Have:" worked, and "Bonus points if you have:" and "### **Nice-to-Haves**" did not, though the catalog lists both. The one test used the capitals.
+
+**Choice.** `preference_list` already read one such line, "Additional or preferred qualifications", as a heading detection knows. It now does that for a line that opens on "bonus" too, and for a heading detection knows once its markdown marks are gone. The line is read as `Bonus`, the shortest heading the catalog lists, because a word longer than the line moves every offset after it. (The review found that: with "- bonus", a bar after the list was waived.) No pattern changes, and it is read only for a bar that would reject.
+
+**Kept.** A sentence-case "Preferred skills and experience" or "Desired qualifications" still heads nothing. T433 measured it and did not build it, and three tests pin it. The first form of this change read them as well and the gate stopped it. It would move eight more ads: four outside the US, three senior or staff, and one that wishes for five years.
+
+**Measured** on all 127,807 open software ads with a text, 47,243 of them with a catalogued heading: 13 ads change a row and three leave `ineligible` for `uncertain`. None becomes `ineligible`. Every moved bar was read in its ad, and each stands in the list under its heading.
+
+**Alternatives.** Teaching detection the headings (refused: it moves the reach of every family's bars, and "Design and build pipelines" is a skill line, not a heading). More wish headings, such as "Ways to stand out" or "Even better if you have" (not built: of 2,845 rejected software ads with such a heading, read as `Preferred` in a trial, three more would move: two copies of one job outside the US and one clearance bar).
