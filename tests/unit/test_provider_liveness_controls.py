@@ -32,6 +32,7 @@ import httpx
 import pytest
 import respx
 
+from boardwatch.core.html_text import html_to_text
 from boardwatch.core.liveness import (
     verdict_for_adp_requisition,
     verdict_for_eightfold_legacy_job,
@@ -594,3 +595,23 @@ def test_an_unmeasured_adp_shape_keeps_the_page_probe(tmp_path: Path) -> None:
     result = build_prober(_settings(tmp_path))(7, url)
 
     assert page.called and (result.verdict, result.signal) == ("alive", "refetch_ok")
+
+
+@respx.mock
+def test_an_open_eightfold_position_hands_back_its_ad_with_the_clearance(tmp_path: Path) -> None:
+    # T526: a lead another source found is rejected on this text, before it is delivered.
+    entry = next(e for e in _entries("eightfold") if e["oracle"] == "open")
+    page_url, api_url, page_body = _ef_pages(entry)
+    record = {"data": {
+        "id": int(entry["posting_id"]), "jobDescription": "<p>Build software.</p>",
+        "efcustomTextCustclearancepriortostart": ["Interim Secret"],
+    }}
+    respx.get(page_url).mock(return_value=httpx.Response(200, content=page_body))
+    respx.get(api_url).mock(return_value=httpx.Response(200, json=record))
+
+    result = build_prober(_settings(tmp_path))(7, page_url)
+
+    assert result.verdict == "alive"
+    assert html_to_text(result.ad_html or "") == (
+        "Security clearance required: Interim Secret\nBuild software."
+    )

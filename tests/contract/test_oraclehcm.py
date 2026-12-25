@@ -9,15 +9,20 @@ import pytest
 import respx
 
 from boardwatch.core.board_urls import UnknownBoardURL, parse_board_target
+from boardwatch.core.html_text import html_to_text
 from boardwatch.core.models import BoardRequest, ResponseValidators
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import Settings
+from boardwatch.eligibility.catalog import load_rules
+from boardwatch.eligibility.engine import evaluate
+from boardwatch.eligibility.facts import ClearanceFact, Facts, Policy, WorkAuthFact
 from boardwatch.lanes.dereference import UnresolvablePostingURL, parse_posting_target
 from boardwatch.providers.base import BoardHealth
 from boardwatch.providers.oraclehcm import (
     OracleHCMProvider,
     _body_text,
     _remote_policy,
+    ad_html,
     parse_posting,
 )
 
@@ -261,6 +266,79 @@ def test_body_text_excludes_the_corporate_and_organization_boilerplate() -> None
     }
 
     assert _body_text(detail) == "Build the platform."
+
+
+def _engine_verdict(text: str, config_dir: Path) -> str:
+    facts = Facts(
+        total_years_experience=1,
+        work_authorization=WorkAuthFact(
+            status="ead_or_similar", jurisdiction="us", needs_sponsorship=True
+        ),
+        security_clearance=ClearanceFact(level="none", state="none", obtainable=False),
+    )
+    policy = Policy(
+        families=dict.fromkeys(("work_auth", "experience_years", "clearance"), "blocker"),
+        near_miss_years_ceilings={"experience_years": 0},
+    )
+    return evaluate(text, facts, policy, load_rules(config_dir)).verdict
+
+
+def _with_fields(*fields: tuple[str, str]) -> dict[str, Any]:
+    return {
+        "Id": "1001",
+        "ExternalDescriptionStr": "<p>Preferred Qualifications</p><p>Python.</p>",
+        "requisitionFlexFields": [{"Prompt": p, "Value": v} for p, v in fields],
+    }
+
+
+@pytest.mark.parametrize(("prompt", "value", "line", "verdict"), [
+    ("Years", "3 to 5+ years", "Years of experience required: 3 to 5+ years", "ineligible"),
+    ("Years", "0 to 2+ years", "Years of experience required: 0 to 2+ years", "eligible"),
+    ("Experience (In Years)", "3-6", "Years of experience required: 3-6 years", "ineligible"),
+    ("Experience (In Years)", "15+", "Years of experience required: 15+ years", "ineligible"),
+    ("Experience (In Years)", "0-3", "Years of experience required: 0-3 years", "eligible"),
+    ("Minimum Experience (Total Years)", "7", "Years of experience required: 7 years",
+     "ineligible"),
+    ("Does this position require a security clearance?", "Yes",
+     "Security clearance required: Yes", "ineligible"),
+    ("Sponsorship", "No - Must be authorized to work in the United States without the need for "
+     "current or future sponsorship.",
+     "Visa sponsorship is not available for this position.", "ineligible"),
+    ("Sponsorship", "No", "Visa sponsorship is not available for this position.", "ineligible"),
+    ("Eligible for sponsorship?", "Sponsorship is NOT available",
+     "Visa sponsorship is not available for this position.", "ineligible"),
+])
+def test_a_deciding_field_is_read_by_the_rules_on_both_paths(
+    tmp_path: Path, prompt: str, value: str, line: str, verdict: str
+) -> None:
+    # T526. The board scan and the live read of a lane lead must say the same, and the shipped
+    # rules must catch the sentence: a field worded so that no rule reads it changes nothing.
+    detail = _with_fields((prompt, value))
+    live = html_to_text(ad_html(
+        json.dumps({"items": [detail]}).encode(), "https://x/r?finder=ById;Id=1001,siteNumber=CX"
+    ))
+    for text in (_body_text(detail), live):
+        assert text.splitlines()[0] == line
+        assert text.endswith("Python.")
+        assert _engine_verdict(text, tmp_path) == verdict
+
+
+@pytest.mark.parametrize(("prompt", "value"), [
+    ("Years", "See Job Description"),
+    ("Does this position require a security clearance?", "No"),
+    ("Eligible for sponsorship?", "Sponsorship is available, but NOT H-1B"),
+    ("Sponsorship", "Not specified"),
+    ("Experience (In Years)", "Fresher"),
+    ("Job Type", "Regular Employee"),
+    ("Notice period", "3 years"),
+])
+def test_a_field_that_refuses_nobody_adds_no_line(prompt: str, value: str) -> None:
+    assert _body_text(_with_fields((prompt, value))) == "Preferred Qualifications\nPython."
+
+
+def test_fields_without_an_ad_are_still_an_empty_body() -> None:
+    detail = _with_fields(("Years", "10+ years")) | {"ExternalDescriptionStr": ""}
+    assert _body_text(detail) == ""
 
 
 def test_body_text_of_a_posting_with_no_external_sections_is_empty_not_an_error() -> None:

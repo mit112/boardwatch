@@ -76,6 +76,7 @@ from boardwatch.pipeline.progress import StageProgress
 from boardwatch.providers.adp import requisition_url_for_page
 from boardwatch.providers.apple import detail_position_id, hydration_data
 from boardwatch.providers.ashby import embedded_ad_html, embedded_job_url
+from boardwatch.providers.eightfold import ad_html as eightfold_ad_html
 from boardwatch.providers.eightfold import (
     board_api,
     position_page_target,
@@ -542,6 +543,7 @@ def build_prober(
             lambda pid, status, body, *, redirected: classify(
                 pid, status, body, position_id=position_id, redirected=redirected
             ),
+            (lambda _content: None) if api.legacy else eightfold_ad_html,
         )
 
     def probe(posting_id: int, url: str) -> Liveness:

@@ -277,6 +277,8 @@ def _envelope_data(content: bytes) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+# A clearance field's value that names one. "None" and "N/A" do not.
+_CLEARANCE_LEVEL = re.compile(r"\b(?:secret|ts|sci)\b", re.IGNORECASE)
 _POSITION_PATH = re.compile(r"^/careers/job/(\d{6,20})$")
 
 
@@ -756,9 +758,34 @@ def parse_posting(host: str, listed: dict[str, Any], detail: dict[str, Any]) -> 
     )
 
 
+def _clearance_lines(detail: dict[str, Any]) -> list[str]:
+    """The clearance a tenant states in its own fields, as one sentence the rules read (T526).
+
+    The keys are the tenant's (`efcustomTextCustclearancepriortostart` and
+    `efcustomTextFinalclearancefortherole` at Lockheed Martin), so a key is known by the word in
+    it. A role that needs none to start and one later still needs one."""
+    for key, value in detail.items():
+        if not (key.startswith("efcustom") and "clearance" in key.lower()):
+            continue
+        for level in value if isinstance(value, list) else [value]:
+            if _CLEARANCE_LEVEL.search(str(level)):
+                return [f"Security clearance required: {str(level).strip()}"]
+    return []
+
+
 def _body_text(detail: dict[str, Any]) -> str:
     markup = str(detail.get("jobDescription") or "").strip()
-    return html_to_text(unescape_html_field(markup))
+    text = html_to_text(unescape_html_field(markup))
+    return "\n\n".join([*_clearance_lines(detail), text]) if text else ""
+
+
+def ad_html(content: bytes) -> str:
+    """The ad's HTML in a `position_details` answer, as `_body_text` reads it (T526). The caller
+    has checked that the answer is about the position it asked for."""
+    detail = json.loads(content)["data"]
+    markup = unescape_html_field(str(detail["jobDescription"] or "").strip())
+    lines = "".join(f"<p>{html.escape(line)}</p>" for line in _clearance_lines(detail))
+    return f"{lines}<div>{markup}</div>" if markup else ""
 
 
 def _locations(detail: dict[str, Any], listed: dict[str, Any]) -> list[str]:

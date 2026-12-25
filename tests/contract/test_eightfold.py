@@ -15,6 +15,7 @@ import pytest
 import respx
 
 from boardwatch.core.board_urls import UnknownBoardURL, parse_board_target
+from boardwatch.core.html_text import html_to_text
 from boardwatch.core.models import BoardRequest, ResponseValidators
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import Settings
@@ -1159,3 +1160,28 @@ def test_a_gone_job_alone_does_not_fail_the_board(
     assert snapshot.postings == []
     if not failed:
         assert snapshot.listed_ids == frozenset(ids)
+
+
+@pytest.mark.parametrize(("final", "start", "first_line"), [
+    (["Secret"], ["Interim Secret"], "Security clearance required: Secret"),
+    (["Secret"], ["None"], "Security clearance required: Secret"),
+    (["None"], ["Interim Secret"], "Security clearance required: Interim Secret"),
+    (["TS/SCI"], ["Top Secret"], "Security clearance required: TS/SCI"),
+    (["None"], ["None"], "Build software."),
+    ([], None, "Build software."),
+])
+def test_a_tenants_clearance_field_is_read_on_both_paths(
+    final: list[str], start: list[str] | None, first_line: str
+) -> None:
+    # T526: Lockheed Martin states the clearance beside the ad and never in it.
+    detail = {
+        "id": 1,
+        "jobDescription": "<p>Build software.</p>",
+        "efcustomTextFinalclearancefortherole": final,
+        "efcustomTextCustshift": ["1"],
+        "efcustomTextCustclearancepriortostart": start,
+    }
+    live = html_to_text(eightfold.ad_html(json.dumps({"data": detail}).encode()))
+    for text in (eightfold._body_text(detail), live):
+        assert text.splitlines()[0] == first_line
+        assert text.endswith("Build software.")

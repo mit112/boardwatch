@@ -142,6 +142,16 @@ _BODY_SECTIONS = (
     "ExternalQualificationsStr",
     "ExternalResponsibilitiesStr",
 )
+# The requisition fields a tenant shows beside the ad and that decide who may apply (T526), by the
+# tenant's own prompt. Measured 2026-12-25 over 14,000 open postings: these six are the only prompts
+# that state a years bar, a clearance or a sponsorship refusal. A prompt not listed is not read.
+_YEARS_PROMPTS = frozenset(
+    {"Years", "Experience (In Years)", "Minimum Experience (Total Years)"}
+)
+_CLEARANCE_PROMPT = "Does this position require a security clearance?"
+_SPONSORSHIP_PROMPTS = frozenset({"Sponsorship", "Eligible for sponsorship?"})
+_YEARS_VALUE = re.compile(r"\d+(?:\s*(?:-|to)\s*\d+)?\+?(?:\s*years)?", re.IGNORECASE)
+_SPONSORSHIP_REFUSED = re.compile(r"no(?:\s+-.*)?|sponsorship is not available", re.IGNORECASE)
 # Anything that would make the composite slug reinterpretable as a URL with a different
 # authority, path or query than the pair says (the Workday guard).
 _HOST_FORBIDDEN = frozenset(":@?#\\%[]")
@@ -916,16 +926,43 @@ def posting_url(host: str, site: str, posting_id: str) -> str:
     return f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{posting_id}"
 
 
+def _field_lines(detail: dict[str, Any]) -> list[str]:
+    """The fields of `requisitionFlexFields` that decide who may apply, one sentence each (T526).
+
+    Worded as an ad words them, because the rules read prose: "Years: 3 to 5+ years" names no
+    experience and matches nothing. A value that states no bar ("See Job Description", a clearance
+    of "No") gives no line."""
+    lines: list[str] = []
+    rows = detail.get("requisitionFlexFields")
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        prompt = str(row.get("Prompt") or "").strip()
+        value = str(row.get("Value") or "").strip()
+        if prompt in _YEARS_PROMPTS and _YEARS_VALUE.fullmatch(value):
+            unit = "" if value.lower().endswith("years") else " years"
+            lines.append(f"Years of experience required: {value}{unit}")
+        elif prompt == _CLEARANCE_PROMPT and value.lower() == "yes":
+            lines.append("Security clearance required: Yes")
+        elif prompt in _SPONSORSHIP_PROMPTS and _SPONSORSHIP_REFUSED.fullmatch(value):
+            lines.append("Visa sponsorship is not available for this position.")
+    return lines
+
+
 def _body_text(detail: dict[str, Any]) -> str:
-    """The three External*Str sections, in a fixed order. `CorporateDescriptionStr` and
-    `OrganizationDescriptionStr` are EXCLUDED (per-tenant boilerplate; would pollute
-    content_hash) — the SmartRecruiters `companyDescription` rule."""
+    """The deciding fields, then the three External*Str sections, in a fixed order.
+    `CorporateDescriptionStr` and `OrganizationDescriptionStr` are EXCLUDED (per-tenant
+    boilerplate; would pollute content_hash) — the SmartRecruiters `companyDescription` rule.
+
+    The fields come FIRST, so that no heading of the ad ("Preferred Qualifications") governs
+    them."""
     parts: list[str] = []
     for key in _BODY_SECTIONS:
         text = html_to_text(unescape_html_field(str(detail.get(key) or "").strip()))
         if text:
             parts.append(text)
-    return "\n\n".join(parts)
+    # Fields alone are not an ad: a requisition with no section stays the empty body it was.
+    return "\n\n".join([*_field_lines(detail), *parts]) if parts else ""
 
 
 def ad_html(content: bytes, asked_url: str) -> str:
@@ -934,7 +971,8 @@ def ad_html(content: bytes, asked_url: str) -> str:
     detail = json.loads(content)["items"][0]
     if [str(detail["Id"])] != re.findall(r";Id=(\d+)", asked_url):
         raise ValueError("oracle details answered with another requisition")
-    return "".join(
+    fields = "".join(f"<p>{line}</p>" for line in _field_lines(detail))
+    return fields + "".join(
         f"<div>{unescape_html_field(str(detail.get(key) or ''))}</div>" for key in _BODY_SECTIONS
     )
 
