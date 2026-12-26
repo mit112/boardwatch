@@ -354,9 +354,9 @@ changes no verdict, no list and no run.
 
 | Tier | What is in it |
 |---|---|
-| **Gold** | A new-grad job in the ad's own words, at a top employer, cleared by the gate judge, and at most 14 days old. An ad with no date counts from the day it was found. |
-| **Silver** | A gold job that got older; a new-grad job at another company that has filed for computing visas (at any other company, if you need no sponsorship); a top employer's job that states no level, up to 30 days old. |
-| **Bronze** | Everything else, with the reason: no visa record, a level of 2 or higher in the title, not read by the judge yet, or a reading that speaks against it. |
+| **Gold** | A new-grad job in the ad's own words, at a top employer, cleared by the gate judge, and at most 14 days old. Not one that asks for a year of work, unless it plainly says new grad or 0 years. An ad with no date counts from the day it was found. |
+| **Silver** | A gold job that got older; a new-grad job at another company that has filed for computing visas (at any other company, if you need no sponsorship); a top employer's job that states no level, or asks for about a year of experience (listed right after gold), up to 30 days old. |
+| **Bronze** | Everything else, with the reason: no visa record, a level of 2 or higher in the title, not read by the judge yet, a reading that speaks against it, or an ad of the employer's own that does. |
 | **Staffing** | A staffing or consulting firm's job, whatever else it has. |
 
 A top employer has at least 100 computing visa filings in `sponsors.json`, or stands on your own list. So does a staffing firm its filings do not show.
@@ -366,6 +366,14 @@ Both lists are optional, in `<config_dir>/job-tiers.toml`:
 # The name as the job shows it. Case, punctuation and "Inc." do not matter.
 top_employers = ["Example Corporation"]
 staffing_firms = ["Example Staffing"]
+```
+
+An employer whose jobs stand on another employer's board can be joined to it. A job that an aggregator brings is then held against the employer's own ad
+of the same title, and is neither gold nor silver while every copy of that ad is rejected:
+
+```toml
+[boards]
+"Example Cloud Services" = "Example Corporation"  # the name on the ad = the name on the board
 ```
 
 A name on a list outranks the filings, and one name cannot be on both. A misspelled key or an unreadable file is reported on the page, and

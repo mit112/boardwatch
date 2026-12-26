@@ -71,6 +71,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
+from functools import partial
 from itertools import repeat
 from pathlib import Path
 from typing import Any, get_args
@@ -118,6 +119,10 @@ from boardwatch.rank.job_tiers import (
     TIER_OF,
     EmployerLists,
     JobFacts,
+    Tier,
+    TierReason,
+    asks_for_a_year,
+    board_employer,
     load_employer_lists,
     read_employer,
     says_entry,
@@ -179,6 +184,7 @@ from boardwatch.store.freshness_queries import (
     reopen_counts,
     restamped_days,
 )
+from boardwatch.store.lane_twins import rejected_by_own_ad
 from boardwatch.store.near_miss_queries import near_misses
 from boardwatch.store.owner_holds import owner_holds
 from boardwatch.store.param_chunks import id_chunks
@@ -294,6 +300,8 @@ class LiveFacts:
     # `rank.job_tiers.says_entry`. None: the profile does not target entry-level jobs, so nothing
     # asks.
     says_entry: bool | None
+    # `rank.job_tiers.asks_for_a_year`.
+    asks_for_a_year: bool
     # The kinds of work the title names (`rank.work_kinds`). Empty: it names none.
     kinds: list[str]
     # The pay range the board filed, else the first one in the job's text. None: none was found.
@@ -517,7 +525,7 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     # A tier is for the jobs applied to by hand: a job the owner's tool can send waits for no one,
     # and a review job is held for a reason that comes before how good it is.
     _attach_job_tier(
-        employers,
+        conn, employers,
         [row for row in [*payload["rows"], *payload["manual"]]
          if row["apply_route"] != ApplyRoute.AUTO.value],
         facts, now,
@@ -597,6 +605,7 @@ def _attach_sponsor_seen(employers: _Employers, served_rows: Sequence[dict[str, 
 
 
 def _attach_job_tier(
+    conn: Connection,
     employers: _Employers,
     served_rows: Sequence[dict[str, Any]],
     facts: Mapping[int, LiveFacts],
@@ -605,17 +614,19 @@ def _attach_job_tier(
     """Set `job_tier` on the rows that have one: every row given, for a profile that targets
     entry-level jobs. The tiers are built around new-grad jobs, so for anyone else there are none.
     """
+    reasons: dict[int, TierReason] = {}
     for served in served_rows:
         held = served["review_reason"]
-        entry = facts[served["posting_id"]].says_entry
-        if entry is None:
+        fact = facts[served["posting_id"]]
+        if fact.says_entry is None:
             continue
         posted = served["posted_days"]
         found = to_naive_utc(datetime.fromisoformat(served["first_seen"]))
-        reason = tier_reason(
+        reasons[served["posting_id"]] = tier_reason(
             JobFacts(
                 title=served["title"],
-                says_entry=entry,
+                says_entry=fact.says_entry,
+                asks_for_a_year=fact.asks_for_a_year,
                 judged=served["judge_verdict"],
                 # Only a job the owner moved to Apply by hand is listed with a hold on it. One
                 # that waits to be read is "not judged", as long as the judge has not read it.
@@ -627,7 +638,14 @@ def _attach_job_tier(
             read_employer(served["company"], employers.index, employers.lists),
             needs_sponsorship=employers.needs,
         )
-        served["job_tier"] = {"tier": TIER_OF[reason].value, "reason": reason.value}
+    # Only a job about to be called a good one: bronze is no advice to hurry (T544).
+    worth = [pid for pid, reason in reasons.items() if TIER_OF[reason] in (Tier.GOLD, Tier.SILVER)]
+    same_employer = partial(board_employer, index=employers.index, lists=employers.lists)
+    for pid in rejected_by_own_ad(conn, worth, same_employer):
+        reasons[pid] = TierReason.OWN_AD_REJECTED
+    for served in served_rows:
+        if (reason := reasons.get(served["posting_id"])) is not None:
+            served["job_tier"] = {"tier": TIER_OF[reason].value, "reason": reason.value}
 
 
 def _rejected(row: QueueRow) -> bool:
@@ -1218,6 +1236,7 @@ def _live_facts(
                 source.salary_min, source.salary_max, source.salary_currency, source.salary_period
             )
         )
+        body = "" if version is None else version.body_text
         facts[row.posting_id] = LiveFacts(
             score=score,
             why=why,
@@ -1249,8 +1268,9 @@ def _live_facts(
                 ),
             ),
             kinds=kinds_named(row.title, work),
-            says_entry=None if entry_tier is None else says_entry(
-                row.title, "" if version is None else version.body_text, entry_tier
+            says_entry=None if entry_tier is None else says_entry(row.title, body, entry_tier),
+            asks_for_a_year=(
+                entry_tier is not None and asks_for_a_year(row.title, body, entry_tier)
             ),
             pay=filed or (None if version is None else pay_in_text(version.body_text)),
         )

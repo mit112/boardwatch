@@ -110,6 +110,26 @@ fields:
     # statement missed leaves the lead where the judge put it. They do not touch `entry_body_markers`.
     entry_statement_exclusions: ["not", "no", "never", "cannot", "isn't", "isn\u2019t", "aren't",
                                  "aren\u2019t", "years in business"]
+    # Read by the job tiers alone (`rank/job_tiers.py`, T545): they order the reader's day and overrule
+    # nobody, so they may be wider than `entry_statements`, which releases a job the judge held.
+    # Patterns, matched per clause on text in lower case with every dash read as a space. Read on
+    # 2026-12-26 over 30 days of software ads at top employers: 48 more jobs, one of them doubtful.
+    #
+    # `tier_statements` say so outright, and stand beside a line that asks for a year ("a bachelor's
+    # degree with 0 years of work experience; or an apprenticeship with 1 year").
+    tier_statements: ['(?<![\d+.])0 (?:years?|yrs?) (?:of )?(?:\w+ ){0,3}experience\b',
+                      '(?<![\d+.])0 (?:to )?[1-3] ?\+? ?(?:years?|yrs?)\b']
+    # `tier_hints` and `tier_titles` give way to such a line, as a rung ("Engineer I") does.
+    tier_hints: ['\b(?:looking for|seeking|hiring|welcom\w+|open to|suits?) (?:\w+ ){0,3}(?:new|recent)(?: \w+){0,2} grad(?:uate)?s?\b',
+                 '\b(?:role|position|job|opportunity|ideal|perfect|designed|intended|suited) (?:\w+ ){0,3}for (?:an? )?(?:new|recent)(?: \w+){0,2} grad(?:uate)?s?\b',
+                 '\bgraduated (?:with)?in the (?:last|past) \w+',
+                 '\bentry level (?:\w+ ){0,3}(?:position|role|job|opportunity|member|engineer|developer)\b',
+                 '\bearly career (?:\w+ ){0,3}(?:position|role|engineer|developer)\b',
+                 '\b(?:for|aimed at|suits) (?:\w+ ){0,2}(?:candidates|someone|engineers|developers) early in (?:their|your) (?:\w+ ){0,3}career\b']
+    tier_titles: ['\buniversity relations\b', '\b(?:emerging|early) talent\b', '\b2027\b',
+                  '\b(?:backend|front ?end|full stack|data|ai|cloud|mobile|python|java|ios|android) i\b']
+    # Cancels a clause for the two lists above, beside the exclusions of `entry_statements`.
+    tier_exclusions: ["phd", "ph.d", "ph.d.", "ph d", "doctorate", "doctoral"]
     # A title naming one of these earns tier 0 through NO marker, title or body: an internship,
     # co-op or working-student post is a student role, and "Graduate Intern" or a body's "recent
     # graduates" does not make it a new-grad one. Whole words, so "Internal Tools" is not vetoed.

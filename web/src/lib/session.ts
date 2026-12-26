@@ -224,11 +224,12 @@ const TESTS: Record<Part, (job: Job, s: Session) => boolean> = {
 };
 const PARTS = Object.keys(TESTS) as Part[];
 
-const isGold = (job: Job): number => (job.row.job_tier?.tier === "gold" ? 1 : 0);
+/** Gold first, then a top employer's job that asks for a year (owner, 2026-12-26), then every other. */
+const hurry = ({ row }: Job): number => (row.job_tier?.tier === "gold" ? 2 : row.job_tier?.reason === "top_a_year" ? 1 : 0);
 const byAge = (a: Job, b: Job): number => (a.ageRead ?? Infinity) - (b.ageRead ?? Infinity) || 0;
-/** `best` is the server's order, with the gold jobs moved to the front of it. */
+/** `best` is the server's order, with the jobs of `hurry` moved to the front of it. */
 export const ORDERS: Record<Order, { label: string; by: (a: Job, b: Job) => number }> = {
-  best: { label: "the best new jobs first, then best match", by: (a, b) => isGold(b) - isGold(a) },
+  best: { label: "the best new jobs first, then best match", by: (a, b) => hurry(b) - hurry(a) },
   new: { label: "newest first", by: byAge },
   pay: { label: "highest pay first", by: (a, b) => (b.topPay ?? 0) - (a.topPay ?? 0) },
   spon: { label: "biggest sponsors first", by: (a, b) => b.filings - a.filings },

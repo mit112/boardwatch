@@ -119,6 +119,17 @@ def test_the_ads_own_sentence_counts_as_a_new_grad_job(served: Served) -> None: 
     assert _tiers(engine, ctx)[said] == GOLD
 
 
+def test_a_year_in_the_ad_reaches_the_rule(served: Served) -> None:  # noqa: F811
+    engine, ctx, config_dir = served
+    _top(config_dir, "Acme rung", "Acme plain")
+    body = JD_ELIGIBLE + "\n1+ years of professional software experience"
+    with engine.begin() as conn:
+        rung = _lead(conn, "rung", title="Software Engineer I", body=body)
+        plain = _lead(conn, "plain", title="Software Engineer", body=body)
+    tiers = _tiers(engine, ctx)
+    assert tiers[rung] == tiers[plain] == {"tier": "silver", "reason": "top_a_year"}
+
+
 def test_visa_filings_reach_the_rule(served: Served) -> None:  # noqa: F811
     engine, ctx, config_dir = served
     with engine.begin() as conn:

@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import re
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
-from boardwatch.rank.leveling import FieldTier
+from boardwatch.rank.leveling import FieldTier, clauses
 from boardwatch.rank.seniority_gate import trailing_level_token
 from boardwatch.rank.sponsors import SponsorIndex, normalize_employer
 
@@ -64,12 +65,14 @@ class TierReason(StrEnum):
     NEW_GRAD_TOP = "new_grad_top"
     NEW_GRAD_TOP_OLDER = "new_grad_top_older"
     NEW_GRAD_SMALLER = "new_grad_smaller"
+    TOP_A_YEAR = "top_a_year"
     TOP_NO_LEVEL = "top_no_level"
     TOP_NO_LEVEL_OLDER = "top_no_level_older"
     TOP_HIGHER_LEVEL = "top_higher_level"
     NEW_GRAD_NO_RECORD = "new_grad_no_record"
     NOT_JUDGED = "not_judged"
     IN_DOUBT = "in_doubt"
+    OWN_AD_REJECTED = "own_ad_rejected"
     OTHER = "other"
     STAFFING = "staffing"
 
@@ -78,12 +81,14 @@ TIER_OF: dict[TierReason, Tier] = {
     TierReason.NEW_GRAD_TOP: Tier.GOLD,
     TierReason.NEW_GRAD_TOP_OLDER: Tier.SILVER,
     TierReason.NEW_GRAD_SMALLER: Tier.SILVER,
+    TierReason.TOP_A_YEAR: Tier.SILVER,
     TierReason.TOP_NO_LEVEL: Tier.SILVER,
     TierReason.TOP_NO_LEVEL_OLDER: Tier.BRONZE,
     TierReason.TOP_HIGHER_LEVEL: Tier.BRONZE,
     TierReason.NEW_GRAD_NO_RECORD: Tier.BRONZE,
     TierReason.NOT_JUDGED: Tier.BRONZE,
     TierReason.IN_DOUBT: Tier.BRONZE,
+    TierReason.OWN_AD_REJECTED: Tier.BRONZE,
     TierReason.OTHER: Tier.BRONZE,
     TierReason.STAFFING: Tier.STAFFING,
 }
@@ -96,6 +101,8 @@ class JobTiersConfig(BaseModel):
 
     top_employers: tuple[str, ...] = ()
     staffing_firms: tuple[str, ...] = ()
+    #: An employer whose jobs stand on another one's board: name on the ad = name on the board.
+    boards: dict[str, str] = {}
 
     @model_validator(mode="after")
     def _one_answer_per_employer(self) -> JobTiersConfig:
@@ -116,6 +123,8 @@ def _keys(names: tuple[str, ...]) -> frozenset[str]:
 class EmployerLists:
     top: frozenset[str] = frozenset()
     staffing: frozenset[str] = frozenset()
+    #: `JobTiersConfig.boards`, both names normalized.
+    boards: Mapping[str, str] = field(default_factory=dict)
     problem: str | None = None
 
 
@@ -129,7 +138,12 @@ def load_employer_lists(config_dir: Path) -> EmployerLists:
         return EmployerLists()
     except (OSError, ValueError, ValidationError) as exc:
         return EmployerLists(problem=f"{path}: {exc}")
-    return EmployerLists(top=_keys(config.top_employers), staffing=_keys(config.staffing_firms))
+    return EmployerLists(
+        top=_keys(config.top_employers),
+        staffing=_keys(config.staffing_firms),
+        boards={normalize_employer(ad): normalize_employer(board)
+                for ad, board in config.boards.items()},
+    )
 
 
 @dataclass(frozen=True)
@@ -155,6 +169,16 @@ def read_employer(name: str, index: SponsorIndex, lists: EmployerLists) -> Emplo
     return Employer(top=top, staffing=staffing, files_visas=filings > 0)
 
 
+def board_employer(name: str, index: SponsorIndex, lists: EmployerLists) -> str:
+    """The employer whose board holds the jobs posted under `name`. Two names of one employer give
+    one answer: they file under one name, or the owner's `[boards]` joins them."""
+    key = normalize_employer(name)
+    key = index.aliases.get(key, key)
+    boards = {index.aliases.get(ad, ad): board for ad, board in lists.boards.items()}
+    board = boards.get(key, key)
+    return index.aliases.get(board, board)
+
+
 def names_a_higher_level(title: str) -> bool:
     """Whether `title` names a level of 2 or more: "Software Developer 3", "SDE2", "Level 4".
 
@@ -169,9 +193,54 @@ def says_entry(title: str, body: str, field: FieldTier) -> bool:
     """Whether the ad itself says it takes someone starting out: its title ("New Grad", "Engineer
     I"), or a sentence such as "0 to 2 years". A sentence does not speak for a title that names a
     higher level: "QA Engineer 2" is not a new-grad job because its ad mentions one."""
+    if field.has_entry_veto(title):
+        return False
     if field.has_entry_marker(title):
-        return not field.has_entry_veto(title)
-    return not names_a_higher_level(title) and field.asks_for_entry(title, body)
+        return True
+    return not names_a_higher_level(title) and (
+        field.tier_title(title)
+        or _states_entry(title, body, field)
+        or field.tier_clause(body, field.tier_hints)
+    )
+
+
+def _states_entry(title: str, body: str, field: FieldTier) -> bool:
+    return field.asks_for_entry(title, body) or field.tier_clause(body, field.tier_statements)
+
+
+#: "1+ years", "one (1) year", "1-3 years", as `leveling.clauses` writes them. Not "0-1 years",
+#: "less than 1 year", "within 1 year" or "a 1 year rotational program".
+_A_YEAR = re.compile(
+    r"(?<!\d )(?<![\d.$])(?<!\b0 to )(?<!\b0 or )(?<!less than )(?<!under )(?<!up to )"
+    r"(?<!within )(?<!last )(?<!past )"
+    r"(?:1|one)(?: \(1\))?(?P<more> ?\+| plus| or more|(?: to)? [2-5] ?\+?)?"
+    r" (?:years?|yrs?)(?:\(s\))?(?!\w)"
+    r"(?!,? (?:\w+ ){0,2}(?:program|rotation|contract|assignment)\b)"
+)
+_WISH = re.compile(r"\bprefer|\bdesir(?:ed|able)\b|\bnice to have|\bbonus\b|\ba plus\b")
+_STUDY = re.compile(
+    r"\bintern(?:s|ships?)?\b|\bco ?ops?\b|\bacademic|\bcoursework|\b(?:school|class) projects?\b"
+)
+_NOT_STUDY = re.compile(r"\b(?:non|no) intern|\bnot (?:count|includ)|\bexclud|\boutside of\b")
+
+
+def asks_for_a_year(title: str, body: str, field: FieldTier) -> bool:
+    """Whether the ad asks for about a year of work and never plainly says it takes a new graduate.
+
+    A wish does not ask, and neither does a year that internships or coursework may fill. "New Grad"
+    in the title, or "0 years" in the text, stands beside such a line: many ads count the year from
+    one of several starting points. "Engineer I" does not: at some employers it means a year.
+    """
+    if _states_entry(title, body, field):
+        return False
+    for clause in clauses(body):
+        if (found := _A_YEAR.search(clause)) is None or _WISH.search(clause):
+            continue
+        if _STUDY.search(clause) and not _NOT_STUDY.search(clause):
+            continue
+        if found["more"] or "experience" in clause:
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -179,6 +248,8 @@ class JobFacts:
     title: str
     #: `says_entry`.
     says_entry: bool
+    #: `asks_for_a_year`.
+    asks_for_a_year: bool
     #: The judge's answer; `None` when it has not read the job.
     judged: str | None
     #: Some check holds the job, or speaks against it.
@@ -197,7 +268,8 @@ def tier_reason(job: JobFacts, employer: Employer, *, needs_sponsorship: bool) -
         return TierReason.NOT_JUDGED
     if job.judged != "eligible":
         return TierReason.IN_DOUBT
-    if job.says_entry:
+    # At a top employer a job that asks for a year is silver, not gold (owner, 2026-12-26).
+    if job.says_entry and not (employer.top and job.asks_for_a_year):
         if employer.top:
             fresh = job.age_days <= GOLD_DAYS
             return TierReason.NEW_GRAD_TOP if fresh else TierReason.NEW_GRAD_TOP_OLDER
@@ -208,5 +280,6 @@ def tier_reason(job: JobFacts, employer: Employer, *, needs_sponsorship: bool) -
         return TierReason.OTHER
     if names_a_higher_level(job.title):
         return TierReason.TOP_HIGHER_LEVEL
-    fresh = job.age_days <= NO_LEVEL_DAYS
-    return TierReason.TOP_NO_LEVEL if fresh else TierReason.TOP_NO_LEVEL_OLDER
+    if job.age_days > NO_LEVEL_DAYS:
+        return TierReason.TOP_NO_LEVEL_OLDER
+    return TierReason.TOP_A_YEAR if job.asks_for_a_year else TierReason.TOP_NO_LEVEL

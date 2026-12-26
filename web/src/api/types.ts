@@ -132,12 +132,14 @@ export type TierReason =
   | "new_grad_top"
   | "new_grad_top_older"
   | "new_grad_smaller"
+  | "top_a_year"
   | "top_no_level"
   | "top_no_level_older"
   | "top_higher_level"
   | "new_grad_no_record"
   | "not_judged"
   | "in_doubt"
+  | "own_ad_rejected"
   | "other"
   | "staffing";
 export interface JobTier {
