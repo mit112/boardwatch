@@ -556,6 +556,7 @@ def run_scan(
     providers: dict[str, Provider] | None = None,
     company: str | None = None,
     provider: str | Sequence[str] | None = None,
+    employer: Callable[[str], bool] | None = None,
     finish: bool = True,
     on_run_started: Callable[[int], None] | None = None,
     console: Console | None = None,
@@ -565,6 +566,9 @@ def run_scan(
     INSIDE this lock, before any board is fetched. It exists so a caller can start work that
     should overlap the scan (the pipeline's lane stage) as early as the id it needs is real,
     without that work ever taking this lock itself or seeing a row that does not exist yet.
+
+    `company`, `provider` and `employer` (asked of each board's company name) narrow the scan. A
+    narrowed scan is `incremental`: no nightly alarm or history reads it.
     """
     with scan_lease(settings):
         return scan_under_lease(
@@ -574,6 +578,7 @@ def run_scan(
             providers=providers,
             company=company,
             provider=provider,
+            employer=employer,
             finish=finish,
             on_run_started=on_run_started,
             console=console,
@@ -589,6 +594,7 @@ def scan_under_lease(
     providers: dict[str, Provider] | None = None,
     company: str | None = None,
     provider: str | Sequence[str] | None = None,
+    employer: Callable[[str], bool] | None = None,
     finish: bool = True,
     on_run_started: Callable[[int], None] | None = None,
     console: Console | None = None,
@@ -610,6 +616,7 @@ def scan_under_lease(
         on_run_started,
         console,
         continue_scan,
+        employer,
     )
 
 
@@ -624,7 +631,9 @@ def _run_scan_locked(
     on_run_started: Callable[[int], None] | None = None,
     console: Console | None = None,
     continue_scan: bool = False,
+    employer: Callable[[str], bool] | None = None,
 ) -> ScanSummary:
+    scoped = company is not None or provider is not None or employer is not None
     if continue_scan:
         require_current_schema(engine)
     ensure_schema(engine)  # deferred to inside the lock: a REJECTED scan writes nothing
@@ -632,6 +641,8 @@ def _run_scan_locked(
 
     with engine.connect() as conn:
         company_rows = get_watched_companies(conn, slug=company, provider=provider)
+        if employer is not None:
+            company_rows = [row for row in company_rows if employer(str(row.name))]
         gate_inputs = _listing_gate_inputs(conn, settings, fresh_audit=not continue_scan)
         manifest = scan_manifest(
             company_rows, company, provider,
@@ -653,7 +664,7 @@ def _run_scan_locked(
         # all. `finish=False` means this scan is stage one of a pipeline: it records its counts
         # but the pipeline stamps finished_at, so a run is not "finished" the moment scan returns.
         active_run_id = insert_run(
-            engine, incremental=company is not None or provider is not None,
+            engine, incremental=scoped,
             kind="scan" if finish else "delivery",
         )
         write_scan_manifest(engine, active_run_id, manifest.as_json())
@@ -662,7 +673,7 @@ def _run_scan_locked(
         on_run_started(active_run_id)
     try:
         return _scan_body(
-            engine, settings, fetcher, providers, company, provider,
+            engine, settings, fetcher, providers, scoped,
             summary, company_rows, active_run_id, finish, console,
             gate_inputs=gate_inputs, gate_key=manifest.listing_gate_key, resume=resume,
         )
@@ -917,8 +928,7 @@ def _scan_body(
     settings: Settings,
     fetcher: Fetcher,
     providers: dict[str, Provider],
-    company: str | None,
-    provider: str | Sequence[str] | None,
+    scoped: bool,
     summary: ScanSummary,
     company_rows: Sequence[Any],
     active_run_id: int,
@@ -1326,6 +1336,6 @@ def _scan_body(
     # scan (`finish`), not a scoped one, not a continued one (its `Fetcher` saw only the boards
     # after the kill) and not a systemic outage (every request failed fast, so the costs say
     # nothing about a normal night). Anything else leaves the earlier record to order the next.
-    if not finish and resume is None and company is None and provider is None and not outage:
+    if not finish and resume is None and not scoped and not outage:
         _write_host_busy(engine, active_run_id, summary.host_cost, console)
     return summary

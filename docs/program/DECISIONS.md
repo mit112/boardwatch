@@ -855,6 +855,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-823 | DECISIONS.md | A years bar that counts study, or stands in an ad that invites beginners, abstains up to two years above the profile (T530, extends D-815) |
 | D-824 | DECISIONS.md | The user's own list of unwanted work is asked of every cleared lead, and an entry-level ad does not release it (T531, extends D-821, limits D-795) |
 | D-826 | DECISIONS.md | Gold, silver, bronze and staffing say how soon to apply, and nothing else (T537, owner ruling of 2026-12-26) |
+| D-827 | DECISIONS.md | A daytime scan is scoped by employer with the tiers' own rule, and a gold job is told of once, from the page's own list (T539, extends D-670 and D-826, owner rulings of 2026-12-26) |
 
 ---
 
@@ -39459,3 +39460,16 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Measured** on the owner's list of 2026-12-26: gold 22, silver 156, bronze 505, staffing 50.
 
 **Alternatives.** A separate page (refused: the owner dropped separate views on 12-23, and the filters already mix). A score (refused: it cannot say what a job lacks). Gold that never ages (refused: 74 jobs, and "apply now" would mean nothing).
+
+## D-827 — A daytime scan is scoped by employer with the tiers' own rule, and a gold job is told of once, from the page's own list (T539, extends D-670 and D-826, owner rulings of 2026-12-26)
+
+**Context.** Gold means "apply now, whatever the hour", but the daytime pass of D-670 asks four providers and the top employers mostly use others: of 406 watched boards of top employers on 2026-12-26 it covered 55 (Workday alone has 273). Delivery after a job is seen was not the delay: 21 of 31 entry-level jobs at these employers were built within six hours of being seen.
+
+**Choice.** Two small options on existing commands; the pass is still `scan`, then `run --no-scan --fresh-hours`.
+- **`scan --top-employers`** keeps the watched boards whose company `read_employer` calls top. The tiers' rule is used and not restated, so the boards scanned by day are those whose jobs can be gold. The choice is made inside the scan lock, and the run is marked `incremental` like any other narrowed scan.
+- **It is not a verdict** (D-826): the nightly reads every board as before, and what the day scan finds goes through the same rules, judge and slate.
+- **An employer list that cannot be read is refused.** Scanning by the filings alone would drop employers without a word.
+- **`notify --gold`** reads gold from `queue_payload`, the list the page shows. What was told is a growing set of job ids in `app_state`, written only after a message went out. The first use sends nothing.
+- **Owner:** three passes a day, also while an assistant session is open, and messages on this machine only.
+
+**Alternatives.** The event cursor of plain `notify` (refused: gold depends on the judge's answer, which comes after the event, and a job can become gold later). More providers in the D-670 pass (refused: all of Workday is thousands of boards). Every hour (refused by the owner: about 100,000 requests a day). A webhook to a phone (refused by the owner: another company would see the titles).

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import NamedTuple
 
 from sqlalchemy import Connection, delete, insert, select
@@ -66,6 +66,21 @@ def set_notify_cursor(conn: Connection, event_id: int) -> None:
     if event_id <= current:
         return
     set_state(conn, NOTIFY_CURSOR_KEY, str(event_id))
+
+
+GOLD_TOLD_KEY = "notify.gold_told.v1"
+
+
+def get_gold_told(conn: Connection) -> frozenset[int] | None:
+    """The jobs `notify --gold` has told the user about. `None`: it has never run."""
+    raw = get_state(conn, GOLD_TOLD_KEY)
+    return None if raw is None else frozenset(json.loads(raw))
+
+
+def add_gold_told(conn: Connection, job_ids: Collection[int]) -> None:
+    """Only ever grows: a job that leaves gold and comes back is not news."""
+    told = (get_gold_told(conn) or frozenset()) | set(job_ids)
+    set_state(conn, GOLD_TOLD_KEY, json.dumps(sorted(told)))
 
 
 HOST_BUSY_KEY = "scan.host_busy.v1"
