@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import re
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
@@ -70,6 +71,7 @@ class TierReason(StrEnum):
     NEW_GRAD_NO_RECORD = "new_grad_no_record"
     NOT_JUDGED = "not_judged"
     IN_DOUBT = "in_doubt"
+    OWN_AD_REJECTED = "own_ad_rejected"
     OTHER = "other"
     STAFFING = "staffing"
 
@@ -84,6 +86,7 @@ TIER_OF: dict[TierReason, Tier] = {
     TierReason.NEW_GRAD_NO_RECORD: Tier.BRONZE,
     TierReason.NOT_JUDGED: Tier.BRONZE,
     TierReason.IN_DOUBT: Tier.BRONZE,
+    TierReason.OWN_AD_REJECTED: Tier.BRONZE,
     TierReason.OTHER: Tier.BRONZE,
     TierReason.STAFFING: Tier.STAFFING,
 }
@@ -96,6 +99,8 @@ class JobTiersConfig(BaseModel):
 
     top_employers: tuple[str, ...] = ()
     staffing_firms: tuple[str, ...] = ()
+    #: An employer whose jobs stand on another one's board: name on the ad = name on the board.
+    boards: dict[str, str] = {}
 
     @model_validator(mode="after")
     def _one_answer_per_employer(self) -> JobTiersConfig:
@@ -116,6 +121,8 @@ def _keys(names: tuple[str, ...]) -> frozenset[str]:
 class EmployerLists:
     top: frozenset[str] = frozenset()
     staffing: frozenset[str] = frozenset()
+    #: `JobTiersConfig.boards`, both names normalized.
+    boards: Mapping[str, str] = field(default_factory=dict)
     problem: str | None = None
 
 
@@ -129,7 +136,12 @@ def load_employer_lists(config_dir: Path) -> EmployerLists:
         return EmployerLists()
     except (OSError, ValueError, ValidationError) as exc:
         return EmployerLists(problem=f"{path}: {exc}")
-    return EmployerLists(top=_keys(config.top_employers), staffing=_keys(config.staffing_firms))
+    return EmployerLists(
+        top=_keys(config.top_employers),
+        staffing=_keys(config.staffing_firms),
+        boards={normalize_employer(ad): normalize_employer(board)
+                for ad, board in config.boards.items()},
+    )
 
 
 @dataclass(frozen=True)
@@ -153,6 +165,16 @@ def read_employer(name: str, index: SponsorIndex, lists: EmployerLists) -> Emplo
         staffing = index.is_staffing(name)
     top = key in lists.top or (staffing is not True and filings >= TOP_FILINGS)
     return Employer(top=top, staffing=staffing, files_visas=filings > 0)
+
+
+def board_employer(name: str, index: SponsorIndex, lists: EmployerLists) -> str:
+    """The employer whose board holds the jobs posted under `name`. Two names of one employer give
+    one answer: they file under one name, or the owner's `[boards]` joins them."""
+    key = normalize_employer(name)
+    key = index.aliases.get(key, key)
+    boards = {index.aliases.get(ad, ad): board for ad, board in lists.boards.items()}
+    board = boards.get(key, key)
+    return index.aliases.get(board, board)
 
 
 def names_a_higher_level(title: str) -> bool:

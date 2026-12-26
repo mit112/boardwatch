@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -24,7 +24,13 @@ from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.same_place import may_be_same_place
 from boardwatch.store.identity_queries import load_near_duplicate_evidence
 from boardwatch.store.param_chunks import id_chunks
-from boardwatch.store.tables import companies, postings
+from boardwatch.store.queries import current_posting_version_ids
+from boardwatch.store.tables import (
+    companies,
+    eligibility_evaluations,
+    eligibility_inputs,
+    postings,
+)
 
 # Measured on the labeled pairs of 2026-12-11: at this overlap 96 pairs matched and all 96 were the
 # same job; with no overlap asked for, 9 of 108 were not.
@@ -292,6 +298,77 @@ def text_copies(
         if same:
             out[lane_id] = same
     return out
+
+
+def rejected_by_own_ad(
+    conn: Connection, leads: Iterable[int], employer_of: Callable[[str], str]
+) -> frozenset[int]:
+    """The lane postings among `leads` whose employer posts the same title on its own board and has
+    no copy of it there that the applicant can take (T544).
+
+    An aggregator's text can leave out, or replace, what the employer's own ad asks for, and most
+    links of LinkedIn and Indeed name no requisition, so the requisition rule (T514) cannot see it.
+    One copy that is not rejected clears the lead: which of several openings it is, nothing says.
+
+    `employer_of` maps a company name to its employer, so that two names of one employer meet. The
+    reading of a copy is the last one of its newest text, whatever rules or facts it was made
+    under: a closed ad is never read again, and its last reading still says what it asked for.
+    """
+    boards = tuple(PROVIDER_NAMES)
+    wanted: dict[tuple[str, frozenset[str]], list[int]] = defaultdict(list)
+    for chunk in id_chunks(sorted(set(leads))):
+        for row in conn.execute(
+            select(postings.c.id, postings.c.title, companies.c.name)
+            .join(companies, companies.c.id == postings.c.company_id)
+            .where(postings.c.id.in_(chunk), companies.c.provider.not_in(boards))
+        ):
+            if words := title_words(str(row.title)):
+                wanted[employer_of(str(row.name)), words].append(int(row.id))
+    if not wanted:
+        return frozenset()
+    employers = {employer for employer, _ in wanted}
+    owners = {
+        int(row.id): employer
+        for row in conn.execute(
+            select(companies.c.id, companies.c.name).where(companies.c.provider.in_(boards))
+        )
+        if (employer := employer_of(str(row.name))) in employers
+    }
+    copies: dict[int, tuple[str, frozenset[str]]] = {}
+    for chunk in id_chunks(sorted(owners)):
+        for row in conn.execute(
+            select(postings.c.id, postings.c.company_id, postings.c.title)
+            .where(postings.c.company_id.in_(chunk))
+        ):
+            key = (owners[int(row.company_id)], title_words(str(row.title)))
+            if key in wanted:
+                copies[int(row.id)] = key
+    rejected = _last_read_ineligible(conn, copies)
+    open_to = {key for posting_id, key in copies.items() if posting_id not in rejected}
+    return frozenset(
+        lead for key in set(copies.values()) - open_to for lead in wanted[key]
+    )
+
+
+def _last_read_ineligible(conn: Connection, posting_ids: Iterable[int]) -> frozenset[int]:
+    """The postings whose newest text the rules or the judge last read as `ineligible`."""
+    versions = {v: p for p, v in current_posting_version_ids(conn, sorted(posting_ids)).items()}
+    last: dict[tuple[int, str], str] = {}
+    for chunk in id_chunks(sorted(versions)):
+        for row in conn.execute(
+            select(
+                eligibility_inputs.c.posting_version_id,
+                eligibility_evaluations.c.engine_kind,
+                eligibility_evaluations.c.verdict,
+            )
+            .join(eligibility_inputs, eligibility_inputs.c.id == eligibility_evaluations.c.input_id)
+            .where(eligibility_inputs.c.posting_version_id.in_(chunk))
+            .order_by(eligibility_evaluations.c.id)
+        ):
+            last[versions[int(row.posting_version_id)], str(row.engine_kind)] = str(row.verdict)
+    return frozenset(
+        posting_id for (posting_id, _), verdict in last.items() if verdict == "ineligible"
+    )
 
 
 def evidence_for(
