@@ -239,7 +239,7 @@ def test_packaged_data_that_moves_rebuilds(
     packaged = tmp_path / "taxonomy.yaml"
     packaged.write_text("a", encoding="utf-8")
     assert {path.name for path in queue_memo._BUNDLED if path.is_file()} == {
-        "taxonomy.yaml", "leveling.yaml", "rules.yaml",
+        "taxonomy.yaml", "leveling.yaml", "rules.yaml", "work_kinds.yaml",
     }
     monkeypatch.setattr(queue_memo, "_BUNDLED", (packaged,))
     _queue(live)

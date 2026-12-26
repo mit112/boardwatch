@@ -216,7 +216,8 @@ one is already there. Run it with the person at the keyboard, once.""",
         ("network", "writes store"),
         """Fetches every watched board (and the enabled discovery lanes) and applies the result to
 the store in one transaction per board. Takes the scan lock; a second scan, or a `run`, refuses
-and names the pid holding it. `--company` / `--provider` narrow it to one board or one ATS.
+and names the pid holding it. `--company` / `--provider` narrow it to one board or one ATS, and
+`--top-employers` to the boards of the employers the gold tier counts as top.
 Pacing toward third-party hosts is a promise, not a knob: do not run several at once.""",
     ),
     "top": Entry(
@@ -308,8 +309,9 @@ digest cursor. `--peek` shows the same digest and leaves the cursor where it was
         """Sends the new profile matches since the last notify to every enabled channel (webhook,
 desktop). On the delivery path the cursor advances only when delivery succeeded; when nothing
 matched it advances past the non-matching events anyway, deliberately, so they are not rescanned.
-`--dry-run` shows what would go and sends nothing. Ask the person before sending anything on
-their behalf.""",
+`--dry-run` shows what would go and sends nothing. `--gold` instead sends one desktop message for
+each gold job on the list it has not told of before; its first use sends none. Ask the person
+before sending anything on their behalf.""",
     ),
     "export": Entry(
         ("writes store", "writes files"),

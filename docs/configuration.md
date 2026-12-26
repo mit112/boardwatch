@@ -133,7 +133,7 @@ success.
 | `gate.call_timeout_s` | int, ≥ 1 | 300 | Seconds per call | next run |
 | `gate.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | unset | The call's `--effort`; unset passes no flag, so the CLI default applies | next run |
 | `gate.depth` | int, ≥ 0 | 0 | Leads judged, counted against `--top` delivered; 0 = only the shortlist | next run |
-| `gate.refresh_budget` | int, ≥ 0 | 0 (off) | Standing-queue leads re-judged per run when their reading is stale | next run |
+| `gate.refresh_budget` | int, ≥ 0 | 0 (off) | Standing-queue and apply-by-hand leads re-judged per run when their reading is missing or stale | next run |
 | `gate.backlog_budget` | int, ≥ 0 | 0 (off) | Unjudged in-field postings below the judged slate sent to the judge per run | next run |
 | `gate.value_model_min_readings` | int, ≥ 1 | 1000 | Readings the judge must already hold under its current identity before the value model trains on them; below it there is no model, and the backlog keeps its existing order | next run |
 | `gate.backlog_value_order` | bool | `false` | Send the backlog by the value model's P(good): postings a judge ever read eligible first, then a random exploration share, then the rest by P(good); off, newest first | next run |
@@ -346,6 +346,30 @@ A job you moved to Apply by hand stays there whatever its link. An unreadable le
 resolved, and the page names the file. Do not list a closed posting in `no_employer_statuses`: use a separate status
 and close the posting, or it will be offered as fillable. The file is read on every queue request, so edits apply on
 the next reload.
+
+## Job tiers
+
+For a profile that targets entry-level jobs, every job you apply to by hand has a tier on the Jobs page. A tier only sorts your day: it
+changes no verdict, no list and no run.
+
+| Tier | What is in it |
+|---|---|
+| **Gold** | A new-grad job in the ad's own words, at a top employer, cleared by the gate judge, and at most 14 days old. An ad with no date counts from the day it was found. |
+| **Silver** | A gold job that got older; a new-grad job at another company that has filed for computing visas (at any other company, if you need no sponsorship); a top employer's job that states no level, up to 30 days old. |
+| **Bronze** | Everything else, with the reason: no visa record, a level of 2 or higher in the title, not read by the judge yet, or a reading that speaks against it. |
+| **Staffing** | A staffing or consulting firm's job, whatever else it has. |
+
+A top employer has at least 100 computing visa filings in `sponsors.json`, or stands on your own list. So does a staffing firm its filings do not show.
+Both lists are optional, in `<config_dir>/job-tiers.toml`:
+
+```toml
+# The name as the job shows it. Case, punctuation and "Inc." do not matter.
+top_employers = ["Example Corporation"]
+staffing_firms = ["Example Staffing"]
+```
+
+A name on a list outranks the filings, and one name cannot be on both. A misspelled key or an unreadable file is reported on the page, and
+then neither list is used. The file is read on every queue request, so edits apply on the next reload.
 
 ## Settings menu
 

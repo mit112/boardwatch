@@ -446,6 +446,7 @@ def _gate(
     facts: Facts | None = None,
     policy: Policy | None = None,
     seniority_fit: str = "unclear",
+    target_band: str = "any",
 ) -> None:
     """One FINAL-GATE verdict for `posting_id`'s current version, under the live identity.
 
@@ -482,7 +483,7 @@ def _gate(
         # The configured judge, as the daily stage writes it: the seniority read matches only
         # a reading this model reached (T152), and a row naming no model holds nothing.
         model=load_settings().gate.model,
-        target_band="any",
+        target_band=target_band,
     )
 
 

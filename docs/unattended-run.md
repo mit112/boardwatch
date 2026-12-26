@@ -178,6 +178,24 @@ and exits 0. It never sends the success heartbeat, even if `BOARDWATCH_HEARTBEAT
 `--project` still needs an approved career-profile bundle when there are postings to process.
 Leave it out to use the authored résumé. Omitting `--fresh-hours` keeps the full run behavior.
 
+### Hear about gold jobs the day they are posted
+
+The providers above are quick to scan, but large employers mostly use others. `scan --top-employers`
+asks only the boards of the employers the gold tier counts as top (100 computing visa filings, or your
+own list in `job-tiers.toml`), whatever the provider, and `notify --gold` then sends one desktop message
+for each gold job it has not told you of before:
+
+```sh
+boardwatch config set notify.desktop_enabled true   # once
+boardwatch scan --top-employers
+boardwatch run --no-scan --project --top 40 --fresh-hours 8
+boardwatch notify --gold
+```
+
+The first `notify --gold` sends nothing and takes the gold jobs already on the list as known. Run the
+three a few times a day, not every hour: with 400 such boards one pass was about 10,000 requests.
+`--top-employers` cannot be combined with `--provider` or `--company`.
+
 For launchd, put the pair in an executable local wrapper so delivery starts only after the scan
 succeeds. Use the same account, config, data and queue as the nightly job:
 

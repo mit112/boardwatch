@@ -32,7 +32,10 @@ SETTLE_S = 5.0
 #: The packaged data the answer is computed from, which a pull moves under an editable install.
 _BUNDLED = tuple(
     Path(str(files("boardwatch"))) / name
-    for name in ("extract/taxonomy.yaml", "rank/leveling.yaml", "eligibility/rules.yaml")
+    for name in (
+        "extract/taxonomy.yaml", "rank/leveling.yaml", "rank/work_kinds.yaml",
+        "eligibility/rules.yaml",
+    )
 )
 
 FileStamp = tuple[int, int, int]
