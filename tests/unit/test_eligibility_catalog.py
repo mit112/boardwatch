@@ -235,7 +235,8 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
         # opens the window for recent graduates in its own sentence only.
         # T422: +1, the degree twin. T426: +2, the citizenship bar and the visa-sponsorship one.
         # T518: +1, the citizen-or-permanent-resident bar.
-        "abstain_by_sentence": 31,
+        # T530: +1, the contractor pattern beside an offer of employment.
+        "abstain_by_sentence": 32,
         # T104/D-531: ALL ELEVEN document-scoped escapes moved here, so `abstain_by` above is
         # now ZERO -- the field stays in the loader for an override, but no bundled pattern
         # uses it. The pair must move together: an `abstain_by` that climbs off 0 means a new

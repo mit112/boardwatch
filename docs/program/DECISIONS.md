@@ -39424,10 +39424,10 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 
 **Choice.** Two more readings beside a bar that would reject, both answering `unknown`: the bar's own line counts internships, co-ops, coursework or academic work; or the posting anywhere invites new graduates or states 0 to N years. No profile field holds a person's internships, so the bar is undecidable, not met.
 - **Only up to two years above the profile** (`BEGINNER_REACH`). "5+ years, internships count" is no entry-level job, and the invitation is often a line of every ad an employer writes.
-- **The line may refuse.** "Exclusive of internships" and "beyond internships" keep the bar.
+- **The words may refuse.** "Exclusive of internships", "internships cannot count" and "new graduates will not be considered" keep the bar. The review found the last one, and three open ads say it.
 - **Contract:** a refusal after the word ("C2C: Not allowed") is no declaration; "full-time W2 or contract 1099" and "available for independent contractors" abstain. "Receive ongoing project matches" declares a contract: without it the first reading would have released 102 copies of one platform's ad.
 
-**Measured** over the 674,494 open postings: 332 leave `ineligible`, 331 to `uncertain` and 1 to `eligible`; 74 are software jobs that reach the ranker, of 48 employers read one by one, one of them doubtful.
+**Measured** over the 674,494 open postings: 329 leave `ineligible`, 328 to `uncertain` and 1 to `eligible`; 74 are software jobs that reach the ranker, of 48 employers read one by one, one of them doubtful.
 
 **Alternatives.** No limit on the bar (refused, above). `project-based` as a declaration (refused: some 40 employers use it of full-time site work). The same for a stated "early career" alone (refused: it stands in ads that do ask for three years).
 

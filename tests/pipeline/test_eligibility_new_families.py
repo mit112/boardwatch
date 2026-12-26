@@ -782,6 +782,7 @@ class TestCatalogChangeReEvaluates:
         ("Employment Type: Full-Time W-2\nC2C: Not allowed", "uncertain"),
         ("C2C is not accepted.", "uncertain"),
         ("Employment type: C2C", "ineligible"),
+        ("C2C, no W2", "ineligible"),
         ("C2C\nNotice period: 2 weeks", "ineligible"),
         ("Job types available include full-time W2 or contract 1099 positions.", "uncertain"),
         ("This position is available for independent contractors", "uncertain"),
