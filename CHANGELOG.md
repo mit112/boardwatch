@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A board you remove stays removed (T524).** `companies remove` left no trace of who turned the board off, so the next run that found a job on it through a
+  search lane watched it again. The removal is now recorded, and only you can end it, with `companies add` or `companies import`. Following a moved board
+  never lands on one you removed, and `companies unscanned` shows such a board with its date and does not propose it. Removals made before this version
+  are not on record: remove the board once more.
 - **Kinds of work you do not want are held, whatever the title says (T531).** List them in `gate.unwanted_work`, one phrase each. The second read then also
   asks whether the ad's daily work is one of them, of every job the judge cleared, and holds such a job for review even when its ad takes beginners. Empty by
   default, and read only while `gate.second_read` is on.

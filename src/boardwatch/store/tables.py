@@ -60,6 +60,9 @@ companies = Table(
     Column("watched", Boolean, nullable=False, default=False),
     Column("last_health", Text, nullable=True),
     Column("last_ok_at", DateTime, nullable=True),
+    # When a person took this board off (`companies remove`); NULL again once a person watches it.
+    # `watched = 0` alone also means "nobody ever watched it", which a lane may change (T524).
+    Column("removed_at", DateTime, nullable=True),
     UniqueConstraint("provider", "slug"),
     # 'lane' is a company an aggregator lane discovered: neither shipped in the registry nor
     # typed by the user (D-285). Lane rows are inserted unwatched, so they never enter the

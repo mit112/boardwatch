@@ -452,7 +452,9 @@ Workday can be sliced: any other provider exits non-zero rather than printing an
 Read it BEFORE `companies add` on a big Workday board — a descriptor is matched EXACTLY, and a
 misspelt one becomes a board that fails every scan.""",
     ),
-    "companies remove": Entry(("writes store",), "Stops watching one board. Its postings stay."),
+    "companies remove": Entry(
+        ("writes store",), "Stops watching one board, until you add it again. Its postings stay."
+    ),
     "companies names": Entry(
         ("reads store", "writes store", "network"),
         """Repairs company rows with no name, or named after their SLUG rather than their employer.

@@ -1,7 +1,7 @@
 from boardwatch.store.db import schema_revision
 
 
-def test_head_is_the_pending_details_revision() -> None:
+def test_head_is_the_companies_removed_at_revision() -> None:
     """Pinned deliberately: a new migration must state its new head here, not inherit it.
 
     Bumping this line is the acknowledgement that the head moved.
@@ -41,4 +41,5 @@ def test_head_is_the_pending_details_revision() -> None:
     # for a bounded retry, never a posting) on top of `perf_support_posting_location`.
     # Review round 1: `upgrade()`'s index creation is checked independently of the
     # table's presence, so an interrupted run's retry still gets the index.
-    assert schema_revision() == "p_pending_details"
+    # T524 `p_companies_removed_at` (when a person took a board off) on top of that.
+    assert schema_revision() == "p_companies_removed_at"

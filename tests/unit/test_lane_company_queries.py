@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Connection, Engine, select
 from sqlalchemy.exc import IntegrityError
 
 from boardwatch.core.models import RawPosting
@@ -46,6 +46,12 @@ def _row(engine: Engine, *, provider: str, slug: str):
         return conn.execute(
             select(companies).where(companies.c.provider == provider, companies.c.slug == slug)
         ).one()
+
+
+def _row_id(conn: Connection, provider: str, slug: str) -> int:
+    return conn.execute(
+        select(companies.c.id).where(companies.c.provider == provider, companies.c.slug == slug)
+    ).scalar_one()
 
 
 def test_a_lane_company_is_stored_unwatched_and_sourced_lane(engine: Engine) -> None:
@@ -340,6 +346,76 @@ def test_watch_true_never_downgrades_an_already_watched_registry_board(engine: E
     assert row.watched is True, "a lane convergence unwatched a board the user watches"
     assert row.source == "registry", "a watch upgrade relabelled a registry company"
     assert row.name == "Acme Corporation", "a watch upgrade overwrote a curated name"
+
+
+# ------------------------------------------------- a removal by the user stands (T524)
+
+
+@pytest.mark.parametrize("source", ["registry", "user", "lane"])
+def test_a_removed_board_stays_off_however_often_a_lane_finds_a_job_on_it(
+    engine: Engine, source: str,
+) -> None:
+    """Run 3114 scanned two boards again that had been removed two days before."""
+    with engine.begin() as conn:
+        if source == "lane":
+            first = upsert_lane_company(
+                conn, provider="ashby", slug="kayak", name="Kayak", watch=True
+            )
+        else:
+            upsert_watch(conn, provider="ashby", slug="kayak", name="Kayak", source=source)
+            first = _row_id(conn, "ashby", "kayak")
+        assert unwatch(conn, provider="ashby", slug="kayak") == 1
+    for slug in ("kayak", "KAYAK", "kayak"):
+        with engine.begin() as conn:
+            landed = upsert_lane_company(
+                conn, provider="ashby", slug=slug, name="Kayak", watch=True
+            )
+        assert landed == first, "the lane's job must still land on the stored board"
+        assert _row(engine, provider="ashby", slug="kayak").watched is False
+
+
+def test_watching_a_removed_board_again_ends_the_removal(engine: Engine) -> None:
+    with engine.begin() as conn:
+        upsert_watch(conn, provider="ashby", slug="kayak", name="Kayak", source="user")
+        unwatch(conn, provider="ashby", slug="kayak")
+    assert _row(engine, provider="ashby", slug="kayak").removed_at is not None
+    with engine.begin() as conn:
+        upsert_watch(conn, provider="ashby", slug="KAYAK", name="Kayak", source="user")
+    row = _row(engine, provider="ashby", slug="kayak")
+    assert row.watched is True
+    assert row.removed_at is None
+
+
+def test_removing_a_board_nobody_watches_keeps_a_lane_from_turning_it_on(engine: Engine) -> None:
+    with engine.begin() as conn:
+        upsert_lane_company(conn, provider="ashby", slug="kayak", name="Kayak")
+        unwatch(conn, provider="ashby", slug="kayak")
+        upsert_lane_company(conn, provider="ashby", slug="kayak", name="Kayak", watch=True)
+    assert _row(engine, provider="ashby", slug="kayak").watched is False
+
+
+def test_a_removal_is_of_one_board_and_not_of_its_namesakes(engine: Engine) -> None:
+    with engine.begin() as conn:
+        for provider, slug in (("ashby", "kayak"), ("lever", "kayak"), ("ashby", "kayaks")):
+            upsert_lane_company(conn, provider=provider, slug=slug, name="Kayak")
+        unwatch(conn, provider="ashby", slug="kayak")
+        for provider, slug in (("ashby", "kayak"), ("lever", "kayak"), ("ashby", "kayaks")):
+            upsert_lane_company(conn, provider=provider, slug=slug, name="Kayak", watch=True)
+    assert _row(engine, provider="ashby", slug="kayak").watched is False
+    assert _row(engine, provider="lever", slug="kayak").watched is True
+    assert _row(engine, provider="ashby", slug="kayaks").watched is True
+
+
+def test_a_removal_that_lands_between_the_lanes_read_and_its_insert_stands(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The insert branch has its own upgrade, for a row that appeared after `stored_slug` read."""
+    with engine.begin() as conn:
+        upsert_watch(conn, provider="ashby", slug="kayak", name="Kayak", source="user")
+        unwatch(conn, provider="ashby", slug="kayak")
+        monkeypatch.setattr("boardwatch.store.queries.stored_slug", lambda *a, **k: None)
+        upsert_lane_company(conn, provider="ashby", slug="kayak", name="Kayak", watch=True)
+    assert _row(engine, provider="ashby", slug="kayak").watched is False
 
 
 # ------------------------------------------------- the company ring per-company cells rotate

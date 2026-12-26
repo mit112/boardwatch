@@ -319,7 +319,7 @@ class TestItPromotesNothing:
         assert _companies_snapshot(tmp_path) == before
         flat = " ".join(result.stdout.split())
         assert "Wrote 1 candidate board(s)" in flat
-        assert "1 source=user row(s) held back for review" in flat
+        assert "1 removed or source=user row(s) held back for review" in flat
         assert "companies:" in target.read_text(encoding="utf-8")
 
 
@@ -435,3 +435,19 @@ class TestTheImportRoundTrip:
             "greenhouse:acme",
             "workday:nu.wd5.myworkdayjobs.com/nu/NuCareers",
         }
+
+
+def test_a_lane_board_the_user_removed_is_shown_with_its_date_and_never_proposed(
+    tmp_path: Path,
+) -> None:
+    """T524. The lane row beside it, never removed, is the control: it stays a proposal."""
+    lane = {"provider": "greenhouse", "source": "lane", "watched": False}
+    _seed(tmp_path, [
+        {**lane, "slug": "acme", "name": "Acme Corp", "removed_at": datetime(2026, 9, 3, 8, 0)},
+        {**lane, "slug": "beta", "name": "Beta Corp"},
+    ])
+    header, entries = _document(tmp_path)
+    assert _keys(entries) == ["greenhouse:beta"]
+    held = header[header.index("HELD BACK FOR REVIEW") :]
+    assert "greenhouse:acme" in held and "removed 2026-09-03" in held
+    assert "greenhouse:beta" not in held

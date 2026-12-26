@@ -854,6 +854,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-822 | DECISIONS.md | A stub is not sent to the judge, and a UKG page without its job is closed (T528, T529, extends D-406 and D-800) |
 | D-823 | DECISIONS.md | A years bar that counts study, or stands in an ad that invites beginners, abstains up to two years above the profile (T530, extends D-815) |
 | D-824 | DECISIONS.md | The user's own list of unwanted work is asked of every cleared lead, and an entry-level ad does not release it (T531, extends D-821, limits D-795) |
+| D-825 | DECISIONS.md | A person's removal of a board is recorded, and only a person ends it (T524, limits D-414) |
 
 ---
 
@@ -39442,3 +39443,14 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Measured** on 152 ads already read blind: of the 10 unsuitable leads it holds 6, all for the right reason. Of 48 suitable ones it held one or two wrongly; one was fixed by saying in the phrase what is fine.
 
 **Alternatives.** Reuse `exclude_titles` as the list (refused: it is 180 title fragments with level words in it). A field of the profile (refused: the judge's other choices are in `[gate]`, and a profile field is an input of the rules). All four grounds for `yes` leads (refused, above).
+
+## D-825 — A person's removal of a board is recorded, and only a person ends it (T524, limits D-414)
+
+**Context.** Of 64 boards dropped with `companies remove` from 2026-12-21 to 2026-12-23, two were scanned again on run 3114. An Indeed find on a board the scanner can read asks for it to be watched, so that the employer's own text replaces the lane's (D-414). `watched = 0` is all a removal left, and a board nobody ever watched carries the same.
+
+**Choice.** `companies.removed_at`, a nullable time: `companies remove` sets it, every watch by a person clears it, and a lane does not turn on a board that has it. The lane's job still lands on the stored board.
+- **The follower of moved boards obeys it too.** Its printed undo is `add <old> && remove <new>`; the old board is still dead the next night, and the same move would have taken the undo back.
+- **An automatic unwatch is not a removal.** `follow_board_moves` leaves `removed_at` empty, so D-414 still applies to a board it drops.
+- **No backfill.** Which unwatched rows were removed is not in the store. A removal made earlier is recorded by removing the board once more.
+
+**Alternatives.** A third state in `watched` (refused: some forty reads take it as a boolean). A list of removed boards in the config (refused: `companies remove` writes the store, and one fact in two places drifts). Never letting a lane turn on a stored board (refused: that is the drain D-414 is for).
