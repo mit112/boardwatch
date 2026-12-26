@@ -4,7 +4,7 @@ import type { Route } from "../hooks/useHashRoute";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { nice } from "../lib/jobWords";
 import { POOLS, type Pool } from "../lib/session";
-import { openPool } from "../lib/sessionStore";
+import { openGold, openPool } from "../lib/sessionStore";
 import { readTheme, setTheme } from "../lib/theme";
 import {
   APPLY_PLACES,
@@ -143,6 +143,9 @@ export function TopBar({ route, facts, queueHref, go, openList }: {
       <nav aria-label="Views">
         {link("queue", queueHref)}
         {link("applied", "#/applied")}
+        {facts.gold === 0 ? null : (
+          <span className="gold">{link("queue", "#/queue", <>Gold <i>{nice(facts.gold)}</i></>, openGold)}</span>
+        )}
       </nav>
       <div className="end">
         <PipelineHealthStrip />

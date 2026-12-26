@@ -126,6 +126,25 @@ export interface SponsorSeen {
   latest_decision: string | null;
 }
 
+export type Tier = "gold" | "silver" | "bronze" | "staffing";
+/** Why a job is in its tier. Each reason belongs to one tier; `lib/tiers.ts` has the words. */
+export type TierReason =
+  | "new_grad_top"
+  | "new_grad_top_older"
+  | "new_grad_smaller"
+  | "top_no_level"
+  | "top_no_level_older"
+  | "top_higher_level"
+  | "new_grad_no_record"
+  | "not_judged"
+  | "in_doubt"
+  | "other"
+  | "staffing";
+export interface JobTier {
+  tier: Tier;
+  reason: TierReason;
+}
+
 export interface QueueRow {
   posting_id: number;
   job_id: number;
@@ -233,8 +252,15 @@ export interface QueueRow {
    * evidence of nothing. Optional because a viewer older than the field omits it.
    */
   sponsor_seen?: SponsorSeen | null;
-  /** Whether the employer's visa filings read like a staffing firm's. `null`: no record says. */
+  /** Whether it is a staffing firm, by its visa filings or the owner's list. `null`: neither says. */
   staffing?: boolean | null;
+  /**
+   * How soon to apply. Only on a listed job the owner applies to by hand, for a profile that targets
+   * entry-level jobs. Absent on every other row, on a detail, and from a server older than the tiers.
+   */
+  job_tier?: JobTier | null;
+  /** The kinds of work the title names, in words. `[]`: it names none. Absent from an older server. */
+  kinds?: string[];
   /** The pay range the job lists. `null`: none was found, which is not "unpaid". */
   pay?: Pay | null;
   /** The requirements the job's own page lists. `null`: nothing current has read the job. */
@@ -482,6 +508,8 @@ export interface QueueResponse {
   /** Whether routing is set up here. `problem` names a config or ledger that could not be read. */
   apply_routes?: { configured: boolean; problem: string | null };
   sponsors?: SponsorRecords;
+  /** `problem` names the owner's employer lists when they could not be read. */
+  job_tiers?: { problem: string | null };
 }
 
 /**

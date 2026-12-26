@@ -7,10 +7,12 @@ import { classifyRequirements } from "../../lib/jobStatus";
 import { asides, dateWords, filingWords, payWords, placeWords, warnings } from "../../lib/jobWords";
 import type { Job } from "../../lib/session";
 import { theWork } from "../../lib/theWork";
+import { knownTier, tierLine } from "../../lib/tiers";
 import type { Parts } from "../../lib/viewChoices";
 import { JobText } from "../JobText";
 import { MoreMenu, type MenuItem } from "../MoreMenu";
 import { Sleeve } from "./Sleeve";
+import { TierTag } from "./TierTag";
 
 const SKILLS_HAVE = 12;
 const SKILLS_MISS = 6;
@@ -172,6 +174,7 @@ export function OneJob({
 }) {
   const { row } = job;
   const pay = payWords(row.pay);
+  const held = knownTier(row.job_tier);
   const facts = [placeWords(row), dateWords(job), job.site, job.filings > 0 ? filingWords(job.filings) : null];
   const act = (what: Parameters<typeof onAct>[0], label: string, main = false, title?: string) => (
     <button
@@ -192,6 +195,11 @@ export function OneJob({
       <div className="hero">
         {parts.art ? <Sleeve company={row.company} /> : null}
         <div>
+          {held === null ? null : (
+            <p className="tier">
+              <TierTag held={held} /> {tierLine(held)}
+            </p>
+          )}
           <p className="co">{row.company}</p>
           <h1 ref={titleRef} className="name" tabIndex={-1} title={row.title}>
             {row.title}

@@ -110,6 +110,13 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         "{config_dir}/leveling-bindings.yaml (D-246)",
         pin="sha256:ef408b5ab012898607f28b85a0c05a76d568e1499881a439835bf3db39585f49",
     ),
+    "src/boardwatch/rank/work_kinds.yaml": DataEntry(
+        kind="taxonomy",
+        reason="The kinds of work a job title names, per field, as words for a filter on the "
+        "page. Describes how titles are worded, not which work a user wants: it names no "
+        "company and prefers no kind. A user's own role families replace it (T538)",
+        pin="sha256:9e0c4ee89da077b4a9e8ff91a4e024b82df4f3aea1aa13406370261a2fe72804",
+    ),
     "src/boardwatch/registry/catalog.json.gz": DataEntry(
         kind="company_enumeration",
         reason=(

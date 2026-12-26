@@ -1,8 +1,9 @@
-import type { Pay, QueueResponse, QueueRow, ReviewReason } from "../api/types";
+import type { Pay, QueueResponse, QueueRow, ReviewReason, Tier, TierReason } from "../api/types";
 import { siteName } from "./applicationSite";
 import { isFollowUpDue } from "./format";
 import { REASON_PLAIN } from "./jobStatus";
 import { UNCLEAR, placeKey, placeTexts, placesOf } from "./places";
+import { REASONS, TIERS } from "./tiers";
 
 /*
  * A session: what the reader decided to work on, and exactly which jobs that is.
@@ -114,6 +115,11 @@ export type Order = "best" | "new" | "pay" | "spon";
 
 export interface Session {
   pool: Pool;
+  tier: Marks;
+  /** Why a job is in its tier. Each reason asks only about the jobs of its own tier. */
+  tierWhy: Marks;
+  /** Kinds of work the title names. `UNSAID` is a title that names none. */
+  work: Marks;
   words: string;
   site: Marks;
   co: Marks;
@@ -136,9 +142,15 @@ export interface Session {
 }
 
 export const EMPTY: Session = {
-  pool: "jobs", words: "", site: {}, co: {}, spon: 0, place: {}, found: 0, pay: 0, loose: false,
+  pool: "jobs", tier: {}, tierWhy: {}, work: {}, words: "", site: {}, co: {}, spon: 0, place: {}, found: 0, pay: 0, loose: false,
   clean: false, match: 0, why: {}, repeats: true, order: "best",
 };
+
+/** A work mark for the titles that name no kind. */
+export const UNSAID = "?";
+export const kindsOf = (job: Job): string[] => (job.row.kinds === undefined || job.row.kinds.length === 0 ? [UNSAID] : job.row.kinds);
+/** What the header's Gold opens. */
+export const GOLD: Session = { ...EMPTY, tier: { gold: 1 } };
 
 export const STARTUPS = "#yc";
 export const STAFFING = "#staff";
@@ -182,8 +194,15 @@ export function wordsOf(text: string): [string[], string[]] {
 }
 
 /* One test per part. Each reads only its own part of the session, so a part can be left out. */
-export type Part = "pool" | "words" | "site" | "co" | "spon" | "place" | "found" | "pay" | "more";
+export type Part = "pool" | "tier" | "work" | "words" | "site" | "co" | "spon" | "place" | "found" | "pay" | "more";
 const TESTS: Record<Part, (job: Job, s: Session) => boolean> = {
+  work: (job, s) => passes(s.work, (key) => kindsOf(job).includes(key)),
+  tier: (job, s) => {
+    const held = job.row.job_tier;
+    if (!passes(s.tier, (key) => held?.tier === key)) return false;
+    const own = Object.entries(s.tierWhy).filter(([key]) => held != null && REASONS[key as TierReason].tier === held.tier);
+    return passes(Object.fromEntries(own), (key) => held?.reason === key);
+  },
   pool: (job, s) =>
     POOLS[s.pool].has(job) && (s.pool !== "aside" || passes(s.why, (key) => job.row.review_reason === key)),
   words: (job, s) => {
@@ -205,9 +224,11 @@ const TESTS: Record<Part, (job: Job, s: Session) => boolean> = {
 };
 const PARTS = Object.keys(TESTS) as Part[];
 
+const isGold = (job: Job): number => (job.row.job_tier?.tier === "gold" ? 1 : 0);
 const byAge = (a: Job, b: Job): number => (a.ageRead ?? Infinity) - (b.ageRead ?? Infinity) || 0;
-export const ORDERS: Record<Order, { label: string; by: ((a: Job, b: Job) => number) | null }> = {
-  best: { label: "new jobs first, then best match", by: null },
+/** `best` is the server's order, with the gold jobs moved to the front of it. */
+export const ORDERS: Record<Order, { label: string; by: (a: Job, b: Job) => number }> = {
+  best: { label: "the best new jobs first, then best match", by: (a, b) => isGold(b) - isGold(a) },
   new: { label: "newest first", by: byAge },
   pay: { label: "highest pay first", by: (a, b) => (b.topPay ?? 0) - (a.topPay ?? 0) },
   spon: { label: "biggest sponsors first", by: (a, b) => b.filings - a.filings },
@@ -233,8 +254,7 @@ export function pick({ jobs, session, decided, run = null }: Ask, without?: Part
       (run === null || job.row.delivered_run_id === run) &&
       PARTS.every((part) => part === without || TESTS[part](job, session)),
   );
-  const { by } = ORDERS[session.order];
-  if (by !== null) kept.sort(by);
+  kept.sort(ORDERS[session.order].by);
   if (!session.repeats) return kept;
   const seen = new Set<string>();
   return kept.filter((job) => {
@@ -289,6 +309,17 @@ export function blindSpots(ask: Ask): BlindSpot[] {
     const more = pick({ ...ask, session: { ...s, ...include } }).length - pick(ask).length;
     add("place", more, ["we could not read where it is", "we could not read where they are"], include);
   }
+  if (split(s.work)[0].length > 0) {
+    const include = { work: { ...s.work, [UNSAID]: 1 as const } };
+    const more = pick({ ...ask, session: { ...s, ...include } }).length - pick(ask).length;
+    add("work", more, ["its title does not say what kind of work it is", "their titles do not say what kind of work it is"], include);
+  }
+  if (split(s.tier)[0].length > 0) {
+    add("tier", unread("tier", (job) => job.row.job_tier == null), [
+      "only jobs to apply to by hand have a tier",
+      "only jobs to apply to by hand have a tier",
+    ]);
+  }
   if (s.spon > 0) {
     add("spon", unread("spon", (job) => job.filings === 0), [
       "we have no visa record for the company, which may still sponsor",
@@ -330,6 +361,9 @@ const phrase = (marks: Marks, any: string, name: (key: string) => string = (key)
 export const companyName = (key: string): string => groupOf(key)?.label.replace(/^S/, "s") ?? key;
 export const placeName = (key: string): string =>
   key === UNCLEAR ? "places we could not read" : key.startsWith(TYPED) ? `“${key.slice(TYPED.length)}”` : key;
+export const kindName = (key: string): string => (key === UNSAID ? "Title does not say" : key);
+const tierName = (key: string): string => TIERS[key as Tier].label.toLowerCase();
+export const tierReasonName = (key: string): string => REASONS[key as TierReason].short;
 export const reasonName = (key: string): string => REASON_PLAIN[key as ReviewReason]?.next ?? key;
 
 export const FOUND: Record<number, string> = {
@@ -345,6 +379,16 @@ export function wordsFor(slot: Slot, s: Session, sign = "$"): string {
       return s.pool === "aside" && Object.keys(s.why).length > 0
         ? `jobs set aside (${phrase(s.why, "any reason", reasonName).toLowerCase()})`
         : POOLS[s.pool].noun;
+    case "tier": {
+      const which = phrase(s.tier, "any tier", tierName);
+      return Object.keys(s.tierWhy).length === 0
+        ? which
+        : `${which} (${phrase(s.tierWhy, "any reason", (key) => tierReasonName(key).toLowerCase())})`;
+    }
+    case "work": {
+      const kind = (key: string): string => (key === UNSAID ? "unnamed" : key === key.toUpperCase() ? key : key.toLowerCase());
+      return `${phrase(s.work, "any", kind)} work`;
+    }
     case "words": {
       const [wanted, unwanted] = wordsOf(s.words);
       const all = [...wanted, ...unwanted.map((word) => `not ${word}`)];
@@ -374,11 +418,12 @@ export function wordsFor(slot: Slot, s: Session, sign = "$"): string {
 /** Whether a part of the session is as it starts, and so asks for nothing. */
 export const isQuiet = (slot: Slot, s: Session): boolean => wordsFor(slot, s) === wordsFor(slot, EMPTY);
 
-const SHORT_ORDER: Slot[] = ["pool", "words", "site", "co", "spon", "place", "found", "pay", "more", "order"];
+const SHORT_ORDER: Slot[] = ["pool", "tier", "work", "words", "site", "co", "spon", "place", "found", "pay", "more", "order"];
 /** The session as one short line: what the bar above the job says, and a saved session's name. */
 export function shortName(s: Session, sign = "$"): string {
   const said = SHORT_ORDER.filter((slot) => !isQuiet(slot, s)).map((slot) => {
     if (slot === "pool") return s.pool === "aside" ? wordsFor(slot, s).replace(/^jobs s/, "S") : POOLS[s.pool].label;
+    if (slot === "tier" || slot === "work") return wordsFor(slot, s).replace(/^./, (letter) => letter.toUpperCase());
     if (slot === "spon") return s.spon >= 100 ? "big visa sponsors" : "known visa sponsors";
     if (slot === "found") return wordsFor(slot, s).replace("in the ", "");
     if (slot === "pay") return wordsFor(slot, s, sign) + (s.loose ? " or not listed" : "");
@@ -445,9 +490,14 @@ export function readSession(value: unknown): Session {
     typeof raw === "object" && raw !== null
       ? Object.fromEntries(Object.entries(raw).filter((entry): entry is [string, 1 | -1] => entry[1] === 1 || entry[1] === -1))
       : {};
+  const known = (raw: unknown, names: object): Marks =>
+    Object.fromEntries(Object.entries(marks(raw)).filter(([key]) => Object.hasOwn(names, key)));
   const number = (raw: unknown): number => (typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : 0);
   return {
     pool: typeof held["pool"] === "string" && Object.hasOwn(POOLS, held["pool"]) ? (held["pool"] as Pool) : EMPTY.pool,
+    tier: known(held["tier"], TIERS),
+    tierWhy: known(held["tierWhy"], REASONS),
+    work: marks(held["work"]),
     words: typeof held["words"] === "string" ? held["words"] : "",
     site: marks(held["site"]),
     co: marks(held["co"]),

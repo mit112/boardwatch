@@ -543,6 +543,12 @@ same-day pass and each [companion](companions.md) as green, amber or red, with t
 
 **Needs review** is a filter, not a list: it works inside any list and narrows to jobs a check could not settle.
 
+A job you apply to by hand also has a tier: Gold, Silver, Bronze or Staffing. Gold means apply now. What each one asks for, and the two lists you can
+edit, are in [job tiers](https://github.com/mit112/boardwatch/blob/main/docs/configuration.md#job-tiers).
+
+The filters can also keep to one kind of work: front end, mobile, data and so on for software, or the role families you named yourself. The kind
+is read from the title. Many titles name none, and the page says how many it left out for that.
+
 Boardwatch fills and submits nothing. It only sorts. What your tool can fill is yours to declare, so the sorting needs
 a config file, described in [apply routes](https://github.com/mit112/boardwatch/blob/main/docs/configuration.md#apply-routes).
 Without that file, every job is listed under Apply by hand.

@@ -56,6 +56,8 @@
   --color-bad: oklch(.42 .15 25); /* a confirmed blocker or a failure */
   --color-mark: oklch(.90 .14 100); /* the highlighter: the employer's words a check read */
   --color-on-mark: oklch(.22 .04 100);
+  --color-gold: oklch(.84 .15 85);  /* the gold tier, and nothing else */
+  --color-on-gold: oklch(.22 .04 85);
   --color-divider: oklch(.86 .03 var(--h)); /* rules between items: decorative ONLY */
   --color-frame: oklch(.76 .04 var(--h)); /* a panel's outer border */
 
@@ -132,6 +134,8 @@
     --color-bad: oklch(.82 .10 25);
     --color-mark: oklch(.90 .14 100);
     --color-on-mark: oklch(.22 .04 100);
+    --color-gold: oklch(.84 .15 85);
+    --color-on-gold: oklch(.22 .04 85);
     --color-divider: oklch(.40 .05 var(--h));
     --color-frame: oklch(.46 .055 var(--h));
     color-scheme: dark;
@@ -157,6 +161,8 @@
       --color-bad: oklch(.82 .10 25);
       --color-mark: oklch(.90 .14 100);
       --color-on-mark: oklch(.22 .04 100);
+      --color-gold: oklch(.84 .15 85);
+      --color-on-gold: oklch(.22 .04 85);
       --color-divider: oklch(.40 .05 var(--h));
       --color-frame: oklch(.46 .055 var(--h));
       color-scheme: dark;
