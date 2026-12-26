@@ -172,12 +172,42 @@ describe("Gold in the header", () => {
     expect(await listed()).toEqual(["Unread"]);
   });
 
+  it("then a list kept apart, still comes back to the session the reader made", async () => {
+    await open({ rows: LIST(), review: [queueRow({ title: "Chief", review_reason: "seniority_above_band" })] });
+    await press("f");
+    await click("Bronze");
+    await press("Escape");
+    await click(/^Gold 1$/, "link");
+    // Behind the closed More menu, which this test's browser cannot open.
+    fireEvent.click(screen.getByRole("link", { name: /^Senior roles/, hidden: true }));
+    await pass(700);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Chief");
+    await click("Back to the jobs to apply to");
+    expect(await listed()).toEqual(["Unread"]);
+  });
+
   it("counts down as they are decided, and goes when none is left", async () => {
     await open({ rows: LIST() });
     expect(screen.getByRole("link", { name: "Gold 1" })).toBeTruthy();
     await press("s");
     expect(screen.queryByRole("link", { name: /^Gold/ })).toBeNull();
   });
+});
+
+it("a tier or a reason only a newer server knows breaks nothing", async () => {
+  await open({
+    rows: [
+      queueRow({ title: "New tier", job_tier: { tier: "platinum", reason: "new_grad_top" } as unknown as NonNullable<QueueRow["job_tier"]> }),
+      queueRow({ title: "New reason", job_tier: { tier: "silver", reason: "moon" } as unknown as NonNullable<QueueRow["job_tier"]> }),
+    ],
+  });
+  expect(document.querySelector(".hero [data-tier]")).toBeNull();
+  await press("j");
+  expect(document.querySelector(".hero .tier")?.textContent.trim()).toBe("Silver");
+  await press("f");
+  slot("tier");
+  await press("Escape");
+  expect(await listed()).toEqual(["New tier", "New reason"]);
 });
 
 it("a tier this page does not know from storage is dropped, not kept as a filter nobody can see", async () => {

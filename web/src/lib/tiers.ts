@@ -22,7 +22,7 @@ export const REASONS: Record<TierReason, { tier: Tier; short: string; line: stri
   top_higher_level: { tier: "bronze", short: "Top employer, level 2 or higher in the title", line: "Top employer, but the title names level 2 or higher" },
   new_grad_no_record: { tier: "bronze", short: "New grad, no visa record", line: "New-grad job at a company with no visa record we found" },
   not_judged: { tier: "bronze", short: "Not read by the second review yet", line: "The second review has not read this job yet" },
-  in_doubt: { tier: "bronze", short: "A reading speaks against it", line: "One of our readings speaks against this job" },
+  in_doubt: { tier: "bronze", short: "A check holds it", line: "One of our checks holds this job, or speaks against it" },
   other: { tier: "bronze", short: "Everything else", line: "Neither a new-grad job nor a top employer" },
   staffing: { tier: "staffing", short: "Staffing or consulting firm", line: "Staffing or consulting firm" },
 };
@@ -31,5 +31,7 @@ export const TIER_ORDER = Object.keys(TIERS) as Tier[];
 export const reasonsOf = (tier: Tier): TierReason[] =>
   (Object.keys(REASONS) as TierReason[]).filter((reason) => REASONS[reason].tier === tier);
 
-/** What the job says about its tier. A reason newer than this page still shows the tier. */
+/** What the job says about its tier. A server newer than this page may name one it does not know. */
 export const tierLine = ({ reason }: JobTier): string | null => (Object.hasOwn(REASONS, reason) ? REASONS[reason].line : null);
+export const knownTier = (held: JobTier | null | undefined): JobTier | null =>
+  held != null && Object.hasOwn(TIERS, held.tier) ? held : null;

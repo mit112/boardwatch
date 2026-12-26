@@ -161,33 +161,55 @@ def test_a_job_read_above_level_is_in_doubt_unless_someone_says_otherwise(
     """Only a job the owner moved to Apply by hand is still listed with such a reading. An ad that
     plainly takes beginners overrules it (T475), and so does the owner (T430)."""
     engine, ctx, config_dir = served
-    _top(config_dir, "Acme senior", "Acme junior", "Acme grad")
+    _top(config_dir, "Acme senior", "Acme junior", "Acme grad", "Acme titled")
     (config_dir / "config.toml").write_text("[gate]\nseniority_hold = true\n")
     with engine.begin() as conn:
         senior = _lead(conn, "senior", title="Software Engineer", fit="no", mine=True)
         junior = _lead(conn, "junior", title="Software Engineer", fit="no", mine=True)
         grad = _lead(conn, "grad", fit="no", mine=True)
+        # Held by its title, whatever its ad says of years.
+        titled = _lead(
+            conn, "titled", title="Senior Software Engineer", mine=True,
+            body=JD_ELIGIBLE + "\nWe ask for 0 to 2 years of experience.",
+        )
         job_id = conn.execute(select(postings.c.job_id).where(postings.c.id == junior)).scalar_one()
         mark_job_not_senior(conn, job_id=job_id, at=utcnow())
     tiers = _tiers(engine, ctx)
-    assert tiers[senior] == {"tier": "bronze", "reason": "in_doubt"}
+    assert tiers[senior] == tiers[titled] == {"tier": "bronze", "reason": "in_doubt"}
     assert tiers[junior] == {"tier": "silver", "reason": "top_no_level"}
     assert tiers[grad] == GOLD
 
 
-def test_a_job_the_rules_reject_is_not_gold(served: Served) -> None:  # noqa: F811
+@pytest.mark.parametrize("judged", [True, False])
+def test_a_job_the_rules_reject_is_in_doubt(
+    served: Served, judged: bool,  # noqa: F811
+) -> None:
     engine, ctx, config_dir = served
     _top(config_dir, "Acme rejected")
     with engine.begin() as conn:
         rejected = _lead(
             conn, "rejected", body=JD_INELIGIBLE, facts=BLOCKING_FACTS, policy=BLOCKING_POLICY,
-            mine=True,
+            mine=True, gate=judged,
         )
     with engine.connect() as conn:
         [row] = queue_payload(conn, ctx)["manual"]
     assert (row["posting_id"], row["verdict"]) == (rejected, "ineligible")
-    assert row["judge_verdict"] == "eligible"
+    assert row["judge_verdict"] == ("eligible" if judged else None)
     assert row["job_tier"] == {"tier": "bronze", "reason": "in_doubt"}
+
+
+def test_a_moved_job_nobody_has_read_is_not_called_doubtful(served: Served) -> None:  # noqa: F811
+    engine, ctx, config_dir = served
+    _top(config_dir, "Acme new")
+    with engine.begin() as conn:
+        unread = _lead(conn, "new", gate=False, mine=True)
+        # The rules read it under a policy that no longer stands, so nothing current has read it.
+        changed = Policy(families={"work_auth": "ignore"}).model_dump(mode="json")
+        conn.execute(update(profile).values(eligibility_policy_json=changed))
+    with engine.connect() as conn:
+        [row] = queue_payload(conn, ctx)["manual"]
+    assert (row["posting_id"], row["review_reason"]) == (unread, "unevaluated")
+    assert row["job_tier"] == {"tier": "bronze", "reason": "not_judged"}
 
 
 def test_a_profile_that_targets_no_level_has_no_tiers(served: Served) -> None:  # noqa: F811

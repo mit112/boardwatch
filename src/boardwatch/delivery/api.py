@@ -98,7 +98,7 @@ from boardwatch.delivery.queue import (
     _index,
     _read_details,
 )
-from boardwatch.delivery.review_gate import CLOSED_DIR, REVIEW_DIR
+from boardwatch.delivery.review_gate import CLOSED_DIR, REVIEW_DIR, ReviewReason
 from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.engine import ENGINE_KIND, engine_version
 from boardwatch.eligibility.facts import ProfileRowInvalid, parse_facts, parse_policy
@@ -543,6 +543,12 @@ def best_first(conn: Connection, settings: Settings, rows: Sequence[QueueRow]) -
     return sorted(rows, key=lambda row: _rank_key(row, facts[row.posting_id], routes))
 
 
+#: Holds that say nothing against a job: nothing has read its current text.
+_NOT_READ_YET: frozenset[ReviewReason] = frozenset(
+    {"unevaluated", "no_requirements_found", "revised_since_build"}
+)
+
+
 @dataclass(frozen=True)
 class _Employers:
     """What one request knows about employers. Read per request, like `load_apply_routes`."""
@@ -600,6 +606,7 @@ def _attach_job_tier(
     entry-level jobs. The tiers are built around new-grad jobs, so for anyone else there are none.
     """
     for served in served_rows:
+        held = served["review_reason"]
         entry = facts[served["posting_id"]].says_entry
         if entry is None:
             continue
@@ -610,8 +617,10 @@ def _attach_job_tier(
                 title=served["title"],
                 says_entry=entry,
                 judged=served["judge_verdict"],
-                contradicted=(
-                    served["verdict"] == "ineligible" or served["judge_seniority_above_band"]
+                # Only a job the owner moved to Apply by hand is listed with a hold on it. One
+                # that waits to be read is "not judged", as long as the judge has not read it.
+                contradicted=held is not None and not (
+                    served["judge_verdict"] is None and held in _NOT_READ_YET
                 ),
                 age_days=posted if posted is not None else (now - found).days,
             ),

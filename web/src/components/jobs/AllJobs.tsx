@@ -2,9 +2,9 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { ageWords, jobs as countOf, payWords, placeWords } from "../../lib/jobWords";
 import type { Job } from "../../lib/session";
-import { TIERS } from "../../lib/tiers";
 import { Pager } from "../desk/Pager";
 import { Sleeve } from "./Sleeve";
+import { TierTag } from "./TierTag";
 
 const PAGE = 50;
 
@@ -118,7 +118,7 @@ export function AllJobs({ list, bar, allByHand, onOpen, onSkip, onByHand }: {
               <span className="who">
                 <b>{job.row.title}</b>
                 <span>
-                  {job.row.job_tier == null ? null : <em data-tier={job.row.job_tier.tier}>{TIERS[job.row.job_tier.tier].label}</em>}
+                  <TierTag held={job.row.job_tier} />
                   {job.row.company}
                 </span>
               </span>

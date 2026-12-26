@@ -34,7 +34,13 @@ GOLD_DAYS = 14
 #: A top employer's job that states no level is silver up to this age.
 NO_LEVEL_DAYS = 30
 
-_LEVEL_WORD = re.compile(r"\blevel\s*-?\s*(\d)\b", re.IGNORECASE)
+#: A level of 2 or more right after the role: "SDE2", "Engineer-2", "Engineer 2/3", "Developer III",
+#: "Level 4", "L4". "Engineer 1/2" and "Engineer I/II" start at the first level, and are not one.
+_HIGHER_LEVEL = re.compile(
+    r"\b(?:(?:sde|swe|engineer|developer|programmer|analyst|l)(?:\s*|-)|level\s*-?\s*)"
+    r"(?:[2-9]|iii?|iv|v)\b",
+    re.IGNORECASE,
+)
 
 
 class Tier(StrEnum):
@@ -142,15 +148,13 @@ def read_employer(name: str, index: SponsorIndex, lists: EmployerLists) -> Emplo
 
 
 def names_a_higher_level(title: str) -> bool:
-    """Whether `title` carries a level number of 2 or more: "Software Developer 3", "Level 4".
+    """Whether `title` names a level of 2 or more: "Software Developer 3", "SDE2", "Level 4".
 
     Numbers mean different things at different employers, so this rejects nothing. It only keeps
     such a title from being called one that states no level.
     """
-    token = trailing_level_token(title)
-    worded = _LEVEL_WORD.search(title)
-    found = [part for part in (token, None if worded is None else worded.group(1)) if part]
-    return any(part.isdigit() and int(part) >= 2 for part in found)
+    token = trailing_level_token(title) or ""
+    return _HIGHER_LEVEL.search(title) is not None or (token.isdigit() and int(token) >= 2)
 
 
 def says_entry(title: str, body: str, field: FieldTier) -> bool:
@@ -169,7 +173,7 @@ class JobFacts:
     says_entry: bool
     #: The judge's answer; `None` when it has not read the job.
     judged: str | None
-    #: A reading that speaks against the job: the rules reject it, or it was read above level.
+    #: Some check holds the job, or speaks against it.
     contradicted: bool
     #: Days since it was posted, or since it was found when the employer gives no date.
     age_days: int
