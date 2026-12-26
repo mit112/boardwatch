@@ -59,6 +59,7 @@ from boardwatch.delivery.form_questions import FormQuestionSweep, sweep_form_que
 from boardwatch.delivery.queue import (
     DEFAULT_QUEUE_ROOT,
     QueueLockHeldError,
+    manual_queue_rows,
     refresh_queue,
     released_stubs,
     standing_queue_rows,
@@ -3592,7 +3593,11 @@ def _run_pipeline_leased(
         if fresh_hours is None and settings.gate.enabled and settings.gate.refresh_budget:
             try:
                 with engine.connect() as refresh_conn:
-                    standing = _refresh_order(standing_queue_rows(refresh_conn))
+                    # T540: the by-hand leads too. `standing_queue_rows` withholds them, so a
+                    # lead moved there before it was judged stayed unjudged for good.
+                    standing = _refresh_order(
+                        [*standing_queue_rows(refresh_conn), *manual_queue_rows(refresh_conn)]
+                    )
                 refresh = run_gate_refresh(
                     engine, settings, standing, run_id=run_id, console=console,
                     observe=value_shadow.observe_refresh if value_shadow else None,

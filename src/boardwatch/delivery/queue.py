@@ -401,7 +401,7 @@ def standing_queue_rows(conn: Connection) -> list[QueueRow]:
     ]
 
 
-def _manual_rows(conn: Connection) -> list[QueueRow]:
+def manual_queue_rows(conn: Connection) -> list[QueueRow]:
     """The Apply-by-hand leads `standing_queue_rows` withholds. Their folders are never moved out
     of `_manual/`, but their content still follows the store: a résumé built after the move, or a
     link swapped for the employer's own, has to reach the folder the owner applies from."""
@@ -427,7 +427,7 @@ def released_stubs(conn: Connection, *, out_root: Path) -> tuple[list[QueueRow],
         row
         for row in standing_queue_rows(conn)
         if not row.closed and lane_decision(row).lane == ""
-    ] + _manual_rows(conn)
+    ] + manual_queue_rows(conn)
     stubs = stub_only_posting_ids(conn, [row.posting_id for row in rows])
     root = out_root.resolve()
 
@@ -638,7 +638,7 @@ def _sync_locked(
         known_job_ids.pop(entry.path, None)
         known_job_ids[target] = entry.job_id
 
-    manual_rows = _manual_rows(conn)
+    manual_rows = manual_queue_rows(conn)
     manual_planned, manual_failures = _plan(manual_rows, root=root, owner_name=owner_name)
     failures.extend(manual_failures)
     sources = queue_folder_sources(
