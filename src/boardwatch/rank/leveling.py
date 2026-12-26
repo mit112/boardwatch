@@ -71,10 +71,10 @@ class FieldTier:
     #: What cancels an `entry_statements` sentence, on top of `entry_body_exclusions`.
     entry_statement_exclusions: tuple[str, ...] = ()
     #: For the job tiers alone (T545). A statement stands beside a line that asks for a year; a hint
-    #: and a title give way to it.
-    tier_statements: tuple[re.Pattern[str], ...] = ()
-    tier_hints: tuple[re.Pattern[str], ...] = ()
-    tier_titles: tuple[re.Pattern[str], ...] = ()
+    #: and a title give way to it. Kept as text: `listing_gate_key` writes a whole tier as JSON.
+    tier_statements: tuple[str, ...] = ()
+    tier_hints: tuple[str, ...] = ()
+    tier_titles: tuple[str, ...] = ()
     #: What cancels a clause for them, on top of the exclusions of `entry_statements`.
     tier_exclusions: tuple[str, ...] = ()
 
@@ -115,17 +115,16 @@ class FieldTier:
         )
 
     def tier_title(self, title: str) -> bool:
-        spaced = _spaced(title)
-        return any(pattern.search(spaced) for pattern in self.tier_titles)
+        return _any_pattern(self.tier_titles).search(_spaced(title)) is not None
 
-    def tier_clause(self, body: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
+    def tier_clause(self, body: str, patterns: tuple[str, ...]) -> bool:
         """Whether a clause of `body` matches one of `patterns` and names no exclusion."""
         exclusions = (
             self.entry_body_exclusions + self.entry_statement_exclusions + self.tier_exclusions
         )
+        found = _any_pattern(patterns)
         return any(
-            any(pattern.search(clause) for pattern in patterns)
-            and not _has_phrase(clause, exclusions)
+            found.search(clause) is not None and not _has_phrase(clause, exclusions)
             for clause in clauses(body)
         )
 
@@ -183,6 +182,12 @@ def _alternation(phrases: tuple[str, ...]) -> re.Pattern[str]:
     return re.compile(rf"\b(?:{'|'.join(map(re.escape, phrases))})\b")
 
 
+@lru_cache(maxsize=16)
+def _any_pattern(patterns: tuple[str, ...]) -> re.Pattern[str]:
+    """One pattern that matches where any of `patterns` does. None given, it matches nowhere."""
+    return re.compile("|".join(f"(?:{pattern})" for pattern in patterns) or r"(?!)")
+
+
 @dataclass(frozen=True)
 class LevelingCatalog:
     # No `version` field: it could only ever hold `LEVELING_VERSION`, since `load_leveling`
@@ -227,13 +232,16 @@ def _phrases(value: object, where: str) -> tuple[str, ...]:
     return tuple(_spaced(_key(m, where)) for m in value or [])
 
 
-def _patterns(value: object, where: str) -> tuple[re.Pattern[str], ...]:
+def _patterns(value: object, where: str) -> tuple[str, ...]:
     if not isinstance(value, list | None):
         raise LevelingError(f"{where}: must be a list of patterns")
-    try:
-        return tuple(re.compile(_key(m, where)) for m in value or [])
-    except re.error as exc:
-        raise LevelingError(f"{where}: {exc.pattern!r} is no pattern: {exc}") from exc
+    patterns = tuple(_key(m, where) for m in value or [])
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise LevelingError(f"{where}: {pattern!r} is no pattern: {exc}") from exc
+    return patterns
 
 
 def entry_first_tier(target_band: str | None, tier: FieldTier | None) -> FieldTier | None:
