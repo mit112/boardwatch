@@ -15,6 +15,7 @@ export const TIERS: Record<Tier, { label: string; note: string }> = {
 /** `short` names the reason in a list of choices; `line` says it on the job itself. */
 export const REASONS: Record<TierReason, { tier: Tier; short: string; line: string }> = {
   new_grad_top: { tier: "gold", short: "New grad, top employer, new", line: "New-grad job at a top employer, and new" },
+  top_a_year: { tier: "silver", short: "Top employer, asks for a year", line: "Top employer, and the ad asks for about a year of experience" },
   new_grad_top_older: { tier: "silver", short: "Gold, but older than 2 weeks", line: "New-grad job at a top employer, more than 2 weeks old" },
   new_grad_smaller: { tier: "silver", short: "New grad, smaller company", line: "New-grad job at a smaller company" },
   top_no_level: { tier: "silver", short: "Top employer, no level stated", line: "Top employer, and the ad states no level" },

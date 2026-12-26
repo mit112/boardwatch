@@ -132,6 +132,7 @@ export type TierReason =
   | "new_grad_top"
   | "new_grad_top_older"
   | "new_grad_smaller"
+  | "top_a_year"
   | "top_no_level"
   | "top_no_level_older"
   | "top_higher_level"

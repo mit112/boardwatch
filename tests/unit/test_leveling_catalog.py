@@ -62,6 +62,16 @@ fields: {software: {words: {}, roman: {}}}
         load_leveling(cfg)
 
 
+def test_a_tier_pattern_that_is_none_raises(tmp_path: Path) -> None:
+    cfg = _write(tmp_path, """
+leveling_version: 1
+grammars: {level_n: {kind: self_describing}}
+fields: {software: {words: {}, roman: {}, tier_hints: ['(open']}}
+""")
+    with pytest.raises(LevelingError, match=r"tier_hints.*\(open"):
+        load_leveling(cfg)
+
+
 def test_unquoted_yaml_boolean_level_key_raises(tmp_path: Path) -> None:
     """YAML 1.1: an unquoted `no`/`on`/`y` loads as a bool and becomes a plausible token."""
     cfg = _write(tmp_path, """

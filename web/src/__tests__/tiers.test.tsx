@@ -77,9 +77,9 @@ afterEach(() => {
   window.location.hash = "";
 });
 
-it("gold comes first, and every other job keeps the server's order", async () => {
-  await open({ rows: LIST() });
-  expect(await listed()).toEqual(["The gold one", "Older gold", "Big no level", "Unread", "Agency", "Sent by the tool"]);
+it("gold comes first, then a top employer's job that asks for a year, and the rest keep the server's order", async () => {
+  await open({ rows: [...LIST(), tier("One year", "silver", "top_a_year")] });
+  expect(await listed()).toEqual(["The gold one", "One year", "Older gold", "Big no level", "Unread", "Agency", "Sent by the tool"]);
 });
 
 it("a job says its tier and why in words, and a job with none says nothing", async () => {

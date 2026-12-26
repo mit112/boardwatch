@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import files
@@ -70,6 +70,13 @@ class FieldTier:
     entry_statements: tuple[str, ...] = ()
     #: What cancels an `entry_statements` sentence, on top of `entry_body_exclusions`.
     entry_statement_exclusions: tuple[str, ...] = ()
+    #: For the job tiers alone (T545). A statement stands beside a line that asks for a year; a hint
+    #: and a title give way to it.
+    tier_statements: tuple[re.Pattern[str], ...] = ()
+    tier_hints: tuple[re.Pattern[str], ...] = ()
+    tier_titles: tuple[re.Pattern[str], ...] = ()
+    #: What cancels a clause for them, on top of the exclusions of `entry_statements`.
+    tier_exclusions: tuple[str, ...] = ()
 
     def states_entry(self, title: str) -> bool:
         """Whether `title` plainly says the job is for someone starting out ("New Grad", "Junior"),
@@ -107,6 +114,21 @@ class FieldTier:
             )
         )
 
+    def tier_title(self, title: str) -> bool:
+        spaced = _spaced(title)
+        return any(pattern.search(spaced) for pattern in self.tier_titles)
+
+    def tier_clause(self, body: str, patterns: tuple[re.Pattern[str], ...]) -> bool:
+        """Whether a clause of `body` matches one of `patterns` and names no exclusion."""
+        exclusions = (
+            self.entry_body_exclusions + self.entry_statement_exclusions + self.tier_exclusions
+        )
+        return any(
+            any(pattern.search(clause) for pattern in patterns)
+            and not _has_phrase(clause, exclusions)
+            for clause in clauses(body)
+        )
+
     @staticmethod
     def _body_states(body: str, phrases: tuple[str, ...], exclusions: tuple[str, ...]) -> bool:
         # Whole-body screen first: most JDs carry no marker at all, and the ranker scans ~20k.
@@ -122,6 +144,13 @@ class FieldTier:
 # "Dr." do not cut a sentence from its own exclusion. Not at `;`: "0-2 years for junior; 5+ for
 # senior" is one statement, and its exclusion must see both halves.
 _SENTENCE_BREAK = re.compile(r"\n+|(?<!\b[^\W\d_])(?<!\b[^\W\d_]{2})[.!?]+(?=\s+[A-Z])")
+
+
+def clauses(body: str) -> Iterator[str]:
+    """The sentences of `body`, each cut at its semicolons, as `_spaced` writes them."""
+    for sentence in _SENTENCE_BREAK.split(body):
+        for clause in sentence.split(";"):
+            yield _spaced(clause)
 
 
 # Chained `str.replace`, not `str.translate`: translate is ~75x slower over the JD bodies.
@@ -196,6 +225,15 @@ def _phrases(value: object, where: str) -> tuple[str, ...]:
     if not isinstance(value, list | None):
         raise LevelingError(f"{where}: must be a list of phrases")
     return tuple(_spaced(_key(m, where)) for m in value or [])
+
+
+def _patterns(value: object, where: str) -> tuple[re.Pattern[str], ...]:
+    if not isinstance(value, list | None):
+        raise LevelingError(f"{where}: must be a list of patterns")
+    try:
+        return tuple(re.compile(_key(m, where)) for m in value or [])
+    except re.error as exc:
+        raise LevelingError(f"{where}: {exc.pattern!r} is no pattern: {exc}") from exc
 
 
 def entry_first_tier(target_band: str | None, tier: FieldTier | None) -> FieldTier | None:
@@ -309,8 +347,12 @@ def load_leveling(config_dir: Path) -> LevelingCatalog:
             for key in (
                 "entry_markers", "entry_body_markers", "entry_body_exclusions",
                 "entry_marker_vetoes", "plain_entry_markers", "entry_statements",
-                "entry_statement_exclusions",
+                "entry_statement_exclusions", "tier_exclusions",
             )
+        }
+        patterns = {
+            key: _patterns((body or {}).get(key), f"field {fname!r} {key}")
+            for key in ("tier_statements", "tier_hints", "tier_titles")
         }
         fields[fname] = FieldTier(
             words=words, roman=roman,
@@ -321,6 +363,10 @@ def load_leveling(config_dir: Path) -> LevelingCatalog:
             entry_marker_vetoes=phrases["entry_marker_vetoes"],
             entry_statements=phrases["entry_statements"],
             entry_statement_exclusions=phrases["entry_statement_exclusions"],
+            tier_statements=patterns["tier_statements"],
+            tier_hints=patterns["tier_hints"],
+            tier_titles=patterns["tier_titles"],
+            tier_exclusions=phrases["tier_exclusions"],
         )
 
     # Hash the PARSED document, not the file: the consumer reads the parsed object, so a

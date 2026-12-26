@@ -16,6 +16,7 @@ from boardwatch.rank.job_tiers import (
     JobFacts,
     Tier,
     TierReason,
+    asks_for_a_year,
     load_employer_lists,
     names_a_higher_level,
     read_employer,
@@ -27,8 +28,8 @@ from boardwatch.rank.sponsors import SponsorIndex, SponsorRecord
 
 #: Passes all four gold conditions.
 GOLD_JOB = JobFacts(
-    title="Software Engineer, New Grad", says_entry=True, judged="eligible",
-    contradicted=False, age_days=3,
+    title="Software Engineer, New Grad", says_entry=True, asks_for_a_year=False,
+    judged="eligible", contradicted=False, age_days=3,
 )
 TOP = Employer(top=True, staffing=False, files_visas=True)
 SMALL_SPONSOR = Employer(top=False, staffing=False, files_visas=True)
@@ -70,6 +71,23 @@ def test_a_top_employer_that_states_no_level_is_silver_for_thirty_days(
 def test_a_title_with_a_higher_level_is_not_one_that_states_none() -> None:
     job = replace(GOLD_JOB, title="Software Developer 3", says_entry=False)
     assert _tier(job, TOP) == (Tier.BRONZE, TierReason.TOP_HIGHER_LEVEL)
+
+
+@pytest.mark.parametrize("says", [True, False])
+def test_a_top_employers_job_that_asks_for_a_year_is_silver_for_its_own_reason(says: bool) -> None:
+    """The owner's answer of 2026-12-26: such a job stays silver, listed first there."""
+    job = replace(GOLD_JOB, title="Software Engineer I", says_entry=says, asks_for_a_year=True)
+    assert _tier(job, TOP) == (Tier.SILVER, TierReason.TOP_A_YEAR)
+    assert _tier(replace(job, age_days=30), TOP) == (Tier.SILVER, TierReason.TOP_A_YEAR)
+    assert _tier(replace(job, age_days=31), TOP)[0] is Tier.BRONZE
+    assert _tier(replace(job, judged=None), TOP)[0] is Tier.BRONZE
+
+
+def test_a_year_changes_nothing_for_a_smaller_company_or_a_higher_level() -> None:
+    small = replace(GOLD_JOB, title="Software Engineer I", asks_for_a_year=True)
+    assert _tier(small, SMALL_SPONSOR) == (Tier.SILVER, TierReason.NEW_GRAD_SMALLER)
+    higher = replace(small, title="Software Engineer 2", says_entry=False)
+    assert _tier(higher, TOP) == (Tier.BRONZE, TierReason.TOP_HIGHER_LEVEL)
 
 
 def test_a_new_grad_job_at_a_smaller_company_goes_by_its_visa_record() -> None:
@@ -172,6 +190,83 @@ def test_what_says_a_job_takes_someone_starting_out(
     field = field_tier(load_leveling(tmp_path), "software")
     assert field is not None
     assert says_entry(title, body, field) is entry
+
+
+ZERO_OR_ONE = (
+    "A Bachelor's degree with 0 years of work experience; or\n"
+    "An apprenticeship or boot camp with 1 year of work experience"
+)
+
+
+@pytest.mark.parametrize(("title", "body", "entry"), [
+    ("Software Engineer", "The team is looking for new graduates to join.", True),
+    ("Software Engineer", "This role is for a recent graduate who likes cars.", True),
+    ("Software Engineer", "Expected graduation in 2026, or graduated within the last 24 months", True),
+    ("AI Engineer", "Build the future as our next Entry-Level AI Agentic Software Engineer.", True),
+    ("Software Engineer", "We are seeking an early-career Full Stack Developer.", True),
+    ("Software Engineer", "This role is aimed at someone early in their career.", True),
+    ("Software Engineer", ZERO_OR_ONE, True),
+    ("Software Engineer", "0-2+ years of experience with Java", True),
+    ("Full-Stack Software Engineer (University Relations)", "", True),
+    ("Emerging Talent - Software Engineer (Cloud)", "", True),
+    ("Front-End Engineer \u2013 2027 (US)", "", True),
+    ("Software Engineer Full Stack / Backend I (Full Time)", "", True),
+    # A doctorate with no years is not a new graduate's job.
+    ("Software Engineer", "A PhD and 0 years of experience", False),
+    ("Software Engineer", "Whether you are an early career engineer or a veteran, apply.", False),
+    ("Software Engineer", "You will mentor an early career engineer.", False),
+    ("Software Engineer", "This role is not for recent graduates.", False),
+    ("Software Engineer", "10 years of experience", False),
+    ("Software Engineer II", "The team is looking for new graduates.", False),
+    ("Software Engineer 2, University Relations", "", False),
+    ("Software Engineering Intern 2027", "", False),
+])
+def test_the_tiers_know_more_words_for_a_new_grad_job(
+    tmp_path: Path, title: str, body: str, entry: bool
+) -> None:
+    field = field_tier(load_leveling(tmp_path), "software")
+    assert field is not None
+    assert says_entry(title, body, field) is entry
+
+
+def test_the_wider_words_release_no_job_the_judge_holds(tmp_path: Path) -> None:
+    """`asks_for_entry` overrules a judge that read the job above level (T475). It stays strict."""
+    field = field_tier(load_leveling(tmp_path), "software")
+    assert field is not None
+    for body in ("The team is looking for new graduates to join.", ZERO_OR_ONE,
+                 "We are seeking an early-career Full Stack Developer."):
+        assert says_entry("Software Engineer", body, field)
+        assert not field.asks_for_entry("Software Engineer", body)
+
+
+@pytest.mark.parametrize(("title", "body", "asks"), [
+    # From the employers' own pages, read on 2026-12-26.
+    ("Software Engineer I", "1\u20133 years of professional experience in software development.", True),
+    ("Software Engineer I", "1+ years of industry software development experience "
+                            "(internships do not count toward this)", True),
+    ("Software Engineer", "Technical Experience; 1-3+ years of professional experience", True),
+    ("Cloud Engineer", "1+ years of experience", True),
+    ("Full Stack Software Engineer", "1\u20133 years of relevant software-development experience, "
+     "including internships, co-op assignments, academic projects", False),
+    ("Software Engineer", "At least 1 year of experience, including internships or co-ops", False),
+    ("Software Engineer", ZERO_OR_ONE, False),
+    ("Software Engineer", "Minimum of one (1) year of experience with Java", True),
+    ("Software Engineer", "Bachelor's degree. 1+ years building web services", True),
+    ("Software Engineer", "A master's is a plus; 1+ years full-stack development", True),
+    ("Software Engineer", "1+ years of Java experience preferred", False),
+    ("Software Engineer", "0-1 years of experience", False),
+    ("Software Engineer", "Less than 1 year of experience", False),
+    ("Software Engineer", "11 years of experience", False),
+    ("Software Engineer", "3 years of experience", False),
+    ("Software Engineer", "A one-year contract", False),
+    # The title says it in so many words, and a rung does not.
+    ("Software Engineer, New Grad", "1+ years of experience", False),
+    ("Software Engineer I", "1+ years of experience", True),
+])
+def test_what_asks_for_a_year(tmp_path: Path, title: str, body: str, asks: bool) -> None:
+    field = field_tier(load_leveling(tmp_path), "software")
+    assert field is not None
+    assert asks_for_a_year(title, body, field) is asks
 
 
 def _record(computing: int, secondary: int = 0) -> SponsorRecord:

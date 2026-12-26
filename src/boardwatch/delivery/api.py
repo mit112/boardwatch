@@ -121,6 +121,7 @@ from boardwatch.rank.job_tiers import (
     JobFacts,
     Tier,
     TierReason,
+    asks_for_a_year,
     board_employer,
     load_employer_lists,
     read_employer,
@@ -299,6 +300,8 @@ class LiveFacts:
     # `rank.job_tiers.says_entry`. None: the profile does not target entry-level jobs, so nothing
     # asks.
     says_entry: bool | None
+    # `rank.job_tiers.asks_for_a_year`.
+    asks_for_a_year: bool
     # The kinds of work the title names (`rank.work_kinds`). Empty: it names none.
     kinds: list[str]
     # The pay range the board filed, else the first one in the job's text. None: none was found.
@@ -614,15 +617,16 @@ def _attach_job_tier(
     reasons: dict[int, TierReason] = {}
     for served in served_rows:
         held = served["review_reason"]
-        entry = facts[served["posting_id"]].says_entry
-        if entry is None:
+        fact = facts[served["posting_id"]]
+        if fact.says_entry is None:
             continue
         posted = served["posted_days"]
         found = to_naive_utc(datetime.fromisoformat(served["first_seen"]))
         reasons[served["posting_id"]] = tier_reason(
             JobFacts(
                 title=served["title"],
-                says_entry=entry,
+                says_entry=fact.says_entry,
+                asks_for_a_year=fact.asks_for_a_year,
                 judged=served["judge_verdict"],
                 # Only a job the owner moved to Apply by hand is listed with a hold on it. One
                 # that waits to be read is "not judged", as long as the judge has not read it.
@@ -1232,6 +1236,7 @@ def _live_facts(
                 source.salary_min, source.salary_max, source.salary_currency, source.salary_period
             )
         )
+        body = "" if version is None else version.body_text
         facts[row.posting_id] = LiveFacts(
             score=score,
             why=why,
@@ -1263,8 +1268,9 @@ def _live_facts(
                 ),
             ),
             kinds=kinds_named(row.title, work),
-            says_entry=None if entry_tier is None else says_entry(
-                row.title, "" if version is None else version.body_text, entry_tier
+            says_entry=None if entry_tier is None else says_entry(row.title, body, entry_tier),
+            asks_for_a_year=(
+                entry_tier is not None and asks_for_a_year(row.title, body, entry_tier)
             ),
             pay=filed or (None if version is None else pay_in_text(version.body_text)),
         )
