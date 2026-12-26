@@ -115,7 +115,7 @@ SHIPPED_DATA: dict[str, DataEntry] = {
         reason="The kinds of work a job title names, per field, as words for a filter on the "
         "page. Describes how titles are worded, not which work a user wants: it names no "
         "company and prefers no kind. A user's own role families replace it (T538)",
-        pin="sha256:36f0f9ef4a866c79b6d06285d0da6044649f3f066c38ba742c17b8583b4a2e89",
+        pin="sha256:9e0c4ee89da077b4a9e8ff91a4e024b82df4f3aea1aa13406370261a2fe72804",
     ),
     "src/boardwatch/registry/catalog.json.gz": DataEntry(
         kind="company_enumeration",

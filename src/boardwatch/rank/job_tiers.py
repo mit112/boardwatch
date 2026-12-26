@@ -34,11 +34,19 @@ GOLD_DAYS = 14
 #: A top employer's job that states no level is silver up to this age.
 NO_LEVEL_DAYS = 30
 
-#: A level of 2 or more right after the role: "SDE2", "Engineer-2", "Engineer 2/3", "Developer III",
-#: "Level 4", "L4". "Engineer 1/2" and "Engineer I/II" start at the first level, and are not one.
+_ROLE = r"\b(?:sde|swe|engineer|developer|programmer|analyst)"
+_HIGHER = r"(?:[2-9]|iii?|iv|v)\b"
+#: The end of the title, or of a part of it: "Engineer - 2" is a level, "Engineer - 4 Month" is not.
+_PART_ENDS = r"(?=\s*(?:$|[-\u2013\u2014,()|:]|/\s*\d))"
+#: A level of 2 or more. "Engineer 1/2" and "Engineer I/II" start at the first level: not one.
 _HIGHER_LEVEL = re.compile(
-    r"\b(?:(?:sde|swe|engineer|developer|programmer|analyst|l)(?:\s*|-)|level\s*-?\s*)"
-    r"(?:[2-9]|iii?|iv|v)\b",
+    # "SDE2", "Engineer-2", "Engineer 2/3", "Developer III", "Engineer L4"; not "6 months".
+    rf"{_ROLE}(?:\s*|-)(?:l-?)?{_HIGHER}(?!\s*&|\s*-?\s*(?:d|years?|yrs?|months?|weeks?)\b)"
+    # "Engineer - 2", "Engineer, 2", "Engineer (2)".
+    rf"|{_ROLE}\s*[-\u2013\u2014,(]\s*{_HIGHER}{_PART_ENDS}"
+    rf"|\blevel\s*[-:]?\s*{_HIGHER}"
+    # "Backend Engineer, Payments, L4"; not the network layers of "L2/L3".
+    rf"|\bl-?[2-9]\b{_PART_ENDS}",
     re.IGNORECASE,
 )
 

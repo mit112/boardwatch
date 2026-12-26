@@ -9,11 +9,12 @@ fields:
     - name: Full stack
       title_words: ["full stack", "full-stack", "fullstack"]
     - name: Front end
-      title_words: ["front end", "front-end", "frontend", "ui", "ui/ux", "web", "react", "angular",
-                    "javascript", "typescript"]
+      title_words: ["front end", "front-end", "frontend", "ui", "ui/ux", "react", "angular",
+                    "javascript", "typescript", "website", "web developer", "web development",
+                    "web engineer", "web application", "web applications", "web ui"]
     - name: Back end
       title_words: ["back end", "back-end", "backend", "api", "apis", "java", "spring boot",
-                    "springboot", ".net", "dot net", "c#", "python", "golang", "node", "node.js",
+                    "springboot", ".net", "asp.net", "dot net", "c#", "python", "golang", "node", "node.js",
                     "php", "lamp", "ruby", "microservices", "distributed systems"]
     - name: Mobile
       title_words: ["mobile", "ios", "android", "swift", "swiftui", "kotlin", "flutter",
