@@ -1,4 +1,4 @@
-import { alter, left, openJobs, title, wholeSession } from "./jobs";
+import { LONG_TITLE, alter, left, openJobs, title, wholeSession } from "./jobs";
 import { expect, test } from "./viewer";
 
 /* The tiers in a real browser. The seed's profile targets no level, so its jobs have none: these are put
@@ -20,6 +20,31 @@ test("Gold in the header opens the gold jobs, says why, and the way back is ther
   await expect(left(page)).toHaveText("1 left");
   await page.getByRole("button", { name: "Back to your session" }).click();
   await expect(left(page)).toHaveText("5 left");
+});
+
+test("a job that asks for a year stands right after gold, and one whose own ad is rejected says so", async ({ page, viewer }) => {
+  const now: Record<string, object> = {
+    "ML Engineer": { job_tier: { tier: "bronze", reason: "own_ad_rejected" } }, // first in the server's order
+    "Platform Engineer": { job_tier: { tier: "silver", reason: "top_no_level" } },
+    "Backend Engineer": { job_tier: { tier: "gold", reason: "new_grad_top" } },
+    "Data Engineer": { job_tier: { tier: "silver", reason: "top_a_year" } }, // last in it
+  };
+  await alter(page, (name) => now[name] ?? null);
+  await page.goto(viewer.url);
+  await expect(title(page)).toHaveText("Backend Engineer");
+  expect(await wholeSession(page)).toEqual(["Backend Engineer", "Data Engineer", "ML Engineer", "Platform Engineer", LONG_TITLE]);
+  await page.keyboard.press("j");
+  await expect(title(page)).toHaveText("Data Engineer");
+  await expect(page.locator(".hero .tier")).toHaveText("Silver Top employer, and the ad asks for about a year of experience");
+  await page.keyboard.press("j");
+  await expect(title(page)).toHaveText("ML Engineer");
+  await expect(page.locator(".hero .tier")).toHaveText("Bronze The employer's own ad for this job asks for something you do not have");
+  // The reason is a choice of its own inside silver.
+  await page.keyboard.press("f");
+  await page.locator(".saved").getByRole("button", { name: "Silver" }).click();
+  await page.getByRole("group", { name: "Which silver jobs" }).getByRole("button", { name: /^Top employer, asks for a year/ }).click();
+  await page.keyboard.press("Escape");
+  expect(await wholeSession(page)).toEqual(["Data Engineer"]);
 });
 
 test("the tier filter fits the window at every width, by mouse and by keyboard", async ({ page, viewer }) => {
