@@ -259,6 +259,8 @@ export interface QueueRow {
    * entry-level jobs. Absent on every other row, on a detail, and from a server older than the tiers.
    */
   job_tier?: JobTier | null;
+  /** The kinds of work the title names, in words. `[]`: it names none. Absent from an older server. */
+  kinds?: string[];
   /** The pay range the job lists. `null`: none was found, which is not "unpaid". */
   pay?: Pay | null;
   /** The requirements the job's own page lists. `null`: nothing current has read the job. */

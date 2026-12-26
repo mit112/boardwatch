@@ -11,9 +11,12 @@ import {
   STAFFING,
   STARTUPS,
   TYPED,
+  UNSAID,
   blindSpots,
   companyName,
   isQuiet,
+  kindName,
+  kindsOf,
   pick,
   placeName,
   reasonName,
@@ -34,7 +37,7 @@ import type { Saved } from "../../lib/sessionStore";
 import { TIERS, TIER_ORDER, reasonsOf } from "../../lib/tiers";
 import { JobRow } from "./JobRow";
 
-type MarkSlot = "tier" | "tierWhy" | "site" | "co" | "place" | "why";
+type MarkSlot = "tier" | "tierWhy" | "work" | "site" | "co" | "place" | "why";
 
 /* Quick picks add to the session or come off it; each touches only its own part. */
 interface Quick {
@@ -242,6 +245,18 @@ function Panel({ slot, ask, onChange, onDone, sign, visaProblem }: {
         </>
       );
     }
+    case "work":
+      return (
+        <>
+          <h2>What kind of work</h2>
+          <p className="note">Read from the title, which can name several kinds, or none.</p>
+          <div className="opts">
+            {counts("work", kindsOf, session.work)
+              .sort((a, b) => Number(a[0] === UNSAID) - Number(b[0] === UNSAID) || byCount(a, b))
+              .map(([key, n]) => option("work", key, kindName(key), n))}
+          </div>
+        </>
+      );
     case "words":
       return (
         <>
@@ -419,13 +434,15 @@ function Panel({ slot, ask, onChange, onDone, sign, visaProblem }: {
   }
 }
 
-export function Filters({ ask, found, saved, hasTiers, hasVisa, visaProblem, sign, shown, onChange, onBegin, onSave, onDropSaved, onSeeAll }: {
+export function Filters({ ask, found, saved, hasTiers, hasKinds, hasVisa, visaProblem, sign, shown, onChange, onBegin, onSave, onDropSaved, onSeeAll }: {
   ask: Ask;
   /** The jobs of the session as it stands. */
   found: readonly Job[];
   saved: readonly Saved[];
   /** Whether any job has a tier. */
   hasTiers: boolean;
+  /** Whether any title names a kind of work. */
+  hasKinds: boolean;
   /** Whether any job says anything about visas or staffing. */
   hasVisa: boolean;
   visaProblem: string | null;
@@ -519,6 +536,7 @@ export function Filters({ ask, found, saved, hasTiers, hasVisa, visaProblem, sig
       )}
       <p className="say">
         Show me {say("words")} {say("pool")} {hasTiers || !isQuiet("tier", session) ? <>in {comma("tier")}</> : null}
+        {hasKinds || !isQuiet("work", session) ? <>doing {comma("work")}</> : null}
         on {say("site")} at {comma("co")}
         {hasVisa || visaProblem !== null || session.spon > 0 ? comma("spon") : null}
         {comma("place")}

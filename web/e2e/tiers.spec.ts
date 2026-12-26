@@ -39,6 +39,17 @@ test("the tier filter fits the window at every width, by mouse and by keyboard",
   expect(await wholeSession(page)).toEqual(["Platform Engineer"]);
 });
 
+test("the kind of work is read from the server's own titles, and narrows the session", async ({ page, viewer }) => {
+  await openJobs(page, viewer);
+  await page.keyboard.press("f");
+  await page.locator("[data-slot=work]").click();
+  await page.getByRole("button", { name: /^Back end\s*1$/ }).click();
+  await expect(page.locator("[data-slot=work]")).toHaveText("back end work");
+  await page.keyboard.press("Escape");
+  await expect(title(page)).toHaveText("Backend Engineer");
+  await expect(left(page)).toHaveText("1 left");
+});
+
 test("with no tier anywhere, nothing on the screen speaks of one", async ({ page, viewer }) => {
   await openJobs(page, viewer);
   await expect(page.getByRole("link", { name: /^Gold/ })).toHaveCount(0);

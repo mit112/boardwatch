@@ -481,6 +481,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
 
   const sign = signOf(every);
   const hasTiers = useMemo(() => every.some(({ row }) => row.job_tier != null), [every]);
+  const hasKinds = useMemo(() => every.some(({ row }) => (row.kinds ?? []).length > 0), [every]);
   const hasVisa = useMemo(() => every.some(({ row }) => row.sponsor_seen != null || row.staffing != null), [every]);
 
   if (loadError !== null) {
@@ -578,6 +579,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
           found={list}
           saved={saved}
           hasTiers={hasTiers}
+          hasKinds={hasKinds}
           hasVisa={hasVisa}
           visaProblem={data.sponsors?.problem ?? null}
           sign={sign}

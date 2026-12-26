@@ -1,0 +1,43 @@
+# The kinds of work a job title names, per field: what the Jobs page filters by (T538).
+# A label for the page and nothing else: no gate, rank or verdict reads it. A title can name several
+# kinds, or none ("Software Engineer"). `title_words` are literal words, matched whole, any case.
+# Only for the fields boardwatch ships role knowledge for; a user with role families of their own
+# gets those instead.
+version: 1
+fields:
+  software:
+    - name: Full stack
+      title_words: ["full stack", "full-stack", "fullstack"]
+    - name: Front end
+      title_words: ["front end", "front-end", "frontend", "ui", "ui/ux", "web", "react", "angular",
+                    "javascript", "typescript"]
+    - name: Back end
+      title_words: ["back end", "back-end", "backend", "api", "apis", "java", "spring boot",
+                    "springboot", ".net", "dot net", "c#", "python", "golang", "node", "node.js",
+                    "php", "lamp", "ruby", "microservices", "distributed systems"]
+    - name: Mobile
+      title_words: ["mobile", "ios", "android", "swift", "swiftui", "kotlin", "flutter",
+                    "react native", "watchos"]
+    - name: Data
+      title_words: ["data", "etl", "database", "databases", "sql", "analytics", "business intelligence",
+                    "warehouse",
+                    "snowflake", "databricks"]
+    - name: AI
+      title_words: ["ai", "ai/ml", "ml", "machine learning", "genai", "generative ai", "llm",
+                    "llms", "agentic", "agents"]
+    - name: Cloud and operations
+      title_words: ["cloud", "devops", "devsecops", "sre", "site reliability", "infrastructure",
+                    "kubernetes", "platform engineer", "platform engineering", "platforms", "aws",
+                    "azure", "reliability", "build engineer", "release engineer"]
+    - name: Systems
+      title_words: ["system", "systems", "os", "kernel", "compiler", "compilers", "c++", "c/c++",
+                    "robotics", "storage", "graphics", "gpu", "network", "networking", "wireless",
+                    "firmware", "simulation"]
+    - name: Testing
+      title_words: ["test", "testing", "qa", "quality", "sdet", "automation", "validation",
+                    "verification"]
+    - name: Security
+      title_words: ["security", "cybersecurity", "identity", "iam"]
+    - name: Customer-facing
+      title_words: ["forward deployed", "solutions engineer", "solution engineer", "implementation",
+                    "client solutions"]

@@ -185,3 +185,65 @@ it("a tier this page does not know from storage is dropped, not kept as a filter
   await open({ rows: LIST() });
   expect((await listed()).length).toBe(6);
 });
+
+describe("the kind of work", () => {
+  const rows = (): QueueRow[] => [
+    tier("Gold phone", "gold", "new_grad_top", { kinds: ["Mobile"] }),
+    tier("Gold cloud", "gold", "new_grad_top", { kinds: ["Cloud and operations", "Data"] }),
+    tier("Gold plain", "gold", "new_grad_top", { kinds: [] }),
+    tier("Silver phone", "silver", "top_no_level", { kinds: ["Mobile", "AI"] }),
+  ];
+  const openWork = async () => {
+    await press("f");
+    slot("work");
+  };
+
+  it("filters inside a tier, and a job of two kinds is found by either", async () => {
+    await open({ rows: rows() });
+    await press("f");
+    await click("Gold");
+    slot("work");
+    await click(/^Mobile1$/);
+    await press("Escape");
+    expect(document.querySelector(".sess button")?.textContent).toBe("Gold · Mobile work");
+    await press("f");
+    slot("work");
+    await click(/^Mobile1$/);
+    await click(/^Data1$/);
+    await press("Escape");
+    await press("f");
+    await click("Gold");
+    slot("work");
+    await click(/^Data1$/);
+    await click(/^AI1$/);
+    await press("Escape");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Silver phone");
+  });
+
+  it("leaves a title that names no kind out aloud, and puts it in on request", async () => {
+    await open({ rows: rows() });
+    await openWork();
+    await click(/^Mobile2$/);
+    const said = document.querySelector("[data-blind=work]");
+    expect(said?.textContent).toContain("1 job left out because its title does not say what kind of work it is");
+    fireEvent.click(within(said as HTMLElement).getByRole("button", { name: "Include it" }));
+    await press("Escape");
+    expect((await listed()).sort()).toEqual(["Gold phone", "Gold plain", "Silver phone"]);
+  });
+
+  it("Not leaves a kind out and keeps the titles that name none", async () => {
+    await open({ rows: rows() });
+    await openWork();
+    await click("Not Mobile");
+    await press("Escape");
+    expect((await listed()).sort()).toEqual(["Gold cloud", "Gold plain"]);
+  });
+
+  it("is not offered by a server older than the page", async () => {
+    const old = queueRow({ title: "Plain" });
+    delete old.kinds;
+    await open({ rows: [old] });
+    await press("f");
+    expect(document.querySelector("[data-slot=work]")).toBeNull();
+  });
+});

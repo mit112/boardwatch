@@ -98,6 +98,18 @@ def test_each_condition_is_read_from_the_lead(served: Served) -> None:  # noqa: 
     assert tiers[small] == {"tier": "bronze", "reason": "new_grad_no_record"}
 
 
+def test_every_row_names_its_kinds_of_work(served: Served) -> None:  # noqa: F811
+    engine, ctx, _ = served
+    with engine.begin() as conn:
+        mobile = _lead(conn, "mobile", title="iOS Engineer")
+        plain = _lead(conn, "plain", title="Software Engineer")
+    with engine.connect() as conn:
+        rows = {row["posting_id"]: row["kinds"] for row in queue_payload(conn, ctx)["rows"]}
+        detail = detail_payload(conn, ctx, mobile)
+    assert rows == {mobile: ["Mobile"], plain: []}
+    assert detail is not None and detail["row"]["kinds"] == ["Mobile"]
+
+
 def test_the_ads_own_sentence_counts_as_a_new_grad_job(served: Served) -> None:  # noqa: F811
     engine, ctx, config_dir = served
     _top(config_dir, "Acme said")

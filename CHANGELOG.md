@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
 - **Gold, Silver, Bronze and Staffing (T537).** Every job you apply to by hand says how soon it is worth applying to, and why. Gold is a new-grad job at a top
   employer that the judge cleared and that is at most 14 days old; it comes first, and the header counts it. Staffing firms have a tier of their own. The
   filters choose tiers and the reasons inside one. Your own lists of top employers and staffing firms go in `job-tiers.toml`. Only for a target band of `entry`.
+- **Filter by the kind of work (T538).** The Jobs filters can keep to full stack, front end, back end, mobile, data, AI, cloud, systems, testing, security or
+  customer-facing jobs, alone or inside a tier. The kind is read from the title; a title that names none is left out aloud and can be put in with one
+  press. A user with role families of their own gets those instead.
 - **Kinds of work you do not want are held, whatever the title says (T531).** List them in `gate.unwanted_work`, one phrase each. The second read then also
   asks whether the ad's daily work is one of them, of every job the judge cleared, and holds such a job for review even when its ad takes beginners. Empty by
   default, and read only while `gate.second_read` is on.

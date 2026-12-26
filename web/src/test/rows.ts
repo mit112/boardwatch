@@ -55,6 +55,7 @@ export function queueRow(overrides: Partial<QueueRow> = {}): QueueRow {
     why: null,
     off_target_reason: null,
     review_reason: null,
+    kinds: [],
     // `null`, deliberately: the default row is the one that has to render with NO follow-up chip.
     // A test that wants one says so, and `withoutFields` is how a server that never sent the key
     // is modelled.

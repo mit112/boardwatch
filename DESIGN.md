@@ -35,7 +35,7 @@ Values live in `web/src/index.css` and `web/src/jobs.css`. Decision D-782.
 - Apply opens the form and records nothing. Then the actions become "I applied", "Open the form again" and "Not yet", and the answers to copy appear.
 - The session is said in one line above the job. "f" opens it as a sentence whose parts are choices. "See all" lists it, 50 jobs a page, with checkboxes.
 - A job to apply to by hand has a tier, Gold, Silver, Bronze or Staffing, said with its reason above the company (D-826). The header counts the gold ones and
-  opens them. The filters choose tiers, and reasons inside a tier.
+  opens them. The filters choose tiers, reasons inside a tier, and the kinds of work a title names (T538).
 - Gold comes first, then jobs found in the last 3 days, then best match. "Newest first" and the date filter read the posting date (D-782, D-796).
 - The More menu keeps apart: Senior roles, Set aside, Follow-ups due, Apply by hand, Auto-apply and Older jobs, then Filtered out, Needs you and Runs.
 - View turns parts of the screen on and off, and says where Apply opens the form. Jobs and Applied fill the window and scroll inside themselves.

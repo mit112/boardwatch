@@ -141,6 +141,7 @@ from boardwatch.rank.sponsors import (
     load_sponsor_index,
 )
 from boardwatch.rank.title_band import load_entry_tier
+from boardwatch.rank.work_kinds import kinds_named, work_kinds
 from boardwatch.store.application_destinations import effective_apply_url
 from boardwatch.store.applications import (
     APPLIED_STATUSES,
@@ -293,6 +294,8 @@ class LiveFacts:
     # `rank.job_tiers.says_entry`. None: the profile does not target entry-level jobs, so nothing
     # asks.
     says_entry: bool | None
+    # The kinds of work the title names (`rank.work_kinds`). Empty: it names none.
+    kinds: list[str]
     # The pay range the board filed, else the first one in the job's text. None: none was found.
     pay: Pay | None
 
@@ -871,6 +874,8 @@ def _row_json(
             if row.checks is None
             else dict(zip(("met", "open"), row.checks, strict=True))
         ),
+        # A filter's label read off the title. Empty: the title names no kind of work.
+        "kinds": facts.kinds,
         # The range the job lists, never converted. None is "no range found", not "unpaid".
         "pay": None if facts.pay is None else facts.pay._asdict(),
         # Beside `verdict`, never merged into it: the rules engine and the final gate are two
@@ -1158,6 +1163,7 @@ def _live_facts(
     taxonomy = _taxonomy(settings.config_dir)
     role_taxonomy = load_role_taxonomy(settings.config_dir)
     resume_skills = _resume_skills(settings.config_dir, taxonomy)
+    work = work_kinds(role_taxonomy)
     taxonomy_version = "" if taxonomy is None else taxonomy.version
     identity: CacheIdentity = (
         str(settings.data_dir),
@@ -1233,6 +1239,7 @@ def _live_facts(
                     and cut_group(row.judge_verdict, row.judge_seniority_fit) != REST
                 ),
             ),
+            kinds=kinds_named(row.title, work),
             says_entry=None if entry_tier is None else says_entry(
                 row.title, "" if version is None else version.body_text, entry_tier
             ),
