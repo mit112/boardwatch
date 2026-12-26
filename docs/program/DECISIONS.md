@@ -852,6 +852,8 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-820 | DECISIONS.md | What an employer states in fields beside the ad opens the stored text, worded so that the shipped rules read it (T526) |
 | D-821 | DECISIONS.md | A lead whose level reads `unclear` is asked one narrower question, and only a quoted no counts (T527, extends D-477) |
 | D-822 | DECISIONS.md | A stub is not sent to the judge, and a UKG page without its job is closed (T528, T529, extends D-406 and D-800) |
+| D-823 | DECISIONS.md | A years bar that counts study, or stands in an ad that invites beginners, abstains up to two years above the profile (T530, extends D-815) |
+| D-824 | DECISIONS.md | The user's own list of unwanted work is asked of every cleared lead, and an entry-level ad does not release it (T531, extends D-821, limits D-795) |
 
 ---
 
@@ -39416,3 +39418,27 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 
 **Alternatives.** Quarantine the stub (refused: that withholds the rules' verdict too, and a stub can state a bar). Render the UKG page in a browser (refused: the raw page already answers).
 
+## D-823 — A years bar that counts study, or stands in an ad that invites beginners, abstains up to two years above the profile (T530, extends D-815)
+
+**Context.** T462 sampled wrong rejections only among titles with an entry word. 29,200 open software titles in the target country have none and were rejected by a rule. Of about 110 of their quotes read in context, only the contract rule was wrong; a search for ads that speak of beginners beside the rejecting bar found the rest: "2+ years ... (includes internships)", "2+ years of academic or work experience", "new grads are encouraged to apply too", "0-3 years (2+ for P2)", and "C2C: Not allowed" read as corp-to-corp.
+
+**Choice.** Two more readings beside a bar that would reject, both answering `unknown`: the bar's own line counts internships, co-ops, coursework or academic work; or the posting anywhere invites new graduates or states 0 to N years. No profile field holds a person's internships, so the bar is undecidable, not met.
+- **Only up to two years above the profile** (`BEGINNER_REACH`). "5+ years, internships count" is no entry-level job, and the invitation is often a line of every ad an employer writes.
+- **The line may refuse.** "Exclusive of internships" and "beyond internships" keep the bar.
+- **Contract:** a refusal after the word ("C2C: Not allowed") is no declaration; "full-time W2 or contract 1099" and "available for independent contractors" abstain. "Receive ongoing project matches" declares a contract: without it the first reading would have released 102 copies of one platform's ad.
+
+**Measured** over the 674,494 open postings: 332 leave `ineligible`, 331 to `uncertain` and 1 to `eligible`; 74 are software jobs that reach the ranker, of 48 employers read one by one, one of them doubtful.
+
+**Alternatives.** No limit on the bar (refused, above). `project-based` as a declaration (refused: some 40 employers use it of full-time site work). The same for a stated "early career" alone (refused: it stands in ads that do ask for three years).
+
+## D-824 — The user's own list of unwanted work is asked of every cleared lead, and an entry-level ad does not release it (T531, extends D-821, limits D-795)
+
+**Context.** A blind read of 44 random Apply leads, all with the level read `yes`, found 10 unsuitable. The level was right: the work was of a kind the maintainer does not want, under a title that hides it (penetration testing and model building as "Software Engineer"). No question asked for that, and `exclude_titles` cannot see it.
+
+**Choice.** `gate.unwanted_work` is a list of phrases in the user's config; none is shipped. With it, the second read has a fourth ground and is asked of the leads read `yes` too, but for those only this ground counts, because the other grounds were wrong on good `yes` leads (D-821).
+- **T475 does not apply to it.** An ad that takes beginners releases a hold about the level. A junior penetration tester is still one.
+- **It holds, and does not reject:** the lead waits in review with its quote recorded, as every second-read `no` does. `POLICY_VERSION` stays, so no stored verdict is judged again.
+
+**Measured** on 152 ads already read blind: of the 10 unsuitable leads it holds 6, all for the right reason. Of 48 suitable ones it held one or two wrongly; one was fixed by saying in the phrase what is fine.
+
+**Alternatives.** Reuse `exclude_titles` as the list (refused: it is 180 title fragments with level words in it). A field of the profile (refused: the judge's other choices are in `[gate]`, and a profile field is an input of the rules). All four grounds for `yes` leads (refused, above).

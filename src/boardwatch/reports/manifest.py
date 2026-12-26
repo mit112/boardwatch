@@ -241,6 +241,8 @@ _GATE_IRRELEVANT: frozenset[str] = frozenset(
         # OUT for the same reason: it can only turn an `unclear` level into the `no` that
         # `seniority_hold` reads, and no eligibility verdict moves (T527).
         "second_read",
+        # The same: it only gives that `no` one more ground (T531).
+        "unwanted_work",
     }
 )
 
@@ -353,6 +355,7 @@ _ROUTING_RELEVANT: frozenset[str] = frozenset(
         "gate.seniority_hold",
         # T527. It decides which leads carry the `no` that hold reads.
         "gate.second_read",
+        "gate.unwanted_work",
         # T452. The age at which a quiet board's old jobs are held: a `classify` input.
         "dormant_board_days",
         # The three knobs that decide which delivered leads carry a GATE VERDICT when the lane

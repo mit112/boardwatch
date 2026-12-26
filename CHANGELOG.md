@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Kinds of work you do not want are held, whatever the title says (T531).** List them in `gate.unwanted_work`, one phrase each. The second read then also
+  asks whether the ad's daily work is one of them, of every job the judge cleared, and holds such a job for review even when its ad takes beginners. Empty by
+  default, and read only while `gate.second_read` is on.
+- **A years bar that counts internships no longer rejects (T530).** "2+ years, including internships" and "2+ years of academic or work experience" are left to
+  the judge, and so is a bar in an ad that invites new graduates or states "0-2 years". Both reach only a bar up to two years above your own experience.
+  "C2C: Not allowed" is no longer read as a contract job, an ad that offers employment beside a contract is not rejected, and work paid by "ongoing project
+  matches" now is.
 - **What an employer states beside the ad is read (T526).** Oracle career sites show the years, the clearance and the sponsorship rule in their own
   fields, and Eightfold sites (Lockheed Martin) the clearance. The ad's text left them out, so a job asking for "3 to 5+ years" or an interim Secret was
   cleared. They now open the stored text, for watched boards and for the live check of a job found elsewhere.

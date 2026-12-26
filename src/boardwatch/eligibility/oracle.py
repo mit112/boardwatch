@@ -58,6 +58,10 @@ from boardwatch.lanes.quality import is_employer_body
 # is re-judged. Between the bump and the re-judge each lead's lane falls back as for an unjudged
 # lead, and every judge hold on it releases.
 POLICY_VERSION = "p5-oracle-2"
+
+#: T531. The `second_read_ground` that says the work is of a kind the user does not want. It says
+#: nothing about the level, so an ad that takes beginners does not release it.
+UNWANTED_KIND = "unwanted_kind"
 # Bumped for T188 (DESIGN-T183 D1): the `seniority_fit` question is asked against the profile's
 # `target_seniority_band` instead of always against entry level, and not asked at all under `any`.
 # Per the T161 note above, this re-opens every lead for re-judging and makes every stored gate
