@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A board you remove stays removed (T524).** `companies remove` left no trace of who turned the board off, so the next run that found a job on it through a
+  search lane watched it again. The removal is now recorded, and only you can end it, with `companies add` or `companies import`. Following a moved board
+  never lands on one you removed, and `companies unscanned` shows such a board with its date and does not propose it. Removals made before this version
+  are not on record: remove the board once more.
 - **Hear about a gold job the day it is posted (T539).** `boardwatch scan --top-employers` asks only the boards of the employers the gold tier counts as top,
   on any provider, and `boardwatch notify --gold` sends one desktop message for each gold job it has not told you of before. Its first use sends none. See
   `docs/unattended-run.md` for the daytime schedule.

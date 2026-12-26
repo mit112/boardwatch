@@ -27,7 +27,7 @@ from boardwatch.scan.coordinator import run_scan
 from boardwatch.store import tables
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting
-from boardwatch.store.queries import upsert_watch
+from boardwatch.store.queries import unwatch, upsert_watch
 
 pytestmark = pytest.mark.usefixtures("no_real_sleep")
 _PROVIDERS = build_providers()
@@ -446,6 +446,25 @@ def test_a_board_renamed_on_its_own_ats_is_followed_by_its_job_links(
         assert set(conn.execute(select(tables.postings.c.status)).scalars()) == {"open"}
 
 
+def test_a_board_the_user_removed_is_never_the_target_of_a_move(
+    setup: tuple[Engine, Settings],
+) -> None:
+    """T524: a printed undo is `add <old> && remove <new>`. The old board is still dead the next
+    night, and the same move would take back the removal the user just made."""
+    engine, settings = setup
+    board = _dead_ashby_board(engine, [NEW_LINK] * 5)
+    with respx.mock as routes:
+        routes.get(_PROVIDERS["ashby"].board_url("Zable")).respond(200, json={"jobs": [{"id": "x"}]})
+        moved, _ = follow_board_moves(engine, settings, [board])
+        assert len(moved) == 1
+        with engine.begin() as conn:
+            upsert_watch(conn, provider="ashby", slug="lendable", name="Lendable", source="user")
+            unwatch(conn, provider="ashby", slug="Zable")
+        actions, errors = follow_board_moves(engine, settings, [board])
+    assert actions == [] and errors == []
+    assert _watched(engine) == {("ashby", "lendable")}
+
+
 def test_a_rename_already_watched_only_drops_the_old_watch(
     setup: tuple[Engine, Settings],
 ) -> None:
@@ -546,3 +565,13 @@ def test_a_rename_whose_new_board_does_not_answer_moves_nothing(
         actions, errors = follow_board_moves(engine, settings, [board])
     assert actions == [] and len(errors) == (1 if answer == 500 else 0)
     assert _watched(engine) == {("ashby", "lendable")}
+
+
+def test_a_move_is_not_recorded_as_a_removal_by_the_user(setup: tuple[Engine, Settings]) -> None:
+    engine, settings = setup
+    board = _dead_ashby_board(engine, [NEW_LINK] * 5)
+    with respx.mock as routes:
+        routes.get(_PROVIDERS["ashby"].board_url("Zable")).respond(200, json={"jobs": [{"id": "x"}]})
+        follow_board_moves(engine, settings, [board])
+    with engine.connect() as conn:
+        assert set(conn.execute(select(tables.companies.c.removed_at)).scalars()) == {None}

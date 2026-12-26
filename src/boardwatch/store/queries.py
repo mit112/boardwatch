@@ -616,6 +616,8 @@ def upsert_watch(conn: Connection, *, provider: str, slug: str, name: str, sourc
     another case: the watch lands on that row rather than adding a second one. Callers report
     the difference — a user who typed `ashby:KAYAK` must not be left believing a new board was
     added when `ashby:kayak` was already watched.
+
+    A removal on record is cleared: this is the person's own way back (T524).
     """
     target = stored_slug(conn, provider=provider, slug=slug) or slug
     stmt = sqlite_insert(companies).values(
@@ -623,7 +625,8 @@ def upsert_watch(conn: Connection, *, provider: str, slug: str, name: str, sourc
     )
     conn.execute(
         stmt.on_conflict_do_update(
-            index_elements=[companies.c.provider, companies.c.slug], set_={"watched": True}
+            index_elements=[companies.c.provider, companies.c.slug],
+            set_={"watched": True, "removed_at": None},
         )
     )
     return target
@@ -651,6 +654,8 @@ def upsert_lane_company(
     It stays a defaulted parameter rather than a second function because the default
     (`False`) preserves every existing caller's behaviour exactly and the flag is MONOTONIC —
     `False`->`True` only, never the reverse — so it is safe from any lane at any frequency.
+    The one board it does not turn on is one a person removed (`removed_at`, T524): a lane that
+    still finds jobs there would otherwise put it back on the first run after the removal.
 
     With `watch=False` this touches NOTHING AT ALL on conflict, name included; with `watch=True`
     it upgrades ONLY `watched` (`False`->`True`) and still leaves name and source alone. A lane
@@ -698,6 +703,7 @@ def upsert_lane_company(
             stmt.on_conflict_do_update(
                 index_elements=[companies.c.provider, companies.c.slug],
                 set_={"watched": True},
+                where=companies.c.removed_at.is_(None),
             )
             if watch
             else stmt.on_conflict_do_nothing(
@@ -716,6 +722,7 @@ def upsert_lane_company(
                 companies.c.provider == provider,
                 companies.c.slug == target,
                 companies.c.watched.is_(False),
+                companies.c.removed_at.is_(None),
             )
             .values(watched=True)
         )
@@ -905,6 +912,7 @@ def unwatched_scannable_companies(
             companies.c.slug,
             companies.c.name,
             companies.c.source,
+            companies.c.removed_at,
             func.count(postings.c.id).label("postings"),
             func.min(postings.c.first_seen_at).label("first_seen_at"),
         )
@@ -925,6 +933,9 @@ def unwatch(conn: Connection, *, provider: str, slug: str) -> int:
 
     Case-insensitive because `upsert_watch` is: without it, `companies add ashby:KAYAK` (which
     now lands on the stored `ashby:kayak`) could not be undone by `companies remove ashby:KAYAK`.
+
+    This is a person's removal and is recorded as one, so no lane turns the board on again (T524).
+    A board already unwatched is recorded too.
     """
     target = stored_slug(conn, provider=provider, slug=slug)
     if target is None:
@@ -932,7 +943,7 @@ def unwatch(conn: Connection, *, provider: str, slug: str) -> int:
     result = conn.execute(
         update(companies)
         .where(companies.c.provider == provider, companies.c.slug == target)
-        .values(watched=False)
+        .values(watched=False, removed_at=utcnow())
     )
     return int(result.rowcount)
 

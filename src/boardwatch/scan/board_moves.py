@@ -146,7 +146,8 @@ def silent_boards_alert(boards: list[SilentBoard]) -> str:
 
 
 def _unwatch_id(conn: Connection, company_id: int) -> None:
-    """The evidenced row itself: `unwatch` resolves a slug and can land on a healthy alias."""
+    """The evidenced row itself: `unwatch` resolves a slug and can land on a healthy alias, and
+    records a person's removal, which this is not."""
     conn.execute(update(companies).where(companies.c.id == company_id).values(watched=False))
 
 
@@ -268,11 +269,13 @@ def follow_board_moves(
             with engine.begin() as conn:
                 # A stored board under another name is another employer's: never rename it. The
                 # board's own links name the target of a rename, so there the name may differ.
-                held = conn.execute(select(companies.c.name).where(
+                # A board a person removed is never the target: that would undo the removal (T524).
+                held = conn.execute(select(companies.c.name, companies.c.removed_at).where(
                     companies.c.provider == new_provider,
                     func.lower(companies.c.slug) == func.lower(new_slug),
-                )).scalar()
-                if not by_link and held is not None and held.casefold() != board.name.casefold():
+                )).first()
+                if held is not None and (held.removed_at is not None or (
+                        not by_link and held.name.casefold() != board.name.casefold())):
                     continue
                 slug = upsert_watch(conn, provider=new_provider, slug=new_slug,
                                     name=board.name, source="user")

@@ -1075,9 +1075,9 @@ def unscanned(
     `unknown provider` line to every run forever, so it is not a candidate in any sense — the
     adapter set comes from the provider registry, never from a list written here.
 
-    Two classes are SHOWN but never proposed: a `source='user'` row, which may have been retired
-    on purpose, and a stored slug `companies import` refuses, which would abort the import of
-    every row beside it.
+    Two classes are SHOWN but never proposed: a board taken off with `companies remove` (or a
+    `source='user'` row, which may have been, before removals were recorded), and a stored slug
+    `companies import` refuses, which would abort the import of every row beside it.
     """
     # The scanner's registry lookup is `scan/coordinator.py`; the required human review step is
     # the owner's ruling (D-291 build).
@@ -1091,11 +1091,13 @@ def unscanned(
         rows = unwatched_scannable_companies(conn, providers=PROVIDER_NAMES)
     # `source='user'` is held back, never proposed. D-324/D-325 measured 274 postings in that
     # provenance class: an unwatched user row may have been deliberately RETIRED by `companies
-    # remove`, and this command cannot tell that apart from one that was never watched. "Safe to
-    # rewatch" is not inferable from `watched=0`, so the row is shown and the decision is left
-    # to the reader, who can `companies add` it by hand.
-    held_back = [row for row in rows if row.source == "user"]
-    proposed, unimportable = _admissible([row for row in rows if row.source != "user"])
+    # remove` before `removed_at` recorded that (T524). "Safe to rewatch" is not inferable from
+    # `watched=0`, so the row is shown and the decision is left to the reader, who can
+    # `companies add` it by hand. A row with `removed_at` WAS retired, whatever its source.
+    held_back = [row for row in rows if row.source == "user" or row.removed_at is not None]
+    proposed, unimportable = _admissible(
+        [row for row in rows if row.source != "user" and row.removed_at is None]
+    )
     document = _unscanned_document(proposed, held_back, unimportable, utcnow().date())
     if out is None:
         # Plain stdout, not `console.print`: the document is YAML a human pipes into a file, and
@@ -1104,8 +1106,9 @@ def unscanned(
         return
     out.write_text(document, encoding="utf-8")
     console.print(
-        f"Wrote {len(proposed)} candidate board(s) to {out} ({len(held_back)} source=user row(s) "
-        f"held back for review, {len(unimportable)} unimportable). Review it, then: "
+        f"Wrote {len(proposed)} candidate board(s) to {out} ({len(held_back)} removed or "
+        f"source=user row(s) held back for review, {len(unimportable)} unimportable). Review it, "
+        "then: "
         f"boardwatch companies import {out}"
     )
 
@@ -1170,10 +1173,11 @@ def _evidence(row: Row[Any]) -> str:
     observed, and the reviewer's cue to check the slug before importing it.
     """
     first_seen = "never" if row.first_seen_at is None else str(row.first_seen_at)
+    removed = "" if row.removed_at is None else f" | removed {row.removed_at:%Y-%m-%d}"
     return (
         f"{row.provider}:{one_line(row.slug)} | {one_line(row.name)} "
         f"| {row.postings} posting(s) | first seen {one_line(first_seen)} "
-        f"| source={one_line(row.source)}"
+        f"| source={one_line(row.source)}{removed}"
     )
 
 
@@ -1213,10 +1217,10 @@ def _unscanned_header(
         lines += ["# No unscanned board to propose. Nothing to import.", "#"]
     if held_back:
         lines += [
-            "# HELD BACK FOR REVIEW - source=user, and therefore proposed by nothing above.",
-            "# A user row that is unwatched may have been RETIRED on purpose (`companies",
-            "# remove`), and `watched = 0` cannot tell that apart from one never watched. If you",
-            "# want one of these back, `companies add` it by hand - deliberately, one at a time:",
+            "# HELD BACK FOR REVIEW - removed by you, or source=user, and therefore proposed by",
+            "# nothing above. A row marked `removed` was taken off with `companies remove`; an",
+            "# unmarked user row may have been, before removals were recorded. If you want one of",
+            "# these back, `companies add` it by hand - deliberately, one at a time:",
         ]
         lines += [f"#   {_evidence(row)}" for row in held_back]
         lines.append("#")
