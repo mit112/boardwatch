@@ -209,15 +209,18 @@ def _states_entry(title: str, body: str, field: FieldTier) -> bool:
 
 
 #: "1+ years", "one (1) year", "1-3 years", as `leveling.clauses` writes them. Not "0-1 years",
-#: "less than 1 year" or "within 1 year".
+#: "less than 1 year", "within 1 year" or "a 1 year rotational program".
 _A_YEAR = re.compile(
     r"(?<!\d )(?<![\d.$])(?<!\b0 to )(?<!\b0 or )(?<!less than )(?<!under )(?<!up to )"
     r"(?<!within )(?<!last )(?<!past )"
     r"(?:1|one)(?: \(1\))?(?P<more> ?\+| plus| or more|(?: to)? [2-5] ?\+?)?"
     r" (?:years?|yrs?)(?:\(s\))?(?!\w)"
+    r"(?!,? (?:\w+ ){0,2}(?:program|rotation|contract|assignment)\b)"
 )
-_WISH = re.compile(r"\bprefer|\bdesir|\bnice to have|\bbonus\b|\ba plus\b|\bideal")
-_STUDY = re.compile(r"\bintern|\bco ?ops?\b|\bacademic|\bcoursework|\b(?:school|class) projects?\b")
+_WISH = re.compile(r"\bprefer|\bdesir(?:ed|able)\b|\bnice to have|\bbonus\b|\ba plus\b")
+_STUDY = re.compile(
+    r"\bintern(?:s|ships?)?\b|\bco ?ops?\b|\bacademic|\bcoursework|\b(?:school|class) projects?\b"
+)
 _NOT_STUDY = re.compile(r"\b(?:non|no) intern|\bnot (?:count|includ)|\bexclud|\boutside of\b")
 
 
