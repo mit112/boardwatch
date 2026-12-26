@@ -7,6 +7,7 @@ import { classifyRequirements } from "../../lib/jobStatus";
 import { asides, dateWords, filingWords, payWords, placeWords, warnings } from "../../lib/jobWords";
 import type { Job } from "../../lib/session";
 import { theWork } from "../../lib/theWork";
+import { TIERS, tierLine } from "../../lib/tiers";
 import type { Parts } from "../../lib/viewChoices";
 import { JobText } from "../JobText";
 import { MoreMenu, type MenuItem } from "../MoreMenu";
@@ -192,6 +193,11 @@ export function OneJob({
       <div className="hero">
         {parts.art ? <Sleeve company={row.company} /> : null}
         <div>
+          {row.job_tier == null ? null : (
+            <p className="tier">
+              <b data-tier={row.job_tier.tier}>{TIERS[row.job_tier.tier].label}</b> {tierLine(row.job_tier)}
+            </p>
+          )}
           <p className="co">{row.company}</p>
           <h1 ref={titleRef} className="name" tabIndex={-1} title={row.title}>
             {row.title}

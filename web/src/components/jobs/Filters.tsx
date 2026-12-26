@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 
+import type { Tier } from "../../api/types";
 import { jobs as countOf, nice } from "../../lib/jobWords";
 import { REMOTE, UNCLEAR } from "../../lib/places";
 import {
@@ -18,6 +19,7 @@ import {
   reasonName,
   same,
   tally,
+  tierReasonName,
   wordsFor,
   type Ask,
   type Job,
@@ -29,9 +31,10 @@ import {
   type Slot,
 } from "../../lib/session";
 import type { Saved } from "../../lib/sessionStore";
+import { TIERS, TIER_ORDER, reasonsOf } from "../../lib/tiers";
 import { JobRow } from "./JobRow";
 
-type MarkSlot = "site" | "co" | "place" | "why";
+type MarkSlot = "tier" | "tierWhy" | "site" | "co" | "place" | "why";
 
 /* Quick picks add to the session or come off it; each touches only its own part. */
 interface Quick {
@@ -39,25 +42,35 @@ interface Quick {
   slot: Slot;
   on: (s: Session) => boolean;
   put: (s: Session, on: boolean) => Session;
-  /** Needs the visa records. */
-  visa?: boolean;
+  /** What some job must have for the pick to be offered. */
+  needs?: "visa" | "tiers";
 }
-const markQuick = (label: string, slot: "site" | "co", key: string, sign: 1 | -1 = 1, visa = false): Quick => ({
+const markQuick = (label: string, slot: "tier" | "site" | "co", key: string, sign: 1 | -1 = 1, needs?: Quick["needs"]): Quick => ({
   label,
   slot,
-  visa,
+  ...(needs === undefined ? {} : { needs }),
   on: (s) => s[slot][key] === sign,
   put: (s, on) => ({ ...s, [slot]: withMark(s[slot], key, on ? sign : null) }),
 });
 const QUICK: Quick[] = [
+  ...TIER_ORDER.map((tier): Quick => {
+    const quick = markQuick(TIERS[tier].label, "tier", tier, 1, "tiers");
+    // A tier that is let go takes its reasons with it.
+    return { ...quick, put: (s, on) => (on ? quick.put(s, on) : { ...quick.put(s, on), tierWhy: withoutReasonsOf(tier, s.tierWhy) }) };
+  }),
   markQuick("Workday", "site", "Workday"),
   markQuick("LinkedIn", "site", "LinkedIn"),
   { label: "Last week", slot: "found", on: (s) => s.found === 7, put: (s, on) => ({ ...s, found: on ? 7 : 0 }) },
-  { label: "Big visa sponsors", slot: "spon", visa: true, on: (s) => s.spon === 100, put: (s, on) => ({ ...s, spon: on ? 100 : 0 }) },
+  { label: "Big visa sponsors", slot: "spon", needs: "visa", on: (s) => s.spon === 100, put: (s, on) => ({ ...s, spon: on ? 100 : 0 }) },
   markQuick("Startups", "co", STARTUPS),
-  markQuick("No staffing firms", "co", STAFFING, -1, true),
+  markQuick("No staffing firms", "co", STAFFING, -1, "visa"),
   { label: "Newest first", slot: "order", on: (s) => s.order === "new", put: (s, on) => ({ ...s, order: on ? "new" : "best" }) },
 ];
+
+function withoutReasonsOf(tier: Tier, marks: Marks): Marks {
+  const gone = new Set<string>(reasonsOf(tier));
+  return Object.fromEntries(Object.entries(marks).filter(([reason]) => !gone.has(reason)));
+}
 
 function withMark(marks: Marks, key: string, sign: 1 | -1 | null): Marks {
   const next = { ...marks };
@@ -152,7 +165,8 @@ function Panel({ slot, ask, onChange, onDone, sign, visaProblem }: {
       count={n}
       sign={session[part][key]}
       onSign={(next) => {
-        put({ [part]: withMark(session[part], key, next) });
+        const tierWhy = part === "tier" && next !== 1 ? withoutReasonsOf(key as Tier, session.tierWhy) : session.tierWhy;
+        put({ tierWhy, [part]: withMark(session[part], key, next) });
       }}
     />
   );
@@ -205,6 +219,29 @@ function Panel({ slot, ask, onChange, onDone, sign, visaProblem }: {
         </>
       );
     }
+    case "tier": {
+      const tiers = tally({ ...ask, session: { ...session, tierWhy: {} } }, "tier", (job) => (job.row.job_tier == null ? [] : [job.row.job_tier.tier]));
+      const reasons = tally(ask, "tier", (job) => (job.row.job_tier == null ? [] : [job.row.job_tier.reason]));
+      return (
+        <>
+          <h2>Which tier</h2>
+          {TIER_ORDER.map((tier) => {
+            const why = reasonsOf(tier);
+            return (
+              <div key={tier} className="tiers">
+                <div className="opts">{option("tier", tier, TIERS[tier].label, tiers.get(tier) ?? 0)}</div>
+                <p className="note">{TIERS[tier].note}</p>
+                {session.tier[tier] !== 1 || why.length === 1 ? null : (
+                  <div className="opts" role="group" aria-label={`Which ${TIERS[tier].label.toLowerCase()} jobs`}>
+                    {why.map((reason) => option("tierWhy", reason, tierReasonName(reason), reasons.get(reason) ?? 0))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </>
+      );
+    }
     case "words":
       return (
         <>
@@ -237,7 +274,7 @@ function Panel({ slot, ask, onChange, onDone, sign, visaProblem }: {
           <h2>Which companies</h2>
           <p className="note">
             Startups are the ones posted on Y Combinator. A firm counts as staffing when its visa filings place many of its people at other
-            companies; one with no filings is not counted.
+            companies, or when your own list names it.
           </p>
           <div className="opts">{COMPANY_GROUPS.map((group) => option("co", group.key, group.label, groups.get(group.key) ?? 0))}</div>
           <h2>Or by name</h2>
@@ -382,11 +419,13 @@ function Panel({ slot, ask, onChange, onDone, sign, visaProblem }: {
   }
 }
 
-export function Filters({ ask, found, saved, hasVisa, visaProblem, sign, shown, onChange, onBegin, onSave, onDropSaved, onSeeAll }: {
+export function Filters({ ask, found, saved, hasTiers, hasVisa, visaProblem, sign, shown, onChange, onBegin, onSave, onDropSaved, onSeeAll }: {
   ask: Ask;
   /** The jobs of the session as it stands. */
   found: readonly Job[];
   saved: readonly Saved[];
+  /** Whether any job has a tier. */
+  hasTiers: boolean;
   /** Whether any job says anything about visas or staffing. */
   hasVisa: boolean;
   visaProblem: string | null;
@@ -426,7 +465,7 @@ export function Filters({ ask, found, saved, hasVisa, visaProblem, sign, shown, 
     <section className="plan" aria-label="Choose your jobs">
       <h1 className="sr-only">Choose your jobs</h1>
       <div className="saved">
-        {QUICK.filter((quick) => quick.visa !== true || hasVisa || quick.on(session)).map((quick) => (
+        {QUICK.filter((quick) => quick.needs === undefined || { visa: hasVisa, tiers: hasTiers }[quick.needs] || quick.on(session)).map((quick) => (
           <button
             key={quick.label}
             type="button"
@@ -479,7 +518,8 @@ export function Filters({ ask, found, saved, hasVisa, visaProblem, sign, shown, 
         </div>
       )}
       <p className="say">
-        Show me {say("words")} {say("pool")} on {say("site")} at {comma("co")}
+        Show me {say("words")} {say("pool")} {hasTiers || !isQuiet("tier", session) ? <>in {comma("tier")}</> : null}
+        on {say("site")} at {comma("co")}
         {hasVisa || visaProblem !== null || session.spon > 0 ? comma("spon") : null}
         {comma("place")}
         found {comma("found")}

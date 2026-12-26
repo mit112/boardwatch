@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { ageWords, jobs as countOf, payWords, placeWords } from "../../lib/jobWords";
 import type { Job } from "../../lib/session";
+import { TIERS } from "../../lib/tiers";
 import { Pager } from "../desk/Pager";
 import { Sleeve } from "./Sleeve";
 
@@ -116,7 +117,10 @@ export function AllJobs({ list, bar, allByHand, onOpen, onSkip, onByHand }: {
               <Sleeve company={job.row.company} />
               <span className="who">
                 <b>{job.row.title}</b>
-                <span>{job.row.company}</span>
+                <span>
+                  {job.row.job_tier == null ? null : <em data-tier={job.row.job_tier.tier}>{TIERS[job.row.job_tier.tier].label}</em>}
+                  {job.row.company}
+                </span>
               </span>
               <span className="c-place">{placeWords(job.row)}</span>
               <b className="c-pay">{payWords(job.row.pay) ?? ""}</b>

@@ -66,7 +66,7 @@ import os
 import subprocess
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -114,6 +114,15 @@ from boardwatch.rank.heuristic import (
     profile_view_from_row,
     score_posting,
 )
+from boardwatch.rank.job_tiers import (
+    TIER_OF,
+    EmployerLists,
+    JobFacts,
+    load_employer_lists,
+    read_employer,
+    says_entry,
+    tier_reason,
+)
 from boardwatch.rank.leveling import rank_tier
 from boardwatch.rank.role_gate import taxonomy_role_verdict
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
@@ -126,7 +135,11 @@ from boardwatch.rank.slate_order import (
     cut_group,
     unread_entry_title,
 )
-from boardwatch.rank.sponsors import facts_need_sponsorship, load_sponsor_index
+from boardwatch.rank.sponsors import (
+    SponsorIndex,
+    facts_need_sponsorship,
+    load_sponsor_index,
+)
 from boardwatch.rank.title_band import load_entry_tier
 from boardwatch.store.application_destinations import effective_apply_url
 from boardwatch.store.applications import (
@@ -277,6 +290,9 @@ class LiveFacts:
     # The ranker's tier under today's verdicts (`rank.leveling.rank_tier`): the lists sort by it
     # before score, so a new-grad role is not shown below an off-target one (D-688).
     tier: int
+    # `rank.job_tiers.says_entry`. None: the profile does not target entry-level jobs, so nothing
+    # asks.
+    says_entry: bool | None
     # The pay range the board filed, else the first one in the job's text. None: none was found.
     pay: Pay | None
 
@@ -492,11 +508,18 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
             posting_id=served["posting_id"], apply_url=served["apply_url"]
         )
     payload["apply_routes"] = {"configured": routes.configured, "problem": routes.problem}
-    payload["sponsors"] = {
-        "problem": _attach_sponsor_seen(
-            conn, ctx, [*payload["rows"], *payload["review"], *payload["manual"]]
-        )
-    }
+    employers = _employers(conn, ctx)
+    _attach_sponsor_seen(employers, [*payload["rows"], *payload["review"], *payload["manual"]])
+    payload["sponsors"] = {"problem": employers.index.problem if employers.needs else None}
+    # A tier is for the jobs applied to by hand: a job the owner's tool can send waits for no one,
+    # and a review job is held for a reason that comes before how good it is.
+    _attach_job_tier(
+        employers,
+        [row for row in [*payload["rows"], *payload["manual"]]
+         if row["apply_route"] != ApplyRoute.AUTO.value],
+        facts, now,
+    )
+    payload["job_tiers"] = {"problem": employers.lists.problem}
     return payload
 
 
@@ -517,18 +540,17 @@ def best_first(conn: Connection, settings: Settings, rows: Sequence[QueueRow]) -
     return sorted(rows, key=lambda row: _rank_key(row, facts[row.posting_id], routes))
 
 
-def _attach_sponsor_seen(
-    conn: Connection, ctx: ApiContext, served_rows: Sequence[dict[str, Any]]
-) -> str | None:
-    """Set `sponsor_seen` and `staffing` on every served row, and answer why the records could not
-    be read, or None.
+@dataclass(frozen=True)
+class _Employers:
+    """What one request knows about employers. Read per request, like `load_apply_routes`."""
 
-    `sponsor_seen` is what the page says about visa filings, else `None`: for no record, a profile
-    that does not declare `needs_sponsorship`, and an index that is missing or unusable. It is
-    never "does not sponsor": a record is evidence an employer filed, and its absence is evidence
-    of nothing. `staffing` is about the employer, not the reader, so it needs no profile; `None` is
-    "no record says". The index is read per request, like `load_apply_routes`.
-    """
+    index: SponsorIndex
+    lists: EmployerLists
+    #: The profile declares `needs_sponsorship`.
+    needs: bool
+
+
+def _employers(conn: Connection, ctx: ApiContext) -> _Employers:
     needs = False
     profile_row = get_profile(conn)
     if profile_row is not None:
@@ -536,20 +558,64 @@ def _attach_sponsor_seen(
             needs = facts_need_sponsorship(parse_facts(profile_row.eligibility_facts_json))
         except ProfileRowInvalid:
             pass  # the page must still render; the engine paths refuse this row loudly
-    index = load_sponsor_index(ctx.settings.config_dir)
+    config_dir = ctx.settings.config_dir
+    return _Employers(load_sponsor_index(config_dir), load_employer_lists(config_dir), needs)
+
+
+def _attach_sponsor_seen(employers: _Employers, served_rows: Sequence[dict[str, Any]]) -> None:
+    """Set `sponsor_seen` and `staffing` on every served row.
+
+    `sponsor_seen` is what the page says about visa filings, else `None`: for no record, a profile
+    that does not declare `needs_sponsorship`, and an index that is missing or unusable. It is
+    never "does not sponsor": a record is evidence an employer filed, and its absence is evidence
+    of nothing. `staffing` is about the employer, not the reader, so it needs no profile; `None` is
+    "no record and no list of the owner's says".
+    """
     for served in served_rows:
-        record = index.lookup(served["company"])
-        served["staffing"] = index.is_staffing(served["company"])
+        record = employers.index.lookup(served["company"])
+        served["staffing"] = read_employer(
+            served["company"], employers.index, employers.lists
+        ).staffing
         served["sponsor_seen"] = (
             None
-            if record is None or not needs
+            if record is None or not employers.needs
             else {
                 "computing_rows": record.computing_rows,
                 "computing_low_wage_rows": record.computing_low_wage_rows,
                 "latest_decision": record.latest_decision,
             }
         )
-    return index.problem if needs else None
+
+
+def _attach_job_tier(
+    employers: _Employers,
+    served_rows: Sequence[dict[str, Any]],
+    facts: Mapping[int, LiveFacts],
+    now: datetime,
+) -> None:
+    """Set `job_tier` on the rows that have one: every row given, for a profile that targets
+    entry-level jobs. The tiers are built around new-grad jobs, so for anyone else there are none.
+    """
+    for served in served_rows:
+        entry = facts[served["posting_id"]].says_entry
+        if entry is None:
+            continue
+        posted = served["posted_days"]
+        found = to_naive_utc(datetime.fromisoformat(served["first_seen"]))
+        reason = tier_reason(
+            JobFacts(
+                title=served["title"],
+                says_entry=entry,
+                judged=served["judge_verdict"],
+                contradicted=(
+                    served["verdict"] == "ineligible" or served["judge_seniority_above_band"]
+                ),
+                age_days=posted if posted is not None else (now - found).days,
+            ),
+            read_employer(served["company"], employers.index, employers.lists),
+            needs_sponsorship=employers.needs,
+        )
+        served["job_tier"] = {"tier": TIER_OF[reason].value, "reason": reason.value}
 
 
 def _rejected(row: QueueRow) -> bool:
@@ -692,7 +758,7 @@ def detail_payload(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[s
         recent_applications_by_company(conn, utcnow()).get(detail.row.company_id, []),
         _freshness(conn, [detail.row])[detail.row.posting_id],
     )
-    _attach_sponsor_seen(conn, ctx, [row_json])
+    _attach_sponsor_seen(_employers(conn, ctx), [row_json])
     return {
         "row": row_json,
         "jd_body": detail.jd_body,
@@ -1166,6 +1232,9 @@ def _live_facts(
                     unread_entry_title(role, row.title, entry_tier, declared_field(role_taxonomy))
                     and cut_group(row.judge_verdict, row.judge_seniority_fit) != REST
                 ),
+            ),
+            says_entry=None if entry_tier is None else says_entry(
+                row.title, "" if version is None else version.body_text, entry_tier
             ),
             pay=filed or (None if version is None else pay_in_text(version.body_text)),
         )

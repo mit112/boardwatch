@@ -1,5 +1,6 @@
 import { ageWords, payWords, placeWords } from "../../lib/jobWords";
 import type { Job } from "../../lib/session";
+import { TIERS } from "../../lib/tiers";
 import { Sleeve } from "./Sleeve";
 
 /** One job in a short list: its picture, its name, and what a reader compares by. */
@@ -17,7 +18,10 @@ export function JobRow({ job, onOpen }: { job: Job; onOpen: (id: number) => void
       <Sleeve company={row.company} />
       <span className="who">
         <b>{row.title}</b>
-        <span>{`${row.company} · ${placeWords(row)}`}</span>
+        <span>
+          {row.job_tier == null ? null : <em data-tier={row.job_tier.tier}>{TIERS[row.job_tier.tier].label}</em>}
+          {`${row.company} · ${placeWords(row)}`}
+        </span>
       </span>
       <span className="ends">
         <b>{payWords(row.pay) ?? ""}</b>

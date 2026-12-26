@@ -28,7 +28,7 @@ export function App() {
   const { toasts, push, dismiss, hold, release } = useToasts();
   /* Screens that fill the window and scroll inside themselves. */
   const fills = route === "queue" || route === "applied";
-  const [facts, setFacts] = useState<JobsFacts>({ today: null, pools: {} });
+  const [facts, setFacts] = useState<JobsFacts>({ today: null, pools: {}, gold: 0 });
 
   return (
     <div className={fills ? "flex h-dvh flex-col" : "min-h-screen"}>

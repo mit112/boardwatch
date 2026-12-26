@@ -32,6 +32,7 @@ import { jobs as countOf, nice, payWords } from "../lib/jobWords";
 import { keep, readKept } from "../lib/kept";
 import { openForm, readyForms } from "../lib/openForm";
 import {
+  GOLD,
   POOLS,
   after,
   aged,
@@ -66,6 +67,8 @@ const FOLLOW_UP_DAYS = 7;
 export interface JobsFacts {
   today: number | null;
   pools: Partial<Record<Pool, number>>;
+  /** Gold jobs waiting, as its own session would count them. */
+  gold: number;
 }
 
 const isField = (target: EventTarget | null): boolean =>
@@ -182,9 +185,10 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
     for (const pool of Object.keys(POOLS) as Pool[]) counts[pool] = open.filter(POOLS[pool].has).length;
     return counts;
   }, [open]);
+  const gold = useMemo(() => pick({ ...ask, session: GOLD, run: null }).length, [ask]);
   useEffect(() => {
-    onFacts({ today, pools: data === null ? {} : pools });
-  }, [onFacts, today, data, pools]);
+    onFacts({ today, pools: data === null ? {} : pools, gold });
+  }, [onFacts, today, data, pools, gold]);
 
   /* --------------------------------------------------------------------------- what can be undone */
 
@@ -476,6 +480,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
   /* --------------------------------------------------------------------------------- what is drawn */
 
   const sign = signOf(every);
+  const hasTiers = useMemo(() => every.some(({ row }) => row.job_tier != null), [every]);
   const hasVisa = useMemo(() => every.some(({ row }) => row.sponsor_seen != null || row.staffing != null), [every]);
 
   if (loadError !== null) {
@@ -505,9 +510,10 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
 
   const problems = [
     data.apply_routes?.problem == null ? null : `Some jobs may be in the wrong list: ${data.apply_routes.problem}`,
-    session.pool === "jobs" ? null : (
+    data.job_tiers?.problem == null ? null : `Some jobs may be in the wrong tier: ${data.job_tiers.problem}`,
+    session.pool === "jobs" && !(stored.before !== null && same(session, GOLD)) ? null : (
       <button key="back" type="button" className="quiet" onClick={() => { step(() => { backToJobs(); show(null); wantTitle.current = true; }); }}>
-        Back to the jobs to apply to
+        {session.pool === "jobs" ? "Back to your session" : "Back to the jobs to apply to"}
       </button>
     ),
   ];
@@ -560,7 +566,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
           {`Add ${nice(newCount)} new`}
         </button>
       ) : null}
-      {problems.map((problem) => (typeof problem === "string" ? <span key="routes" role="alert">{problem}</span> : problem))}
+      {problems.map((problem) => (typeof problem === "string" ? <span key={problem} role="alert">{problem}</span> : problem))}
     </div>
   );
 
@@ -571,6 +577,7 @@ export function JobsPage({ push, onFacts }: { push: (request: ToastRequest) => v
           ask={ask}
           found={list}
           saved={saved}
+          hasTiers={hasTiers}
           hasVisa={hasVisa}
           visaProblem={data.sponsors?.problem ?? null}
           sign={sign}

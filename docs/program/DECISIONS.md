@@ -854,6 +854,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-822 | DECISIONS.md | A stub is not sent to the judge, and a UKG page without its job is closed (T528, T529, extends D-406 and D-800) |
 | D-823 | DECISIONS.md | A years bar that counts study, or stands in an ad that invites beginners, abstains up to two years above the profile (T530, extends D-815) |
 | D-824 | DECISIONS.md | The user's own list of unwanted work is asked of every cleared lead, and an entry-level ad does not release it (T531, extends D-821, limits D-795) |
+| D-826 | DECISIONS.md | Gold, silver, bronze and staffing say how soon to apply, and nothing else (T537, owner ruling of 2026-12-26) |
 
 ---
 
@@ -39442,3 +39443,19 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Measured** on 152 ads already read blind: of the 10 unsuitable leads it holds 6, all for the right reason. Of 48 suitable ones it held one or two wrongly; one was fixed by saying in the phrase what is fine.
 
 **Alternatives.** Reuse `exclude_titles` as the list (refused: it is 180 title fragments with level words in it). A field of the profile (refused: the judge's other choices are in `[gate]`, and a profile field is an input of the rules). All four grounds for `yes` leads (refused, above).
+
+## D-826 — Gold, silver, bronze and staffing say how soon to apply, and nothing else (T537, owner ruling of 2026-12-26)
+
+**Context.** The owner applies by hand to every job the fill tool cannot send, 733 distinct ones on 2026-12-26, and asked for a sign that says "apply now, whatever the hour". The list's order did not say it: 48 Apple jobs, a staffing firm's and a new-grad job at a top employer all stood in one line.
+
+**Choice.** Four tiers on the page, decided by the server (`rank/job_tiers.py`), each with one reason from a closed list.
+- **Gold is four conditions at once:** the ad itself says new grad (title, or a sentence such as "0 to 2 years"), a top employer, cleared by the judge, at most 14 days old. The owner chose 14 days: 22 jobs, against 13 for 7 days and 32 for 30.
+- **Staffing firms are apart from the other three** (owner), and are asked first.
+- **A top employer** has 100 computing visa filings or stands on the user's own list. The filings alone miss firms that file under another name (JPMorgan Chase, Citi, Oracle, IBM). The lists are data in the user's config folder; the repository ships none.
+- **Not judged is bronze and says so.** It is not called safe, and not called unsafe.
+- **It is no verdict:** no rule, lane, slate or ledger reads it. Applied share and outcomes are not read (standing ruling).
+- **Only for a target band of `entry`,** because the tiers are built around new-grad jobs. Only for jobs applied to by hand.
+
+**Measured** on the owner's list of 2026-12-26: gold 22, silver 156, bronze 505, staffing 50.
+
+**Alternatives.** A separate page (refused: the owner dropped separate views on 12-23, and the filters already mix). A score (refused: it cannot say what a job lacks). Gold that never ages (refused: 74 jobs, and "apply now" would mean nothing).

@@ -79,6 +79,7 @@ describe.each([
     expect(worst(t["on-primary"]!, t["primary"]!)).toBeGreaterThanOrEqual(4.5);
     expect(worst(t["on-primary"]!, t["primary-strong"]!)).toBeGreaterThanOrEqual(4.5);
     expect(worst(t["on-mark"]!, t["mark"]!)).toBeGreaterThanOrEqual(4.5);
+    expect(worst(t["on-gold"]!, t["gold"]!)).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -89,7 +90,7 @@ describe("the two themes", () => {
   });
   it("name the same colours, and every neutral follows the company's hue", () => {
     expect(Object.keys(dark).sort()).toEqual(Object.keys(light).sort());
-    const own = ["bad", "mark", "ok", "on-mark"];
+    const own = ["bad", "gold", "mark", "ok", "on-gold", "on-mark"];
     for (const t of [light, dark]) expect(Object.keys(t).filter((key) => t[key]![2] !== null).sort()).toEqual(own);
   });
 });

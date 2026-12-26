@@ -2,8 +2,8 @@
 name: boardwatch web
 description: One job at a time, in its company's colour. One shipped sans. Dark designed first.
 colors: "oklch(L C h); h is the company's hue, 250 with no job on screen"
-colors-dark: {bg: ".215 .042 h", surface: ".275 .05 h", surface-2: ".245 .046 h", surface-3: ".36 .07 h", fg: ".975 .008 h", fg-2: ".83 .025 h", fg-3: ".79 .03 h", control: ".66 .06 h", primary: ".87 .13 h", primary-strong: ".91 .10 h", on-primary: ".2 .05 h", ok: ".87 .12 150", bad: ".82 .10 25", mark: ".90 .14 100", on-mark: ".22 .04 100", divider: ".40 .05 h", frame: ".46 .055 h"}
-colors-light: {bg: ".955 .022 h", surface: ".99 .008 h", surface-2: ".93 .03 h", surface-3: ".885 .055 h", fg: ".22 .04 h", fg-2: ".42 .04 h", fg-3: ".45 .04 h", control: ".56 .06 h", primary: ".40 .13 h", primary-strong: ".34 .12 h", on-primary: ".985 .01 h", ok: ".38 .10 150", bad: ".42 .15 25", mark: ".90 .14 100", on-mark: ".22 .04 100", divider: ".86 .03 h", frame: ".76 .04 h"}
+colors-dark: {bg: ".215 .042 h", surface: ".275 .05 h", surface-2: ".245 .046 h", surface-3: ".36 .07 h", fg: ".975 .008 h", fg-2: ".83 .025 h", fg-3: ".79 .03 h", control: ".66 .06 h", primary: ".87 .13 h", primary-strong: ".91 .10 h", on-primary: ".2 .05 h", ok: ".87 .12 150", bad: ".82 .10 25", mark: ".90 .14 100", on-mark: ".22 .04 100", gold: ".84 .15 85", on-gold: ".22 .04 85", divider: ".40 .05 h", frame: ".46 .055 h"}
+colors-light: {bg: ".955 .022 h", surface: ".99 .008 h", surface-2: ".93 .03 h", surface-3: ".885 .055 h", fg: ".22 .04 h", fg-2: ".42 .04 h", fg-3: ".45 .04 h", control: ".56 .06 h", primary: ".40 .13 h", primary-strong: ".34 .12 h", on-primary: ".985 .01 h", ok: ".38 .10 150", bad: ".42 .15 25", mark: ".90 .14 100", on-mark: ".22 .04 100", gold: ".84 .15 85", on-gold: ".22 .04 85", divider: ".86 .03 h", frame: ".76 .04 h"}
 type: {family: Schibsted Grotesk, xs: 14px, sm: 16px, base: 17px, lg: 22px}
 radius: {sm: 10px, md: 14px, lg: 18px}
 ---
@@ -17,6 +17,7 @@ Values live in `web/src/index.css` and `web/src/jobs.css`. Decision D-782.
   The picture is one of six patterns, hidden from screen readers. The name always stands beside it.
 - `ok` (one requirement confirmed met), `bad` (a confirmed blocker or a failure) and `mark` (the employer's words a check read) keep their own hue.
   Unknown is quiet ink, never amber.
+- `gold` is the gold tier and nothing else. The other tiers are words on a neutral ground, and a tier is never said by colour alone.
 - Follows the system's light or dark until the reader chooses in View. The choice is kept in this browser.
 - `__tests__/contrastTokens.test.tsx` recomputes, from `index.css`, both themes at all 360 hues: text 4.5:1 on all four surfaces, control edges and
   focus 3:1, frame 1.4:1 on page and panel, words on the main button and the highlighter 4.5:1.
@@ -33,7 +34,9 @@ Values live in `web/src/index.css` and `web/src/jobs.css`. Decision D-782.
   Below: skills, "Check first", the work in the employer's words, and the full job on request. "Up next" stands at the right.
 - Apply opens the form and records nothing. Then the actions become "I applied", "Open the form again" and "Not yet", and the answers to copy appear.
 - The session is said in one line above the job. "f" opens it as a sentence whose parts are choices. "See all" lists it, 50 jobs a page, with checkboxes.
-- Jobs found in the last 3 days come first, then best match. "Newest first" and the date filter read the posting date (D-782, D-796).
+- A job to apply to by hand has a tier, Gold, Silver, Bronze or Staffing, said with its reason above the company (D-826). The header counts the gold ones and
+  opens them. The filters choose tiers, and reasons inside a tier.
+- Gold comes first, then jobs found in the last 3 days, then best match. "Newest first" and the date filter read the posting date (D-782, D-796).
 - The More menu keeps apart: Senior roles, Set aside, Follow-ups due, Apply by hand, Auto-apply and Older jobs, then Filtered out, Needs you and Runs.
 - View turns parts of the screen on and off, and says where Apply opens the form. Jobs and Applied fill the window and scroll inside themselves.
   Applied is drawn the same way: lists across the top, one application, the list at the right.
