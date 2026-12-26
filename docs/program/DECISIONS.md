@@ -857,6 +857,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-825 | DECISIONS.md | A person's removal of a board is recorded, and only a person ends it (T524, limits D-414) |
 | D-826 | DECISIONS.md | Gold, silver, bronze and staffing say how soon to apply, and nothing else (T537, owner ruling of 2026-12-26) |
 | D-827 | DECISIONS.md | A daytime scan is scoped by employer with the tiers' own rule, and a gold job is told of once, from the page's own list (T539, extends D-670 and D-826, owner rulings of 2026-12-26) |
+| D-828 | DECISIONS.md | A tier goes by the employer's own ad, and a year of experience asked for is silver, not gold (T544, T545, extends D-826, owner rulings of 2026-12-26) |
 
 ---
 
@@ -39485,3 +39486,19 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 - **Owner:** three passes a day, also while an assistant session is open, and messages on this machine only.
 
 **Alternatives.** The event cursor of plain `notify` (refused: gold depends on the judge's answer, which comes after the event, and a job can become gold later). More providers in the D-670 pass (refused: all of Workday is thousands of boards). Every hour (refused by the owner: about 100,000 requests a day). A webhook to a phone (refused by the owner: another company would see the titles).
+
+## D-828 — A tier goes by the employer's own ad, and a year of experience asked for is silver, not gold (T544, T545, extends D-826, owner rulings of 2026-12-26)
+
+**Context.** Gold means "apply now", so one wrong gold job costs the trust in all of them. The 24 gold jobs of 2026-12-26 were read on the employers' own pages: 17 right, 4 wrong, 1 doubtful, 2 not readable. All four wrong ones were "Engineer I" titles whose ad asks for one year or more. LinkedIn ads of one employer carried a new-grad text while its own page asked for three years, a clearance or a US person.
+
+**Choice.**
+- **The employer's own ad outranks the aggregator's text.** A job from a lane is neither gold nor silver while the employer's own board holds an ad of the same title, the rules or the judge last read every copy there as `ineligible`, and none passes. One copy that passes, or that nobody has read, clears it: which of several openings a lane's job is, nothing says. The judge counts because it caught what no rule did (an ad that turns away applicants with a master's degree, two that offer no sponsorship).
+- **The title is compared as `title_words` does,** so "New Grad 2027: X" and "X - New College Grad 2027" are one. Over 30 days that added two jobs to the exact comparison, both rightly held.
+- **A copy's last reading counts, whatever rules it was made under,** because a closed ad is never read again.
+- **Wider new-grad wording belongs to the tiers alone.** `entry_statements` releases a job the judge held (T475) and stays as it is.
+- **A year of experience asked for is silver (owner),** with the reason `top_a_year`, listed right after gold. Gold keeps its meaning, "written for new graduates". A rung ("Engineer I") or a soft phrase gives way to such a line; "New Grad" in the title and "0 years" in the text do not. A year that internships or coursework may fill asks for nothing.
+- **Known technology firms just under 100 filings are top employers when the owner lists them (owner);** the bar stays for everybody else.
+
+**Measured** on the owner's list of 2026-12-26: gold 24 -> 21 (5 leave for the year they ask for, 2 come in), 40 jobs with the new reason, 5 held by the employer's own ad. The guard costs about 3 s of a page build of 75 s, both on a busy machine.
+
+**Alternatives.** The requisition number (T514 does that; most LinkedIn and Indeed links name none). Holding every job of an employer whose board we watch and that is not found there (refused: 61 of 138 such jobs had no copy, and those read were real). One-year jobs in gold (refused by the owner: it would double the tier).

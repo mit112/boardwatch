@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A job is not called gold or silver when the employer's own ad says otherwise (T544).** An aggregator's text can leave out what the employer asks for. If
+  the employer's own board holds an ad of the same title and every copy of it there was rejected, the job is bronze and says why. For an employer whose
+  jobs stand on another one's board, join the two names under `[boards]` in `job-tiers.toml`.
+- **More new-grad ads are recognised, and a job that asks for a year has a place of its own (T545).** The tiers now know "looking for new graduates", "entry
+  level position", "0 years of work experience" and titles such as "University Relations" or "Backend I". A top employer's job that asks for about a year
+  of experience is silver, also when its title says "Engineer I", and stands right after gold. A year that internships may fill does not count.
 - **A board you remove stays removed (T524).** `companies remove` left no trace of who turned the board off, so the next run that found a job on it through a
   search lane watched it again. The removal is now recorded, and only you can end it, with `companies add` or `companies import`. Following a moved board
   never lands on one you removed, and `companies unscanned` shows such a board with its date and does not propose it. Removals made before this version
