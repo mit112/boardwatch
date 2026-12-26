@@ -347,6 +347,30 @@ resolved, and the page names the file. Do not list a closed posting in `no_emplo
 and close the posting, or it will be offered as fillable. The file is read on every queue request, so edits apply on
 the next reload.
 
+## Job tiers
+
+For a profile that targets entry-level jobs, every job you apply to by hand has a tier on the Jobs page. A tier only sorts your day: it
+changes no verdict, no list and no run.
+
+| Tier | What is in it |
+|---|---|
+| **Gold** | A new-grad job in the ad's own words, at a top employer, cleared by the gate judge, and at most 14 days old. An ad with no date counts from the day it was found. |
+| **Silver** | A gold job that got older; a new-grad job at another company that has filed for computing visas (at any other company, if you need no sponsorship); a top employer's job that states no level, up to 30 days old. |
+| **Bronze** | Everything else, with the reason: no visa record, a level of 2 or higher in the title, not read by the judge yet, or a reading that speaks against it. |
+| **Staffing** | A staffing or consulting firm's job, whatever else it has. |
+
+A top employer has at least 100 computing visa filings in `sponsors.json`, or stands on your own list. So does a staffing firm its filings do not show.
+Both lists are optional, in `<config_dir>/job-tiers.toml`:
+
+```toml
+# The name as the job shows it. Case, punctuation and "Inc." do not matter.
+top_employers = ["Example Corporation"]
+staffing_firms = ["Example Staffing"]
+```
+
+A name on a list outranks the filings, and one name cannot be on both. A misspelled key or an unreadable file is reported on the page, and
+then neither list is used. The file is read on every queue request, so edits apply on the next reload.
+
 ## Settings menu
 
 `boardwatch settings` is a read-only view of every opt-in feature (the `[llm]` and

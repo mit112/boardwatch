@@ -58,11 +58,14 @@ TYPES = ROOT / "web" / "src" / "api" / "types.ts"
 CLIENT = ROOT / "web" / "src" / "api" / "client.ts"
 
 # Declared fields no answer here carries, each with its reason. An entry that IS sent fails the test.
-NEVER_SENT: dict[str, str] = {}
+NEVER_SENT: dict[str, str] = {
+    "QueueRow.job_tier": "the seed's profile targets no level; test_api_job_tier.py pins the field",
+}
 
 # Interfaces this seed puts no object behind, each with its reason. One that gets compared fails.
 UNPOPULATED = {
     "SponsorSeen": "no row carries a sponsor record in this seed",
+    "JobTier": "see QueueRow.job_tier in NEVER_SENT",
     "CheckCounts": "the seed changes the profile last, so no listed row keeps a current evaluation; "
     "test_api_sponsor_seen.py compares it with the detail",
     "WaitingRow": "no run stored a list of older jobs in this seed; test_web_server.py pins the row",

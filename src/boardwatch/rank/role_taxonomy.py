@@ -60,7 +60,7 @@ class RoleTaxonomy:
     digest: str
 
 
-def _words_pattern(words: tuple[str, ...]) -> re.Pattern[str]:
+def words_pattern(words: tuple[str, ...]) -> re.Pattern[str]:
     # Literal words, never regex: whitespace inside a phrase matches any run of whitespace.
     # `(?<!\w)…(?!\w)`, not `\b…\b`, as `rank/heuristic.py`'s exclude regex: `\b` needs a word
     # character beside it, so a word starting or ending in punctuation (`c++`, `.net`) never fired.
@@ -150,7 +150,7 @@ def parse_role_taxonomy(raw: object) -> RoleTaxonomy:
                 raise RoleTaxonomyError(
                     f"{ROLE_TAXONOMY_FILE}: role family {family_id!r} has no title_words"
                 )
-            families.append(RoleFamily(family_id, words, _words_pattern(words)))
+            families.append(RoleFamily(family_id, words, words_pattern(words)))
     exclude_words = _words(raw.get("exclude_words", []), "exclude_words")
     canonical = json.dumps(raw, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(
@@ -161,7 +161,7 @@ def parse_role_taxonomy(raw: object) -> RoleTaxonomy:
         bundled=bundled,
         families=tuple(families),
         exclude_words=exclude_words,
-        exclude=_words_pattern(exclude_words) if exclude_words else None,
+        exclude=words_pattern(exclude_words) if exclude_words else None,
         digest=digest,
     )
 

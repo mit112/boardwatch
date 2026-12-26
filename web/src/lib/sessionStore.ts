@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { keep, readKept } from "./kept";
-import { EMPTY, NO_MOVES, readSession, same, type Moves, type Pool, type Session } from "./session";
+import { EMPTY, GOLD, NO_MOVES, readSession, same, type Moves, type Pool, type Session } from "./session";
 
 /*
  * The session, the saved ones and the reader's own order, kept in this browser. A store and not page
@@ -75,10 +75,18 @@ export const setMoves = (moves: Moves): void => {
   set({ moved: { ...moves, in: snapshot().session } });
 };
 
+/** The session to come back to: the reader's own, never one of the lists the header opens. */
+const own = ({ session, before }: SessionState): Session | null => (session.pool === "jobs" && !same(session, GOLD) ? session : before);
+
 /** Open a list kept apart, whole: what was asked of the jobs to apply to is kept for the way back. */
 export function openPool(pool: Pool): void {
-  const { session, before, turn } = snapshot();
-  set({ session: { ...EMPTY, pool }, before: session.pool === "jobs" ? session : before, turn: turn + 1 });
+  const state = snapshot();
+  set({ session: { ...EMPTY, pool }, before: own(state), turn: state.turn + 1 });
+}
+/** The gold jobs, and the way back to what was asked for before. */
+export function openGold(): void {
+  const state = snapshot();
+  set({ session: GOLD, before: own(state), turn: state.turn + 1 });
 }
 export function backToJobs(): void {
   set({ session: snapshot().before ?? EMPTY, before: null });

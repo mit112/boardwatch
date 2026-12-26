@@ -69,10 +69,11 @@ def test_scope_covers_data_files_repo_wide() -> None:
     # repository-leads research CSV, 138 -> 139; the synthetic tenant pack,
     # 139 -> 140; T456 added the licence of the web viewer's font, in web/ and in the bundle,
     # 140 -> 142; T455 added the Ashby hosted page's three fixtures,
-    # 142 -> 145. The count is pinned so a data file cannot enter the wheel without
+    # 142 -> 145; T538 added the kinds of work a title names, 145 -> 146. The count is pinned so a data file cannot enter the wheel without
     # someone acknowledging it here; bumping this line IS that acknowledgement, and an
     # addition must be paired with a SHIPPED_DATA entry in allowlists.py.
     assert "src/boardwatch/rank/leveling.yaml" in scope
+    assert "src/boardwatch/rank/work_kinds.yaml" in scope
     assert "tests/fixtures/workday/list_censored_with_facets.json" in scope
     assert "tests/fixtures/workday/list_facet_catalog.json" in scope
     assert "tests/fixtures/workday/list_facet_catalog_underscored.json" in scope
@@ -90,7 +91,7 @@ def test_scope_covers_data_files_repo_wide() -> None:
     assert "tests/fixtures/apple/search_normal.json" in scope
     assert "docs/research/2026-11-24-job-search-repository-leads.csv" in scope
     assert "tests/unit/synthetic_tenants/tenants.json" in scope
-    assert len(scope) == 145
+    assert len(scope) == 146
 
 
 def test_every_bundle_example_file_is_pinned_and_synthetic() -> None:

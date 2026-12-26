@@ -4,6 +4,7 @@ import { ageWords, jobs as countOf, payWords, placeWords } from "../../lib/jobWo
 import type { Job } from "../../lib/session";
 import { Pager } from "../desk/Pager";
 import { Sleeve } from "./Sleeve";
+import { TierTag } from "./TierTag";
 
 const PAGE = 50;
 
@@ -116,7 +117,10 @@ export function AllJobs({ list, bar, allByHand, onOpen, onSkip, onByHand }: {
               <Sleeve company={job.row.company} />
               <span className="who">
                 <b>{job.row.title}</b>
-                <span>{job.row.company}</span>
+                <span>
+                  <TierTag held={job.row.job_tier} />
+                  {job.row.company}
+                </span>
               </span>
               <span className="c-place">{placeWords(job.row)}</span>
               <b className="c-pay">{payWords(job.row.pay) ?? ""}</b>
