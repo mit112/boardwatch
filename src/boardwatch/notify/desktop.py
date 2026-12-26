@@ -40,12 +40,12 @@ def _escape(body: str) -> str:
     return body.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def build_argv(platform: str, body: str) -> list[str] | None:
+def build_argv(platform: str, body: str, title: str = _TITLE) -> list[str] | None:
     if platform == "darwin":
-        escaped = _escape(body)
-        return ["osascript", "-e", f'display notification "{escaped}" with title "{_TITLE}"']
+        text = f'display notification "{_escape(body)}" with title "{_escape(title)}"'
+        return ["osascript", "-e", text]
     if platform.startswith("linux"):
-        return ["notify-send", _TITLE, body]
+        return ["notify-send", title, body]
     return None
 
 
@@ -57,7 +57,10 @@ class DesktopChannel:
         self._platform = platform or sys.platform
 
     def deliver(self, items: tuple[NotifyItem, ...]) -> DeliveryResult:
-        argv = build_argv(self._platform, _body(items))
+        return self.send(_body(items))
+
+    def send(self, body: str, title: str = _TITLE) -> DeliveryResult:
+        argv = build_argv(self._platform, body, title)
         if argv is None:
             return DeliveryResult(
                 self.name,

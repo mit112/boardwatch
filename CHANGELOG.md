@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Hear about a gold job the day it is posted (T539).** `boardwatch scan --top-employers` asks only the boards of the employers the gold tier counts as top,
+  on any provider, and `boardwatch notify --gold` sends one desktop message for each gold job it has not told you of before. Its first use sends none. See
+  `docs/unattended-run.md` for the daytime schedule.
 - **Gold, Silver, Bronze and Staffing (T537).** Every job you apply to by hand says how soon it is worth applying to, and why. Gold is a new-grad job at a top
   employer that the judge cleared and that is at most 14 days old; it comes first, and the header counts it. Staffing firms have a tier of their own. The
   filters choose tiers and the reasons inside one. Your own lists of top employers and staffing firms go in `job-tiers.toml`. Only for a target band of `entry`.

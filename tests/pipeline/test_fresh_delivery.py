@@ -106,6 +106,60 @@ def test_repeated_provider_scans_one_union_and_leaves_other_boards_alone(data: P
         )
 
 
+def _names(data: Path, **names: str) -> None:
+    with get_engine(data).begin() as conn:
+        for slug, name in names.items():
+            conn.execute(
+                update(tables.companies).where(tables.companies.c.slug == slug).values(name=name)
+            )
+
+
+def test_a_scan_of_the_top_employers_asks_their_boards_alone(data: Path, tmp_path: Path) -> None:
+    """T539. `acme` is on the user's list under a name spelled another way; `acme2` is on none, and
+    respx fails the test if its board is asked."""
+    lead = _ready(data)
+    _names(data, acme="Example Corporation, Inc.", acme2="Tiny Startup")
+    (tmp_path / "cfg" / "job-tiers.toml").write_text('top_employers = ["example corporation"]\n')
+    engine = get_engine(data)
+    with engine.begin() as conn:
+        conn.execute(update(tables.postings).values(consecutive_missing=1))
+    with respx.mock:
+        asked = respx.get(_GH.board_url("acme")).mock(
+            return_value=httpx.Response(200, json={"jobs": gh_jobs()[:1]})
+        )
+        result = cli.invoke(app, ["--data-dir", str(data), "scan", "--top-employers"])
+    assert result.exit_code == 0, result.output
+    assert asked.call_count == 1
+    with engine.connect() as conn:
+        row = conn.execute(select(tables.runs)).one()
+        assert (row.boards_attempted, row.incremental) == (1, True)
+        left_alone = conn.execute(
+            select(tables.postings.c.consecutive_missing).where(tables.postings.c.id == lead)
+        ).scalar_one()
+        assert left_alone == 1
+
+
+@pytest.mark.parametrize(
+    ("listed", "args", "code", "says"),
+    [
+        ('top_employers = ["Nobody"]', [], 1, "no watched board belongs to a top employer"),
+        ('top_employer = ["Acme"]', [], 2, "job-tiers.toml"),
+        ('top_employers = ["Acme"]', ["--provider", "greenhouse"], 2, "cannot be combined"),
+        ('top_employers = ["Acme"]', ["--company", "acme"], 2, "cannot be combined"),
+    ],
+    ids=["none", "misspelled-key", "with-provider", "with-company"],
+)
+def test_a_top_employer_scan_that_cannot_mean_what_it_says_asks_no_board(
+    data: Path, tmp_path: Path, listed: str, args: list[str], code: int, says: str
+) -> None:
+    _ready(data)
+    (tmp_path / "cfg" / "job-tiers.toml").write_text(listed + "\n")
+    with respx.mock:
+        result = cli.invoke(app, ["--data-dir", str(data), "scan", "--top-employers", *args])
+    assert result.exit_code == code, result.output
+    assert says in result.output.replace("\n", "")
+
+
 @pytest.mark.parametrize(
     "args",
     [
