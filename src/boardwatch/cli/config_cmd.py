@@ -338,6 +338,10 @@ _GATE_KEYS: dict[str, str] = {
         "ask a second, narrower question about a lead whose level the judge read as unclear; a "
         "quoted no is held as seniority_hold holds one; next run"
     ),
+    "unwanted_work": (
+        "kinds of work you do not want, one phrase each; the second read holds a lead whose "
+        "daily work is one of them, whatever its title says; next run"
+    ),
     "seniority_hold": (
         "hold a lead for review when the judge reads its BODY as above the target band; "
         "off = the reading is still recorded, just not acted on; next run"

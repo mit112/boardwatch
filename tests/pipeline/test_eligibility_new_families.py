@@ -774,3 +774,28 @@ class TestCatalogChangeReEvaluates:
             "work_auth", "experience_years", "clearance", "degree",
         ]
         assert loaded.source == "override"
+
+
+@pytest.mark.parametrize(
+    ("body", "verdict"),
+    [
+        ("Employment Type: Full-Time W-2\nC2C: Not allowed", "uncertain"),
+        ("C2C is not accepted.", "uncertain"),
+        ("Employment type: C2C", "ineligible"),
+        ("C2C, no W2", "ineligible"),
+        ("C2C\nNotice period: 2 weeks", "ineligible"),
+        ("Job types available include full-time W2 or contract 1099 positions.", "uncertain"),
+        ("This position is available for independent contractors", "uncertain"),
+        ("This position is for an independent contractor", "ineligible"),
+        ("Qualify once through an assessment and receive ongoing project matches.", "ineligible"),
+        ("This is a full-time, project-based role on site.", "uncertain"),
+    ],
+)
+def test_contractor_words_reject_only_where_the_job_is_a_contract(
+    tmp_path: Path, body: str, verdict: str
+) -> None:
+    """T530. "C2C: Not allowed" refuses contractors, and an ad that offers employment beside a
+    contract is no contract job."""
+    facts = Facts.model_validate({"employment_type_preference": "fte_only"})
+    policy = Policy(families={"contract_not_fte": "blocker"})
+    assert evaluate(body, facts, policy, load_rules(tmp_path)).verdict == verdict

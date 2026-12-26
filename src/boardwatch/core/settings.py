@@ -142,6 +142,11 @@ class GateTier(BaseModel):
     #: (`llm/second_read.py`). Asked only under the `entry` band, and it holds a lead only while
     #: `seniority_hold` is on. Off by default: about one more call for every three batches.
     second_read: bool = False
+    #: T531. Kinds of work the user does not want, one plain phrase each. With any declared, the
+    #: second read also asks whether the ad's daily work is one of them, and asks it of the leads
+    #: whose level read `yes` too. Read only while `second_read` is on. Empty by default: which
+    #: work is unwanted is the user's, so none is shipped.
+    unwanted_work: list[str] = Field(default_factory=list)
 
 
 class NotifyTier(BaseModel):

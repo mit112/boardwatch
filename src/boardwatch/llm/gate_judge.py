@@ -485,11 +485,12 @@ def _second_read(
 ) -> tuple[list[OracleVerdict], str | None]:
     """The batch's verdicts after the second read (T527), and a note when the call failed: then
     every verdict stands as it was."""
-    labels = second_read.to_ask(verdicts)
+    unwanted = settings.gate.unwanted_work
+    labels = second_read.to_ask(verdicts, unwanted)
     items = [item for item in batch if str(item["label"]) in labels]
     if not items:
         return verdicts, None
-    stdout, note = _ask(second_read.prompt(items), settings)
+    stdout, note = _ask(second_read.prompt(items, unwanted), settings)
     if stdout is None:
         return verdicts, note
     try:

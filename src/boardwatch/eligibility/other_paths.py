@@ -28,6 +28,11 @@ All structural, and all read only for a bar that would otherwise reject:
                    opened by an uppercase OR at a line start or after a semicolon.
   a later level    "... for the Software Engineer 2", where the posting also hires level 1.
   an entry line    the count stands on an entry-level college-graduate line.
+  study that counts  "2+ years of experience, including internships": the bar's own line counts
+                   internships or academic work, which no profile field holds.
+  a beginner's ad  "new graduates are encouraged to apply", "0-2 years of experience", anywhere in
+                   the posting. Both of these reach only a bar at most `BEGINNER_REACH` years
+                   above the profile: they do not turn "5+ years" into an entry-level job.
 
 Every answer is `unknown`, never `met`: a route's degree field and skill are not compared here.
 The words that name a degree, a level label and a combination are the catalog's (`route_degrees`,
@@ -592,6 +597,25 @@ def entry_line(text: str, span: tuple[int, int], label: re.Pattern[str]) -> str 
         return None
     end = text.find("\n", span[0])
     return " ".join(text[start : len(text) if end < 0 else end].split())
+
+
+#: How many years above the profile a bar may stand and still be met by study, or waived for a
+#: beginner (T530).
+BEGINNER_REACH = 2
+
+
+def study_counts(text: str, span: tuple[int, int], phrase: re.Pattern[str]) -> str | None:
+    """The bar at `span` and the words on its line that count internships or academic work towards
+    it, or None. `phrase` is matched AT the bar, so it can refuse a line that excludes them."""
+    end = text.find("\n", span[1])
+    found = phrase.match(text, span[0], len(text) if end < 0 else end)
+    return None if found is None else " ".join(found.group().split())
+
+
+def beginner_welcome(text: str, phrase: re.Pattern[str]) -> str | None:
+    """The words by which the posting itself invites people with no years, or None."""
+    found = phrase.search(text)
+    return None if found is None else " ".join(found.group().split())
 
 
 def _rung(name: str) -> int | None:

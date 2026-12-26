@@ -193,6 +193,7 @@ EXPECTED_SETTINGS_DEFAULTS: dict[str, object] = {
         "backlog_exploration_share": 0.15,
         "seniority_hold": False,
         "second_read": False,
+        "unwanted_work": [],
     },
     "GateTier.enabled": False,
     "GateTier.claude_config_dir": None,
@@ -208,6 +209,7 @@ EXPECTED_SETTINGS_DEFAULTS: dict[str, object] = {
     "GateTier.backlog_exploration_share": 0.15,
     "GateTier.seniority_hold": False,
     "GateTier.second_read": False,
+    "GateTier.unwanted_work": [],
 }
 
 SETTINGS_FIELD_CLASS: dict[str, str] = {
@@ -285,6 +287,7 @@ SETTINGS_FIELD_CLASS: dict[str, str] = {
     "GateTier.backlog_exploration_share": "operational",
     "GateTier.seniority_hold": "capability",
     "GateTier.second_read": "capability",
+    "GateTier.unwanted_work": "preference",
 }
 
 # Preference-bearing parameter defaults, which live outside the settings models.

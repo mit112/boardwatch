@@ -89,7 +89,7 @@ export const REASON_PLAIN: Record<ReviewReason, { next: string; detail: string }
   seniority_judged_above_band: {
     next: "Description reads senior",
     detail:
-      "The title looks entry-level, but the description reads as a more senior role. Read it before applying.",
+      "The title looks right, but the description reads as a more senior role, a specialty, or a kind of work you ruled out. Read it before applying.",
   },
   unevaluated: {
     next: "Not evaluated yet",

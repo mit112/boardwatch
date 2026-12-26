@@ -230,6 +230,10 @@ class FamilySpec:
     degree_replaced: re.Pattern[str] | None = None
     route_link: re.Pattern[str] | None = None
     ability_route: re.Pattern[str] | None = None
+    # T530. Words on a bar's line that count study towards it, and words anywhere in the posting
+    # that invite people with no years.
+    study_route: re.Pattern[str] | None = None
+    beginner_route: re.Pattern[str] | None = None
     # T483. A whole line that heads a list of wishes, a line that opens some other section, and the
     # words by which a bar states its own mandate. Declared together or not at all.
     preference_heading: re.Pattern[str] | None = None
@@ -480,6 +484,8 @@ def _parse_rules(text: str, source: str, origin: str) -> RulesCatalog:
             "degree_replaced": family.degree_replaced,
             "route_link": family.route_link,
             "ability_route": family.ability_route,
+            "study_route": family.study_route,
+            "beginner_route": family.beginner_route,
             "preference_heading": family.preference_heading,
             "preference_section_end": family.preference_section_end,
             "preference_mandate": family.preference_mandate,
@@ -770,6 +776,8 @@ def _family(
         degree_replaced=_one_regex(raw, "degree_replaced", where),
         route_link=_one_regex(raw, "route_link", where),
         ability_route=_one_regex(raw, "ability_route", where),
+        study_route=_one_regex(raw, "study_route", where),
+        beginner_route=_one_regex(raw, "beginner_route", where),
         preference_heading=_one_regex(raw, "preference_heading", where),
         preference_section_end=_one_regex(raw, "preference_section_end", where),
         preference_mandate=_one_regex(raw, "preference_mandate", where),

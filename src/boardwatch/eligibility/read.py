@@ -25,7 +25,7 @@ from boardwatch.eligibility.final_gate import (
     gate_engine_version,
     gate_facts_key,
 )
-from boardwatch.eligibility.oracle import is_allowed_reason
+from boardwatch.eligibility.oracle import UNWANTED_KIND, is_allowed_reason
 from boardwatch.rank.title_band import entry_tier_for
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.quarantine_queries import held_version_ids
@@ -403,6 +403,15 @@ def current_gate_seniority(
     the fail-open direction a body-seniority hold is owed, and the direction the keystone's
     abstain rule points in. `facts` is `None` when there is no profile, and nothing is found.
     """
+    levels = _gate_levels(conn, posting_version_ids, facts, model=model, target_band=target_band)
+    return {pid: value for pid, (value, _) in levels.items()}
+
+
+def _gate_levels(
+    conn: Connection, posting_version_ids: list[int], facts: Facts | None, *, model: str,
+    target_band: str,
+) -> dict[int, tuple[str, object]]:
+    """`current_gate_seniority`'s reading per posting, with the second read's ground beside it."""
     if facts is None or not posting_version_ids:
         return {}
     raw = eligibility_evaluations.c.raw_output_json
@@ -425,11 +434,15 @@ def current_gate_seniority(
             and_(~recorded, func.json_extract(raw, "$.facts_key") == gate_facts_key(facts)),
         ),
     ]
-    readings: dict[int, str] = {}
+    readings: dict[int, tuple[str, object]] = {}
     for posting_id, (_, raw_output) in _latest_gate_rows(conn, posting_version_ids, scope).items():
         gate = raw_output.get("gate_verdict") if isinstance(raw_output, dict) else None
-        value = gate.get("seniority_fit") if isinstance(gate, dict) else None
-        readings[posting_id] = str(value) if value in {"yes", "no", "unclear"} else "unclear"
+        gate = gate if isinstance(gate, dict) else {}
+        value = gate.get("seniority_fit")
+        readings[posting_id] = (
+            str(value) if value in {"yes", "no", "unclear"} else "unclear",
+            gate.get("second_read_ground"),
+        )
     return readings
 
 
@@ -444,11 +457,13 @@ def current_level_readings(
     cut, the run's lane split and the standing queue, so they cannot disagree about a released
     lead (D-332). `unclear` and not `yes`: the judge did not say the job fits, so nothing may
     count it as cleared. The stored reading is not touched, and the other holds still apply.
+
+    A `no` for the KIND of work is not about the level, so an ad that takes beginners does not
+    release it (T531): a junior penetration tester is still one.
     """
-    readings = current_gate_seniority(
-        conn, posting_version_ids, facts, model=model, target_band=target_band
-    )
-    above = {pid for pid, value in readings.items() if value == "no"}
+    levels = _gate_levels(conn, posting_version_ids, facts, model=model, target_band=target_band)
+    readings = {pid: value for pid, (value, _) in levels.items()}
+    above = {pid for pid, level in levels.items() if level[0] == "no" and level[1] != UNWANTED_KIND}
     entry_tier = entry_tier_for(config_dir, target_band) if above else None
     if entry_tier is None:
         return readings

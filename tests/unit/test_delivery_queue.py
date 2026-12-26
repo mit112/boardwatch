@@ -4684,6 +4684,7 @@ def _judge(
     evidence: str = JUDGE_EVIDENCE,
     seniority: str = "unclear",
     target_band: str = "any",
+    ground: str | None = None,
 ) -> None:
     """Persist one FINAL-GATE verdict against this lead's current version, as the daily stage
     writes it: the stored facts, the configured judge, the live identity."""
@@ -4702,6 +4703,7 @@ def _judge(
             verdict=OracleVerdict(
                 label=str(posting_id), decision=decision, reason=reason,
                 evidence=evidence, confidence="high", seniority_fit=seniority,
+                second_read_ground=ground,
             ),
             model=load_settings().gate.model, target_band=target_band,
         )
@@ -4821,9 +4823,16 @@ def test_an_entry_statement_in_the_ad_releases_the_judges_level_hold_in_every_re
 ) -> None:
     """T475. The judge read all three as above level. The ad that asks for "0 to 4 years" and the one
     titled "New Grad" go to the apply lane; the one that says neither stays held. The run's own
-    split agrees with the queue on each."""
+    split agrees with the queue on each.
+
+    T531. A `no` for the KIND of work is not about the level, so the same entry statement does not
+    release it; one for a specialty is, and is released."""
+    grounds = {"kind": "unwanted_kind", "specialty": "specialist"}
+    years = JUDGE_JD + "\n0 to 4 years of relevant engineering experience"
     bodies = {
-        "years": ("Software Engineer", JUDGE_JD + "\n0 to 4 years of relevant engineering experience"),
+        "years": ("Software Engineer", years),
+        "kind": ("Software Engineer", years + "."),
+        "specialty": ("Software Engineer", years + " or less"),
         "title": ("New Grad Software Engineer", JUDGE_JD),
         "silent": ("Software Engineer", JUDGE_JD + "\nYou will mentor early-career engineers."),
     }
@@ -4838,7 +4847,7 @@ def test_an_entry_statement_in_the_ad_releases_the_judges_level_hold_in_every_re
     config.write_text("[gate]\nseniority_hold = true\n", encoding="utf-8")
     for key, (posting_id, _job) in leads.items():
         _judge(engine, posting_id, decision="eligible", jd=bodies[key][1], seniority="no",
-               target_band="entry")
+               target_band="entry", ground=grounds.get(key))
 
     released = _Standing(
         band_bit=False, folder="", review_reason=None, detail_reason=None,
@@ -4849,7 +4858,10 @@ def test_an_entry_statement_in_the_ad_releases_the_judges_level_hold_in_every_re
         # True for the run and not the lead: the other two, of the same run, are in the apply lane.
         detail_reason="seniority_judged_above_band", in_review_ids=True, in_apply_lane=True,
     )
-    for key, expected in (("years", released), ("title", released), ("silent", held)):
+    for key, expected in (
+        ("years", released), ("title", released), ("silent", held),
+        ("kind", held), ("specialty", released),
+    ):
         assert _read_standing(engine, root, apps, *leads[key]) == expected, key
         assert _run_lane(engine, _row_of(engine, leads[key][0]))[0] == expected.folder, key
 
