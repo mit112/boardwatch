@@ -30,7 +30,9 @@ from boardwatch.eligibility.detect import Detection, detect, jd_locator, split_u
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.eligibility.hashing import InputIdentity, verify_identity
 from boardwatch.eligibility.other_paths import (
+    BEGINNER_REACH,
     ability_route,
+    beginner_welcome,
     combination,
     degree_alone,
     entry_line,
@@ -40,6 +42,7 @@ from boardwatch.eligibility.other_paths import (
     priced_credit,
     replaced_degree,
     second_route,
+    study_counts,
 )
 from boardwatch.eligibility.resolve import (
     MET,
@@ -222,8 +225,8 @@ def _other_path(
     route of the same alternative that it meets, a count that is itself a credit's worth, an
     accepted combination of education and experience its degree completes, a credit the posting
     prices, a degree these years stand in for, ability offered instead, or a higher rung of the
-    level ladder; for a required bar also an entry-level line, a preference list, a degree alone
-    or a later level."""
+    level ladder; for a required bar also an entry-level line, a preference list, a degree alone,
+    a later level, study that counts or an invitation to beginners."""
     degrees = {ranks[choice]: rx for choice, rx in family.route_degrees.items()}
     if degrees and facts.total_years_experience is not None:
         route = second_route(
@@ -312,6 +315,18 @@ def _other_path(
         line = entry_line(body_text, detection.span, family.entry_route)
         if line is not None:
             return f"the posting offers another route: {line}"
+    if (
+        facts.total_years_experience is not None
+        and facts.total_years_experience + BEGINNER_REACH >= need_in_years(detection)
+    ):
+        if family.study_route is not None:
+            counted = study_counts(body_text, detection.span, family.study_route)
+            if counted is not None:
+                return f"the posting counts study or internships: {counted}"
+        if family.beginner_route is not None:
+            invited = beginner_welcome(body_text, family.beginner_route)
+            if invited is not None:
+                return f"the posting invites beginners: {invited}"
     if family.preference_heading is not None:
         assert family.preference_section_end is not None  # the catalog declares them together
         assert family.preference_mandate is not None

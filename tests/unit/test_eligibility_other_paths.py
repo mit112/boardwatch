@@ -150,7 +150,7 @@ def _override(tmp_path: Path, key: str, value: object) -> Path:
 @pytest.mark.parametrize("key", ["route_degrees", "ladder_label", "combination_escape", "combination_years",
                                  "credit_before_count", "credit_worth_verb",
                                  "each_higher_degree", "degree_replaced", "route_link",
-                                 "ability_route"])
+                                 "ability_route", "study_route", "beginner_route"])
 def test_only_the_years_family_may_declare_the_keys(tmp_path: Path, key: str) -> None:
     """Another family's resolver does not declare `highest_degree`, so a changed degree would
     change its verdict under the same input identity."""
@@ -166,6 +166,8 @@ def test_only_the_years_family_may_declare_the_keys(tmp_path: Path, key: str) ->
         "degree_replaced": "in lieu of a degree",
         "route_link": "also accepts",
         "ability_route": "or exceptional ability",
+        "study_route": "internships count",
+        "beginner_route": "new graduates welcome",
     }[key]
     next(f for f in document["families"] if f["id"] == "clearance")[key] = value
     (tmp_path / "rules.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
@@ -495,3 +497,105 @@ def test_a_bar_with_a_label_or_a_mandate_of_its_own_is_no_wish(
         family.preference_mandate,
     )
     assert (found is not None) is read
+
+
+# T530. The live near-miss band hides nothing here: with a ceiling of 1 a bar of 2 years rejects a
+# profile of 1, unless the ad itself says otherwise. Sentences are from ads; what each must give is
+# read from the ad, not from the rule.
+_STRICT = Policy(
+    families={"experience_years": "blocker", "degree": "ignore"},
+    near_miss_years_ceilings={"experience_years": 1},
+)
+
+
+def _strict(tmp_path: Path, body: str, years: int = 1) -> str:
+    facts = Facts.model_validate({"total_years_experience": years, "highest_degree": "master"})
+    return evaluate(body, facts, _STRICT, load_rules(tmp_path)).verdict
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "2+ years of software engineering experience (full-time or substantive internships count)",
+        "2+ years of software engineering (includes internships)",
+        "2+ years of professional or internship software development experience.",
+        "2+ years of academic or work experience with Programming Language such as C, C++, Java",
+        "2+ years building production software, or equivalent depth from internships",
+        "2+ years of software development experience with C++ through coursework or industry roles",
+        "2+ years of software development experience. Relevant internship experience may count.",
+        "3+ years of software engineering experience, including internships",
+    ],
+)
+def test_a_bar_that_counts_study_does_not_reject(tmp_path: Path, body: str) -> None:
+    assert _strict(tmp_path, body) == "uncertain"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Two years of post-grad work experience as a software engineer, exclusive of internships.",
+        "3+ years of non-internship professional software development experience",
+        "2+ years of software development experience",
+        "2+ years of software development experience beyond internships or coursework",
+        "2+ years of software development experience\nMentor students through internships",
+        "2+ years of software development experience and a degree or foreign academic equivalent",
+        "5+ years of professional software development experience. Internships and co-ops count.",
+    ],
+    ids=["exclusive", "non-intern", "plain", "beyond", "other-line", "academic", "too-far"],
+)
+def test_a_bar_that_does_not_count_study_still_rejects(tmp_path: Path, body: str) -> None:
+    assert _strict(tmp_path, body) == "ineligible"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "New grads with exceptional background are encouraged to apply too.",
+        "Exceptional recent graduates considered.",
+        "We are open to professionals with a few years of experience and ambitious new graduates.",
+        "For new graduates: a solid educational background in Computer Science.",
+        "Early-career candidates are welcome.",
+        "0-2 years of software development or related technical experience.",
+    ],
+)
+def test_an_ad_that_invites_beginners_is_not_closed_by_its_years(
+    tmp_path: Path, words: str
+) -> None:
+    bar = "years of software development experience"
+    assert _strict(tmp_path, f"2+ {bar}\n{words}") == "uncertain"
+    # The invitation does not turn a bar far above the profile into an entry-level job.
+    assert _strict(tmp_path, f"5+ {bar}\n{words}") == "ineligible"
+    assert _strict(tmp_path, f"3+ {bar}\n{words}") == "uncertain"
+    assert _strict(tmp_path, f"3+ {bar}\n{words}", years=0) == "ineligible"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "This role is not suited for new graduates.",
+        "We are not considering new grads.",
+        "No new grads will be considered.",
+        "You will mentor new graduates.",
+        "Paid time off: 15 days (0-3 years), 20 days (3+ years).",
+    ],
+)
+def test_words_that_invite_nobody_leave_the_bar(tmp_path: Path, words: str) -> None:
+    body = f"2+ years of software development experience\n{words}"
+    assert _strict(tmp_path, body) == "ineligible"
+
+
+def test_both_answers_quote_the_ad(tmp_path: Path) -> None:
+    facts = Facts.model_validate({"total_years_experience": 1, "highest_degree": "master"})
+    for body, rationale in (
+        (
+            "2+ years of software engineering (includes internships)",
+            "the posting counts study or internships: "
+            "2+ years of software engineering (includes internships",
+        ),
+        (
+            "2+ years of software engineering experience\nEarly-career candidates are welcome.",
+            "the posting invites beginners: Early-career candidates are welcome",
+        ),
+    ):
+        rows = evaluate(body, facts, _STRICT, load_rules(tmp_path)).requirements
+        assert [(r.disposition, r.rationale) for r in rows] == [("unknown", rationale)]
