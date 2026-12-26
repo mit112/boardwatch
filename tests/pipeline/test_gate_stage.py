@@ -27,14 +27,16 @@ from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
+from boardwatch.delivery.queue import manual_queue_rows
 from boardwatch.pipeline.runner import run_pipeline
 from boardwatch.store import tables
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting
+from boardwatch.store.queue_state import mark_job_manual
 from tests.conftest import write_test_resume_template
 from tests.pipeline.test_pipeline_run import INIT_INPUT, _cli
 
@@ -1754,6 +1756,42 @@ def test_the_refresh_re_asks_a_standing_lead_judged_under_another_band(
     assert (summary.gate_refresh_candidates, summary.gate_refresh_sent) == (expected, expected)
     assert summary.gate_refresh_pending_after == 0
     assert _calls(fake_claude) == expected
+
+
+@_needs_an_executable_fake
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+def test_the_refresh_judges_a_lead_moved_to_apply_by_hand(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch, closed: bool,
+) -> None:
+    """T540: the owner moved a lead to apply-by-hand before a judge read it. It has left the
+    standing queue, so only the refresh can still ask; it does, once, and a closed one is left
+    alone."""
+    _ready(env)
+    [lead] = [_seed(env, slug="acme-by-hand")]
+    first = _depth_pipeline(env, tmp_path / "apps1", top_n=1)  # the gate is off: no reading
+    assert first.fatal is None, first.fatal
+    assert set(_standing_lanes(env)) == {lead}, "run 1 must deliver the lead"
+    engine = get_engine(env)
+    with engine.begin() as conn:
+        job_id = conn.execute(
+            select(tables.postings.c.job_id).where(tables.postings.c.id == lead)
+        ).scalar_one()
+        mark_job_manual(conn, job_id=job_id, at=utcnow())
+        if closed:
+            conn.execute(update(tables.postings).where(tables.postings.c.id == lead).values(status="closed"))
+    assert _standing_lanes(env) == {}, "the move must take it out of the standing queue"
+    _arm_gate(env, refresh_budget=13)
+    monkeypatch.setenv("GATE_FAKE_MODE", "ok")
+
+    summary = _depth_pipeline(env, tmp_path / "apps2", top_n=1)
+
+    expected = 0 if closed else 1
+    assert summary.fatal is None, summary.fatal
+    assert (summary.gate_refresh_candidates, summary.gate_refresh_sent) == (expected, expected)
+    assert _calls(fake_claude) == expected
+    with engine.connect() as conn:
+        read = {row.posting_id: row.judge_verdict for row in manual_queue_rows(conn)}
+    assert read == ({} if closed else {lead: "eligible"})
 
 
 def test_a_zero_budget_sends_nothing_and_the_demotion_stands(

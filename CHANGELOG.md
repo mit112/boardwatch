@@ -267,6 +267,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A job you moved to apply-by-hand is judged too (T540).** The nightly's refresh asked the judge about the standing queue only, so a job moved there before the
+  judge had read it never got a verdict, and the tiers called it bronze for good. The refresh now covers the by-hand list as well.
 - **Amazon's second address is read as the same job (T517).** amazon.jobs now sends every job page to `atoz.amazon`, and a link stored in that form named no
   job number, so one Amazon job could stand on the Apply list twice or three times. Both forms now give the same number.
 - **A hiring.cafe job keeps its employer when the employer's Ashby name holds a space (T516).** Some hits state the name encoded already, it was encoded

@@ -133,7 +133,7 @@ success.
 | `gate.call_timeout_s` | int, ≥ 1 | 300 | Seconds per call | next run |
 | `gate.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | unset | The call's `--effort`; unset passes no flag, so the CLI default applies | next run |
 | `gate.depth` | int, ≥ 0 | 0 | Leads judged, counted against `--top` delivered; 0 = only the shortlist | next run |
-| `gate.refresh_budget` | int, ≥ 0 | 0 (off) | Standing-queue leads re-judged per run when their reading is stale | next run |
+| `gate.refresh_budget` | int, ≥ 0 | 0 (off) | Standing-queue and apply-by-hand leads re-judged per run when their reading is missing or stale | next run |
 | `gate.backlog_budget` | int, ≥ 0 | 0 (off) | Unjudged in-field postings below the judged slate sent to the judge per run | next run |
 | `gate.value_model_min_readings` | int, ≥ 1 | 1000 | Readings the judge must already hold under its current identity before the value model trains on them; below it there is no model, and the backlog keeps its existing order | next run |
 | `gate.backlog_value_order` | bool | `false` | Send the backlog by the value model's P(good): postings a judge ever read eligible first, then a random exploration share, then the rest by P(good); off, newest first | next run |
