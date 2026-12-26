@@ -909,8 +909,15 @@ _SAYS_CLOSED = re.compile(
          |not\s+(?:currently\s+)?(?:available|open|accepting(?:\s+applications)?))
        |(?:we\s+are\s+|we.re\s+)?no\s+longer\s+accepting\s+applications){_BY_NOW}\b
       (?={_ENDS})
+    | (?:thank\s+you\s+for\s+your\s+interest[.!]\s+)?we\s+are\s+currently\s+not\s+accepting
+      \s+any\s+further\s+applicants\s+for\s+this\s+role(?={_ENDS})
     )"""
 )
+# UKG (`*.ultipro.com`, `*.ukg.net`) writes its closed sentence with a script, so the page's text
+# never says it. Measured 2026-12-25 on 13 leads: the 3 closed ones carried this element and no job
+# data, the 10 open ones the job data and not this element.
+_UKG_CLOSED = b'data-i18n="Opportunity.OpportunityError.OpportunityUnavailableMessage"'
+_UKG_OPEN = b"CandidateOpportunityDetail({"
 _NOT_FOUND_PATH = re.compile(
     r"(?i)(?:^|[/_-])(?:job|page|posting|position)?[-_]?not[-_]?(?:found|available)(?:$|[/._-])"
     r"|/404(?:$|[/.])"
@@ -978,6 +985,8 @@ def verdict_for_job_page(
             return dead("page_not_found_url", f"sent to {final_url}")
         if _sent_up(asked_url, final_url):
             return dead("page_sent_to_list", f"sent to {final_url}")
+    if _UKG_CLOSED in body and _UKG_OPEN not in body:
+        return dead("page_says_closed", "UKG page without its opportunity")
     if _PHENOM not in body:
         said = _SAYS_CLOSED.search(html_to_text(body.decode("utf-8", "replace")))
         if said is not None:

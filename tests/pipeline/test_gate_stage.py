@@ -27,7 +27,7 @@ from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import load_settings
@@ -66,6 +66,12 @@ prompt = sys.stdin.read()
 match = re.search(r"ITEMS:\\n(.*)$", prompt, re.S)
 items = json.loads(match.group(1)) if match else []
 labels = [item["label"] for item in items]
+
+if "SECOND reader" in prompt:
+    quote = os.environ.get("GATE_FAKE_SECOND_QUOTE", "")
+    answers = [{"label": l, "fit": "no", "ground": "specialist", "quote": quote} for l in labels]
+    print(json.dumps({"is_error": False, "result": json.dumps(answers)}))
+    sys.exit(0)
 
 if mode == "garbage":
     print("not json at all {{{")
@@ -217,12 +223,14 @@ def _arm_gate(
     refresh_budget: int = 0,
     effort: str | None = None,
     backlog_budget: int = 0,
+    second_read: bool = False,
 ) -> None:
     config_dir = load_settings(data_dir=data_dir).config_dir
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "config.toml").write_text(
         f"[gate]\nenabled = true\nmodel = \"{model}\"\nbatch_size = {batch_size}\n"
         f"call_timeout_s = 30\nseniority_hold = {str(seniority_hold).lower()}\n"
+        f"second_read = {str(second_read).lower()}\n"
         f"refresh_budget = {refresh_budget}\nbacklog_budget = {backlog_budget}\n"
         + ("" if effort is None else f"effort = \"{effort}\"\n"),
         encoding="utf-8",
@@ -2560,3 +2568,38 @@ def test_gate_refresh_progress_advances_after_committed_batch(
     )
     assert result.sent == 2
     assert observed == [(0, 0), (1, 1), (2, 2), (2, 2)]
+
+
+@pytest.mark.parametrize(("second_read", "band", "held"), [
+    (True, "entry", True), (False, "entry", False), (True, "mid", False),
+])
+@_needs_an_executable_fake
+def test_a_second_read_that_refuses_holds_the_lead_before_its_resume_is_built(
+    env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch,
+    second_read: bool, band: str, held: bool,
+) -> None:
+    """T527. The judge reads the level as `unclear`, which holds nothing; the second read quotes
+    the ad and the lead goes to review with no résumé. Off, or under a band the question is not
+    written for, the lead is delivered as before."""
+    _ready(env)
+    posting_id = _seed(env)
+    with get_engine(env).begin() as conn:
+        conn.execute(tables.profile.update().values(target_seniority_band=band))
+    _arm_gate(env, seniority_hold=True, second_read=second_read)
+    monkeypatch.setenv("GATE_FAKE_SENIORITY", "unclear")
+    monkeypatch.setenv("GATE_FAKE_SECOND_QUOTE", EVIDENCE)
+
+    summary = _pipeline(env, tmp_path / "apps")
+
+    assert summary.fatal is None, summary.fatal
+    lead = next(lead for lead in summary.tailored if lead.posting_id == posting_id)
+    assert lead.pending_tailor is held
+    assert len(fake_claude.read_text(encoding="utf-8").splitlines()) == (2 if held else 1)
+    with get_engine(env).connect() as conn:
+        raw = conn.execute(
+            select(tables.eligibility_evaluations.c.raw_output_json)
+            .where(tables.eligibility_evaluations.c.engine_kind == "llm")
+        ).scalar_one()
+    verdict = raw["gate_verdict"]
+    assert verdict["seniority_fit"] == ("no" if held else "unclear")
+    assert verdict["second_read_quote"] == (EVIDENCE if held else None)

@@ -291,6 +291,7 @@ def current_readings(engine: Engine, settings: Settings) -> tuple[list[Reading],
                 postings.c.id, posting_versions.c.id, postings.c.title, companies.c.name,
                 companies.c.provider, companies.c.slug,
                 func.json_extract(e.c.raw_output_json, "$.gate_verdict.seniority_fit"),
+                func.json_extract(e.c.raw_output_json, "$.gate_verdict.second_read_ground"),
             )
             .join(eligibility_inputs, e.c.input_id == eligibility_inputs.c.id)
             .join(
@@ -306,10 +307,12 @@ def current_readings(engine: Engine, settings: Settings) -> tuple[list[Reading],
         current = current_posting_version_ids(conn, sorted({int(r[0]) for r in rows}))
         seen: set[int] = set()
         readings: list[Reading] = []
-        for posting_id, version_id, title, name, provider, slug, fit in rows:
+        for posting_id, version_id, title, name, provider, slug, fit, ground in rows:
             if posting_id in seen or current.get(int(posting_id)) != version_id:
                 continue
             seen.add(posting_id)
+            if ground not in (None, "seniority"):
+                fit = "unclear"  # refused as a specialist's job, which says nothing of its level
             if fit is not None:
                 readings.append(Reading(provider, slug, name or "", title or "", str(fit)))
     return readings, band

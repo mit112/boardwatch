@@ -137,6 +137,11 @@ class GateTier(BaseModel):
     #: `seniority_judged_above_band` stays an empty bucket and the reading is still recorded, so
     #: the trade can be re-measured without re-judging anything.
     seniority_hold: bool = False
+    #: T527. Ask a second, narrower question about each lead whose `seniority_fit` came back
+    #: `unclear`, in the run that judges it; a `no` that quotes the ad makes the reading `no`
+    #: (`llm/second_read.py`). Asked only under the `entry` band, and it holds a lead only while
+    #: `seniority_hold` is on. Off by default: about one more call for every three batches.
+    second_read: bool = False
 
 
 class NotifyTier(BaseModel):

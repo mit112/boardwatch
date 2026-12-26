@@ -41,6 +41,12 @@ class _HasPostingId(Protocol):
     def posting_id(self) -> int: ...
 
 
+#: Under this many characters a body is a title, a place and a line of card text, not an ad.
+#: Measured 2026-12-25 on 820 apply-list leads: 16 were shorter, one of them (119 characters) a
+#: job for the university's own students, which only the full ad says.
+STUB_BODY_CHARS = 500
+
+
 def build_gate_request(
     ranked_visible: Sequence[_HasPostingId],
     versions: dict[int, CurrentVersion],
@@ -86,6 +92,9 @@ def build_gate_request(
         # This function is pure and cannot record the refusal; `apply_gate_verdicts` and the
         # preflight sweep both do, so the bucket is never short.
         and is_employer_body(versions[posting.posting_id].body_text)
+        # Nor a stub (T528): 119 characters of title and city read `eligible`, because nothing in
+        # them refuses anybody. Unjudged, the lead waits in review for the ad's own text.
+        and len(versions[posting.posting_id].body_text.strip()) >= STUB_BODY_CHARS
     ]
     return build_label_request(rows, catalog, request_id=request_id, target_band=target_band)
 
