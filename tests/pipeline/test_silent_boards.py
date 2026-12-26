@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+import sys
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import httpx
@@ -27,7 +28,26 @@ _URL = build_providers()["greenhouse"].board_url
 
 
 @pytest.fixture()
-def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Engine, Settings]:
+def _starts_at_noon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The clock runs on from noon UTC, so no test sees the date change under it (T536)."""
+    now = utcnow()
+    shift = datetime.combine(now.date(), time(12)) - now
+    real = utcnow
+
+    def from_noon() -> datetime:
+        return real() + shift
+
+    for name, module in list(sys.modules.items()):
+        # Not `core.clock` itself: a module first imported during the test would keep the shift.
+        if name == __name__ or (name.startswith("boardwatch.") and name != "boardwatch.core.clock"):
+            if getattr(module, "utcnow", None) is real:
+                monkeypatch.setattr(module, "utcnow", from_noon)
+
+
+@pytest.fixture()
+def setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, _starts_at_noon: None,
+) -> tuple[Engine, Settings]:
     monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
     settings = load_settings(data_dir=tmp_path / "data").model_copy(update={"retry_attempts": 1})
     engine = get_engine(settings.data_dir)
