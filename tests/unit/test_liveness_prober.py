@@ -2449,6 +2449,10 @@ def test_the_shortlist_asks_indeed_at_most_twice() -> None:
 
 
 _UKG_MESSAGE = '<h3 data-i18n="Opportunity.OpportunityError.OpportunityUnavailableMessage"></h3>'
+_UKG_FLAG = (
+    '<script>new US.Opportunity.CandidateOpportunityDetail({{"Id":1,"OpportunityIsClosed":{}}});'
+    "</script>"
+)
 _UKG_DATA = "<script>new US.Opportunity.CandidateOpportunityDetail({\"Id\": 1});</script>"
 
 
@@ -2456,7 +2460,9 @@ _UKG_DATA = "<script>new US.Opportunity.CandidateOpportunityDetail({\"Id\": 1});
     (_UKG_MESSAGE, ("dead", "page_says_closed")),
     (_UKG_DATA, ("alive", "refetch_ok")),
     (_UKG_MESSAGE + _UKG_DATA, ("alive", "refetch_ok")),
-], ids=["closed", "open", "both"])
+    (_UKG_FLAG.format("true"), ("dead", "page_says_closed")),
+    (_UKG_FLAG.format("false"), ("alive", "refetch_ok")),
+], ids=["closed", "open", "both", "flag-closed", "flag-open"])
 @respx.mock
 def test_a_ukg_page_is_closed_when_it_carries_the_message_and_no_job(
     tmp_path: Path, html: str, expected: tuple[str, str]

@@ -921,6 +921,9 @@ _SAYS_CLOSED = re.compile(
 # data, the 10 open ones the job data and not this element.
 _UKG_CLOSED = b'data-i18n="Opportunity.OpportunityError.OpportunityUnavailableMessage"'
 _UKG_OPEN = b"CandidateOpportunityDetail({"
+# A job closed by its employer keeps its data, with this flag (T554). Measured 2026-12-26 on 12
+# leads: `true` on the 4 whose page says "Closed" and a date, `false` on the 8 open ones.
+_UKG_CLOSED_FLAG = re.compile(rb'"OpportunityIsClosed"\s*:\s*true\b')
 # Google's jobs site (T553), measured 2026-12-26: 10 closed jobs and one made-up id carried this
 # heading, 7 open jobs did not.
 _GOOGLE_CLOSED = b">Job not found.</h2>"
@@ -1030,6 +1033,8 @@ def verdict_for_job_page(
             return dead("page_sent_to_list", f"sent to {final_url}")
     if _UKG_CLOSED in body and _UKG_OPEN not in body:
         return dead("page_says_closed", "UKG page without its opportunity")
+    if _UKG_CLOSED_FLAG.search(body):
+        return dead("page_says_closed", "UKG page marks its opportunity closed")
     if _GOOGLE_CLOSED in body and _bare(urlsplit(final_url or asked_url).hostname) == "google.com":
         return dead("page_says_closed", "Job not found")
     if _PHENOM not in body:
