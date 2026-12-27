@@ -860,6 +860,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-828 | DECISIONS.md | A tier goes by the employer's own ad, and a year of experience asked for is silver, not gold (T544, T545, extends D-826, owner rulings of 2026-12-26) |
 | D-829 | DECISIONS.md | The LinkedIn lane gives out its openings best ad first, and an ad that is held or turned down goes last (T546, extends D-417) |
 | D-830 | DECISIONS.md | A refused LinkedIn ad is asked for once more, out of the same openings, and Indeed's cap follows the same order (T552, T551, extends D-829) |
+| D-831 | DECISIONS.md | In a group of copies nobody was given, the newest copy stands; a copy the user was given always does (T549, limits D-086) |
 
 ---
 
@@ -39539,3 +39540,20 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Known cost.** A night with many refusals opens fewer different ads, and the ones it leaves out are the last in line.
 
 **Alternatives.** A pause before the second try (nothing to wait out, by the measurement). Raising the attempts within one opening (they are seconds apart and spend the same allowance on ads of any worth). Letting top employers past Indeed's cap (not needed: 1.8 a night were refused, out of 50 places).
+
+## D-831 — In a group of copies nobody was given, the newest copy stands; a copy the user was given always does (T549, limits D-086)
+
+**Context.** D-086 elects the survivor of a group of copies by host class, then the earliest `first_seen_at`, so that a survivor never changes. Supply is what limits a night now (103 of 150 places filled on 2026-12-26), and T549 found fresh software ads hidden behind an older copy that was never delivered.
+
+**Measured 2026-12-26,** over 14 days: 45 fresh ads in the field, none refused, each behind a copy found before 2026-12-12 that nobody was given. **All 45 old copies came through a search lane** (LinkedIn, Indeed, job-apps) and were last seen between September 27 and December 11. Such a copy never closes (D-314), and it ranks low because it is old, so neither copy was shown. The judge had cleared the text of 11 of them at the right level (Humana, T-Mobile, ByteDance), and 17 were never asked, two entry-level titles among them. That is about one good job a day.
+
+**Choice.** The election asks first whether the user was given a copy.
+- **A given copy stands for its group, however old.** Given means that its job was delivered, applied to, skipped, reported or held. Electing another would hand out the same job twice. Among given copies the key of D-086 holds.
+- **Without one, the newest copy of the best host class stands,** and the lowest id among copies found in one pass.
+- The rule needs to know what was given, so the ranker and `identities regroup` pass it. The funnel only counts, and the count is the same whichever copy stands.
+
+**Checked on the live store:** 63,202 open postings share a key, in 23,293 groups; as many are hidden as before (39,909); 165 groups have a given copy, and in none does another copy stand. With every posting taken as given, the choice is D-086's in every group.
+
+**Known cost.** A text the judge refused under the old copy is asked about once more under the new one (2 of the 45). A posting's canonical job can move when a newer copy arrives, as long as nobody was given the job.
+
+**Alternatives.** Treating a lane's copy as closed when it was not seen for some weeks (it would also take standing leads off the list, and D-314 says absence proves nothing there). Ranking the old copy by the date of the new one (the link delivered would be the old one, and most of those are gone).
