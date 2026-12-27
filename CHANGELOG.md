@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **An ad LinkedIn refuses to open is asked for once more (T552).** LinkedIn turns down some of the ads a night, and a refused ad was lost, because the search
+  lists only the last day. The best of them now get a second try after the last ad, out of the same number of openings, and so does a refused entry-level
+  search. The run report says how many were asked again and how many that brought.
+- **Indeed's cap on new companies goes to the best ads first (T551),** in the order the LinkedIn search has: a top employer's entry-level ad, a top
+  employer's, other entry-level ads, the rest, and last a title your own filter turns down.
+- **A list of boards to add no longer offers one you removed (T543).** `companies discover-destinations` and the nightly's `grnh-board-candidates.yaml` leave
+  it out and say how many they left out. Importing such a list ends a removal, so an offer could undo it without a word.
 - **The LinkedIn search opens the ads worth opening first (T546).** It finds far more ads a night than it may open, and it opened them in the order they came:
   two of three openings went to ads already in the store and to titles your own filter turns down. Now a top employer's entry-level ad is opened first, then
   a top employer's, then other entry-level ads, then the rest, and a held or turned-down ad last. Entry-level searches run first. The number of requests
