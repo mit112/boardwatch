@@ -85,7 +85,15 @@ from selectolax.parser import HTMLParser, Node
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.models import RawPosting
 from boardwatch.core.politeness import Fetcher, FetchFailure
-from boardwatch.lanes.base import CompanyAdmission, LaneCompanySnapshot, LaneResult, lane_snapshot
+from boardwatch.lanes.base import (
+    CompanyAdmission,
+    LaneCompanySnapshot,
+    LanePreference,
+    LaneResult,
+    PostingSlugReader,
+    lane_snapshot,
+    no_stored_postings,
+)
 from boardwatch.lanes.outcomes import AcquisitionOutcome, AcquisitionTally
 from boardwatch.lanes.quality import assess_body
 
@@ -326,6 +334,8 @@ class LinkedInLane:
         search_nets: Sequence[tuple[str, str]] = (),
         hub_distance_miles: int = DEFAULT_HUB_DISTANCE_MILES,
         search_companies: Sequence[str] = (),
+        preference: LanePreference = LanePreference(),  # noqa: B008 - frozen
+        stored_posting_slugs: PostingSlugReader = no_stored_postings,
     ) -> None:
         self._posting_budget = posting_budget
         # Injected rather than read here: the facets are derived from the user's profile row, which
@@ -349,52 +359,92 @@ class LinkedInLane:
         # so the signal survives on the searches that can legitimately carry it.
         self._search_companies = tuple(search_companies)
         self._hub_distance_miles = hub_distance_miles
+        self._preference = preference
+        self._stored_posting_slugs = stored_posting_slugs
 
     def collect(self, fetcher: Fetcher, admits: CompanyAdmission) -> LaneResult:
         """One search GET per configured facet or hub net, then one body GET per posting at an
         admitted company.
 
-        `admits` is asked once per distinct `(linkedin, slug)`, in first-seen order, BEFORE any body
-        is fetched -- the protocol's contract, and the only ordering under which the per-run company
-        cap saves requests instead of discarding paid-for ones.
+        `admits` is asked once per distinct `(linkedin, slug)`, BEFORE any body is fetched -- the
+        protocol's contract, and the only ordering under which the per-run company cap saves
+        requests instead of discarding paid-for ones.
+
+        Both scarce things, the cap's places and the body GETs, are given out best ad first
+        (`_places`), and in first-seen order where the preference sees no difference. The company
+        with the best ad is asked about first, and the bodies are then fetched across companies.
         """
         entries, search_pages = self._search(fetcher)
 
         tally = AcquisitionTally()
         by_company = _group_by_company(entries, tally)
-        snapshots: list[LaneCompanySnapshot] = []
-        remaining = self._posting_budget
-        for slug, company in by_company.items():
-            if not admits(LANE_PROVIDER, slug):
-                # Nothing tallied for a refused company: no request was attempted, and an outcome
-                # here would inflate `attempted` with non-attempts. Refusals are reported by name
-                # through `admission.CompanyBudget.refused`.
-                continue
-            postings: list[RawPosting] = []
-            for card in company.cards:
-                if remaining <= 0:
-                    # Seen, not requested. `not_attemptable` is the closed catalog's only member
-                    # meaning that; a silent drop is what the catalog exists to prevent.
-                    tally.record("not_attemptable")
-                    continue
-                remaining -= 1
-                posting = self._fetch_posting(fetcher, card, tally)
-                if posting is not None:
-                    postings.append(posting)
-            if postings:
-                # A company whose every body was refused yields no snapshot: an empty one would
-                # still write a `board_scans` row and oblige a company row for zero postings.
-                snapshots.append(
-                    LaneCompanySnapshot(
-                        provider=LANE_PROVIDER,
-                        slug=slug,
-                        name=company.cards[0].company_name or slug,
-                        # The search page this company was actually found on. Citing the unfaceted
-                        # URL would name a page a faceted run never requested.
-                        snapshot=lane_snapshot(postings, company.url),
-                    )
+        place = self._places(by_company)
+        admitted: set[str] = set()
+        for slug, company in sorted(
+            by_company.items(), key=lambda item: min(place[card] for card in item[1].cards)
+        ):
+            # A top employer is asked for under the lane's second bound (`"linkedin.tier1"`), so
+            # that it can be let in without using up a place of the cap.
+            top = self._preference.top_employer(company.cards[0].company_name)
+            if admits(LANE_PROVIDER, slug, tier1=True) if top else admits(LANE_PROVIDER, slug):
+                admitted.add(slug)
+            # Nothing tallied for a refused company: no request was attempted, and an outcome
+            # here would inflate `attempted` with non-attempts. Refusals are reported by name
+            # through `admission.CompanyBudget.refused`.
+        queue = sorted(
+            (card for slug in by_company if slug in admitted for card in by_company[slug].cards),
+            key=place.__getitem__,
+        )
+        for _ in queue[self._posting_budget :]:
+            # Seen, not requested. `not_attemptable` is the closed catalog's only member meaning
+            # that; a silent drop is what the catalog exists to prevent.
+            tally.record("not_attemptable")
+        fetched: dict[str, list[RawPosting]] = {}
+        for card in queue[: self._posting_budget]:
+            posting = self._fetch_posting(fetcher, card, tally)
+            if posting is not None:
+                fetched.setdefault(card.company_slug, []).append(posting)
+        # A company whose every body was refused is not in `fetched` and yields no snapshot: an
+        # empty one would still write a `board_scans` row and oblige a company row for zero
+        # postings.
+        snapshots = tuple(
+            LaneCompanySnapshot(
+                provider=LANE_PROVIDER,
+                slug=slug,
+                name=by_company[slug].cards[0].company_name or slug,
+                # The search page this company was actually found on. Citing the unfaceted URL
+                # would name a page a faceted run never requested.
+                snapshot=lane_snapshot(postings, by_company[slug].url),
+            )
+            for slug, postings in fetched.items()
+        )
+        return LaneResult(snapshots=snapshots, tally=tally, search_pages=search_pages)
+
+    def _places(
+        self, by_company: dict[str, _CompanyCards]
+    ) -> dict[SearchCard, tuple[bool, bool, bool]]:
+        """Where each card stands in line; the lowest is opened first.
+
+        Last, whoever the employer is: an ad the store already holds, and one the ranker turns
+        down by its title or place. Before T546 they took two of every three openings (27 nights
+        of December 2026: 87 held and 74 turned down of 235 a night). Then the top employers, and
+        within each group the titles that say entry level.
+        """
+        cards = [card for company in by_company.values() for card in company.cards]
+        held = self._stored_posting_slugs(LANE_PROVIDER, [card.job_id for card in cards])
+        prefer = self._preference
+        return {
+            card: (
+                card.job_id in held
+                or prefer.turned_down(
+                    card.title, [card.location] if card.location else [], "unknown"
                 )
-        return LaneResult(snapshots=tuple(snapshots), tally=tally, search_pages=search_pages)
+                is not None,
+                not prefer.top_employer(card.company_name),
+                not prefer.entry_title(card.title),
+            )
+            for card in cards
+        }
 
     def _search(self, fetcher: Fetcher) -> tuple[list[_SearchEntry], tuple[tuple[str, int], ...]]:
         """Every configured search page, its card nodes paired with the URL they came from.
@@ -410,9 +460,9 @@ class LinkedInLane:
         of results, and a search that filled every page is truncated. Those are different facts
         about the same posting count, and only the first is benign.
         """
-        # (url, may_be_empty). Company cells sit BETWEEN the facets and the nets, which is the
-        # position the cap sizing was measured at: `_group_by_company` admits in first-seen order
-        # over the interleave, so a cell's own employer is offered ahead of every hub net.
+        # (term, url, may_be_empty). Company cells sit BETWEEN the facets and the nets, which is
+        # the position the cap sizing was measured at: a cell's own employer is first seen ahead
+        # of every hub net.
         # **BOTH keyword groups are guarded on non-empty, and that is not defensive noise.**
         # `search_urls(())` returns the UNFACETED search -- the general labour market, the one
         # page this lane exists never to fetch. An unguarded call therefore ADDS that request to
@@ -420,19 +470,24 @@ class LinkedInLane:
         # operator arms them. The unfaceted page is reachable only through the explicit fallback
         # branch below, which is the only place it is the intended answer.
         def _keyword_urls(terms: tuple[str, ...], *, may_be_empty: bool) -> tuple[
-            tuple[str, bool], ...
+            tuple[str, str, bool], ...
         ]:
-            return tuple((url, may_be_empty) for url in search_urls(terms)) if terms else ()
+            if not terms:
+                return ()
+            return tuple(
+                (term, url, may_be_empty)
+                for term, url in zip(terms, search_urls(terms), strict=True)
+            )
 
-        urls_with_tolerance: tuple[tuple[str, bool], ...] = (
+        searches: tuple[tuple[str, str, bool], ...] = (
             _keyword_urls(self._search_facets, may_be_empty=False)
             + _keyword_urls(self._search_companies, may_be_empty=True)
             + tuple(
-                (search_net_url(term, hub, self._hub_distance_miles), False)
+                (term, search_net_url(term, hub, self._hub_distance_miles), False)
                 for term, hub in self._search_nets
             )
         )
-        if not urls_with_tolerance:
+        if not searches:
             # The unfaceted fallback keeps the single-search contract it shipped with: a transport
             # or structural failure on its FIRST page propagates, because with one facet there are
             # no other results for it to cost, and `card_nodes`' own message is the most specific
@@ -448,7 +503,11 @@ class LinkedInLane:
         per_search: list[list[_SearchEntry]] = []
         page_counts: list[tuple[str, int]] = []
         failed = 0
-        for url, may_be_empty in urls_with_tolerance:
+        # Entry-level searches first (T546): of December 2026's searches the host refused 16% of a
+        # night's first nine and 26% of the later ones. Stable, so nothing else moves.
+        for _term, url, may_be_empty in sorted(
+            searches, key=lambda search: not self._preference.entry_title(search[0])
+        ):
             try:
                 entries, pages = self._facet_pages(fetcher, url, may_be_empty=may_be_empty)
             except (FetchFailure, SearchPageError):

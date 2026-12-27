@@ -70,7 +70,7 @@ enabling one: the lanes are held to a different standard than the ATS boards.
 | `lane_search_hubs` | JSON array | empty | LinkedIn search hubs, e.g. `'["Austin, TX", "Boston, MA"]'`; blank disables hub nets | next run |
 | `lane_github_lists` | comma-separated `owner/repo` | empty | Public GitHub job lists to read, e.g. `SimplifyJobs/New-Grad-Positions`; blank reads none | next run |
 | `lane_new_companies_per_run` | int, ≥ 0 | 10 | Companies one lane may add per run (already-known ones are free) | next run |
-| `lane_new_companies_per_run_overrides` | table of lane name → int ≥ 0 or `"unlimited"` | `jobapps` and `hiringcafe` unlimited | Per-lane replacements for `lane_new_companies_per_run`; an `"indeed.tier1"` key bounds the Indeed lane's tier-1 admissions separately. Hand-edit only; `config show` prints it | next run |
+| `lane_new_companies_per_run_overrides` | table of lane name → int ≥ 0 or `"unlimited"` | `jobapps` and `hiringcafe` unlimited | Per-lane replacements for `lane_new_companies_per_run`; an `"indeed.tier1"` key bounds the Indeed lane's tier-1 admissions separately, and a `"linkedin.tier1"` key does it for top employers in the LinkedIn lane. Hand-edit only; `config show` prints it | next run |
 | `lane_posting_budget` | int, ≥ 1 | 60 | Job-description requests one lane may make per run (to switch a lane off, leave it out of `lanes_enabled`) | next run |
 | `lane_search_pages` | int, ≥ 1 | 1 | Search pages one lane requests per facet | next run |
 | `lane_hub_combos_per_run` | int, ≥ 0 | 12 | LinkedIn term/hub combinations searched per run | next run |

@@ -129,6 +129,7 @@ from boardwatch.pipeline.funnel_writer import (
     read_execution_provenance,
     read_run_identity,
 )
+from boardwatch.pipeline.lane_preference import lane_preference
 from boardwatch.pipeline.live_text import reject_by_live_text
 from boardwatch.pipeline.liveness import (
     INDEED_SHORTLIST_REQUESTS,
@@ -395,6 +396,8 @@ def _linkedin_lane(ctx: LaneContext) -> LinkedInLane:
             combos_per_run=ctx.settings.lane_hub_combos_per_run,
         ),
         hub_distance_miles=ctx.settings.lane_hub_distance_miles,
+        preference=ctx.preference,
+        stored_posting_slugs=ctx.stored_posting_slugs,
     )
 
 
@@ -946,6 +949,8 @@ def _fetch_lanes(
         watched_companies = watched_company_names(conn)
         profile_row = get_profile(conn)
     target_countries = () if profile_row is None else tuple(profile_row.target_countries_json)
+    preference, preference_problems = lane_preference(profile_row, settings)
+    errors.extend(preference_problems)
     # ONE fetcher for the whole stage. Pacing is per-host inside it, so lanes on different hosts
     # do not block each other, and two lanes that ever shared a host would correctly serialize.
     fetcher = _lane_fetcher(settings)
@@ -986,6 +991,7 @@ def _fetch_lanes(
         target_countries=target_countries,
         pending_seeds=pending_seeds,
         stored_posting_slugs=stored_posting_slugs,
+        preference=preference,
     )
 
     # Lanes are RESOLVED before anything is submitted, so an unregistered name is reported

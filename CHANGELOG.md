@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The LinkedIn search opens the ads worth opening first (T546).** It finds far more ads a night than it may open, and it opened them in the order they came:
+  two of three openings went to ads already in the store and to titles your own filter turns down. Now a top employer's entry-level ad is opened first, then
+  a top employer's, then other entry-level ads, then the rest, and a held or turned-down ad last. Entry-level searches run first. The number of requests
+  is the same. Set `"linkedin.tier1"` under `[lane_new_companies_per_run_overrides]` to let top employers in beside the cap on new companies.
 - **A job is not called gold or silver when the employer's own ad says otherwise (T544).** An aggregator's text can leave out what the employer asks for. If
   the employer's own board holds an ad of the same title and every copy of it there was rejected, the job is bronze and says why. For an employer whose
   jobs stand on another one's board, join the two names under `[boards]` in `job-tiers.toml`.
