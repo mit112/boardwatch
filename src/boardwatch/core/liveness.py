@@ -113,9 +113,11 @@ not-found page an unknown id is redirected to.
 that says "this position has been filled" with a 200 was `alive` and cleared earned strikes. Of 867
 pages behind the standing leads (2026-12-23), the four rules in `verdict_for_job_page` and
 `verdict_for_moved_page` found 43 dead that the status alone served; a browser showed none of them
-as an open job. A page that carries `JobPosting` data is open whatever its words
-are: 22 open pages held a "has been filled" line in their template. Phenom sites hold it with no
-data in the raw page, so their words are never read; they answer a closed job 410.
+as an open job. A page that carries `JobPosting` data with a title is open whatever its words
+are: 22 open pages held a "has been filled" line in their template. The one thing read before that
+data is an address: a host's own page for a job that is gone (`_sent_to_gone_page`, D-832).
+Phenom sites hold it with no data in the raw page, so their words are never read; they answer a
+closed job 410.
 
 **One stored-board exception (T382): a watched board's own row.** `jobs.northropgrumman.com`
 answers the same 200 shell for a closed job, an unknown id and a live one, so its page can
@@ -164,7 +166,7 @@ SIGNALS: tuple[str, ...] = (
     "page_gone_after_redirect",  # a 404/410 from where the job page sent us
     "page_not_found_url",  # sent to an address that names itself the site's not-found page
     "page_says_closed",  # a line of the page says the job is closed, and it carries no job data
-    "page_sent_to_list",  # sent up to the site's list of jobs, or its front page
+    "page_sent_to_list",  # sent to the site's list, front, search or error page instead
     "indeed_expired",  # Indeed's API answers `expired` for the ad, or no longer knows it
     "refetch_gone_after_redirect",  # gone, but a different URL said so — served
     "refetch_ok",
@@ -899,6 +901,7 @@ _ENDS = r"\s*(?:$(?!\s*(?-i:[a-z]))|[.!;:\u2026\u2013\u2014]|-(?!\w))"
 # only "not available" or "accepting applications" may not: "or resumes from agencies" follows.
 _SAYS_CLOSED = re.compile(
     rf"""(?imx)^\W*
+    (?:thank\s+you\s+for\s+your\s+interest\s+in\s+a\s+position\s+with\s+[^.!?\n]{{1,60}}[.!]\s+)?
     (?:(?:we\s+are|we.re)?\s*(?:sorry|unfortunately)\b[\s,.!:;\u2026-]*(?:but\s+)?)?
     (?:
       {_THIS_JOB_IS}
@@ -918,12 +921,33 @@ _SAYS_CLOSED = re.compile(
 # data, the 10 open ones the job data and not this element.
 _UKG_CLOSED = b'data-i18n="Opportunity.OpportunityError.OpportunityUnavailableMessage"'
 _UKG_OPEN = b"CandidateOpportunityDetail({"
+# Google's jobs site (T553), measured 2026-12-26: 10 closed jobs and one made-up id carried this
+# heading, 7 open jobs did not.
+_GOOGLE_CLOSED = b">Job not found.</h2>"
 _NOT_FOUND_PATH = re.compile(
     r"(?i)(?:^|[/_-])(?:job|page|posting|position)?[-_]?not[-_]?(?:found|available)(?:$|[/._-])"
     r"|/404(?:$|[/.])"
 )
-_NOT_FOUND_QUERY = re.compile(r"(?i)(?:^|&)(?:error=true|errortype=404|\w+=job_not_found)(?:&|$)")
-_JOB_DATA = re.compile(rb"""["']JobPosting["']|schema\.org/JobPosting""")
+_NOT_FOUND_QUERY = re.compile(
+    r"(?i)(?:^|&)(?:error=true|errortype=404|\w+=job_not_found|jobnotfound=true)(?:&|$)"
+)
+# PeopleSoft sends a job the site does not post from its job page to its search page (T553): 5 of 6
+# sites did so with a made-up id, and 8 of 8 open jobs stayed on the job page.
+_PEOPLESOFT_JOB = "HRS_APP_JBPST_FL"
+_PEOPLESOFT_SEARCH = "HRS_APP_SCHJOB_FL"
+# Where these hosts send a job that is gone, when no general rule can say so (T553). A list beside
+# the job's address is no evidence elsewhere: in an outage Garmin and Constellation send open jobs
+# to one. VIVA's front page also carries `JobPosting` data that names no job of its own. ACA's error
+# page is its answer to a made-up id too; on other hosts it may be a server's fault.
+_GONE_PAGES = {
+    "careers.acaglobal.com": "/errorpage",
+    "careers.viva-it.com": "",
+    "corporate.target.com": "/careers",
+}
+# Data with an empty title is the template of a job page without its job (CGI, on njoyn.com).
+_JOB_DATA = re.compile(
+    rb"""["']JobPosting["'](?!\s*,\s*"title"\s*:\s*"")|schema\.org/JobPosting"""
+)
 # On a Phenom page the closed sentence is in the template of every job, open ones included.
 _PHENOM = b"phApp"
 _ID_TOKEN = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d+")
@@ -964,18 +988,37 @@ def _sent_up(asked_url: str, final_url: str) -> bool:
     return not any(part and part in _NOT_ALNUM.sub("", added) for part in dropped)
 
 
+def _sent_to_gone_page(asked_url: str, final_url: str) -> bool:
+    """Whether the site answered a job's address with the page it shows for a job it no longer has:
+    a `_GONE_PAGES` host's own, or PeopleSoft's search page in place of its job page."""
+    asked, final = urlsplit(asked_url), urlsplit(final_url)
+    host = _bare(final.hostname)
+    if _bare(asked.hostname) != host:
+        return False
+    was, now = asked.path.rstrip("/"), final.path.rstrip("/")
+    if was != now:
+        return _GONE_PAGES.get(host) == now
+    return parse_qs(asked.query).get("Page") == [_PEOPLESOFT_JOB] and (
+        parse_qs(final.query).get("Page") == [_PEOPLESOFT_SEARCH]
+    )
+
+
 def verdict_for_job_page(
     posting_id: int, body: bytes, asked_url: str, final_url: str
 ) -> Liveness:
     """Classify a 200 from an ordinary careers page by what the page itself answers (D-800). `dead`
-    needs one of three statements and no `JobPosting` data; anything else keeps the plain page's
-    reading, `alive`, because a page this cannot read is no evidence against the job."""
+    needs one of three statements and no `JobPosting` data, or the site's own page for a job that is
+    gone, whatever data that page carries (T553); anything else keeps the plain page's reading,
+    `alive`, because a page this cannot read is no evidence against the job."""
     alive = verdict_for_status(posting_id, 200)
-    if _JOB_DATA.search(body):
-        return alive
 
     def dead(signal: str, detail: str) -> Liveness:
         return Liveness(posting_id=posting_id, verdict="dead", signal=signal, detail=detail)
+
+    if _sent_to_gone_page(asked_url, final_url):
+        return dead("page_sent_to_list", f"sent to {final_url}")
+    if _JOB_DATA.search(body):
+        return alive
 
     if final_url and final_url != asked_url:
         asked, final = urlsplit(asked_url), urlsplit(final_url)
@@ -987,6 +1030,8 @@ def verdict_for_job_page(
             return dead("page_sent_to_list", f"sent to {final_url}")
     if _UKG_CLOSED in body and _UKG_OPEN not in body:
         return dead("page_says_closed", "UKG page without its opportunity")
+    if _GOOGLE_CLOSED in body and _bare(urlsplit(final_url or asked_url).hostname) == "google.com":
+        return dead("page_says_closed", "Job not found")
     if _PHENOM not in body:
         said = _SAYS_CLOSED.search(html_to_text(body.decode("utf-8", "replace")))
         if said is not None:

@@ -2464,3 +2464,78 @@ def test_a_ukg_page_is_closed_when_it_carries_the_message_and_no_job(
     result = _ordinary(tmp_path, f"<html><body>{html}</body></html>")
 
     assert (result.verdict, result.signal) == expected
+
+
+# T553: what ten dead leads and open jobs of the same sites answered on 2026-12-26.
+_PS = "https://hr.example.test/psc/c/HRS_HRAM_FL.GBL?Page={}&SiteId=54000&JobOpeningId={}"
+_FRONT_PAGE_DATA = (
+    '<script type="application/ld+json">{"@context": "https://schema.org/", '
+    '"@type" : "JobPosting", "title" : "Best Job Opening in USA"}</script>'
+)
+
+
+@pytest.mark.parametrize(("asked", "final", "html", "signal"), [
+    ("https://careers.viva-it.com/careers/opportunities/job-detail/net-developer-AVILNS12",
+     "https://careers.viva-it.com/", _FRONT_PAGE_DATA, "page_sent_to_list"),
+    ("https://corporate.target.com/job/id/R0000475221",
+     "https://corporate.target.com/careers", "", "page_sent_to_list"),
+    ("https://careers.acaglobal.com/job/Durham-Software-Developer-NC/1429154",
+     "https://careers.acaglobal.com/errorpage/?errortype=Exception", "", "page_sent_to_list"),
+    (_PS.format("HRS_APP_JBPST_FL", 305776), _PS.format("HRS_APP_SCHJOB_FL", ""), "",
+     "page_sent_to_list"),
+    ("https://careers.pageuppeople.com/782/cw/en/job/525282",
+     "https://careers.pageuppeople.com/782/cw/en-us/listing/?jobnotfound=true", "",
+     "page_not_found_url"),
+    ("https://careers.google.com/jobs/results/99532-software-engineer/",
+     "https://www.google.com/about/careers/applications/jobs/results/99532-software-engineer/",
+     '<h2 class="r4nke">Job not found.</h2>', "page_says_closed"),
+], ids=["viva", "target", "aca", "peoplesoft", "pageup", "google"])
+def test_a_site_that_shows_its_page_for_a_gone_job_is_dead(
+    asked: str, final: str, html: str, signal: str
+) -> None:
+    from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
+
+    result = verdict_for_job_page(1, html.encode(), asked, final)
+    assert (result.verdict, result.signal) == ("dead", signal)
+
+
+@pytest.mark.parametrize(("asked", "final", "html"), [
+    # The iCIMS outage: these jobs are open.
+    ("https://careers.garmin.com/jobs/18572?lang=en-us",
+     "https://www.garmin.com/en-US/careers/job-listings/", ""),
+    ("https://jobs.constellationenergy.com/jobs/146021",
+     "https://www.constellationenergy.com/site-update.html", ""),
+    # Open jobs of the sites above.
+    ("https://corporate.target.com/job/id/R0000482124",
+     "https://corporate.target.com/jobs/w21/24/sr-engineer", ""),
+    ("https://careers.viva-it.com/careers/opportunities/job-detail/mail-processor-SMAZMP152",
+     "https://careers.viva-it.com/careers/opportunities/job-detail/mail-processor-SMAZMP152", ""),
+    (_PS.format("HRS_APP_JBPST_FL", 306915), _PS.format("HRS_APP_JBPST_FL", 306915) + "&x=1", ""),
+    # A lead whose own address is the list or the search page was not sent there.
+    ("https://corporate.target.com/careers", "https://corporate.target.com/careers/", ""),
+    (_PS.format("HRS_APP_SCHJOB_FL", ""), _PS.format("HRS_APP_SCHJOB_FL", "") + "&x=1", ""),
+    # Another host's front page with job data, and Google's words on another site.
+    ("https://careers.example.test/job-detail/engineer-1", "https://careers.example.test/",
+     _FRONT_PAGE_DATA),
+    ("https://careers.example.test/jobs/1", "https://careers.example.test/jobs/1",
+     "<h2>Job not found.</h2>"),
+], ids=["garmin", "constellation", "target", "viva", "peoplesoft", "list-itself", "search-itself",
+        "other-front-page", "other-site-words"])
+def test_an_answer_that_only_looks_like_a_gone_job_is_alive(
+    asked: str, final: str, html: str
+) -> None:
+    from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
+
+    assert verdict_for_job_page(1, html.encode(), asked, final).verdict == "alive"
+
+
+@pytest.mark.parametrize(("title", "verdict"), [("", "dead"), (".NET Developer", "alive")])
+def test_job_data_without_a_title_is_no_job(title: str, verdict: str) -> None:
+    from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
+
+    page = (
+        '<script type="application/ld+json">{"@context" : "http://schema.org/",\r\n\t'
+        f'"@type" : "JobPosting",\r\n\t"title" : "{title}"}}</script><p>Thank you for your '
+        "interest in a position with CGI. This posting has now closed.</p>"
+    ).encode()
+    assert verdict_for_job_page(1, page, URL, URL).verdict == verdict

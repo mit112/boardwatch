@@ -861,6 +861,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-829 | DECISIONS.md | The LinkedIn lane gives out its openings best ad first, and an ad that is held or turned down goes last (T546, extends D-417) |
 | D-830 | DECISIONS.md | A refused LinkedIn ad is asked for once more, out of the same openings, and Indeed's cap follows the same order (T552, T551, extends D-829) |
 | D-831 | DECISIONS.md | In a group of copies nobody was given, the newest copy stands; a copy the user was given always does (T549, limits D-086) |
+| D-832 | DECISIONS.md | A site's own page for a job it no longer has is a death: named per host, never "sent to another list" (T553, extends D-800) |
 
 ---
 
@@ -39557,3 +39558,23 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Known cost.** A text the judge refused under the old copy is asked about once more under the new one (2 of the 45). A posting's canonical job can move when a newer copy arrives, as long as nobody was given the job.
 
 **Alternatives.** Treating a lane's copy as closed when it was not seen for some weeks (it would also take standing leads off the list, and D-314 says absence proves nothing there). Ranking the old copy by the date of the new one (the link delivered would be the old one, and most of those are gone).
+
+## D-832 — A site's own page for a job it no longer has is a death: named per host, never "sent to another list" (T553, extends D-800)
+
+**Context.** Ten of 325 standing leads with an employer's page were gone on 2026-12-26 while the check read each `alive: HTTP 200`.
+
+**Measured 2026-12-26,** on saved pages, each site with jobs known to be open:
+- **Google** heads the page of a closed job "Job not found." (10 closed and one made-up id; none of 7 open).
+- **CGI** (njoyn.com) keeps `JobPosting` data with an empty title on a closed job's page, and its closed sentence follows a thank-you (1 closed; 5 open carry a title).
+- **VIVA** sends a gone job to its front page, which carries `JobPosting` data that names no job of its own (2 leads, 5 more and a made-up id; 5 open stay).
+- **Target** sends one to `/careers` (its own Workday lists neither of the 2 asked about; 4 open jobs go to their own page, and Workday lists both that were asked).
+- **ACA** answers `errortype=Exception` for the lead and for a made-up id (4 open stay). **Michigan State** answers `?jobnotfound=true` for both (4 open stay).
+- **PeopleSoft** swaps its job page for its search page: 5 of 6 other sites do so for a made-up id, and 8 of 8 open jobs stay, 2 of them West Georgia's own.
+
+**Choice.** Each is read by the narrowest thing that tells the two apart: Google's heading on Google's host, the PeopleSoft pair of page names, and `_GONE_PAGES`, one path for one host. That last check comes before the job data, because the page reached is not the job's.
+
+**Checked.** Over the 283 of the 325 pages that answered, old rule against new on the same bytes: nine leads move, no other does. Garmin (7), Constellation (2) and GitHub, sent elsewhere by the iCIMS outage, stay `alive`.
+
+**Known limit.** Realign 604212 stays `alive`. Its site sends every stored job and a made-up one to a list that is empty, so there is no open job to test a rule on.
+
+**Alternatives.** "Sent to another list is gone" (closes the nine outage leads). `errortype=Exception` on every host (three more sites answer it for a made-up id, but it is also what a server's own fault may say, D-800). Capgemini's "temporarily unavailable" (on all 9 of its pages asked, whatever the job).
