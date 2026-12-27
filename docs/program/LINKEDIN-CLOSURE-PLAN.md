@@ -260,6 +260,7 @@ gates then discard.
 
 ## Traps
 
+- **The openings bind, not the cap (D-829, 2026-12-26).** Two of the 300 ads in three were held already or had an excluded title, and on one night 4 of 50 new companies got an ad opened. The lane now opens the best ads first (T546); what LinkedIn refuses is T552.
 - **Do not raise the LinkedIn company cap again.** D-417 ran the experiment: 10 → 50 bought **+1
   posting** while refusals rose 344 → 617. It is admission-bound in appearance only.
   **This trap is LinkedIn's ALONE and does NOT transfer to Indeed (D-452).** It holds here because
