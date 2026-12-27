@@ -31,12 +31,17 @@ from pathlib import Path
 import pytest
 from sqlalchemy import Engine, String, cast, insert, select
 
-from boardwatch.cli.top_cmd import RankedResults, rank_open_postings
+from boardwatch.cli import top_cmd
+from boardwatch.cli.top_cmd import RankedResults, _held_lane_copy_ids, rank_open_postings
 from boardwatch.core.clock import utcnow
 from boardwatch.core.identity_kinds import IDENTITY_ALGORITHM_VERSION
 from boardwatch.core.settings import Settings
 from boardwatch.store.applications import mark_job_applied
 from boardwatch.store.db import ensure_schema, get_engine
+from boardwatch.store.delivery_queries import (
+    delivered_cross_host_keys,
+    standing_board_cross_host_keys,
+)
 from boardwatch.store.ledger_queries import record_disposition
 from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.queries import save_profile
@@ -996,3 +1001,56 @@ def test_a_board_posting_under_another_name_is_never_dropped(env: Path) -> None:
 
     assert results.hidden_lane_copy == 0
     assert board in _visible_ids(results)
+
+
+# ------------------------------------------------- one lead asked about alone (T558)
+
+
+def test_one_posting_asked_about_alone_gets_the_answer_it_has_among_all(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run asks again for each lane lead before it makes the résumé. One copy is held by a shared
+    key and one by its text alone; the delivered originals and the fillers are held by nothing."""
+    first, second = _lane(0, key=None), _lane(1, provider="indeed", key=None)
+    other = "acme|data engineer|austin, tx"
+    engine = _seed(env, [
+        (*first[:5], LONG_JD, None),
+        (*second[:5], LONG_JD, None),
+        _lane(2, provider="linkedin", key=other),
+        _lane(3, provider="dice", key=other),
+        *FILLER,
+    ])
+    ids = {slug: _posting_id(engine, slug) for slug in (
+        "jobapps-acme", "indeed-acme", "linkedin-acme", "dice-acme", "beta", "gamma",
+    )}
+    with engine.begin() as conn:
+        for slug in ("jobapps-acme", "indeed-acme"):
+            conn.execute(companies.update().where(companies.c.slug == slug).values(name="Acme"))
+            conn.execute(
+                postings.update().where(postings.c.id == ids[slug]).values(locations_json=[])
+            )
+    for slug in ("jobapps-acme", "linkedin-acme"):
+        _delivered_by_a_PRIOR_run(engine, ids[slug])
+
+    compared: list[set[int]] = []
+    real = top_cmd.evidence_for
+    monkeypatch.setattr(
+        top_cmd, "evidence_for",
+        lambda conn, pairs: compared.append(set(pairs)) or real(conn, pairs),
+    )
+
+    def held(only: int | None = None) -> set[int]:
+        with engine.connect() as conn:
+            keys, delivered = delivered_cross_host_keys(conn)
+            return _held_lane_copy_ids(
+                conn,
+                standing_board_keys=standing_board_cross_host_keys(conn, skipped=set()),
+                delivered_keys=keys, delivered_ids=delivered, only=only,
+            )
+
+    copies = {ids["indeed-acme"], ids["dice-acme"]}
+    assert held() == copies
+    for posting_id in ids.values():
+        compared.clear()
+        assert held(posting_id) == copies & {posting_id}
+        assert compared == [copies & {posting_id}]  # and no other copy was compared

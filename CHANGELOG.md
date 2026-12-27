@@ -240,6 +240,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The last check before a job from LinkedIn, Indeed or another search site is delivered takes a third of the time (T558).** It compared every held copy
+  with its twin to answer for one job. It now compares that job's twins only.
 - **Fitting a résumé from your profile to the page takes about a tenth of the time (T522).** Its entries are fitted before it is made, by compiling them
   one more at a time. Those trial pages hold nothing of the job, so most jobs of a run asked for the same few again. Each is now compiled once a run. The
   résumés are the same, byte for byte.
