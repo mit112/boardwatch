@@ -308,7 +308,10 @@ class Settings(BaseModel):
     # genuinely unbounded lever. Raise it to a larger FIXED number if reach there is wanted.
     #
     # A `"<lane>.tier1"` key bounds that lane's TIER-1 admissions SEPARATELY from its own cap
-    # above, and is read by `pipeline.runner._lane_tier1_budget`. Only Indeed has tiers today:
+    # above, and is read by `pipeline.runner._lane_tier1_budget`. Two lanes have tiers. LinkedIn's
+    # tier 1 is the top employers (`LanePreference.top_employer`, D-829): they add no board to the
+    # scan and every ad still costs one of `lane_posting_budget`, so "unlimited" is a safe bound
+    # there. Indeed's is not:
     # a tier-1 hit dereferences to a SUPPORTED employer board that is watched on admission and
     # then carried by every later scan independently of Indeed, while a tier-2 hit is an
     # `indeed`-keyed row nothing will ever scan (D-452). One cap could not tell them apart, and

@@ -858,6 +858,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-826 | DECISIONS.md | Gold, silver, bronze and staffing say how soon to apply, and nothing else (T537, owner ruling of 2026-12-26) |
 | D-827 | DECISIONS.md | A daytime scan is scoped by employer with the tiers' own rule, and a gold job is told of once, from the page's own list (T539, extends D-670 and D-826, owner rulings of 2026-12-26) |
 | D-828 | DECISIONS.md | A tier goes by the employer's own ad, and a year of experience asked for is silver, not gold (T544, T545, extends D-826, owner rulings of 2026-12-26) |
+| D-829 | DECISIONS.md | The LinkedIn lane gives out its openings best ad first, and an ad that is held or turned down goes last (T546, extends D-417) |
 
 ---
 
@@ -39502,3 +39503,21 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Measured** on the owner's list of 2026-12-26: gold 24 -> 21 (5 leave for the year they ask for, 2 come in), 40 jobs with the new reason, 5 held by the employer's own ad. The guard costs about 3 s of a page build of 75 s, both on a busy machine.
 
 **Alternatives.** The requisition number (T514 does that; most LinkedIn and Indeed links name none). Holding every job of an employer whose board we watch and that is not found there (refused: 61 of 138 such jobs had no copy, and those read were real). One-year jobs in gold (refused by the owner: it would double the tier).
+
+## D-829 — The LinkedIn lane gives out its openings best ad first, and an ad that is held or turned down goes last (T546, extends D-417)
+
+**Context.** The owner wants more gold jobs. The LinkedIn lane may let in 50 new companies and open 300 ads a night, and both ran out on every one of 27 full runs of December 2026. T546 asked for top employers first. Measured before building, two things stood beside it:
+
+- **The openings bind, not the cap.** On 2026-12-26 the cap let in 50 new companies and 4 of them got an ad opened. The other 46 used up a place and brought nothing.
+- **Two of three openings were wasted.** Of 235 ads landed a night, 87 were in the store before the run, 74 were new with a title the profile excludes ("Senior", "Staff"), and 73 were new and of use. Of the new ads at top employers 59% had an excluded title, so "top employers first" alone would have spent more openings on senior jobs, not fewer.
+
+**Choice.**
+- **An order, never a filter and never a higher number.** Each ad has a place in line: held by the store or turned down by the ranker last; then top employer before others; then an entry-level title before others. Where that sees no difference the search's own order stands. The last ad is still opened when openings are left.
+- **The cap follows the same line.** The company with the best ad is asked about first. A top employer is asked for under the lane's second bound, `"linkedin.tier1"`, the key Indeed's lane has had since D-459. No such key ships; the owner's config sets it to `"unlimited"`, which is safe here because such a company adds no board to the scan and each ad still costs an opening.
+- **No rule lives in the lane.** It is handed three questions (`LanePreference`): the tiers' own `read_employer` and `says_entry`, and the ranker's own `build_listing_gate` (D-663). Nothing in `rank/` changed, because its digest is in the listing gate's key and a change there makes the next scan read every board in full.
+- **Entry-level searches run first.** LinkedIn refused 16% of a night's first nine searches and about 26% of the later ones, and a night has about nine entry-level searches.
+- **A broken `job-tiers.toml`, `sponsors.json` or taxonomy costs the order and is said in the run's errors.** It never stops the lane.
+
+**Known cost.** A held ad is read again only when openings are left, so a change of its text or a new date is seen later. A mined search term (D-433) is credited with fewer ads, so a barren one is retired later.
+
+**Alternatives.** Skipping held and turned-down ads (refused for now: it saves requests on a quiet night, but an order cannot lose an ad). Raising the cap (D-417: 10 to 50 brought one posting). Reading IBM's and Intuit's own lists instead (T550: nothing in them that the store did not hold).

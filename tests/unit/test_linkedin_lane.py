@@ -40,7 +40,7 @@ from linkedin_shape import (
 from boardwatch.core.politeness import Fetcher
 from boardwatch.core.settings import Settings
 from boardwatch.lanes import linkedin
-from boardwatch.lanes.base import Lane, LaneContext
+from boardwatch.lanes.base import Lane, LaneContext, LanePreference
 from boardwatch.lanes.facets import LaneFacets
 from boardwatch.lanes.linkedin import (
     LANE_PROVIDER,
@@ -576,6 +576,8 @@ def test_the_facets_are_a_second_keyword_argument_and_stored_as_a_tuple():
         # Appended LAST, so no existing positional call moves and `hub_distance_miles` stays
         # beside the `search_nets` it qualifies.
         "search_companies",
+        "preference",
+        "stored_posting_slugs",
     ]
     assert LinkedInLane(search_facets=["software engineer"])._search_facets == (
         "software engineer",
@@ -1248,3 +1250,146 @@ def test_a_company_found_only_by_a_net_reaches_the_corpus(tmp_path):
     net_only = next(s for s in result.snapshots if s.slug == "beacon-00")
     assert [posting.title for posting in net_only.snapshot.postings] == ["Backend Engineer"]
     assert net_only.snapshot.url == net_url
+
+
+# ---------------------------------------------------------------------------------------
+# What is opened first (T546, D-829). The expected orders are the ticket's: a top employer with an
+# entry-level title, then a top employer, then the rest, and last what is held or turned down.
+# ---------------------------------------------------------------------------------------
+
+_PREFER = LanePreference(
+    top_employer=lambda name: name.startswith("Top"),
+    entry_title=lambda title: "new grad" in title.lower(),
+    turned_down=lambda title, _locations, _remote: "excluded_title" if "Senior" in title else None,
+)
+
+
+def _ad(job_id: int, title: str, employer: str) -> Card:
+    return Card(
+        job_id=str(job_id), title=title, company_name=employer,
+        company_slug=employer.lower().replace(" ", "-"), location="Austin, TX",
+        posted_date="2026-12-26",
+    )
+
+
+#: Listed worst first, so that the search's own order can pass for none of the orders below.
+_LISTED = [
+    _ad(1, "Senior Engineer", "Small One"),
+    _ad(2, "Senior Engineer, New Grad Programs", "Top One"),
+    _ad(3, "Engineer", "Small Two"),
+    _ad(4, "Engineer, New Grad", "Top Held"),
+    _ad(5, "Engineer, New Grad", "Small One"),
+    _ad(6, "Engineer", "Top One"),
+    _ad(7, "Engineer, New Grad", "Top Two"),
+]
+
+
+def _held(_provider: str, posting_ids) -> dict[str, str]:
+    return {job_id: "top-held" for job_id in posting_ids if job_id == "4"}
+
+
+def _opened(bodies: respx.Route) -> list[str]:
+    return [str(call.request.url).rsplit("/", 1)[-1] for call in bodies.calls]
+
+
+def _preferring(**kwargs) -> LinkedInLane:
+    return LinkedInLane(preference=_PREFER, stored_posting_slugs=_held, **kwargs)
+
+
+@respx.mock
+def test_ads_are_opened_best_first_and_a_held_or_turned_down_one_last(tmp_path):
+    _mock_search(_LISTED)
+    bodies = _mock_bodies(_LISTED)
+
+    result = _preferring().collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    assert _opened(bodies)[:4] == ["7", "6", "5", "3"]
+    # Last is not never: with openings left, all seven are opened.
+    assert set(_opened(bodies)[4:]) == {"4", "2", "1"}
+    assert result.tally.counts["body_fetched"] == 7
+    assert {s.slug: len(s.snapshot.postings) for s in result.snapshots} == {
+        "top-two": 1, "top-one": 2, "small-one": 2, "small-two": 1, "top-held": 1,
+    }, "one snapshot a company, however far apart its ads were opened"
+
+
+@respx.mock
+def test_the_openings_go_to_the_best_ads_and_the_others_are_counted(tmp_path):
+    _mock_search(_LISTED)
+    bodies = _mock_bodies(_LISTED)
+
+    result = _preferring(posting_budget=3).collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    assert _opened(bodies) == ["7", "6", "5"]
+    assert result.tally.counts["not_attemptable"] == 4
+    assert [s.slug for s in result.snapshots] == ["top-two", "top-one", "small-one"]
+
+
+@respx.mock
+def test_companies_are_asked_about_best_ad_first_and_a_top_employer_under_its_own_bound(tmp_path):
+    _mock_search(_LISTED)
+    _mock_bodies(_LISTED)
+    asked: list[tuple[str, bool]] = []
+
+    def _admits(_provider: str, slug: str, *, tier1: bool = False) -> bool:
+        asked.append((slug, tier1))
+        return True
+
+    _preferring().collect(_fetcher(tmp_path), _admits)
+
+    assert asked == [
+        ("top-two", True), ("top-one", True), ("small-one", False), ("small-two", False),
+        ("top-held", True),
+    ]
+
+
+@respx.mock
+def test_equal_ads_keep_the_order_the_search_listed_them_in(tmp_path):
+    # Small Two is asked about first, for its entry-level ad. Its plain ad gains nothing by it.
+    listed = [
+        _ad(1, "Engineer", "Small One"),
+        _ad(2, "Engineer", "Small Two"),
+        _ad(3, "Engineer, New Grad", "Small Two"),
+    ]
+    _mock_search(listed)
+    bodies = _mock_bodies(listed)
+
+    _preferring().collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    assert _opened(bodies) == ["3", "1", "2"]
+
+
+@respx.mock
+def test_a_refused_company_costs_no_opening_and_the_next_ad_takes_its_place(tmp_path):
+    _mock_search(_LISTED)
+    bodies = _mock_bodies(_LISTED)
+
+    _preferring(posting_budget=2).collect(
+        _fetcher(tmp_path), lambda _provider, slug, tier1=False: slug != "top-one"
+    )
+
+    assert _opened(bodies) == ["7", "5"]
+
+
+@respx.mock
+def test_entry_level_searches_run_first_across_facets_and_nets(tmp_path):
+    asked: list[str] = []
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        asked.append(f"{params['keywords']} @ {params.get('location', '-')}")
+        return httpx.Response(200, text=search_page_html([_LISTED[len(asked)]]))
+
+    respx.get(url__startswith=_SEARCH_PREFIX).mock(side_effect=_answer)
+    _mock_bodies(_LISTED)
+
+    result = LinkedInLane(
+        search_facets=("engineer", "new grad engineer"),
+        search_nets=(("engineer", "Austin, TX"), ("new grad engineer", "Boston, MA")),
+        preference=_PREFER,
+    ).collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    assert asked == [
+        "new grad engineer @ -", "new grad engineer @ Boston, MA",
+        "engineer @ -", "engineer @ Austin, TX",
+    ]
+    assert len(result.search_pages) == 4, "an order, so no search is dropped"

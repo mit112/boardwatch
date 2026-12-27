@@ -13,11 +13,11 @@ restating them.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, get_args
 
-from boardwatch.core.models import BoardSnapshot, RawPosting
+from boardwatch.core.models import BoardSnapshot, ListingGate, RawPosting
 from boardwatch.core.politeness import Fetcher, FetchFailure
 from boardwatch.core.settings import Settings
 from boardwatch.lanes.facets import LaneFacets
@@ -339,8 +339,9 @@ class CompanyAdmission(Protocol):
 
     `tier1` is the one thing only the LANE knows, which is why it is passed IN rather than
     inferred. A lane whose admissions are opposite in kind — Indeed's tier-1 convergence onto a
-    supported employer board against its tier-2 aggregator row (D-452) — declares which it is
-    asking about, and the runner charges it against whichever bound that tier has. Defaulted
+    supported employer board against its tier-2 aggregator row (D-452), LinkedIn's top employers
+    against the rest (D-829) — declares which it is asking about, and the runner charges it
+    against whichever bound that tier has. Defaulted
     `False`, so every single-tier lane goes on calling `admits(provider, slug)` unchanged and
     lands on the lane's own cap exactly as before. A `Protocol` rather than a `Callable` alias
     only because a keyword argument cannot be spelled in one.
@@ -366,6 +367,24 @@ class Lane(Protocol):
         is about to discard.
         """
         ...
+
+
+@dataclass(frozen=True)
+class LanePreference:
+    """What a lane that finds more ads than it may open should open first (T546, D-829).
+
+    Questions only: the rules are the ranker's and the owner's, and the runner hands them in
+    (`pipeline.lane_preference`), so no employer and no job title is written into a lane. An ORDER
+    and never a filter: the last ad in it is still opened when requests are left. The default
+    prefers nothing, which leaves every ad where the search put it.
+    """
+
+    #: Asked with the employer's name as the ad shows it.
+    top_employer: Callable[[str], bool] = lambda _name: False
+    #: Whether a job title, or a search term, says the job is for someone starting out.
+    entry_title: Callable[[str], bool] = lambda _title: False
+    #: Why the ranker would turn the ad down unread, or None.
+    turned_down: ListingGate = lambda _title, _locations, _remote_policy: None
 
 
 @dataclass(frozen=True)
@@ -437,3 +456,5 @@ class LaneContext:
     # the job id and no LinkedIn company slug. Defaulted to a reader that finds nothing, so every
     # lane that never asks is unaffected.
     stored_posting_slugs: PostingSlugReader = field(default=no_stored_postings)
+    # What to open first, for a lane that pays one request per ad and finds more than it may open.
+    preference: LanePreference = field(default=LanePreference())
