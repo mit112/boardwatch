@@ -862,6 +862,8 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-830 | DECISIONS.md | A refused LinkedIn ad is asked for once more, out of the same openings, and Indeed's cap follows the same order (T552, T551, extends D-829) |
 | D-831 | DECISIONS.md | In a group of copies nobody was given, the newest copy stands; a copy the user was given always does (T549, limits D-086) |
 | D-832 | DECISIONS.md | A site's own page for a job it no longer has is a death: named per host, never "sent to another list" (T553, extends D-800) |
+| D-833 | DECISIONS.md | A trial page of the page fit is compiled once a run, and the PDFs stay one after another (T522) |
+| D-834 | DECISIONS.md | An employer's own page that names a Greenhouse job is asked of its board, each host named; two more lists by host (T555, extends D-832) |
 
 ---
 
@@ -39578,3 +39580,34 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Known limit.** Realign 604212 stays `alive`. Its site sends every stored job and a made-up one to a list that is empty, so there is no open job to test a rule on.
 
 **Alternatives.** "Sent to another list is gone" (closes the nine outage leads). `errortype=Exception` on every host (three more sites answer it for a made-up id, but it is also what a server's own fault may say, D-800). Capgemini's "temporarily unavailable" (on all 9 of its pages asked, whatever the job).
+
+## D-833 — A trial page of the page fit is compiled once a run, and the PDFs stay one after another (T522)
+
+**Context.** T522 read the `tailor` stage as 10 s a résumé and named the PDF compiler, so the plan was to make the PDFs side by side.
+
+**Measured 2026-12-26** on run 3133: the résumés took 8.1 of the stage's 15.3 minutes, the judge's backlog the rest. One compile takes 0.4 s. The page fit (`select`) compiles the pinned
+entries, then one entry more at a time: 487 compiles for 79 résumés, 56 different, 286 of 287 s. A trial page is a subset of the owner's pool and holds nothing of the job.
+
+**Choice.** `ProjectionRunContext.previews` keeps each trial page's outcome by its whole LaTeX source, for as long as the run's context lives. The page count is kept and the verdict is not,
+because the page limit is the lead's own. A failed compile is not kept: `reports/resume_gate.py` reads one as the machine's
+fault, and the next lead asks again.
+
+**Checked.** The résumé and the manifest of all 79 leads are the same byte for byte under old and new code; 21.5 s one after another. Five deliberate breaks, each caught.
+
+**Alternatives.** PDFs side by side (about ten ends for a lead, each counted apart; after this change there is about a minute left to win). A cache on disk (it would have to know
+the compiler's version and the template's fonts; a run needs neither).
+
+## D-834 — An employer's own page that names a Greenhouse job is asked of its board, each host named; two more lists by host (T555, extends D-832)
+
+**Context.** T555 held fifteen leads that a browser shows as gone while the check read their pages as open.
+
+**Measured 2026-12-26,** each with open jobs of the same site as a control:
+- **Flatiron** answers 200 and one template of 57 KB for the gone job and a made-up id. Its page names the Greenhouse job (`?gh_jid=`) and not the board; the board `flatironhealth` answers 404 for both and 200 for 4 open ids.
+- **Link** (hireclick.com) sends the gone job and a made-up id to `/jobboard`; 4 open jobs stay on their page. **Coalition** (testedrecruits.com) sends the gone job to its own list; 4 open jobs stay, and a made-up id is a 404.
+
+**Choice.** The two lists join `_GONE_PAGES`. Flatiron's host and path are named with their board in `own_site_job_api_target`, apart from `job_api_target` because the drain's `HOSTED_JOB_URL` mirrors that one.
+
+**Checked.** Over the 283 saved pages of the 325 leads only Link's and Coalition's lead move, and only Flatiron's is asked of an API. Each rule was removed, widened to every host and inverted: every break is caught.
+
+**Alternatives.** Any `gh_jid` page asked of a board guessed from the employer's name (a wrong guess answers 404 for an open job). A rule for "the title is missing" (PantherX, Meta: open jobs elsewhere look
+the same). TCS: its API refused the requests, so nothing tells its open jobs from its closed ones.

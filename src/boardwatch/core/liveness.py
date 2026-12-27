@@ -941,11 +941,15 @@ _PEOPLESOFT_SEARCH = "HRS_APP_SCHJOB_FL"
 # Where these hosts send a job that is gone, when no general rule can say so (T553). A list beside
 # the job's address is no evidence elsewhere: in an outage Garmin and Constellation send open jobs
 # to one. VIVA's front page also carries `JobPosting` data that names no job of its own. ACA's error
-# page is its answer to a made-up id too; on other hosts it may be a server's fault.
+# page is its answer to a made-up id too; on other hosts it may be a server's fault. Coalition's
+# (testedrecruits) and Link's (hireclick) lists, T555, measured 2026-12-26: 4 open jobs of each
+# stayed on their own page; Link sends a made-up id there too, Coalition answers one 404.
 _GONE_PAGES = {
+    "app.testedrecruits.com": "/jobsListings/1/coalition-technologies",
     "careers.acaglobal.com": "/errorpage",
     "careers.viva-it.com": "",
     "corporate.target.com": "/careers",
+    "linkmfg.hireclick.com": "/jobboard",
 }
 # Data with an empty title is the template of a job page without its job (CGI, on njoyn.com).
 _JOB_DATA = re.compile(

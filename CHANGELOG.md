@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 - **More closed job pages are recognised (T553).** Google's "Job not found", CGI's closed notice, and the pages VIVA, Target, ACA, PeopleSoft sites and
   PageUp sites show in place of a job they no longer have used to count as open, so the lead stayed on the list. A site that sends open jobs elsewhere during
   an outage is still read as open.
+- **Closed jobs at Flatiron, Link Manufacturing and Coalition are recognised (T555).** Each site answered a gone job with a page or a list that counted as open.
 - **A UKG job its employer has closed is recognised (T554).** Its page keeps the job's text and only a script writes "Closed", so it counted as open.
 - **A fresh ad is no longer hidden behind an old copy you never saw (T549).** Of several copies of one ad the oldest was kept, and an old copy from a search
   site ranks low and never closes, so neither was shown. Now the newest copy is kept, unless you were given another one: a job that was delivered, applied
@@ -237,6 +238,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Fitting a résumé from your profile to the page takes about a tenth of the time (T522).** Its entries are fitted before it is made, by compiling them
+  one more at a time. Those trial pages hold nothing of the job, so most jobs of a run asked for the same few again. Each is now compiled once a run. The
+  résumés are the same, byte for byte.
 - **A site in `last_hosts` comes last among equally good jobs, not last of all (T468).** A job the judge cleared on such a site now ranks
   before jobs read as above your level. Between jobs of the same reading the listed site still comes last.
 - **The new Jobs page and Applied replace the Jobs and Applied screens described below (T456).** They are one job, or one application, at a

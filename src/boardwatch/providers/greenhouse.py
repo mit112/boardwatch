@@ -13,7 +13,7 @@ import json
 import re
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from boardwatch.core.clock import to_naive_utc
 from boardwatch.core.html_text import html_to_text, unescape_html_field
@@ -75,6 +75,26 @@ def job_api_target(url: str) -> tuple[str, str] | None:
     if match is None:
         return None
     board, job_id = match.groups()
+    return f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}", job_id
+
+
+# Employers' own job pages that name their job (`?gh_jid=`) and not their board, so each is named
+# here (T555). The page answers 200 and no job alike for a gone job. Measured 2026-12-26:
+# `flatironhealth` answered 4 open ids with their record, and the lead's and a made-up one 404.
+_OWN_SITE_BOARDS = {("flatiron.com", "/careers/open-positions/job"): "flatironhealth"}
+
+
+def own_site_job_api_target(url: str) -> tuple[str, str] | None:
+    """`job_api_target` for a job page on an `_OWN_SITE_BOARDS` employer's own site, or None.
+    Apart from it because `HOSTED_JOB_URL` mirrors that one."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    board = _OWN_SITE_BOARDS.get((parts.hostname or "", parts.path.rstrip("/")))
+    job_id = parse_qs(parts.query).get("gh_jid", [""])[0]
+    if board is None or re.fullmatch(r"\d{1,20}", job_id) is None:
+        return None
     return f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}", job_id
 
 

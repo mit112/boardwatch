@@ -35,7 +35,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
@@ -71,7 +71,7 @@ from boardwatch.tailor.equivalences import EquivalenceError, EquivalenceTable, l
 from boardwatch.tailor.model import Entry, Resume
 from boardwatch.tailor.persona import PersonaError, load_personas
 from boardwatch.tailor.render.latex import LatexRenderer, TemplateArtifactError
-from boardwatch.tailor.render.outcome import CompileRunner
+from boardwatch.tailor.render.outcome import CompileOutcome, CompileReason, CompileRunner
 
 #: The two files one projected lead writes, side by side. Named here rather than at each caller:
 #: the pipeline (which reads them back) and the CLI (which echoes them) must agree, and a second
@@ -100,6 +100,9 @@ class ProjectionRunContext:
     table: EquivalenceTable
     persona_registry_version: str
     as_of: date
+    # What each page-fit preview measured, by its whole LaTeX source (T522). A preview is a subset
+    # of the pool and holds nothing of the job, so most leads of a run ask for the same few.
+    previews: dict[str, CompileOutcome] = field(default_factory=dict, compare=False, repr=False)
 
 
 def resolve_projection_run(
@@ -521,7 +524,12 @@ def project_for_posting(
 
         def compile_prefix(resume: Resume) -> GateResult:
             source = renderer.emit(resume)
-            outcome = renderer.to_pdf(source, scratch_dir, "select-preview", compile_runner)
+            outcome = ctx.previews.get(source)
+            if outcome is None:
+                outcome = renderer.to_pdf(source, scratch_dir, "select-preview", compile_runner)
+                # Only a measured page count is kept: a failed compile may pass the next time.
+                if outcome.reason is CompileReason.OK:
+                    ctx.previews[source] = outcome
             return evaluate_compile(outcome, max_pages=posting.page_budget)
 
         selection = select(

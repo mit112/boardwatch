@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -37,7 +38,7 @@ from boardwatch.projection.run import (
 from boardwatch.projection.scoring import DEFAULT_SCORER_ID
 from boardwatch.store.queries import current_posting_versions
 from boardwatch.tailor.load import load_resume
-from boardwatch.tailor.render.outcome import CompileOutcome, CompileReason
+from boardwatch.tailor.render.outcome import CompileOutcome, CompileReason, CompileRunner
 from tests.projection.conftest import ProjectionEnv
 from tests.projection.test_projection_posting import _engine, _seed
 
@@ -293,3 +294,91 @@ def test_the_result_points_at_the_two_files_it_wrote(
     assert sorted(p.name for p in out.iterdir()) == sorted([RESUME_FILENAME, MANIFEST_FILENAME])
     assert result.selection is not None
     assert result.selection.pinned_entry_ids == ctx.pool.pinned_entry_ids
+
+
+# -- a page-fit preview is compiled once a run (T522) ---------------------------------
+
+
+def _paged_runner(compiled: list[str], pages: int = 1) -> CompileRunner:
+    def run(tex: Path, pdf: Path) -> CompileOutcome:
+        compiled.append(tex.read_text())
+        return CompileOutcome(CompileReason.OK, pdf, pages, "")
+
+    return run
+
+
+def test_a_second_lead_compiles_no_preview_again(
+    projection_env: ProjectionEnv, tmp_path: Path
+) -> None:
+    ctx, engine, settings, posting_id = _project(projection_env, tmp_path)
+    compiled: list[str] = []
+    runner = _paged_runner(compiled)
+
+    first = project_for_posting(
+        ctx, engine, settings, posting_id, out_dir=tmp_path / "a", compile_runner=runner
+    )
+    previews = len(compiled)
+    second = project_for_posting(
+        ctx, engine, settings, posting_id, out_dir=tmp_path / "b", compile_runner=runner
+    )
+
+    # More than one preview, each of another document: the ladder itself still compiles.
+    assert previews == len(set(compiled)) > 1
+    assert len(compiled) == previews
+    assert second.resume_path.read_bytes() == first.resume_path.read_bytes()
+    assert second.manifest_path.read_bytes() == first.manifest_path.read_bytes()
+
+    # The next run has a context of its own and measures for itself.
+    project_for_posting(
+        _resolve(projection_env, engine, settings), engine, settings, posting_id,
+        out_dir=tmp_path / "c", compile_runner=runner,
+    )
+    assert len(compiled) == 2 * previews
+
+
+def test_the_page_count_is_remembered_and_not_the_verdict(
+    projection_env: ProjectionEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two pages refuse a one-page lead and suit a two-page one, whichever comes first."""
+    ctx, engine, settings, posting_id = _project(projection_env, tmp_path)
+    compiled: list[str] = []
+    runner = _paged_runner(compiled, pages=2)
+    real = run_mod.posting_context
+
+    def budget(pages: int) -> None:
+        monkeypatch.setattr(
+            run_mod, "posting_context", lambda *a, **k: replace(real(*a, **k), page_budget=pages)
+        )
+
+    for lead, pages in enumerate((1, 2, 1)):
+        budget(pages)
+        out = tmp_path / str(lead)
+        if pages == 2:
+            project_for_posting(
+                ctx, engine, settings, posting_id, out_dir=out, compile_runner=runner
+            )
+            continue
+        with pytest.raises(ProjectionError) as refused:
+            project_for_posting(
+                ctx, engine, settings, posting_id, out_dir=out, compile_runner=runner
+            )
+        assert refused.value.violation.issue is ProjectionIssue.PINNED_SET_EXCEEDS_BUDGET
+    assert len(compiled) == len(set(compiled))
+
+
+def test_a_failed_preview_is_compiled_again_for_the_next_lead(
+    projection_env: ProjectionEnv, tmp_path: Path
+) -> None:
+    ctx, engine, settings, posting_id = _project(projection_env, tmp_path)
+
+    def failing(tex: Path, pdf: Path) -> CompileOutcome:
+        return CompileOutcome(CompileReason.COMPILE_FAILED, None, None, "disk full")
+
+    with pytest.raises(ProjectionError):
+        project_for_posting(
+            ctx, engine, settings, posting_id, out_dir=tmp_path / "a", compile_runner=failing
+        )
+    result = project_for_posting(
+        ctx, engine, settings, posting_id, out_dir=tmp_path / "b", compile_runner=_fake_runner
+    )
+    assert result.outcome is ProjectionLeadOutcome.PROJECTED
