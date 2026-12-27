@@ -1883,7 +1883,7 @@ def _drain_grnh_backlog(
         console.print(
             f"grnh seeds: followed {report.followed} of {report.selectable} selectable, "
             f"{report.resolved} board(s) resolved, {report.already_known} already known, "
-            f"{report.failed} failed{names}"
+            f"{report.removed} removed by you, {report.failed} failed{names}"
         )
     return []
 

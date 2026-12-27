@@ -77,6 +77,7 @@ from boardwatch.store.queries import (
     company_exists,
     get_profile,
     list_watches,
+    removed_boards,
     set_company_name,
     stored_slug,
     unnamed_companies,
@@ -783,6 +784,7 @@ def discover_destinations_(
                 )
             )
         ]
+        removed = removed_boards(conn)
     watched = {(provider, slug.lower()) for provider, slug in watched_rows}
     # The tenant set is the workday variant guard's whole input: one tenant, one employer, however
     # many career-site spellings (or a slice's facet) its watched board carries.
@@ -792,7 +794,10 @@ def discover_destinations_(
         if provider == "workday" and (tenant := workday_tenant(slug)) is not None
     }
     boards, census = candidate_boards(
-        destinations, watched=watched, watched_workday_tenants=watched_workday_tenants
+        destinations,
+        watched=watched,
+        removed=removed,
+        watched_workday_tenants=watched_workday_tenants,
     )
     document = destination_candidate_document(
         boards, census=census, generated_on=utcnow().date()
@@ -803,7 +808,8 @@ def discover_destinations_(
     out.write_text(document, encoding="utf-8")
     console.print(
         f"Wrote {len(boards)} candidate board(s) to {out} — {census.destinations} destination(s) "
-        f"read, {census.already_watched} already watched, {census.false_candidates} ATS chrome, "
+        f"read, {census.already_watched} already watched, {census.removed} removed by you, "
+        f"{census.false_candidates} ATS chrome, "
         f"{census.workday_variants} workday slug variant(s). Review it, then: "
         f'boardwatch companies import "{out}"',
         markup=False,

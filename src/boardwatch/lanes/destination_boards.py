@@ -56,6 +56,7 @@ class DestinationCensus:
     parsed: int
     unparsed: int
     already_watched: int
+    removed: int
     false_candidates: int
     workday_variants: int
     boards: int
@@ -64,7 +65,8 @@ class DestinationCensus:
         return [
             f"# destinations read {self.destinations} | parsed to a board {self.parsed} "
             f"| not a board URL {self.unparsed}",
-            f"# already watched {self.already_watched} | ATS chrome {self.false_candidates} "
+            f"# already watched {self.already_watched} | removed by you {self.removed} "
+            f"| ATS chrome {self.false_candidates} "
             f"| same workday tenant as a watched board {self.workday_variants}",
             f"# proposed {self.boards}",
         ]
@@ -94,15 +96,17 @@ def candidate_boards(
     destinations: Sequence[tuple[int, str]],
     *,
     watched: Collection[tuple[str, str]],
+    removed: Collection[tuple[str, str]],
     watched_workday_tenants: Collection[tuple[str, str]],
 ) -> tuple[tuple[DestinationBoard, ...], DestinationCensus]:
     """`(boards, census)`: the unwatched boards those destinations name, deduplicated.
 
-    `watched` holds `(provider, lower-cased slug)` pairs; `watched_workday_tenants` holds
-    `(lower host, lower tenant)` pairs for every watched workday board. The caller reads both,
-    because this module does no I/O.
+    `watched` and `removed` hold `(provider, lower-cased slug)` pairs, `removed` those of the
+    boards a person took off, which are counted and never offered (T543). `watched_workday_tenants`
+    holds `(lower host, lower tenant)` pairs for every watched workday board. The caller reads all
+    three, because this module does no I/O.
     """
-    parsed = unparsed = already_watched = false_candidates = variants = 0
+    parsed = unparsed = already_watched = taken_off = false_candidates = variants = 0
     by_key: dict[tuple[str, str], DestinationBoard] = {}
     for posting_id, url in destinations:
         provider_slug = _board_of(url)
@@ -117,6 +121,9 @@ def candidate_boards(
             continue
         if key in watched:
             already_watched += 1
+            continue
+        if key in removed:
+            taken_off += 1
             continue
         if provider == "workday":
             tenant = workday_tenant(slug)
@@ -148,6 +155,7 @@ def candidate_boards(
         parsed=parsed,
         unparsed=unparsed,
         already_watched=already_watched,
+        removed=taken_off,
         false_candidates=false_candidates,
         workday_variants=variants,
         boards=len(boards),

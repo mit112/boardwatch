@@ -928,6 +928,22 @@ def unwatched_scannable_companies(
     return list(conn.execute(stmt).all())
 
 
+def removed_boards(conn: Connection) -> frozenset[tuple[str, str]]:
+    """`(provider, lower-cased slug)` of every board a person took off (`removed_at`, T524).
+
+    For a writer of a list of boards worth adding (T543). Importing such a list is the person's
+    own act and ends a removal, so a board they removed must not be offered in one unasked.
+    """
+    return frozenset(
+        (str(row.provider), str(row.slug).lower())
+        for row in conn.execute(
+            select(companies.c.provider, companies.c.slug).where(
+                companies.c.removed_at.is_not(None)
+            )
+        )
+    )
+
+
 def unwatch(conn: Connection, *, provider: str, slug: str) -> int:
     """Unwatch a board, resolving the slug the way `upsert_watch` does.
 
