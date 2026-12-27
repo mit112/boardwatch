@@ -38,7 +38,7 @@ held across it would refuse the web viewer's own writes for that long.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -63,6 +63,7 @@ from boardwatch.store.application_destinations import (
     read_application_destinations,
     record_application_destination,
 )
+from boardwatch.store.queries import removed_boards
 from boardwatch.store.seed_queries import (
     LaneSeed,
     record_seed_attempt,
@@ -506,6 +507,8 @@ class SeedDrainReport:
     followed: int = 0
     resolved: int = 0
     already_known: int = 0
+    #: Resolved to a board the person took off, so not proposed (T543).
+    removed: int = 0
     failed: int = 0
     proposed: int = 0
     candidates_path: Path | None = None
@@ -579,18 +582,26 @@ def write_grnh_candidates(
     selectable: int,
     followed: int,
     already_known: int,
+    removed_found: int,
     failed: int,
     expired: int,
+    removed: Collection[tuple[str, str]],
 ) -> int:
     """Merge boards into the candidate file and return how many entries were ADDED.
 
     Merged rather than overwritten: a board proposed on an earlier run stays proposed until the
     owner imports or deletes it, which is what lets a resolved seed be retired without losing the
-    board it bought.
+    board it bought. The one entry not carried is a board the owner has since taken off
+    (`removed`, `queries.removed_boards`): importing the file would end that removal (T543).
     """
     existing = _existing_candidates(path)
     if existing is None:
         raise ValueError(f"{path} is not a candidate file this step can merge into")
+    before = len(existing)
+    existing = [
+        row for row in existing if (str(row["provider"]), str(row["slug"]).lower()) not in removed
+    ]
+    dropped = before - len(existing)
     known_keys = {(str(row["provider"]), str(row["slug"]).lower()) for row in existing}
     added = 0
     for board in boards:
@@ -611,10 +622,11 @@ def write_grnh_candidates(
         "# Greenhouse's own shortener; the redirect target names the board.",
         "#",
         f"# seeds selectable {selectable} | followed this run {followed} "
-        f"| failed {failed} | already watched {already_known}",
+        f"| failed {failed} | already watched {already_known} | removed by you {removed_found}",
         f"# {expired} of the followed seeds named a posting that has since expired "
         "-- a live board, a dead requisition.",
-        f"# {added} board(s) added this run; {len(existing) - added} carried from earlier runs.",
+        f"# {added} board(s) added this run; {len(existing) - added} carried from earlier runs; "
+        f"{dropped} taken out, because you removed them since.",
         "#",
         "# THE NAME IS THE SLUG. Nothing in a redirect carries the employer's display name.",
         "# Rename before importing. Arming a board costs scan time on every future run.",
@@ -694,10 +706,15 @@ def drain_grnh_seeds(
     boards = _distinct_boards(outcomes)
     with engine.connect() as conn:
         watched_keys = _watched_boards(conn, boards)
+        removed = removed_boards(conn)
+    keys = [(board.provider, board.slug.lower()) for board in boards]
     new_boards = [
-        board for board in boards if (board.provider, board.slug.lower()) not in watched_keys
+        board
+        for board, key in zip(boards, keys, strict=True)
+        if key not in watched_keys and key not in removed
     ]
-    already_known = len(boards) - len(new_boards)
+    already_known = len(watched_keys)
+    removed_found = len(boards) - len(new_boards) - already_known
     failed = sum(1 for outcome in outcomes if outcome.board is None)
     expired = sum(1 for outcome in outcomes if outcome.expired)
     path = data_dir / GRNH_CANDIDATE_FILENAME
@@ -711,8 +728,10 @@ def drain_grnh_seeds(
                 selectable=selectable,
                 followed=len(outcomes),
                 already_known=already_known,
+                removed_found=removed_found,
                 failed=failed,
                 expired=expired,
+                removed=removed,
             )
         except (OSError, ValueError) as exc:
             return SeedDrainReport(
@@ -720,6 +739,7 @@ def drain_grnh_seeds(
                 followed=len(outcomes),
                 resolved=len(boards),
                 already_known=already_known,
+                removed=removed_found,
                 failed=failed,
                 problem=f"{path}: {exc}",
             )
@@ -737,6 +757,7 @@ def drain_grnh_seeds(
         followed=len(outcomes),
         resolved=len(boards),
         already_known=already_known,
+        removed=removed_found,
         failed=failed,
         proposed=added,
         candidates_path=path if new_boards else None,

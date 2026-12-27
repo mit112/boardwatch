@@ -1393,3 +1393,226 @@ def test_entry_level_searches_run_first_across_facets_and_nets(tmp_path):
         "engineer @ -", "engineer @ Austin, TX",
     ]
     assert len(result.search_pages) == 4, "an order, so no search is dropped"
+
+
+# ---------------------------------------------------------------------------------------
+# A refused ad or entry-level search is asked for once more (T552). The expected orders and counts
+# are the ticket's: after the last ad, best first, out of the same openings, counted once.
+# ---------------------------------------------------------------------------------------
+
+
+def _mock_bodies_answering(cards: list[Card], statuses: dict[str, list[int]]) -> respx.Route:
+    """Each ad answers its listed statuses in turn, then 200. `_fetcher` makes one attempt, so one
+    call is one opening."""
+    waiting = {job_id: list(codes) for job_id, codes in statuses.items()}
+    by_id = {card.job_id: card for card in cards}
+
+    def _respond(request: httpx.Request) -> httpx.Response:
+        job_id = str(request.url).rsplit("/", 1)[-1]
+        codes = waiting.get(job_id)
+        status = codes.pop(0) if codes else 200
+        return httpx.Response(status, text=job_posting_html(by_id[job_id]) if status == 200 else "")
+
+    return respx.get(url__startswith=JOB_POSTING_PREFIX).mock(side_effect=_respond)
+
+
+def _landed(result) -> set[str]:
+    return {p.provider_posting_id for s in result.snapshots for p in s.snapshot.postings}
+
+
+@respx.mock
+def test_a_refused_ad_is_asked_for_once_more_after_the_last_one_best_first(tmp_path):
+    _mock_search(_LISTED)
+    # 5 is refused before 7 would be in the search's order; 7 is the better ad.
+    bodies = _mock_bodies_answering(_LISTED, {"5": [429], "7": [503]})
+
+    result = _preferring().collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    opened = _opened(bodies)
+    assert opened[:4] == ["7", "6", "5", "3"]
+    assert set(opened[4:7]) == {"4", "2", "1"}
+    assert opened[7:] == ["7", "5"]
+    assert _landed(result) == {"1", "2", "3", "4", "5", "6", "7"}
+    # Each ad is in the tally once, and what the second try brought is counted apart.
+    assert result.tally.counts["body_fetched"] == 7
+    assert result.tally.counts["fetch_unavailable"] == 0
+    assert result.tally.attempted == 7
+    second = result.second_try
+    assert (second.ads_refused, second.ads_asked, second.ads_got) == (2, 2, 2)
+
+
+@respx.mock
+def test_the_second_tries_are_taken_from_the_ads_last_in_line(tmp_path):
+    """The openings stay what they were: with five, one refusal leaves four ads a first try."""
+    _mock_search(_LISTED)
+    bodies = _mock_bodies_answering(_LISTED, {"7": [503]})
+
+    result = _preferring(posting_budget=5).collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    assert _opened(bodies) == ["7", "6", "5", "3", "7"]
+    assert result.tally.counts["body_fetched"] == 4
+    assert result.tally.counts["not_attemptable"] == 3
+    assert result.tally.attempted == 7
+
+
+@respx.mock
+@pytest.mark.parametrize("budget", range(9))
+def test_the_budget_is_the_ceiling_on_openings_when_every_ad_is_refused(tmp_path, budget):
+    _mock_search(_LISTED)
+    bodies = _mock_bodies_answering(_LISTED, {card.job_id: [503] * 9 for card in _LISTED})
+
+    result = _preferring(posting_budget=budget).collect(
+        _fetcher(tmp_path), lambda *_a, **_k: True
+    )
+
+    opened = _opened(bodies)
+    assert len(opened) <= budget
+    assert all(opened.count(job_id) <= 2 for job_id in opened), "once more, never twice more"
+    # Every ad seen is counted exactly once, however often it was asked for.
+    assert result.tally.attempted == 7
+    assert result.tally.counts["fetch_unavailable"] == len(set(opened))
+    second = result.second_try
+    assert second.ads_got == 0
+    assert second.ads_asked == len(opened) - len(set(opened))
+    # The best ad is never the one left untried.
+    assert budget < 2 or opened.count("7") == 2
+
+
+@respx.mock
+def test_an_ad_that_is_held_or_turned_down_is_not_asked_for_again(tmp_path):
+    _mock_search(_LISTED)
+    bodies = _mock_bodies_answering(_LISTED, {"4": [503], "2": [503], "1": [503]})
+
+    result = _preferring().collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    assert len(_opened(bodies)) == 7
+    assert result.tally.counts["fetch_unavailable"] == 3
+    assert (result.second_try.ads_refused, result.second_try.ads_asked) == (0, 0)
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "status,outcome", [(401, "fetch_refused"), (403, "fetch_refused"), (404, "fetch_gone")]
+)
+def test_an_ad_that_is_gone_or_forbidden_is_not_asked_for_again(tmp_path, status, outcome):
+    _mock_search(_LISTED)
+    bodies = _mock_bodies_answering(_LISTED, {"7": [status]})
+
+    result = _preferring().collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    assert _opened(bodies).count("7") == 1
+    assert result.tally.counts[outcome] == 1
+    assert result.second_try.ads_asked == 0
+
+
+@respx.mock
+def test_a_second_try_that_brings_no_text_is_counted_by_how_it_ended(tmp_path):
+    _mock_search(_LISTED)
+    answers = {"7": [503, 404], "6": [503, 503]}
+    _mock_bodies_answering(_LISTED, answers)
+
+    result = _preferring().collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    assert result.tally.counts["fetch_gone"] == 1
+    assert result.tally.counts["fetch_unavailable"] == 1
+    assert result.tally.attempted == 7
+    second = result.second_try
+    assert (second.ads_refused, second.ads_asked, second.ads_got) == (2, 2, 0)
+
+
+def _mock_searches_answering(
+    answers: dict[str, list[list[Card] | int]],
+) -> tuple[respx.Route, list[str]]:
+    """Each search term answers its list in turn: cards, or a status that refuses it."""
+    asked: list[str] = []
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        term = request.url.params["keywords"]
+        asked.append(term)
+        answer = answers[term].pop(0)
+        if isinstance(answer, int):
+            return httpx.Response(answer, text="")
+        return httpx.Response(200, text=search_page_html(answer))
+
+    return respx.get(url__startswith=_SEARCH_PREFIX).mock(side_effect=_answer), asked
+
+
+@respx.mock
+def test_a_refused_entry_level_search_is_asked_once_more_before_any_ad_is_opened(tmp_path):
+    first, plain = _ad(11, "Engineer", "Small One"), _ad(12, "Engineer", "Small Two")
+    _route, asked = _mock_searches_answering({
+        "new grad engineer": [429, [first]],
+        "new grad developer": [503, 503],
+        "engineer": [[plain]],
+        "developer": [503],
+    })
+    bodies = _mock_bodies([first, plain])
+
+    result = _preferring(
+        search_facets=("engineer", "new grad engineer", "developer", "new grad developer")
+    ).collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    # The plain search that was refused is not asked again, and nothing is asked a third time.
+    assert asked == [
+        "new grad engineer", "new grad developer", "engineer", "developer",
+        "new grad engineer", "new grad developer",
+    ]
+    urls = [str(call.request.url) for call in respx.calls]
+    assert all(url.startswith(_SEARCH_PREFIX) for url in urls[:6])
+    # Its ads stand where they would have stood: before those of the later search.
+    assert _opened(bodies) == ["11", "12"]
+    assert result.search_pages == (
+        (_facet_url("new grad engineer"), 1), (_facet_url("new grad developer"), 0),
+        (_facet_url("engineer"), 1), (_facet_url("developer"), 0),
+    )
+    assert (result.second_try.searches_asked, result.second_try.searches_got) == (2, 1)
+
+
+@respx.mock
+def test_a_search_that_is_forbidden_or_empty_is_not_asked_once_more(tmp_path):
+    ad = _ad(11, "Engineer", "Small One")
+    _route, asked = _mock_searches_answering({
+        "new grad engineer": [403], "new grad developer": [[]], "engineer": [[ad]],
+    })
+    _mock_bodies([ad])
+
+    result = _preferring(
+        search_facets=("new grad engineer", "new grad developer", "engineer")
+    ).collect(_fetcher(tmp_path), lambda *_a, **_k: True)
+
+    assert asked == ["new grad engineer", "new grad developer", "engineer"]
+    assert result.second_try.searches_asked == 0
+
+
+@respx.mock
+def test_a_second_try_saves_a_night_in_which_every_search_was_refused(tmp_path):
+    ad = _ad(11, "Engineer", "Small One")
+    _mock_searches_answering({"new grad engineer": [429, [ad]], "engineer": [429]})
+    _mock_bodies([ad])
+
+    result = _preferring(search_facets=("engineer", "new grad engineer")).collect(
+        _fetcher(tmp_path), lambda *_a, **_k: True
+    )
+
+    assert _landed(result) == {"11"}
+
+
+@respx.mock
+def test_the_outage_message_counts_a_search_refused_twice_once(tmp_path):
+    _mock_searches_answering({"new grad engineer": [429, 429], "engineer": [429]})
+
+    with pytest.raises(SearchPageError, match="2 searched, 2 request failures"):
+        _preferring(search_facets=("engineer", "new grad engineer")).collect(
+            _fetcher(tmp_path), lambda *_a, **_k: True
+        )
+
+
+@respx.mock
+def test_a_search_answered_with_nothing_the_second_time_is_not_a_request_failure(tmp_path):
+    """A company's search may match nothing, so its second answer is an answer."""
+    _mock_searches_answering({"Acme new grad engineer": [429, []], "engineer": [429]})
+
+    with pytest.raises(SearchPageError, match="2 searched, 1 request failures"):
+        _preferring(
+            search_facets=("engineer",), search_companies=("Acme new grad engineer",)
+        ).collect(_fetcher(tmp_path), lambda *_a, **_k: True)

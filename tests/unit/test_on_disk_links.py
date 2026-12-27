@@ -28,7 +28,7 @@ from boardwatch.pipeline.on_disk_links import (
 from boardwatch.store.application_destinations import read_application_destinations
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting
-from boardwatch.store.queries import insert_run
+from boardwatch.store.queries import insert_run, unwatch
 from boardwatch.store.seed_queries import record_seeds, unresolved_seed_count
 from boardwatch.store.tables import companies, jobs, lane_seeds
 
@@ -535,6 +535,68 @@ def test_the_drain_proposes_a_stored_but_unwatched_board(engine: Engine, tmp_pat
     assert (report.resolved, report.already_known, report.proposed) == (1, 0, 1)
     payload = yaml.safe_load((tmp_path / GRNH_CANDIDATE_FILENAME).read_text(encoding="utf-8"))
     assert [row["slug"] for row in payload["companies"]] == ["acme"]
+
+
+def _remove(engine: Engine, slug: str) -> None:
+    with engine.begin() as conn:
+        assert unwatch(conn, provider="greenhouse", slug=slug) == 1
+
+
+def test_the_drain_does_not_propose_a_board_the_person_removed(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """T543: `companies import` ends a removal, so the file must not offer the board unasked. The
+    seed is still retired, since its board is known."""
+    with engine.begin() as conn:
+        _company(conn, "Acme", "greenhouse")
+    _remove(engine, "acme")
+    seed = _seed(engine, "https://grnh.se/abc")
+    report = drain_grnh_seeds(
+        engine,
+        fetcher=_StubFetcher(landing={"https://grnh.se/abc": "https://job-boards.greenhouse.io/Acme/jobs/42"}),  # type: ignore[arg-type]
+        run_id=insert_run(engine),
+        now=NOW,
+        data_dir=tmp_path,
+    )
+    assert (report.resolved, report.removed, report.already_known, report.proposed) == (1, 1, 0, 0)
+    assert not (tmp_path / GRNH_CANDIDATE_FILENAME).exists()
+    with engine.connect() as conn:
+        row = conn.execute(select(lane_seeds).where(lane_seeds.c.id == seed)).one()
+    assert row.resolved_at is not None
+
+
+def test_a_board_removed_after_it_was_proposed_leaves_the_file(
+    engine: Engine, tmp_path: Path
+) -> None:
+    """Proposed, imported, then removed: the entry must not be carried on for ever."""
+    path = tmp_path / GRNH_CANDIDATE_FILENAME
+    rows = [
+        {"name": name, "provider": "greenhouse", "slug": slug, "tags": []}
+        for name, slug in (("Kept Co", "keptco"), ("Gone Co", "GoneCo"))
+    ]
+    path.write_text(yaml.safe_dump({"companies": rows}), encoding="utf-8")
+    with engine.begin() as conn:
+        _company(conn, "goneco", "greenhouse")
+        _company(conn, "offco", "greenhouse")
+    _remove(engine, "goneco")
+    _remove(engine, "offco")
+    _seed(engine, "https://grnh.se/new")
+    _seed(engine, "https://grnh.se/off")
+    report = drain_grnh_seeds(
+        engine,
+        fetcher=_StubFetcher(landing={  # type: ignore[arg-type]
+            "https://grnh.se/new": "https://job-boards.greenhouse.io/newco/jobs/1",
+            "https://grnh.se/off": "https://job-boards.greenhouse.io/offco/jobs/1",
+        }),
+        run_id=insert_run(engine),
+        now=NOW,
+        data_dir=tmp_path,
+    )
+    text = path.read_text(encoding="utf-8")
+    assert [row["slug"] for row in yaml.safe_load(text)["companies"]] == ["keptco", "newco"]
+    assert (report.proposed, report.removed) == (1, 1)
+    assert "removed by you 1" in text
+    assert "1 board(s) added this run; 1 carried from earlier runs; 1 taken out" in text
 
 
 def test_the_drain_charges_a_failed_seed_and_retires_it_over_runs(

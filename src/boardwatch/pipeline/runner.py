@@ -457,6 +457,7 @@ LANE_FACTORIES: dict[str, LaneFactory] = {
         search_pages=ctx.settings.indeed_search_pages,
         results_per_page=ctx.settings.indeed_results_per_page,
         target_countries=ctx.target_countries,
+        preference=ctx.preference,
     ),
     # The JSON-LD resolver is the FIRST lane to read `ctx.pending_seeds`, and it takes no facet
     # at all — it resolves posting URLs other passes discovered rather than composing a search,
@@ -1451,6 +1452,7 @@ def _apply_lane(
             snapshots=len(applied),
             search_pages=result.search_pages,
             search_outcomes=result.search_outcomes,
+            second_try=result.second_try,
             not_attemptable=result.not_attemptable,
             not_attempted=tuple(str(note) for note in result.not_attempted),
             skipped=tally.skipped,
@@ -1881,7 +1883,7 @@ def _drain_grnh_backlog(
         console.print(
             f"grnh seeds: followed {report.followed} of {report.selectable} selectable, "
             f"{report.resolved} board(s) resolved, {report.already_known} already known, "
-            f"{report.failed} failed{names}"
+            f"{report.removed} removed by you, {report.failed} failed{names}"
         )
     return []
 

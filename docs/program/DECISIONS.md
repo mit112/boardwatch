@@ -859,6 +859,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-827 | DECISIONS.md | A daytime scan is scoped by employer with the tiers' own rule, and a gold job is told of once, from the page's own list (T539, extends D-670 and D-826, owner rulings of 2026-12-26) |
 | D-828 | DECISIONS.md | A tier goes by the employer's own ad, and a year of experience asked for is silver, not gold (T544, T545, extends D-826, owner rulings of 2026-12-26) |
 | D-829 | DECISIONS.md | The LinkedIn lane gives out its openings best ad first, and an ad that is held or turned down goes last (T546, extends D-417) |
+| D-830 | DECISIONS.md | A refused LinkedIn ad is asked for once more, out of the same openings, and Indeed's cap follows the same order (T552, T551, extends D-829) |
 
 ---
 
@@ -39521,3 +39522,20 @@ A new sample of 120 of the 344 jobs of that frame the first sample did not hold 
 **Known cost.** A held ad is read again only when openings are left, so a change of its text or a new date is seen later. A mined search term (D-433) is credited with fewer ads, so a barren one is retired later.
 
 **Alternatives.** Skipping held and turned-down ads (refused for now: it saves requests on a quiet night, but an order cannot lose an ad). Raising the cap (D-417: 10 to 50 brought one posting). Reading IBM's and Intuit's own lists instead (T550: nothing in them that the store did not hold).
+
+## D-830 — A refused LinkedIn ad is asked for once more, out of the same openings, and Indeed's cap follows the same order (T552, T551, extends D-829)
+
+**Context.** Since D-829 the LinkedIn lane opens the best ads first, so an ad LinkedIn refuses is now most often one of the best. It refused 57 of 300 a night in December 2026 (25 in the last five full runs) after three quick attempts, and a refused ad was lost, because the search lists only the last 24 hours.
+
+**Measured first: the refusals do not come in blocks.** Over 27 full runs, a search that followed a refused one was refused in 30% of cases, against 33% expected from the same night's own rate; nights shuffled at random give 29 to 37%. The longest row of refusals in a night was four. So a second try needs no pause: it has the odds of the night, about 81% in December and 92% lately. Only the searches could be measured, because the store keeps no order of the ads opened.
+
+**Choice.**
+- **Once more, after the last ad, best first,** for a refused ad that is neither held nor turned down. A 401, 403, 404 or 410 is an answer and is not asked again.
+- **The 300 stay 300.** Each refused ad keeps one opening back for its second try, so the openings come from the ads last in line, which are the held and turned-down ones.
+- **A refused entry-level search is asked once more,** after the last search and before any ad is opened. Its ads stand where they would have stood. Other searches are not asked again: about two entry-level ones are refused a night, against eleven others.
+- **An ad is counted once, by how it ended.** What the second try brought is a count of its own, `second_try` in the funnel, because the tally cannot show it.
+- **Indeed's cap follows the order of D-829 (T551).** The company with the best ad is asked about first. The order is one function now, `LanePreference.place`. A top employer keeps the bound its tier has: Indeed's second bound is for boards that join the scan, and an ordinary place is enough when it is asked about first.
+
+**Known cost.** A night with many refusals opens fewer different ads, and the ones it leaves out are the last in line.
+
+**Alternatives.** A pause before the second try (nothing to wait out, by the measurement). Raising the attempts within one opening (they are seconds apart and spend the same allowance on ads of any worth). Letting top employers past Indeed's cap (not needed: 1.8 a night were refused, out of 50 places).

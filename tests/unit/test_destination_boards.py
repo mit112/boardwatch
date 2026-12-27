@@ -26,6 +26,7 @@ from boardwatch.lanes.destination_boards import (
 from boardwatch.registry.validate import CompanyEntry
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.posting_blobs import insert_posting
+from boardwatch.store.queries import removed_boards, unwatch
 from boardwatch.store.tables import application_destinations, companies, jobs
 
 TODAY = date(2026, 11, 10)
@@ -37,11 +38,13 @@ def _boards(
     destinations: list[tuple[int, str]],
     *,
     watched: set[tuple[str, str]] | None = None,
+    removed: set[tuple[str, str]] | None = None,
     tenants: set[tuple[str, str]] | None = None,
 ) -> tuple[object, DestinationCensus]:
     return candidate_boards(
         destinations,
         watched=watched or set(),
+        removed=removed or set(),
         watched_workday_tenants=tenants or set(),
     )
 
@@ -63,6 +66,22 @@ def test_an_already_watched_board_is_not_proposed() -> None:
     )
     assert boards == ()  # type: ignore[comparison-overlap]
     assert (census.already_watched, census.boards) == (1, 0)
+
+
+def test_a_board_the_person_removed_is_counted_and_not_proposed() -> None:
+    """T543: importing the file would end the removal, so the board must not be in it."""
+    boards, census = _boards(
+        [
+            (1, "https://job-boards.greenhouse.io/Acme/jobs/42"),
+            (2, "https://job-boards.greenhouse.io/newco/jobs/7"),
+            (3, "https://jobs.lever.co/acme/0f2b1a52-0000-4000-8000-000000000001"),
+        ],
+        removed={("greenhouse", "acme")},
+    )
+    # The other two stay: another board, and the same slug on another provider.
+    assert [(b.provider, b.slug) for b in boards] == [("greenhouse", "newco"), ("lever", "acme")]  # type: ignore[union-attr]
+    assert (census.removed, census.already_watched, census.boards) == (1, 0, 2)
+    assert "removed by you 1" in "\n".join(census.lines())
 
 
 def test_the_greenhouse_embed_widget_is_not_a_candidate() -> None:
@@ -211,6 +230,9 @@ def test_the_command_writes_the_file_and_watches_nothing(
         _destination(conn, lane, "https://job-boards.greenhouse.io/newco/jobs/42", "a")
         watched = _company(conn, "Watched", "greenhouse", "watchedco", watched=True)
         _destination(conn, watched, "https://job-boards.greenhouse.io/watchedco/jobs/1", "b")
+        gone = _company(conn, "Gone", "greenhouse", "GoneCo", watched=True)
+        _destination(conn, gone, "https://job-boards.greenhouse.io/goneco/jobs/1", "c")
+        assert unwatch(conn, provider="greenhouse", slug="GoneCo") == 1
     monkeypatch.setenv("BOARDWATCH_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
     out = tmp_path / "candidates.yaml"
@@ -218,8 +240,34 @@ def test_the_command_writes_the_file_and_watches_nothing(
     assert result.exit_code == 0, result.output
     payload = yaml.safe_load(out.read_text(encoding="utf-8"))
     assert [row["slug"] for row in payload["companies"]] == ["newco"]
+    assert "1 removed by you" in " ".join(result.output.split())
     with engine.connect() as conn:
         watched_after = conn.execute(
             select(companies.c.slug).where(companies.c.watched.is_(True))
         ).scalars().all()
     assert list(watched_after) == ["watchedco"]  # the command watched nothing
+
+
+def test_a_removed_slice_of_a_workday_board_is_not_offered_as_the_whole_board(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`companies import` resolves the plain board to the stored slice (`stored_slug`), so offering
+    the board is offering the slice the person took off."""
+    engine = _store(tmp_path)
+    with engine.begin() as conn:
+        lane = _company(conn, "Acme", "linkedin", "linkedin-acme", watched=False)
+        _destination(conn, lane, "https://cw.wd1.myworkdayjobs.com/external/job/Austin/Role_R1", "a")
+        _destination(conn, lane, "https://job-boards.greenhouse.io/newco/jobs/42", "b")
+        sliced = "cw.wd1.myworkdayjobs.com/cw/External#jobFamilyGroup=C&W Services"
+        _company(conn, "Cushman", "workday", sliced, watched=True)
+        assert unwatch(conn, provider="workday", slug=sliced) == 1
+        assert removed_boards(conn) == {
+            ("workday", sliced.lower()), ("workday", "cw.wd1.myworkdayjobs.com/cw/external"),
+        }
+    monkeypatch.setenv("BOARDWATCH_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    out = tmp_path / "candidates.yaml"
+    result = runner.invoke(app, ["companies", "discover-destinations", "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    assert [row["slug"] for row in yaml.safe_load(out.read_text(encoding="utf-8"))["companies"]] == ["newco"]
+    assert "1 removed by you" in " ".join(result.output.split())

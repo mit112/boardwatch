@@ -192,6 +192,7 @@ from boardwatch.core.politeness import Fetcher, FetchFailure, identifying_user_a
 from boardwatch.lanes.base import (
     CompanyAdmission,
     LaneCompanySnapshot,
+    LanePreference,
     LaneResult,
     NotAttempted,
     SearchOutcome,
@@ -798,6 +799,11 @@ def posting_url(job: dict[str, Any]) -> str:
     )
 
 
+def _locations(job: dict[str, Any]) -> list[str]:
+    location = _text(_nested(job, "location", "formatted", "short"))
+    return [location] if location else []
+
+
 def raw_posting(job: dict[str, Any], identity: HitIdentity) -> RawPosting | None:
     """One hit as a `RawPosting`, or None when it carries no body.
 
@@ -816,12 +822,11 @@ def raw_posting(job: dict[str, Any], identity: HitIdentity) -> RawPosting | None
     body_text = html_to_text(_text(_nested(job, "description", "html")))
     if not body_text.strip():
         return None
-    location = _text(_nested(job, "location", "formatted", "short"))
     return RawPosting(
         provider_posting_id=identity.posting_id,
         title=_text(job.get("title")),
         url=posting_url(job),
-        locations=[location] if location else [],
+        locations=_locations(job),
         posted_at=_posted_at(job.get("datePublished")),
         body_text=body_text,
         # The hit MINUS its description. The body is already stored in `body_text` and this column
@@ -843,6 +848,7 @@ class IndeedLane:
         results_per_page: int = DEFAULT_RESULTS_PER_PAGE,
         *,
         target_countries: Sequence[str],
+        preference: LanePreference = LanePreference(),  # noqa: B008 - frozen
     ) -> None:
         # Injected rather than read here, for the reason the registry comment in `runner.py`
         # gives: the facets and the countries come from the user's profile row, which lives in
@@ -859,12 +865,17 @@ class IndeedLane:
         )
         self._search_pages = max(1, search_pages)
         self._results_per_page = min(MAX_RESULTS_PER_PAGE, max(1, results_per_page))
+        self._preference = preference
 
     def collect(self, fetcher: Fetcher, admits: CompanyAdmission) -> LaneResult:
         """Search pages per facet; the only other request is `_snapshot_name`'s.
 
-        `admits` is asked once per distinct `(provider, slug)`, in first-seen order. The
-        protocol requires the call to come BEFORE the bodies are fetched; here there are no body
+        `admits` is asked once per distinct `(provider, slug)`, the company with the best ad first
+        (T551), and in first-seen order where the preference sees no difference. The cap gives out
+        its places in the order asked, and before that order it turned away about two top employers
+        a night. Only the ORDER is the preference's: a top employer keeps the bound its tier has.
+
+        The protocol requires the call to come BEFORE the bodies are fetched; here there are no body
         fetches to come before, and the ordering still matters for the same reason it does
         elsewhere -- a refused company must cost nothing, which is why the postings for one are
         never built.
@@ -888,7 +899,9 @@ class IndeedLane:
         tally = AcquisitionTally()
         by_company = _group_by_company(entries, tally)
         snapshots: list[LaneCompanySnapshot] = []
-        for (provider, slug), company in by_company.items():
+        for (provider, slug), company in sorted(
+            by_company.items(), key=lambda item: self._best_place(item[1])
+        ):
             # The tier travels INTO the admission decision: a tier-1 convergence is a supported
             # employer board joining the scan fleet and compounding on every later run, while a
             # tier-2 row is permanently secondhand, so the runner charges them against separate
@@ -931,6 +944,12 @@ class IndeedLane:
             snapshots=tuple(snapshots), tally=tally, search_pages=search_pages,
             search_outcomes=search_outcomes, not_attempted=self._unserved,
             discovered_seeds=discovered_seeds, refused_seeds=refused_seeds,
+        )
+
+    def _best_place(self, company: _CompanyHits) -> tuple[bool, bool, bool]:
+        return min(
+            self._preference.place(_text(job.get("title")), company_name(job), _locations(job))
+            for _identity, job in company.hits
         )
 
     def _search(
