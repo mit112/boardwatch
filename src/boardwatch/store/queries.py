@@ -60,7 +60,7 @@ _pv = posting_versions.alias("pv_current")
 def _unsliced_slug(slug: ColumnElement[str]) -> ColumnElement[str]:
     """`slug` with any `#parameter=descriptor` facet fragment (T71) stripped, in SQL.
 
-    One definition, three readers — `stored_slug`, `companies_named_by_slug` and
+    One definition, four readers — `stored_slug`, `companies_named_by_slug`, `removed_boards` and
     `unwatched_scannable_companies`. A slice is an IN-PLACE edit of a watched row's slug, so
     every query that has to recognise "the same board" has to strip the fragment the same way;
     a third copy of the expression that drifted from the other two would make one of them stop
@@ -932,15 +932,17 @@ def removed_boards(conn: Connection) -> frozenset[tuple[str, str]]:
     """`(provider, lower-cased slug)` of every board a person took off (`removed_at`, T524).
 
     For a writer of a list of boards worth adding (T543). Importing such a list is the person's
-    own act and ends a removal, so a board they removed must not be offered in one unasked.
+    own act and ends a removal, so a board they removed must not be offered in one unasked. A
+    removed slice is here under its plain board too, because `stored_slug` resolves that board to
+    the slice, and importing it would turn the slice on again.
     """
+    rows = conn.execute(
+        select(
+            companies.c.provider, companies.c.slug, _unsliced_slug(companies.c.slug).label("board")
+        ).where(companies.c.removed_at.is_not(None))
+    )
     return frozenset(
-        (str(row.provider), str(row.slug).lower())
-        for row in conn.execute(
-            select(companies.c.provider, companies.c.slug).where(
-                companies.c.removed_at.is_not(None)
-            )
-        )
+        (str(row.provider), str(slug).lower()) for row in rows for slug in (row.slug, row.board)
     )
 
 
