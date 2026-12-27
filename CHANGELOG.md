@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A fresh ad is no longer hidden behind an old copy you never saw (T549).** Of several copies of one ad the oldest was kept, and an old copy from a search
+  site ranks low and never closes, so neither was shown. Now the newest copy is kept, unless you were given another one: a job that was delivered, applied
+  to, skipped or held does not come back as a newer copy.
 - **An ad LinkedIn refuses to open is asked for once more (T552).** LinkedIn turns down some of the ads a night, and a refused ad was lost, because the search
   lists only the last day. The best of them now get a second try after the last ad, out of the same number of openings, and so does a refused entry-level
   search. The run report says how many were asked again and how many that brought.

@@ -156,19 +156,16 @@ def test_a_partial_backfill_reports_incomplete(seed_dedup, backfill_identities):
     assert r.identities_are_complete is False
 
 
-def test_the_survivor_is_the_earliest_seen_posting(seed_dedup, backfill_identities):
-    """Survivor election reads first_seen_at, with posting_id only as the tiebreak (§5.1).
+def test_the_survivor_is_the_newest_posting_nobody_was_given(seed_dedup, backfill_identities):
+    """Survivor election reads first_seen_at (D-831). `seed_dedup` seeds the newest row first.
 
-    `seed_dedup` deliberately inverts the two orderings: posting_ids[-1] is the earliest-seen
-    row while posting_ids[0] has the lowest id. So this asserts the LAST seeded posting wins.
-    An election that sorted by posting_id — or that just took whichever row the group
-    iteration reached first — would return posting_ids[0] and go red here. With the two
-    orderings agreeing, no test could tell those implementations apart.
+    That row has the lowest id too, so this alone cannot tell the date from the id:
+    `tests/pipeline/test_newest_copy_stands.py` ranks a group whose newest copy is in the middle.
     """
     seed = seed_dedup(count=2)
     backfill_identities(seed)
     r = rank_open_postings(seed.engine, _settings(seed.data_dir), limit=10)
-    assert [p.posting_id for p in r.visible] == [seed.posting_ids[-1]]
+    assert [p.posting_id for p in r.visible] == [seed.posting_ids[0]]
 
 
 def test_the_reconciliation_identity_still_holds_with_duplicates(seed_dedup, backfill_identities):

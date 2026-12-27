@@ -55,7 +55,7 @@ class Row:
     provider: str = "greenhouse"
     location: str | None = None  # default: unique per row
     content_hash: str | None = None  # default: unique per row
-    older: bool = False  # first seen earlier, so it is the exact_quad survivor of its pair
+    older: bool = False  # first seen earlier, so its pair's other copy is the survivor (D-831)
     url: str | None = None  # default: unique per row and routed by `direct`
 
 
@@ -90,11 +90,11 @@ WIDE: tuple[Row, ...] = (
     Row("c2n1", T2, False, "cluster2", location="Reno, NV"),
     Row("c2n2", T2, False, "cluster2", location="Reno, NV"),
     Row("c2n3", T2, False, "cluster2", location="Reno, NV"),
-    # Duplicate: one company, title, city and JD twice; the later-seen one is suppressed.
-    Row("d2d1", T2, True, "dup1", location="Elko, NV", content_hash="dup-d", older=True),
-    Row("d2d2", T2, True, "dup1", location="Elko, NV", content_hash="dup-d"),
-    Row("d2n1", T2, False, "dup2", location="Elko, NV", content_hash="dup-n", older=True),
-    Row("d2n2", T2, False, "dup2", location="Elko, NV", content_hash="dup-n"),
+    # Duplicate: one company, title, city and JD twice; the earlier-seen one is suppressed.
+    Row("d2d1", T2, True, "dup1", location="Elko, NV", content_hash="dup-d"),
+    Row("d2d2", T2, True, "dup1", location="Elko, NV", content_hash="dup-d", older=True),
+    Row("d2n1", T2, False, "dup2", location="Elko, NV", content_hash="dup-n"),
+    Row("d2n2", T2, False, "dup2", location="Elko, NV", content_hash="dup-n", older=True),
     # Requisition twin: the holder was delivered earlier (so it is `handled` here); the twin names
     # the same requisition under another spelling and is held. 1 direct, 1 other; and the two
     # holders add 1 direct, 1 other to `handled`.

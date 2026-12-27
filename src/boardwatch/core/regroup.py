@@ -11,7 +11,7 @@ and the reason it is worth doing is not "so the read path gets simpler":
     disposition on one member covers the group whether or not the read-time gate is open.
 
 There is no second survivor election here. The canonical job is the job of the survivor
-`resolve_duplicates` already elected under D-086 `(host_class, first_seen_at, posting_id)`, so a
+`resolve_duplicates` already elected (`dedup._elect`, D-086 and D-831), so a
 regrouping can never disagree with a suppression about which row is authoritative.
 """
 
