@@ -26,6 +26,7 @@ from boardwatch.store.identity_queries import (
     load_job_memberships,
     write_identities,
 )
+from boardwatch.store.ledger_queries import live_dispositions
 from boardwatch.store.regroup import (
     MergeOutcome,
     apply_merges,
@@ -129,15 +130,23 @@ def regroup(
             )
             raise typer.Exit(code=1)
         rows = load_identity_inputs(conn)
-        suppressions = resolve_duplicates(rows, load_identities(conn))
+        protected = protected_job_ids(conn)
+        queue_actions = queue_action_job_ids(conn)
+        anchors = job_anchors(conn, [row.posting_id for row in rows])
+        given_jobs = {*live_dispositions(conn, now=utcnow()), *protected, *queue_actions}
+        suppressions = resolve_duplicates(
+            rows,
+            load_identities(conn),
+            given=frozenset(pid for pid, job in anchors.items() if job in given_jobs),
+        )
         member_ids = sorted(
             {s.posting_id for s in suppressions} | {s.survivor_posting_id for s in suppressions}
         )
         plan = plan_regrouping(
             suppressions,
             job_anchors(conn, member_ids),
-            protected_job_ids=protected_job_ids(conn),
-            queue_action_job_ids=queue_action_job_ids(conn),
+            protected_job_ids=protected,
+            queue_action_job_ids=queue_actions,
         )
         outcome = (
             MergeOutcome(moved=0, refused_non_empty=0)

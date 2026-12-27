@@ -135,7 +135,7 @@ from boardwatch.store.queries import (
     open_empty_body_posting_ids,
 )
 from boardwatch.store.queue_state import skipped_job_ids
-from boardwatch.store.regroup import job_anchors
+from boardwatch.store.regroup import job_anchors, protected_job_ids, queue_action_job_ids
 from boardwatch.store.run_funnel_queries import posting_ids_judged_this_run
 from boardwatch.store.shared_ads import shared_ad_posting_ids
 from boardwatch.store.tables import (
@@ -1357,7 +1357,20 @@ def rank_open_postings(
         # Completeness is evaluated over ALL open postings, not just the eligible ones — it
         # is a property of the backfill, not of this query.
         ids_complete = identities_complete(dedup_conn)
+        # The ledger (P6 slice 2 §5.1). Read in the same connection but OUTSIDE the completeness
+        # gate below: a stored disposition records a decision this program already made, so it
+        # governs whether or not dedup happens to be running this minute.
+        anchors = job_anchors(dedup_conn, eligible_ids)
+        owner_held = owner_holds(dedup_conn)
+        handled = live_dispositions(
+            dedup_conn, now=now, job_ids=sorted(set(anchors.values()))
+        )
         if ids_complete:
+            # What `identities regroup` counts as given. An application of any status is among the
+            # protected jobs, and skips, reports and owner holds are among the queue actions.
+            given_jobs = {
+                *handled, *protected_job_ids(dedup_conn), *queue_action_job_ids(dedup_conn)
+            }
             identities = load_identities(dedup_conn, eligible_ids)
             # Bounded by eligible_ids on purpose: body_text is the largest column in the
             # schema, and the unfiltered call would pull every open posting's body into
@@ -1376,16 +1389,9 @@ def rank_open_postings(
                         if i in inputs_by_id and i not in dormant and i not in shared_ad
                     ],
                     identities,
+                    given=frozenset(pid for pid, job in anchors.items() if job in given_jobs),
                 )
             }
-        # The ledger (P6 slice 2 §5.1). Read in the same connection but OUTSIDE the completeness
-        # gate above: a stored disposition records a decision this program already made, so it
-        # governs whether or not dedup happens to be running this minute.
-        anchors = job_anchors(dedup_conn, eligible_ids)
-        owner_held = owner_holds(dedup_conn)
-        handled = live_dispositions(
-            dedup_conn, now=now, job_ids=sorted(set(anchors.values()))
-        )
         # Applied state (P6 item 5). Read alongside the ledger and keyed the same way, but from
         # a different table on purpose: an application is the operator's own record, written by
         # `track`, and mirroring it into a disposition would give one fact two homes that can

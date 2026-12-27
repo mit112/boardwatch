@@ -117,13 +117,44 @@ def test_three_way_duplicate_suppresses_two():
     assert {s.survivor_posting_id for s in result} == {1}
 
 
-def test_survivor_is_the_earliest_first_seen_not_the_lowest_id():
-    result = _resolve(
-        _p(9, first_seen_at=datetime(2026, 1, 1)),
-        _p(1, first_seen_at=datetime(2026, 6, 1)),
+_OLD, _MID, _NEW = datetime(2026, 1, 1), datetime(2026, 3, 1), datetime(2026, 6, 1)
+
+
+def _survivor(*rows: IdentityInputs, given: set[int] | None = None) -> int:
+    result = resolve_duplicates(
+        rows, {r.posting_id: compute_identities(r) for r in rows}, given=given or set()
     )
-    assert result[0].survivor_posting_id == 9
-    assert result[0].posting_id == 1
+    (survivor,) = {s.survivor_posting_id for s in result}
+    assert {s.posting_id for s in result} == {r.posting_id for r in rows} - {survivor}
+    return survivor
+
+
+def test_in_a_group_nobody_was_given_the_newest_copy_stands():
+    """T549, D-831: an ad of today was hidden behind a copy last seen weeks ago, and the old copy
+    ranks low because it is old, so neither was shown."""
+    rows = (_p(4, first_seen_at=_OLD), _p(9, first_seen_at=_NEW), _p(6, first_seen_at=_MID))
+    assert _survivor(*rows) == 9
+    assert _survivor(*reversed(rows)) == 9
+    # The date decides and not the id.
+    assert _survivor(_p(9, first_seen_at=_OLD), _p(1, first_seen_at=_NEW)) == 1
+
+
+def test_a_copy_the_user_was_given_stands_however_old_it_is():
+    """Electing any other would hand the user the same job twice."""
+    rows = (_p(4, first_seen_at=_OLD), _p(6, first_seen_at=_MID), _p(9, first_seen_at=_NEW))
+    for given in (4, 6, 9):
+        assert _survivor(*rows, given={given}) == given
+    # Of two given copies the earliest, as before D-831.
+    assert _survivor(*rows, given={6, 9}) == 6
+    # A given posting outside the group changes nothing.
+    assert _survivor(*rows, given={77}) == 9
+
+
+def test_a_given_aggregator_copy_beats_a_new_ats_copy():
+    lane = _p(1, url=_LINKEDIN, first_seen_at=_OLD)
+    ats = _p(2, url=_GREENHOUSE, first_seen_at=_NEW)
+    assert _survivor(lane, ats) == 2
+    assert _survivor(lane, ats, given={1}) == 1
 
 
 def test_lowest_posting_id_breaks_an_identical_first_seen_at():
@@ -198,16 +229,16 @@ def test_a_stale_key_shared_across_companies_is_refused_by_the_verifier():
     assert _resolve(a, _p(2), overrides=shared) != ()
 
 
-def test_elect_prefers_the_ats_host_over_an_earlier_first_seen_aggregator():
+def test_elect_prefers_the_ats_host_over_a_later_first_seen_aggregator():
     """host_class is the FIRST term of the election key (D-086), ahead of first_seen_at.
 
     Every other exact_quad test seeds a single Greenhouse host, so none of them can observe
     the precedence — with one host class the key collapses to (first_seen_at, posting_id) and
-    reordering the terms changes nothing. Here the aggregator was seen first, so an election
+    reordering the terms changes nothing. Here the aggregator is the newer one, so an election
     keyed on first_seen_at before host_class returns posting 1 and this goes red.
     """
-    aggregator = _p(1, url=_LINKEDIN, first_seen_at=datetime(2026, 1, 1))
-    ats = _p(2, url=_GREENHOUSE, first_seen_at=datetime(2026, 6, 1))
+    aggregator = _p(1, url=_LINKEDIN, first_seen_at=datetime(2026, 6, 1))
+    ats = _p(2, url=_GREENHOUSE, first_seen_at=datetime(2026, 1, 1))
     assert _elect([aggregator, ats]).posting_id == 2
     assert _elect([ats, aggregator]).posting_id == 2
 

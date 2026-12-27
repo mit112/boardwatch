@@ -18,7 +18,7 @@ what has to become true before it can. Do not delete it, and do not enable it.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from boardwatch.core.host_class import classify_host
@@ -52,17 +52,34 @@ class Suppression:
     kind: str
 
 
-def _elect(members: Sequence[IdentityInputs]) -> IdentityInputs:
-    """Deterministic survivor: host class, then earliest first_seen_at, then lowest id.
+def _elect(
+    members: Sequence[IdentityInputs], given: Collection[int] = frozenset()
+) -> IdentityInputs:
+    """Deterministic survivor. A copy the user was GIVEN stands for its group; without one, the
+    newest copy does (D-831).
 
-    Score is never a tiebreaker. Scores move when the profile, taxonomy or ranker changes,
-    and a survivor that changes identity between runs makes duplicate leakage unmeasurable
-    across the 7-day window Gate P6 requires.
+    `given` is the postings whose job was delivered, applied to, skipped or held. Electing any
+    other copy would hand the user the same job twice, so among them the old key of D-086 holds:
+    host class, then earliest first_seen_at, then lowest id.
+
+    In a group nobody was given, the newest copy of the best host class stands. The old one ranks
+    low because it is old, and a search lane's copy never closes, so an ad of today was hidden
+    behind one last seen weeks ago and neither was shown (T549).
+
+    Score is never a tiebreaker. Scores move when the profile, taxonomy or ranker changes, and
+    the survivor would move with them. Here it moves only when a newer copy is found or a copy is
+    given, both of which the store records.
     """
-    return min(
-        members,
-        key=lambda m: (_HOST_RANK[classify_host(m.url or "")], m.first_seen_at, m.posting_id),
-    )
+    delivered = [m for m in members if m.posting_id in given]
+    if delivered:
+        return min(
+            delivered,
+            key=lambda m: (_HOST_RANK[classify_host(m.url or "")], m.first_seen_at, m.posting_id),
+        )
+    best = min(_HOST_RANK[classify_host(m.url or "")] for m in members)
+    peers = [m for m in members if _HOST_RANK[classify_host(m.url or "")] == best]
+    newest = max(m.first_seen_at for m in peers)
+    return min((m for m in peers if m.first_seen_at == newest), key=lambda m: m.posting_id)
 
 
 def _verify_quad(survivor: _QuadEvidence | None, b: IdentityInputs) -> bool:
@@ -115,9 +132,9 @@ def _verify_cross_host(a: IdentityInputs, b: IdentityInputs) -> bool:
 
 
 def _resolve_exact_quad(
-    members: Sequence[IdentityInputs],
+    members: Sequence[IdentityInputs], given: Collection[int]
 ) -> tuple[IdentityInputs, list[IdentityInputs]]:
-    survivor = _elect(members)
+    survivor = _elect(members, given)
     evidence = _quad_evidence(survivor)
     losers = [m for m in members if m is not survivor and _verify_quad(evidence, m)]
     return survivor, losers
@@ -139,7 +156,7 @@ def elect_cross_host_survivor(members: Sequence[IdentityInputs]) -> IdentityInpu
 
 
 def _resolve_cross_host(
-    members: Sequence[IdentityInputs],
+    members: Sequence[IdentityInputs], _given: Collection[int]
 ) -> tuple[IdentityInputs, list[IdentityInputs]]:
     survivor = elect_cross_host_survivor(members)
     if survivor is None:
@@ -162,7 +179,13 @@ _RESOLVERS = {"exact_quad": _resolve_exact_quad, "cross_host": _resolve_cross_ho
 def resolve_duplicates(
     rows: Sequence[IdentityInputs],
     identities: Mapping[int, tuple[PostingIdentity, ...]],
+    *,
+    given: Collection[int] = frozenset(),
 ) -> tuple[Suppression, ...]:
+    """The postings hidden behind another copy, and which copy. `given` decides WHICH copy stands
+    and never how many are hidden (`_elect`), so a caller that only counts may leave it out. One
+    that ranks or regroups must pass it, or a job the user already has comes back.
+    """
     by_id = {r.posting_id: r for r in rows}
     suppressed: dict[int, Suppression] = {}
     for spec in SUPPRESSING_KINDS:
@@ -185,7 +208,7 @@ def resolve_duplicates(
                 # with no resolver — which is exactly the "a config override reaches it"
                 # case that must be handled rather than deferred as unreachable.
                 raise MissingSuppressionResolver(spec.name) from None
-            survivor, losers = resolver(members)
+            survivor, losers = resolver(members, given)
             for loser in losers:
                 suppressed[loser.posting_id] = Suppression(
                     posting_id=loser.posting_id,
