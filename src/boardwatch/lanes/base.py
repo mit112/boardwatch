@@ -13,7 +13,7 @@ restating them.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, get_args
 
@@ -403,6 +403,18 @@ class LanePreference:
     entry_title: Callable[[str], bool] = lambda _title: False
     #: Why the ranker would turn the ad down unread, or None.
     turned_down: ListingGate = lambda _title, _locations, _remote_policy: None
+
+    def place(self, title: str, employer: str, locations: Sequence[str]) -> tuple[bool, bool, bool]:
+        """Where an ad stands in line; the lowest is first.
+
+        Last, whoever the employer is, one the ranker turns down by its title or place. Then the
+        top employers, and within each group the titles that say entry level.
+        """
+        return (
+            self.turned_down(title, locations, "unknown") is not None,
+            not self.top_employer(employer),
+            not self.entry_title(title),
+        )
 
 
 @dataclass(frozen=True)

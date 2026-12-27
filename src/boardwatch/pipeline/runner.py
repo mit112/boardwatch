@@ -457,6 +457,7 @@ LANE_FACTORIES: dict[str, LaneFactory] = {
         search_pages=ctx.settings.indeed_search_pages,
         results_per_page=ctx.settings.indeed_results_per_page,
         target_countries=ctx.target_countries,
+        preference=ctx.preference,
     ),
     # The JSON-LD resolver is the FIRST lane to read `ctx.pending_seeds`, and it takes no facet
     # at all — it resolves posting URLs other passes discovered rather than composing a search,

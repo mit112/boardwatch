@@ -127,8 +127,10 @@ DEFAULT_SEARCH_PAGES = 1
 
 DEFAULT_HUB_DISTANCE_MILES = 25
 
-# The one failure worth asking about again (T552): a throttle, a 5xx or a timeout. A 403 is the
-# host's answer to who we are, and a 404 is a posting gone; neither changes within the night.
+# The one failure worth asking about again (T552): every one but the two that will not change within
+# the night. Those are a 401 or 403, the host's answer to who we are, and a 404 or 410, a posting
+# gone. A throttle, a 5xx and a timeout are here, and so is any status `_failure_outcome` has no
+# name for.
 _REFUSED_FOR_NOW: AcquisitionOutcome = "fetch_unavailable"
 
 
@@ -369,7 +371,7 @@ class LinkedInLane:
 
     def collect(self, fetcher: Fetcher, admits: CompanyAdmission) -> LaneResult:
         """One search GET per configured facet or hub net, then one body GET per posting at an
-        admitted company.
+        admitted company, and a second for one the host refused.
 
         `admits` is asked once per distinct `(linkedin, slug)`, BEFORE any body is fetched -- the
         protocol's contract, and the only ordering under which the per-run company cap saves
@@ -468,26 +470,19 @@ class LinkedInLane:
     ) -> dict[SearchCard, tuple[bool, bool, bool]]:
         """Where each card stands in line; the lowest is opened first.
 
-        Last, whoever the employer is: an ad the store already holds, and one the ranker turns
-        down by its title or place. Before T546 they took two of every three openings (27 nights
-        of December 2026: 87 held and 74 turned down of 235 a night). Then the top employers, and
-        within each group the titles that say entry level.
+        `LanePreference.place`, with an ad the store already holds put last as well. Before T546
+        the held and the turned-down ads took two of every three openings (27 nights of December
+        2026: 87 held and 74 turned down of 235 a night).
         """
         cards = [card for company in by_company.values() for card in company.cards]
         held = self._stored_posting_slugs(LANE_PROVIDER, [card.job_id for card in cards])
-        prefer = self._preference
-        return {
-            card: (
-                card.job_id in held
-                or prefer.turned_down(
-                    card.title, [card.location] if card.location else [], "unknown"
-                )
-                is not None,
-                not prefer.top_employer(card.company_name),
-                not prefer.entry_title(card.title),
+        places: dict[SearchCard, tuple[bool, bool, bool]] = {}
+        for card in cards:
+            turned_down, not_top, not_entry = self._preference.place(
+                card.title, card.company_name, [card.location] if card.location else []
             )
-            for card in cards
-        }
+            places[card] = (card.job_id in held or turned_down, not_top, not_entry)
+        return places
 
     def _search(
         self, fetcher: Fetcher

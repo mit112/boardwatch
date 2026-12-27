@@ -56,7 +56,7 @@ from boardwatch.cli.app import app
 from boardwatch.core.politeness import Fetcher, FetchFailure, identifying_user_agent
 from boardwatch.core.settings import Settings, load_settings
 from boardwatch.lanes import indeed
-from boardwatch.lanes.base import Lane, LaneContext, SearchOutcome
+from boardwatch.lanes.base import Lane, LaneContext, LanePreference, SearchOutcome
 from boardwatch.lanes.facets import LaneFacets
 from boardwatch.lanes.indeed import (
     LANE_PROVIDER,
@@ -635,6 +635,99 @@ def test_without_the_tier1_key_a_tier1_hit_still_charges_the_lane_cap(tmp_path):
     assert report.refused == (("lever", "beaconlabs"), ("ashby", "halcyonworks"))
 
 
+# ---------------------------------------------------------------------------------------
+# Who gets the cap's places (T551): the company with the best ad first, by the order of D-829: a
+# top employer with an entry-level title, a top employer, the rest, and last what is turned down.
+# ---------------------------------------------------------------------------------------
+
+_PREFER = LanePreference(
+    top_employer=lambda name: name.startswith("Top"),
+    entry_title=lambda title: "new grad" in title.lower(),
+    turned_down=lambda title, locations, _remote: (
+        "excluded_title" if "Senior" in title or "Berlin, DE" in locations else None
+    ),
+)
+
+
+def _ad(key: str, title: str, employer: str, **fields) -> Hit:
+    page = f"/cmp/{employer.replace(' ', '-')}"
+    return Hit(key=key, title=title, employer_name=employer, employer_page=page, **fields)
+
+
+#: Listed worst first, so that the search's own order can pass for none of the orders below.
+_LISTED = [
+    _ad("a1", "Senior Engineer", "Top Senior"),
+    _ad("a2", "Engineer, New Grad", "Top Abroad", location="Berlin, DE"),
+    _ad("a3", "Engineer", "Small Plain"),
+    _ad("a4", "Engineer, New Grad", "Small Grad"),
+    _ad("a5", "Engineer", "Top Plain"),
+    _ad("a6", "Senior Engineer", "Top Grad"),
+    _ad("a7", "Engineer, New Grad", "Top Grad"),
+]
+
+
+@respx.mock
+def test_companies_are_asked_about_best_ad_first(tmp_path):
+    _mock_one(_LISTED)
+    asked: list[tuple[str, bool]] = []
+
+    def _admits(_provider: str, slug: str, *, tier1: bool = False) -> bool:
+        asked.append((slug, tier1))
+        return True
+
+    result = IndeedLane(target_countries=US, preference=_PREFER).collect(
+        _fetcher(tmp_path), _admits
+    )
+
+    assert [slug for slug, _tier1 in asked[:4]] == [
+        "Top-Grad", "Top-Plain", "Small-Grad", "Small-Plain",
+    ]
+    assert {slug for slug, _tier1 in asked[4:]} == {"Top-Senior", "Top-Abroad"}
+    # A top employer keeps the bound its tier has: none of these is on a board we can scan.
+    assert not any(tier1 for _slug, tier1 in asked)
+    # An order and never a filter: every ad lands when nobody is refused.
+    assert sum(len(s.snapshot.postings) for s in result.snapshots) == 7
+
+
+@respx.mock
+def test_the_caps_places_go_to_the_best_ads(tmp_path):
+    engine = _tiered_engine(tmp_path)
+    _mock_one(_LISTED)
+
+    report = _collect_lane(
+        engine,
+        _tiered_settings(tmp_path, lane=2),
+        IndeedLane(target_countries=US, preference=_PREFER),
+        _fetcher(tmp_path),
+        insert_run(engine),
+    )
+
+    assert report.admitted == ((LANE_PROVIDER, "Top-Grad"), (LANE_PROVIDER, "Top-Plain"))
+
+
+@respx.mock
+def test_companies_with_equal_ads_keep_the_order_the_search_listed_them_in(tmp_path):
+    _mock_one([_ad(f"b{n}", "Engineer", f"Small {n}") for n in (3, 1, 2)])
+    asked: list[str] = []
+
+    IndeedLane(target_countries=US, preference=_PREFER).collect(
+        _fetcher(tmp_path), lambda _provider, slug, **_k: asked.append(slug) or True
+    )
+
+    assert asked == ["Small-3", "Small-1", "Small-2"]
+
+
+def test_the_registry_hands_the_lane_the_runs_preference(tmp_path):
+    from boardwatch.pipeline.runner import LANE_FACTORIES
+
+    settings = Settings(data_dir=tmp_path, config_dir=tmp_path)
+    built = LANE_FACTORIES["indeed"](
+        LaneContext(settings=settings, facets=LaneFacets(), rotation_index=0, preference=_PREFER)
+    )
+
+    assert built._preference is _PREFER
+
+
 @respx.mock
 def test_a_trailing_apply_segment_falls_back_to_indeed_rather_than_keying_on_apply(tmp_path):
     """`apply` is CONSTANT per provider, so reading it as a posting reference collides two real
@@ -1061,6 +1154,7 @@ def test_the_lane_satisfies_the_protocol():
         "search_pages",
         "results_per_page",
         "target_countries",
+        "preference",
     ]
 
 
