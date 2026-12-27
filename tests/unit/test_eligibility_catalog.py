@@ -253,7 +253,9 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
     # cue inside it used to delete the bar it introduces.
     # T422: 4 -> 5, `not eligible for sponsorship/we will not sponsor`, one refusal stated twice.
     # T518: 5 -> 7, `no dual citizenship` and `dual citizenship is not`, which make a bar stricter.
-    assert all(len(p.cue_idioms) == 7 for p in patterns)
+    # T533: 7 -> 9, `not include internships` and `internships do not count`, which leave a years
+    # bar standing.
+    assert all(len(p.cue_idioms) == 9 for p in patterns)
 
 
 def test_an_override_wins_and_is_labelled(tmp_path: Path) -> None:

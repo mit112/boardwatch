@@ -98,6 +98,14 @@ negation_cue_idioms:
   # it deleted the row it stands beside. Only a cue touching `dual citizen(ship)|national(ity)`.
   - "(?:no|not|without)\\s+(?:(?:an?|any|be|hold|have|possess)\\s+){0,2}dual(?:s\\b|[\\s-]+(?:citizen|national)\\w*)"
   - "dual[\\s-]+(?:citizen|national)\\w*\\s+(?:(?:is|are)\\s+)?(?:not|cannot)\\b"
+  # T533. "(does not include internships or co-ops)", "internships do not count": the cue says which
+  # experience the years bar leaves out, so the bar stands as written. Read as polarity it deleted the
+  # whole bar. Only include/count/apply beside internships, co-ops, coursework or academic or school
+  # work, with the cue before the word (first entry) or after it (second). Measured: not `does not
+  # apply to internship roles` and not `this internship does not include benefits`, boilerplate
+  # about the job that would arm the internship rule.
+  - "(?<!\\w)(?:not|cannot|without|\\w+n[’']t)\\s+(?:be\\s+)?(?:includ(?:e|es|ed|ing)|count(?:s|ed|ing)?)(?:\\s+(?:any|an?|your|prior|previous|summer|student|academic|time\\s+spent\\s+(?:in|on|as)))*\\s+(?:internships?|co-?ops?|coursework|(?:academic|school|university|college|class(?:room)?)\\s+(?:projects?|experience|work|coursework))(?!\\w)(?:\\s+nor\\s+(?:includes?\\s+)?(?:internships?|co-?ops?|coursework|(?:academic|school|university|college|class(?:room)?)\\s+(?:projects?|experience|work|coursework))(?!\\w))?"
+  - "(?:internships?|co-?ops?|coursework|(?:academic|school|university|college|class(?:room)?)\\s+(?:projects?|experience|work|coursework))(?!\\w)(?:\\s+experience)?(?:\\s*(?:,(?:\\s*(?:and|or))?|/|&|and/or|and|or)\\s*(?:internships?|co-?ops?|coursework|(?:academic|school|university|college|class(?:room)?)\\s+(?:projects?|experience|work|coursework))(?!\\w)(?:\\s+experience)?){0,6}\\s+(?:(?:is|are|was|were|will|would|do|does|can|may|shall|should)\\s+)?(?:not|cannot|\\w+n[’']t)\\s+(?:be\\s+)?(?:included|count(?:ed)?|appl(?:y|ied|icable))(?!\\w)"
 
 families:
   - id: work_auth
