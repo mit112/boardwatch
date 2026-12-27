@@ -2016,7 +2016,7 @@ def _execution_inputs(
             if pid in _held_lane_copy_ids(
                 conn, standing_board_keys=standing_board_cross_host_keys(
                     conn, skipped=set(skipped_job_ids(conn))),
-                delivered_keys=delivered_keys, delivered_ids=delivered_ids,
+                delivered_keys=delivered_keys, delivered_ids=delivered_ids, only=pid,
             ):
                 return None
         if (job in owner_holds(conn) or job in skipped_job_ids(conn)

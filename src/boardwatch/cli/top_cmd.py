@@ -2038,6 +2038,7 @@ def _held_lane_copy_ids(
     standing_board_keys: dict[str, tuple[int, ...]],
     delivered_keys: dict[str, tuple[int, ...]],
     delivered_ids: frozenset[int],
+    only: int | None = None,
 ) -> set[int]:
     """The LANE postings `_suppress_lane_copies` drops on its two slate-independent arms.
 
@@ -2052,6 +2053,8 @@ def _held_lane_copy_ids(
     Reached through the held KEYS, not the candidates: the `(kind, identity_key)` index answers
     "who else shares this key" for the few thousand delivered and standing groups, where keying
     every ranked candidate would read a `cross_host` row for most of the open corpus.
+
+    `only` asks about one posting: its twins alone are compared, not every held copy's (T558).
     """
     keys = sorted(standing_board_keys.keys() | delivered_keys.keys())
     twins: dict[int, tuple[int, ...]] = {}
@@ -2086,6 +2089,9 @@ def _held_lane_copy_ids(
         for posting_id, holders in open_copies(conn, lane_postings(conn, holding).values()).items()
         if posting_id not in delivered
     }
+    if only is not None:
+        twins = {pid: held for pid, held in twins.items() if pid == only}
+        copies = {pid: held for pid, held in copies.items() if pid == only}
     evidence = evidence_for(
         conn, {pid: (*twins.get(pid, ()), *copies.get(pid, ())) for pid in {*twins, *copies}}
     )
