@@ -188,12 +188,8 @@ os.environ["TERM"] = "xterm"
 # unique key forbids sharing that). This is the one thing the plan's dedup tests all rest on,
 # so it is centralised rather than re-derived per module.
 #
-# `first_seen_at` DESCENDS with the offset, so `posting_ids[-1]` is the earliest-seen row and
-# `posting_ids[0]` is the lowest id. That inversion is deliberate. Survivor election is
-# "earliest first_seen_at, with posting_id as the tiebreak" (design §5.1); if the fixture let
-# both orderings agree, an implementation that elected purely by posting_id would pick the
-# same winner and no test could tell the two apart. Here they disagree, so it is detectable.
-# ---------------------------------------------------------------------------------------
+# `first_seen_at` DESCENDS with the offset, so `posting_ids[0]` is the newest row and the survivor of
+# its group (D-831: the newest copy nobody was given), and `posting_ids[-1]` is the earliest seen.
 
 P6_NOW = datetime(2026, 8, 1, 12, 0, 0)
 
