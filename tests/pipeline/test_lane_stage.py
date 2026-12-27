@@ -44,6 +44,7 @@ from boardwatch.lanes.base import (
     LaneContext,
     LaneResult,
     SearchOutcome,
+    SecondTry,
     lane_snapshot,
 )
 from boardwatch.lanes.facets import LaneFacets
@@ -103,12 +104,14 @@ class StubLane:
         bodyless: tuple[tuple[str, str], ...] = (),
         search_pages: tuple[tuple[str, int], ...] = (),
         search_outcomes: tuple[SearchOutcome, ...] = (),
+        second_try: SecondTry | None = None,
     ) -> None:
         self._companies = companies
         # Carried onto the returned `LaneResult` so the stage can be shown how a lane's searches
         # ended -- the all-late degraded case among them -- without a real search.
         self._search_pages = search_pages
         self._search_outcomes = search_outcomes
+        self._second_try = second_try
         # Admitted, then every body request for it failed. The real lanes emit no snapshot in
         # exactly this case — `hiringcafe.collect` and `linkedin.collect` both guard the append
         # with `if postings:` — and a snapshot is the only thing that ever writes a company row.
@@ -172,6 +175,7 @@ class StubLane:
             refused_seeds=self._refused_seeds,
             search_pages=self._search_pages,
             search_outcomes=self._search_outcomes,
+            second_try=self._second_try,
         )
 
 
@@ -2451,6 +2455,20 @@ def test_one_search_failing_late_among_healthy_ones_is_recorded_but_adds_no_erro
     assert errors == []
     assert [r.name for r in reports] == ["alpha"]
     assert reports[0].search_outcomes == outcomes
+
+
+def test_what_a_second_try_brought_reaches_the_lane_report(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T552 closes on this number, read from the funnel, so the report has to carry it."""
+    second = SecondTry(ads_refused=2, ads_asked=2, ads_got=1)
+    _register(monkeypatch, alpha=StubLane([("hiringcafe", "src:a")], second_try=second))
+
+    reports, _errors = _run_lanes(
+        engine, _settings(tmp_path, lanes_enabled=["alpha"]), insert_run(engine)
+    )
+
+    assert reports[0].second_try == second
 
 
 def test_search_outcomes_must_align_with_search_pages() -> None:

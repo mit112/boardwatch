@@ -1451,6 +1451,7 @@ def _apply_lane(
             snapshots=len(applied),
             search_pages=result.search_pages,
             search_outcomes=result.search_outcomes,
+            second_try=result.second_try,
             not_attemptable=result.not_attemptable,
             not_attempted=tuple(str(note) for note in result.not_attempted),
             skipped=tally.skipped,

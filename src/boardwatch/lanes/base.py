@@ -208,6 +208,22 @@ def failed_search(end: SearchEnd, exc: Exception) -> SearchOutcome:
 
 
 @dataclass(frozen=True)
+class SecondTry:
+    """What asking a refused request once more brought (T552).
+
+    Beside the tally and never in it: the tally counts each ad once, by how it ended, so an ad
+    the second try got is a plain `body_fetched` there. `ads_refused` is the ads worth asking
+    again, so `ads_refused - ads_asked` is what was left untried.
+    """
+
+    ads_refused: int = 0
+    ads_asked: int = 0
+    ads_got: int = 0
+    searches_asked: int = 0
+    searches_got: int = 0
+
+
+@dataclass(frozen=True)
 class LaneResult:
     """What one lane collected, plus how deep it read to collect it.
 
@@ -226,6 +242,8 @@ class LaneResult:
     # Indeed repeats one URL for every facet. Empty -- never absent -- for a lane that makes no
     # search, or one that does not report it (LinkedIn has no late-failure concept).
     search_outcomes: tuple[SearchOutcome, ...] = ()
+    # `None` for a lane that never asks a refused request twice, which is all but LinkedIn.
+    second_try: SecondTry | None = None
     # Set when tenant data this lane searches with is undeclared, so nothing was requested for
     # it, and why. Without it an inert search returns an empty result that reads as a quiet day.
     # `None` when the lane had everything it searches with.

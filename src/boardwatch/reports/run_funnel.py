@@ -43,13 +43,13 @@ import json
 import statistics
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 from boardwatch.delivery.form_questions import FormQuestionSweep
-from boardwatch.lanes.base import SearchOutcome
+from boardwatch.lanes.base import SearchOutcome, SecondTry
 from boardwatch.projection.run import ProjectionLeadOutcome
 from boardwatch.rank.direct_share import (
     RANKER_STEP_COUNTER,
@@ -1845,6 +1845,10 @@ class LaneReport:
     host cut short on page 2 reports the same depth as one that ran out there, and only this
     separates them. Empty for a lane that makes no search or does not report it.
 
+    `second_try` is what asking a refused request once more brought (T552). `counts` holds each ad
+    once, by how it ended, so nothing else in the report can say it. `None` for a lane that never
+    asks twice.
+
     `fetch_seconds` and `apply_seconds` split the lane's cost at the one boundary that matters
     for what to do about it, and they are two numbers rather than one for that reason. D-343 timed
     the `lanes` STAGE and found it costs 6.5 min while swinging 4x run to run for MORE work
@@ -1879,6 +1883,7 @@ class LaneReport:
     persisted_new: tuple[tuple[str, str], ...]
     search_pages: tuple[tuple[str, int], ...] = ()
     search_outcomes: tuple[SearchOutcome, ...] = ()
+    second_try: SecondTry | None = None
     # `LaneResult.not_attemptable`: tenant data the lane searches with is undeclared, so nothing
     # was requested for it (T188). `None` when the lane had everything it searches with.
     not_attemptable: str | None = None
@@ -3770,6 +3775,8 @@ def funnel_to_dict(funnel: RunFunnel) -> dict[str, object]:
                     }
                     for outcome in lane.search_outcomes
                 ],
+                # What asking a refused request once more brought (T552), or `null`.
+                "second_try": None if lane.second_try is None else asdict(lane.second_try),
                 # The undeclared tenant data nothing was requested for (T188), or `null`.
                 "not_attemptable": lane.not_attemptable,
                 # The parts of the search left out while the rest ran (T188b), or `[]`.
@@ -3930,6 +3937,18 @@ def _lane_cost_line(lane: LaneReport) -> str:
     return line
 
 
+def _second_try_lines(second: SecondTry | None) -> list[str]:
+    """The second try in one line, or nothing for a lane that has none or was refused nothing."""
+    if second is None or not (second.ads_refused or second.searches_asked):
+        return []
+    return [
+        f"Asked once more: {second.ads_got} of {second.ads_asked} ads answered "
+        f"({second.ads_refused - second.ads_asked} left untried), "
+        f"{second.searches_got} of {second.searches_asked} entry-level searches",
+        "",
+    ]
+
+
 def _lane_section(lanes: Sequence[LaneReport]) -> list[str]:
     """The `## Lanes` section, or nothing at all when no lane ran.
 
@@ -3976,6 +3995,7 @@ def _lane_section(lanes: Sequence[LaneReport]) -> list[str]:
             ),
             _lane_cost_line(lane),
             "",
+            *_second_try_lines(lane.second_try),
             "| outcome | count |",
             "|---|---:|",
         ]

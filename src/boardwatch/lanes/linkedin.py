@@ -75,7 +75,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from itertools import zip_longest
 from urllib.parse import quote, urlsplit
@@ -91,6 +91,7 @@ from boardwatch.lanes.base import (
     LanePreference,
     LaneResult,
     PostingSlugReader,
+    SecondTry,
     lane_snapshot,
     no_stored_postings,
 )
@@ -125,6 +126,10 @@ SEARCH_PAGE_SIZE = 10
 DEFAULT_SEARCH_PAGES = 1
 
 DEFAULT_HUB_DISTANCE_MILES = 25
+
+# The one failure worth asking about again (T552): a throttle, a 5xx or a timeout. A 403 is the
+# host's answer to who we are, and a 404 is a posting gone; neither changes within the night.
+_REFUSED_FOR_NOW: AcquisitionOutcome = "fetch_unavailable"
 
 
 class SearchPageError(ValueError):
@@ -373,8 +378,12 @@ class LinkedInLane:
         Both scarce things, the cap's places and the body GETs, are given out best ad first
         (`_places`), and in first-seen order where the preference sees no difference. The company
         with the best ad is asked about first, and the bodies are then fetched across companies.
+
+        An ad the host refused is asked for once more after the last one (T552), because the
+        search lists only the last day and tomorrow's run would not see it. That opening is taken
+        from the ads last in line, so the budget stays the ceiling on openings.
         """
-        entries, search_pages = self._search(fetcher)
+        entries, search_pages, second_try = self._search(fetcher)
 
         tally = AcquisitionTally()
         by_company = _group_by_company(entries, tally)
@@ -395,15 +404,42 @@ class LinkedInLane:
             (card for slug in by_company if slug in admitted for card in by_company[slug].cards),
             key=place.__getitem__,
         )
-        for _ in queue[self._posting_budget :]:
+        fetched: dict[str, list[RawPosting]] = {}
+
+        def settle(
+            card: SearchCard, outcome: AcquisitionOutcome, posting: RawPosting | None
+        ) -> None:
+            tally.record(outcome)
+            if posting is not None:
+                fetched.setdefault(card.company_slug, []).append(posting)
+
+        opened = 0
+        refused: list[SearchCard] = []
+        # Each refused ad worth asking again keeps one opening back for its second try.
+        while opened < len(queue) and opened + len(refused) < self._posting_budget:
+            card = queue[opened]
+            opened += 1
+            outcome, posting = self._fetch_posting(fetcher, card)
+            last_in_line = place[card][0]
+            if outcome == _REFUSED_FOR_NOW and not last_in_line:
+                # Not counted yet: an ad is counted once, by how it ends.
+                refused.append(card)
+            else:
+                settle(card, outcome, posting)
+        for _ in queue[opened:]:
             # Seen, not requested. `not_attemptable` is the closed catalog's only member meaning
             # that; a silent drop is what the catalog exists to prevent.
             tally.record("not_attemptable")
-        fetched: dict[str, list[RawPosting]] = {}
-        for card in queue[: self._posting_budget]:
-            posting = self._fetch_posting(fetcher, card, tally)
-            if posting is not None:
-                fetched.setdefault(card.company_slug, []).append(posting)
+        # At once, with no pause: in December 2026 a refusal said nothing about the next request
+        # (30% of the searches after a refused one were refused, against 33% expected).
+        ads_asked = min(len(refused), self._posting_budget - opened)
+        ads_got = 0
+        for card in refused[:ads_asked]:
+            outcome, posting = self._fetch_posting(fetcher, card)
+            settle(card, outcome, posting)
+            ads_got += posting is not None
+        for card in refused[ads_asked:]:
+            settle(card, _REFUSED_FOR_NOW, None)
         # A company whose every body was refused is not in `fetched` and yields no snapshot: an
         # empty one would still write a `board_scans` row and oblige a company row for zero
         # postings.
@@ -418,7 +454,14 @@ class LinkedInLane:
             )
             for slug, postings in fetched.items()
         )
-        return LaneResult(snapshots=snapshots, tally=tally, search_pages=search_pages)
+        return LaneResult(
+            snapshots=snapshots,
+            tally=tally,
+            search_pages=search_pages,
+            second_try=replace(
+                second_try, ads_refused=len(refused), ads_asked=ads_asked, ads_got=ads_got
+            ),
+        )
 
     def _places(
         self, by_company: dict[str, _CompanyCards]
@@ -446,7 +489,9 @@ class LinkedInLane:
             for card in cards
         }
 
-    def _search(self, fetcher: Fetcher) -> tuple[list[_SearchEntry], tuple[tuple[str, int], ...]]:
+    def _search(
+        self, fetcher: Fetcher
+    ) -> tuple[list[_SearchEntry], tuple[tuple[str, int], ...], SecondTry]:
         """Every configured search page, its card nodes paired with the URL they came from.
 
         The result is INTERLEAVED across searches, round-robin, and that is load-bearing rather than
@@ -459,6 +504,8 @@ class LinkedInLane:
         REPORTED rather than inferred: a search that stopped at page 2 of a 5-page ceiling ran out
         of results, and a search that filled every page is truncated. Those are different facts
         about the same posting count, and only the first is benign.
+
+        The third counts the entry-level searches the host refused and that were asked once more.
         """
         # (term, url, may_be_empty). Company cells sit BETWEEN the facets and the nets, which is
         # the position the cap sizing was measured at: a cell's own employer is first seen ahead
@@ -498,19 +545,21 @@ class LinkedInLane:
             # comes from `search_urls` itself, which is where the unfaceted shape is defined.
             (unfaceted,) = search_urls(())
             entries, pages = self._facet_pages(fetcher, unfaceted)
-            return entries, ((unfaceted, pages),)
+            return entries, ((unfaceted, pages),), SecondTry()
 
         per_search: list[list[_SearchEntry]] = []
         page_counts: list[tuple[str, int]] = []
         failed = 0
+        ask_again: list[int] = []
         # Entry-level searches first (T546): of December 2026's searches the host refused 16% of a
         # night's first nine and 26% of the later ones. Stable, so nothing else moves.
-        for _term, url, may_be_empty in sorted(
+        ordered = sorted(
             searches, key=lambda search: not self._preference.entry_title(search[0])
-        ):
+        )
+        for term, url, may_be_empty in ordered:
             try:
                 entries, pages = self._facet_pages(fetcher, url, may_be_empty=may_be_empty)
-            except (FetchFailure, SearchPageError):
+            except (FetchFailure, SearchPageError) as exc:
                 # Per-search isolation, the same shape D-307 gave a board's apply failure inside a
                 # scan. One search per target title or hub net means a run makes many, so the
                 # seventh must not discard the six already paid for; the fetcher has retried with
@@ -519,12 +568,32 @@ class LinkedInLane:
                 # cards, and one keyword matching nothing is a profile-data matter -- raising
                 # would let a single odd target title disable the whole lane. Isolation must not
                 # become suppression, which is what the all-empty check below is for.
+                if (
+                    isinstance(exc, FetchFailure)
+                    and _failure_outcome(exc) == _REFUSED_FOR_NOW
+                    and self._preference.entry_title(term)
+                ):
+                    ask_again.append(len(per_search))
                 failed += 1
                 per_search.append([])
                 page_counts.append((url, 0))
                 continue
             per_search.append(entries)
             page_counts.append((url, pages))
+
+        searches_got = 0
+        for index in ask_again:
+            # Once more, after the last search and before any ad is opened (T552). The answer
+            # takes the search's own place, so its ads stand where they would have stood.
+            _term, url, may_be_empty = ordered[index]
+            try:
+                entries, pages = self._facet_pages(fetcher, url, may_be_empty=may_be_empty)
+            except (FetchFailure, SearchPageError):
+                continue
+            per_search[index] = entries
+            page_counts[index] = (url, pages)
+            failed -= 1
+            searches_got += 1
 
         if not any(per_search):
             # Not a quiet day, and the tally cannot see it either: with no cards nothing is ever
@@ -541,7 +610,8 @@ class LinkedInLane:
         interleaved = [
             entry for row in zip_longest(*per_search) for entry in row if entry is not None
         ]
-        return interleaved, tuple(page_counts)
+        second_try = SecondTry(searches_asked=len(ask_again), searches_got=searches_got)
+        return interleaved, tuple(page_counts), second_try
 
     def _facet_pages(
         self, fetcher: Fetcher, url: str, *, may_be_empty: bool = False
@@ -622,19 +692,17 @@ class LinkedInLane:
         return entries, pages
 
     def _fetch_posting(
-        self, fetcher: Fetcher, card: SearchCard, tally: AcquisitionTally
-    ) -> RawPosting | None:
+        self, fetcher: Fetcher, card: SearchCard
+    ) -> tuple[AcquisitionOutcome, RawPosting | None]:
+        """How one opening ended, and the posting when it brought one. The caller counts it."""
         try:
             result = fetcher.get(job_posting_url(card.job_id))
         except FetchFailure as exc:
-            tally.record(_failure_outcome(exc))
-            return None
+            return _failure_outcome(exc), None
         body_text, rejection = assess_body(description_html(result.content), title=card.title)
         if rejection is not None:
-            tally.record(rejection.outcome)
-            return None
-        tally.record("body_fetched")
-        return _raw_posting(card, body_text=body_text)
+            return rejection.outcome, None
+        return "body_fetched", _raw_posting(card, body_text=body_text)
 
 
 def _group_by_company(

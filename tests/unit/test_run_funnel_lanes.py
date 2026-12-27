@@ -18,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from boardwatch.eligibility.catalog import load_rules
-from boardwatch.lanes.base import SearchOutcome
+from boardwatch.lanes.base import SearchOutcome, SecondTry
 from boardwatch.lanes.outcomes import ACQUISITION_OUTCOMES, AcquisitionTally
 from boardwatch.reports.abstain import build_abstain_report
 from boardwatch.reports.run_funnel import (
@@ -55,6 +55,7 @@ def _report(
     apply_seconds: float | None = None,
     search_pages: tuple[tuple[str, int], ...] = (),
     search_outcomes: tuple[SearchOutcome, ...] = (),
+    second_try: SecondTry | None = None,
     snapshots: int | None = None,
 ) -> LaneReport:
     tally = _tally(*outcomes)
@@ -73,6 +74,7 @@ def _report(
         apply_seconds=apply_seconds,
         search_pages=search_pages,
         search_outcomes=search_outcomes,
+        second_try=second_try,
         snapshots=snapshots,
     )
 
@@ -323,6 +325,35 @@ def test_a_lane_without_outcomes_renders_its_page_table_as_before() -> None:
 
     unpaged = funnel_to_markdown(_funnel((_report("jobapps"),)))
     assert "| search | pages fetched" not in unpaged
+
+
+# --- T552: what asking a refused request once more brought ----------------------------------
+
+
+def test_the_second_try_reaches_the_json_and_is_null_for_a_lane_without_one() -> None:
+    second = SecondTry(ads_refused=9, ads_asked=8, ads_got=7, searches_asked=3, searches_got=2)
+    tried, plain = funnel_to_dict(
+        _funnel((_report("linkedin", second_try=second), _report("indeed")))
+    )["lanes"]  # type: ignore[misc]
+
+    assert tried["second_try"] == {
+        "ads_refused": 9, "ads_asked": 8, "ads_got": 7, "searches_asked": 3, "searches_got": 2,
+    }
+    assert plain["second_try"] is None
+
+
+def test_the_second_try_is_one_line_and_silent_when_nothing_was_refused() -> None:
+    second = SecondTry(ads_refused=9, ads_asked=8, ads_got=7, searches_asked=3, searches_got=2)
+    said = funnel_to_markdown(_funnel((_report("linkedin", second_try=second),)))
+    assert (
+        "Asked once more: 7 of 8 ads answered (1 left untried), 2 of 3 entry-level searches\n\n"
+        "| outcome | count |"
+    ) in said
+
+    for quiet in (SecondTry(), None):
+        assert "Asked once more" not in funnel_to_markdown(
+            _funnel((_report("linkedin", second_try=quiet),))
+        )
 
 
 # --- T191: each lane's self-report, recounted from the store ---------------------------------
