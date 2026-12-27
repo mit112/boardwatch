@@ -43,6 +43,7 @@ from tests.pipeline.test_gate_stage import _seed as _seed_gate_posting
 from tests.pipeline.test_lane_split_before_tailor import _seed_review_posting
 from tests.pipeline.test_ledger_advances_the_queue import _ready
 from tests.pipeline.test_pipeline_projection_leads import (
+    _edit_the_template_after_lead_one,
     _pipeline,
     _projected_env,
     _SelectRunner,
@@ -104,6 +105,7 @@ def test_a_projected_run_that_lost_a_lead_reconciles(
     _ready(env, 2)
     _projected_env(env)
     _use(monkeypatch, _SelectRunner(fail_lead=2))
+    _edit_the_template_after_lead_one(env, monkeypatch)
 
     summary = _pipeline(env, tmp_path / "apps")
 
@@ -471,6 +473,7 @@ def test_a_late_run_scoped_projection_failure_still_reconciles(
     ids = _ready(env, 3)
     _projected_env(env)
     _use(monkeypatch, _BaseCompileRunner(fail_lead=2, outcome=outcome))
+    _edit_the_template_after_lead_one(env, monkeypatch)
 
     summary = _pipeline(env, tmp_path / "apps", top_n=3)
 

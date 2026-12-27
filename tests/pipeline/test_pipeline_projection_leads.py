@@ -138,6 +138,24 @@ def _use(monkeypatch: pytest.MonkeyPatch, runner: _SelectRunner) -> None:
     monkeypatch.setattr(runner_mod, "default_compile_runner", lambda: runner)
 
 
+def _edit_the_template_after_lead_one(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the second lead compile pages of its own.
+
+    A page-fit preview is compiled once a run (T522), so the second lead asks the runner for
+    nothing that the first one asked. `resolve_template` is read on every `emit`: an owner's edit
+    in the middle of a run makes every later page a new document.
+    """
+    real = runner_mod.run_tailor
+
+    def tailor_then_edit(*args: object, **kwargs: object) -> object:
+        result = real(*args, **kwargs)  # type: ignore[arg-type]
+        with (_config_dir(env) / "resume_template.tex").open("a", encoding="utf-8") as template:
+            template.write("\n% edited during the run\n")
+        return result
+
+    monkeypatch.setattr(runner_mod, "run_tailor", tailor_then_edit)
+
+
 def _tailored_meta(engine: Engine, run_id: int) -> list[dict[str, object]]:
     with engine.connect() as conn:
         rows = conn.execute(
@@ -342,6 +360,7 @@ def test_a_failed_projection_lead_is_counted_and_leaves_no_directory(
     ids = _ready(env, 2)
     _projected_env(env)
     _use(monkeypatch, _SelectRunner(fail_lead=2))
+    _edit_the_template_after_lead_one(env, monkeypatch)
     out_root = tmp_path / "apps"
 
     summary = _pipeline(env, out_root)
