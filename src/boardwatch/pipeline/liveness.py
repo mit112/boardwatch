@@ -81,7 +81,7 @@ from boardwatch.providers.eightfold import (
     board_api,
     position_page_target,
 )
-from boardwatch.providers.greenhouse import job_api_target
+from boardwatch.providers.greenhouse import job_api_target, own_site_job_api_target
 from boardwatch.providers.oraclehcm import FRONT_END_HOSTS, details_url_for_page
 from boardwatch.providers.oraclehcm import ad_html as oracle_ad_html
 from boardwatch.providers.smartrecruiters import posting_api_target
@@ -574,7 +574,7 @@ def build_prober(
             return _with_ad(
                 verdict, result.content, lambda content: embedded_ad_html(content, ashby_id)
             )
-        job = job_api_target(page)
+        job = job_api_target(page) or own_site_job_api_target(page)
         if job is not None:
             job_url, job_id = job
             return ask_json(

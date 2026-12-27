@@ -2545,3 +2545,84 @@ def test_job_data_without_a_title_is_no_job(title: str, verdict: str) -> None:
         "interest in a position with CGI. This posting has now closed.</p>"
     ).encode()
     assert verdict_for_job_page(1, page, URL, URL).verdict == verdict
+
+
+# T555: what two dead leads and open jobs of the same sites answered on 2026-12-26.
+_LINK = "https://linkmfg.hireclick.com"
+_LINK_LIST = "<title>\r\n\tDiscover a Career with Link Manufacturing, Ltd.\r\n</title>"
+_LINK_LEAD = "/jb/application-developer/view/272025?utm_source=Indeed&utm_content=Feed"
+_COALITION = "https://app.testedrecruits.com"
+_COALITION_LIST = (
+    '<div id="iframeFromTestedRecruits" data-company-id="1" '
+    'data-company-name="coalition-technologies">'
+)
+
+
+@pytest.mark.parametrize(("asked", "final", "html"), [
+    (_LINK + _LINK_LEAD, f"{_LINK}/jobboard/", _LINK_LIST),
+    (f"{_LINK}/jb/application-developer/view/999999", f"{_LINK}/jobboard/", _LINK_LIST),
+    (f"{_COALITION}/posting/16787", f"{_COALITION}/jobsListings/1/coalition-technologies",
+     _COALITION_LIST),
+], ids=["link-lead", "link-made-up", "coalition-lead"])
+def test_a_job_sent_to_its_sites_own_list_is_dead(asked: str, final: str, html: str) -> None:
+    from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
+
+    result = verdict_for_job_page(1, html.encode(), asked, final)
+    assert (result.verdict, result.signal) == ("dead", "page_sent_to_list")
+
+
+@pytest.mark.parametrize(("asked", "final"), [
+    (f"{_LINK}/jb/manufacturing-engineer/view/259676",
+     f"{_LINK}/jb/manufacturing-engineer/view/259676"),
+    (f"{_COALITION}/posting/16886", f"{_COALITION}/posting/16886"),
+    # The same moves on a host nobody measured.
+    ("https://careers.example.test" + _LINK_LEAD, "https://careers.example.test/jobboard/"),
+    ("https://careers.example.test/posting/16787",
+     "https://careers.example.test/jobsListings/1/coalition-technologies"),
+], ids=["link-open", "coalition-open", "link-other-host", "coalition-other-host"])
+def test_an_open_job_or_another_sites_list_is_alive(asked: str, final: str) -> None:
+    from boardwatch.core.liveness import verdict_for_job_page  # noqa: PLC0415
+
+    assert verdict_for_job_page(1, b"", asked, final).verdict == "alive"
+
+
+_FLATIRON = "https://flatiron.com/careers/open-positions/job?gh_jid={}"
+_FLATIRON_API = "https://boards-api.greenhouse.io/v1/boards/flatironhealth/jobs/{}"
+_GH_GONE = b'{"status":404,"error":"Job not found"}'
+
+
+@pytest.mark.parametrize(("job_id", "status", "body", "want"), [
+    (8123090, 404, _GH_GONE, ("dead", "greenhouse_unposted")),
+    (8429475, 200, b'{"id":8429475,"title":"Associate Research Scientist"}',
+     ("alive", "refetch_ok")),
+], ids=["gone", "open"])
+@respx.mock
+def test_a_flatiron_job_page_is_asked_of_its_greenhouse_board(
+    tmp_path: Path, job_id: int, status: int, body: bytes, want: tuple[str, str]
+) -> None:
+    """The site's page answers 200 for a gone job, so it must not be what decides."""
+    page = respx.get(url__startswith="https://flatiron.com/").mock(
+        return_value=httpx.Response(200)
+    )
+    respx.get(_FLATIRON_API.format(job_id)).mock(
+        return_value=httpx.Response(status, content=body)
+    )
+
+    result = build_prober(_settings(tmp_path))(42, _FLATIRON.format(job_id))
+
+    assert not page.called
+    assert (result.verdict, result.signal) == want
+
+
+@pytest.mark.parametrize("url", [
+    "https://careers.example.test/careers/open-positions/job?gh_jid=8123090",
+    "https://flatiron.com/careers/open-positions?gh_jid=8123090",
+    "https://flatiron.com/careers/open-positions/job?gh_jid=abc",
+])
+@respx.mock
+def test_any_other_gh_jid_page_keeps_the_page_probe(tmp_path: Path, url: str) -> None:
+    api = respx.get(url__startswith="https://boards-api.greenhouse.io/")
+    page = respx.get(url).mock(return_value=httpx.Response(200))
+
+    assert build_prober(_settings(tmp_path))(42, url).verdict == "alive"
+    assert page.called and not api.called
