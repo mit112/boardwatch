@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A years bar that leaves out internships is read again (T533).** In "2+ years of experience (does not include internships)" the word "not" cancelled
+  the whole bar, so the job passed. Saying that internships, co-ops or school work do not count now cancels nothing, and the bar stands as written.
 - **More closed job pages are recognised (T553).** Google's "Job not found", CGI's closed notice, and the pages VIVA, Target, ACA, PeopleSoft sites and
   PageUp sites show in place of a job they no longer have used to count as open, so the lead stayed on the list. A site that sends open jobs elsewhere during
   an outage is still read as open.

@@ -864,6 +864,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-832 | DECISIONS.md | A site's own page for a job it no longer has is a death: named per host, never "sent to another list" (T553, extends D-800) |
 | D-833 | DECISIONS.md | A trial page of the page fit is compiled once a run, and the PDFs stay one after another (T522) |
 | D-834 | DECISIONS.md | An employer's own page that names a Greenhouse job is asked of its board, each host named; two more lists by host (T555, extends D-832) |
+| D-835 | DECISIONS.md | Saying that internships do not count is an idiom, so the years bar beside it stands (T533) |
 
 ---
 
@@ -39611,3 +39612,16 @@ the compiler's version and the template's fonts; a run needs neither).
 
 **Alternatives.** Any `gh_jid` page asked of a board guessed from the employer's name (a wrong guess answers 404 for an open job). A rule for "the title is missing" (PantherX, Meta: open jobs elsewhere look
 the same). TCS: its API refused the requests, so nothing tells its open jobs from its closed ones.
+
+## D-835 — Saying that internships do not count is an idiom, so the years bar beside it stands (T533)
+
+**Context.** "2+ years of experience (does not include internships or co-ops)" wrote no experience row: "not" is a polarity cue, and it deleted the bar it makes stricter.
+
+**Choice.** Two `negation_cue_idioms` in `rules.yaml`: not/without include or count, before the study word, and "do not count / do not apply / is not included" after it. The study words are internships, co-ops,
+coursework and academic or school work. An idiom cancels nothing; it only stops the cue from deleting.
+
+**Measured 2026-12-26,** old rules against new on 9,855 open ads (every one with such wording, and 3,000 random): 54 verdicts move, each by the wording. 33 go from `uncertain` and 18 from `eligible` to `ineligible`; the 19 distinct
+quotes behind them were read and none is wrong. Two go to `eligible` (a one-year bar the profile meets) and one to `uncertain`. The random ads move no verdict.
+
+**Alternatives.** "Does not apply to internships" with the cue first, and "this internship does not include": both are boilerplate about the job, and a first version with them rejected 52 jobs of one employer by the
+internship rule. An endless list of study words in the second idiom: 15 s on a hostile text of 172,000 characters, so the list stops at seven.

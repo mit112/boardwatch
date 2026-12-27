@@ -15,6 +15,8 @@ from boardwatch.eligibility.detect import (
     jd_locator,
     split_units,
 )
+from boardwatch.eligibility.engine import evaluate
+from boardwatch.eligibility.facts import Facts, Policy
 
 ALL = frozenset({"work_auth", "experience_years", "clearance", "degree"})
 
@@ -895,3 +897,80 @@ def test_a_different_bar_with_the_same_captures_in_one_bullet_keeps_its_row(cata
         ("range_years_preferred", {"years_alt": "3"}),
         ("range_years_preferred", {"years": "3"}),
     ], readings
+
+
+# ---------------------------------------------------------------- T533: study that does not count
+
+_BAR = "5+ years of software engineering experience"
+
+
+def _years_rows(catalog, body: str) -> tuple[str, list[tuple[str, str, str]]]:
+    result = evaluate(
+        body,
+        Facts.model_validate({"total_years_experience": 1}),
+        Policy(families={"experience_years": "blocker"}),
+        catalog,
+    )
+    return result.verdict, [(r.rule_id, r.disposition, r.rationale) for r in result.requirements]
+
+
+@pytest.mark.parametrize(
+    "aside",
+    [
+        " (does not include internships or co-ops)",
+        " (doesn't include internship experience)",
+        " not including internships",
+        " not counting any prior co-op terms",
+        " (not including academic projects)",
+        " without counting internships",
+        " (excluding internships)",
+        " (does not include internships nor includes co-ops)",
+        " (internships do not count)",
+        " (internships don’t count)",
+        " (school projects do not apply)",
+        " (internship experience does not count toward this requirement)",
+        " (co-op experience is not included)",
+        " (academic projects will not be counted)",
+    ],
+)
+def test_study_that_does_not_count_leaves_the_years_bar_standing(catalog, aside: str) -> None:
+    """The bar reads as if the words were absent: it rejects, and no study release reaches it."""
+    for bar in (_BAR, "2+ years of industry software engineering experience"):
+        assert _years_rows(catalog, f"{bar}{aside}.") == _years_rows(catalog, f"{bar}.")
+    assert _years_rows(catalog, f"{_BAR}{aside}.")[0] == "ineligible"
+
+
+def test_a_count_that_opens_on_study_that_does_not_count_rejects(catalog) -> None:
+    body = f"Internship experience does not count toward the {_BAR} required."
+    assert _years_rows(catalog, body)[0] == "ineligible"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "2+ years of experience is not required.",
+        "No experience required.",
+        "This role does not require 3+ years of experience.",
+        "3+ years of experience not required, internships count.",
+        "3+ years of experience not required for internships.",
+        f"{_BAR} (does not include a degree).",
+        f"{_BAR} not including management.",
+        f"{_BAR} (certifications do not count).",
+        "These benefits apply only to permanent roles and do not apply to internship roles.",
+        "This internship does not include the company benefits package.",
+    ],
+)
+def test_a_real_negation_still_drops_the_bar(catalog, body: str) -> None:
+    assert _years_rows(catalog, body) == ("uncertain", [])
+
+
+def test_preferred_not_required_stays_a_preference(catalog) -> None:
+    verdict, rows = _years_rows(catalog, "3+ years of experience preferred, not required.")
+    assert verdict == "eligible"
+    assert [r[:2] for r in rows] == [("experience_years:total_years_preferred", "unmet")]
+
+
+def test_a_bar_that_counts_internships_still_abstains(catalog) -> None:
+    body = "2+ years of software experience, including internships."
+    assert _years_rows(catalog, body)[0] == "uncertain"
+    assert [r[1] for r in _years_rows(catalog, body)[1]] == ["unknown"]
