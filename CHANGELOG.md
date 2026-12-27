@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows
 - **More closed job pages are recognised (T553).** Google's "Job not found", CGI's closed notice, and the pages VIVA, Target, ACA, PeopleSoft sites and
   PageUp sites show in place of a job they no longer have used to count as open, so the lead stayed on the list. A site that sends open jobs elsewhere during
   an outage is still read as open.
+- **A UKG job its employer has closed is recognised (T554).** Its page keeps the job's text and only a script writes "Closed", so it counted as open.
 - **A fresh ad is no longer hidden behind an old copy you never saw (T549).** Of several copies of one ad the oldest was kept, and an old copy from a search
   site ranks low and never closes, so neither was shown. Now the newest copy is kept, unless you were given another one: a job that was delivered, applied
   to, skipped or held does not come back as a newer copy.
