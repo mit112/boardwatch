@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **An employer group can say when its limit starts again, and how many applications it keeps open (T561, T563).** In `employer-groups.yaml` a group may
+  state a `period`, after which held jobs come back by themselves, and an `active` cap with the number its own page showed you. The best jobs up to the
+  free places stay on the list and the rest wait in review. See `docs/configuration.md`.
+- **"More than 5 years? Please do not apply" is read as an upper limit (T556).** It read as a demand for five years. "10+ years (not including internships) of
+  experience" is read as the bar it is; before, the bracket hid it.
+- **More Oracle sites' own "no sponsorship" fields are read (T562),** where the ad itself does not say it. `boardwatch postings reparse-bodies --provider
+  oraclehcm --apply` brings it to the ads you already hold.
+- **A company with a ticker, a country or its initials in brackets is recognised (T559),** so "United Parcel Service (UPS)" counts as the employer it is.
+- **`doctor` says when an eligibility archive is due (T557),** before old rule results slow every run's reports.
 - **A years bar that leaves out internships is read again (T533).** In "2+ years of experience (does not include internships)" the word "not" cancelled
   the whole bar, so the job passed. Saying that internships, co-ops or school work do not count now cancels nothing, and the bar stands as written.
 - **More closed job pages are recognised (T553).** Google's "Job not found", CGI's closed notice, and the pages VIVA, Target, ACA, PeopleSoft sites and

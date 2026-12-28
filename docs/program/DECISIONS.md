@@ -865,6 +865,10 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-833 | DECISIONS.md | A trial page of the page fit is compiled once a run, and the PDFs stay one after another (T522) |
 | D-834 | DECISIONS.md | An employer's own page that names a Greenhouse job is asked of its board, each host named; two more lists by host (T555, extends D-832) |
 | D-835 | DECISIONS.md | Saying that internships do not count is an idiom, so the years bar beside it stands (T533) |
+| D-836 | DECISIONS.md | An employer group may state a period and a cap on active applications; the cap rests on what the employer's page showed on a day (T561, T563) |
+| D-837 | DECISIONS.md | A years count that sends the reader away is a ceiling, and only a known aside may stand inside a years bar (T556) |
+| D-838 | DECISIONS.md | A company name is also known without a bracket that holds its ticker, its country or its own initials (T559) |
+| D-839 | DECISIONS.md | Four free-text fields of Oracle sites are read for a sponsorship refusal, each for the one wording seen in it (T562, extends D-820) |
 
 ---
 
@@ -39625,3 +39629,41 @@ quotes behind them were read and none is wrong. Two go to `eligible` (a one-year
 
 **Alternatives.** "Does not apply to internships" with the cue first, and "this internship does not include": both are boilerplate about the job, and a first version with them rejected 52 jobs of one employer by the
 internship rule. An endless list of study words in the second idiom: 15 s on a hostile text of 172,000 characters, so the list stops at seven.
+
+## D-836 — An employer group may state a period and a cap on active applications; the cap rests on what the employer's page showed on a day (T561, T563)
+
+**Context.** Two facts about an employer's limit stand in no ad: that its count starts again on a date, and that only so many applications may be open at once (seen on one application form: ten). A limit without dates held its leads for a year, and a cap was not known at all.
+
+**Choice.** `employer-groups.yaml` takes a mapping: `names`, and `period: {from, to}` or `active: {limit, open, seen}`. Inside a period only applications from its first day count, after it only later ones; a window the ad states still binds, whichever starts later. A cap binds every lead of the group, also one whose ad states no limit. Its places are `open`, as the employer's own page said on the day `seen`, plus the applications recorded after that day that are not marked rejected or withdrawn. After 90 days both stop counting, so a wrong count shows a lead too many and never hides one for good. A wrong file is ignored whole and says why, as before.
+
+**Alternatives.** Counting every application on record without an end (the ticket's first idea): employers close applications without a word, so the record only grows, and one store held 24 where the employer counted ten. A cap read from ads ("3 open requisitions at any given time"): still left alone, for the same reason. The dates in code: which companies are one employer, and when its season starts, is user data.
+
+## D-837 — A years count that sends the reader away is a ceiling, and only a known aside may stand inside a years bar (T556)
+
+**Context.** "If you have more than 5 years of experience, please do not apply" read as a floor, and "10+ years (not including internships or co-ops) of experience" wrote no row.
+
+**Choice.** A count behind "if you have" or "candidates with" is a ceiling when the same sentence says do not apply, will not be considered, or this is not the role for you. The lead-in is required, so "unless you have 5+ years" stays a floor, and "do not apply through agencies" sends nobody away. Between "years" and "of experience" an aside about internships, or "non-internship", "post-graduation" and the like, may stand.
+
+**Measured 2026-12-27:** of 26,630 open ads that could be touched, 20 change: 14 to `ineligible`, 5 to `eligible`, one gains a row. All were read. 2,400 random ads do not move, and their reading takes as long as before.
+
+**Alternatives.** Any short aside: 72 more rejections, most of them the top rung of a level ladder.
+
+## D-838 — A company name is also known without a bracket that holds its ticker, its country or its own initials (T559)
+
+**Context.** "Welltower Inc. (NYSE: WELL)" and "United Parcel Service (UPS)" were not read as the employers they name, so their jobs stood a tier too low and the LinkedIn lane turned some away.
+
+**Choice.** `rank.sponsors.employer_keys` gives the name as written first, then without one trailing bracket that holds a stock ticker with its exchange, a country, or the initials of the rest, either way round. The tiers, the filings and the grouping of boards use it. `normalize_company`, which decides identity and copies, is unchanged.
+
+**Measured 2026-12-27:** 44 of 14,638 stored names lose their bracket, all read and right.
+
+**Alternatives.** Dropping every bracket: "T-Mobile (Wireless Vision, LLC)" is a dealer and would count as the operator.
+
+## D-839 — Four free-text fields of Oracle sites are read for a sponsorship refusal, each for the one wording seen in it (T562, extends D-820)
+
+**Context.** One employer states "Visa / work permit sponsorship is not available for this position" in a field called "Additional Info", which its ad never repeats. The field may hold anything, so D-820 did not read it.
+
+**Choice.** `_SPONSORSHIP_NOTES` names four prompts, each with the one wording that a live ad carries in it, anchored so that "not available for contractors" gives no line. The line written is D-820's own. Ads already stored are read again from their stored payload by `postings reparse-bodies`, without a request.
+
+**Measured 2026-12-27:** 1,891 open ads gain the line, and 861 of them move to `ineligible`.
+
+**Alternatives.** Searching every field for "sponsorship": six control texts that refuse nobody would each have written a refusal.
