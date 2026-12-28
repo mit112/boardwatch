@@ -535,14 +535,13 @@ def _throttle_group(prov: Provider, request: BoardRequest) -> _Group | None:
     return None if group is None else (request.provider, group)
 
 
-def _worth(snapshot: BoardSnapshot) -> tuple[int, int]:
+def _worth(snapshot: BoardSnapshot) -> tuple[int, int, int]:
     """Which of a board's two answers to apply (T560): a read board over `partial` over
-    `failed`, and of two partials the one that listed more."""
-    if snapshot.status == "failed":
-        return 0, 0
-    if snapshot.status == "partial":
-        return 1, max(len(snapshot.listed_ids), len(snapshot.postings))
-    return 2, 0
+    `failed`, then the one that brought more ads with their text, then the one that listed more.
+    The listing alone would let a second answer that listed every job and read none of them
+    replace a first that had read forty. An answer the board deadline cut off is worth nothing."""
+    kind = -1 if snapshot.capped else {"failed": 0, "partial": 1}.get(snapshot.status, 2)
+    return kind, len(snapshot.postings), len(snapshot.listed_ids)
 
 
 def default_providers() -> dict[str, Provider]:

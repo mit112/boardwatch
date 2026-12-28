@@ -21,7 +21,7 @@ import httpx
 import pytest
 import respx
 from rich.console import Console
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, func, insert, select
 
 from boardwatch.core.models import BoardRequest, BoardSnapshot, RawPosting
 from boardwatch.core.politeness import Fetcher
@@ -38,7 +38,8 @@ from tests.unit.test_run_funnel_section_timings import _scanning_funnel
 
 def _snapshot(
     request: BoardRequest, status: str = "complete", *, listed: int = 0, refused: int = 0,
-    error: str | None = None, retries: int = 0, pending_gets: int = 0,
+    error: str | None = None, retries: int = 0, pending_gets: int = 0, unread: int = 0,
+    capped: bool = False,
 ) -> BoardSnapshot:
     return BoardSnapshot(
         status=status,
@@ -53,6 +54,8 @@ def _snapshot(
         url=request.url, observed_validators=None,
         error=error if error is not None or status == "complete" else "HTTP 429",
         throttle_exhausted=refused, throttle_retries=retries, pending_retry_gets=pending_gets,
+        capped=capped,
+        listed_ids=frozenset(f"{request.slug}-{i}" for i in range(listed + unread)),
     )
 
 
@@ -194,6 +197,35 @@ def test_the_second_answer_is_applied_unless_it_is_worse(
     assert provider.calls["a-one"] == 2
     assert summary.throttle_exhausted == ["a-one"]
     assert summary.retried_better == better
+
+
+def test_ads_read_beat_ads_only_listed(engine: Engine, tmp_path: Path) -> None:
+    """The first try read 3 of 5 jobs; the second listed 9 and read none, so the 3 are kept."""
+    _add(engine, "a-one")
+    provider = _Grouped({"a-one": (
+        {"status": "partial", "listed": 3, "unread": 2, "refused": 1},
+        {"status": "partial", "listed": 0, "unread": 9, "refused": 1},
+    )})
+
+    summary = _scan(engine, tmp_path, provider)
+
+    with engine.connect() as conn:
+        assert conn.execute(select(func.count()).select_from(tables.postings)).scalar_one() == 3
+    assert (summary.new, summary.retried, summary.retried_better) == (3, 1, 0)
+
+
+def test_a_second_try_the_deadline_cut_off_leaves_the_first_answer(
+    engine: Engine, tmp_path: Path
+) -> None:
+    _add(engine, "a-one")
+    provider = _Grouped({"a-one": (
+        {"status": "failed", "refused": 1, "error": "first"},
+        {"status": "failed", "capped": True, "error": "board deadline"},
+    )})
+
+    _scan(engine, tmp_path, provider)
+
+    assert _rows(engine) == [("a-one", "failed", 0, "first")]
 
 
 def test_a_board_is_never_asked_a_third_time(engine: Engine, tmp_path: Path) -> None:
