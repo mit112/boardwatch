@@ -871,6 +871,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-839 | DECISIONS.md | Four free-text fields of Oracle sites are read for a sponsorship refusal, each for the one wording seen in it (T562, extends D-820) |
 | D-840 | DECISIONS.md | A board that a provider's data centre refused is asked once more in the same scan, and one of the two answers is applied (T560) |
 | D-841 | DECISIONS.md | A full run waits for the judge's usage limit to lift, up to a time the user sets (T565) |
+| D-842 | DECISIONS.md | A LinkedIn job whose public page has an empty place for the Apply button takes no applications, and that counts as closed (T566) |
 
 ---
 
@@ -39687,3 +39688,13 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **Choice.** `gate.limit_wait_s` is the most seconds one full run may wait, in total, over the slate, the refresh and the backlog. A refusal that the CLI reports with status 429 is asked again every five minutes until it is answered or the time is used; then it fails open as before. 0, the default, never waits, and a daytime pass never waits either. The setting decides when a lead is judged, never how, so it re-keys no reading.
 
 **Alternatives.** Reading the reset time out of the message: its words are not a contract. Judging the missed leads after the delivery: a job the judge refuses would already have cost a place and a résumé. Waiting without a bound: a weekly limit can last for days.
+
+## D-842 — A LinkedIn job whose public page has an empty place for the Apply button takes no applications, and that counts as closed (T566)
+
+**Context.** Signed in, such a job says "Not currently accepting applications". The public page, which is all the nightly asks, keeps the title and the text and says nothing, so the job read as open for weeks. The owner ruled on 2026-12-20 that this state means closed, after one look at the employer.
+
+**Choice.** The top card has an element for the Apply button. When it is there and holds nothing but whitespace and comments, the answer is `linkedin_not_accepting`, a death like the closed mark: two strikes in different runs close the job. The look at the employer is already made: a job with a known employer link is asked there and not on LinkedIn.
+
+**The empty element is the evidence, not a missing button.** If LinkedIn renames the element or adds something to it, nothing matches and the job reads as open, as before. A rule on the missing button would close every LinkedIn job on the day of a redesign.
+
+**Alternatives.** A signed-in check: it needs the owner's account and a browser every night. A strike when the employer's own copy closed: an employer may post the job again, which is why D-691 only asks first.
