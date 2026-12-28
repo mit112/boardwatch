@@ -307,6 +307,19 @@ def _with_fields(*fields: tuple[str, str]) -> dict[str, Any]:
     ("Sponsorship", "No", "Visa sponsorship is not available for this position.", "ineligible"),
     ("Eligible for sponsorship?", "Sponsorship is NOT available",
      "Visa sponsorship is not available for this position.", "ineligible"),
+    # T562: the live row (requisition 355411), and the other fields a live refusal was seen in.
+    ("Additional Info", "Visa / work permit sponsorship is not available for this position",
+     "Visa sponsorship is not available for this position.", "ineligible"),
+    ("Additional Information", "Please note that work permit sponsorship or facilitation is not "
+     "available for this position. Candidates must already possess the legal right to work in "
+     "Aruba.", "Visa sponsorship is not available for this position.", "ineligible"),
+    ("Additional Information", "Work permit sponsorship or facilitation not available for this "
+     "position", "Visa sponsorship is not available for this position.", "ineligible"),
+    ("US Visa Sponsorship Eligibility", "This position is not eligible for US visa sponsorship",
+     "Visa sponsorship is not available for this position.", "ineligible"),
+    ("Schedule Details", "Monday - Friday, Business Hours\n\nThis vacancy is not eligible for "
+     "sponsorship/ we will not sponsor or transfer visas for this position.",
+     "Visa sponsorship is not available for this position.", "ineligible"),
 ])
 def test_a_deciding_field_is_read_by_the_rules_on_both_paths(
     tmp_path: Path, prompt: str, value: str, line: str, verdict: str
@@ -331,6 +344,17 @@ def test_a_deciding_field_is_read_by_the_rules_on_both_paths(
     ("Experience (In Years)", "Fresher"),
     ("Job Type", "Regular Employee"),
     ("Notice period", "3 years"),
+    ("Additional Info", "NotApplicable"),
+    ("Additional Info", "Sponsorship is available"),
+    ("Additional Info", "Visa / work permit sponsorship is not available for contractors; "
+     "employees are sponsored"),
+    ("Additional Info", "No"),
+    ("Additional Information", "Relocation assistance provided. Work visa sponsorship available."),
+    ("Additional Information", "Work permit sponsorship or facilitation is not available for this "
+     "position for contractors; employees are sponsored."),
+    ("US Visa Sponsorship Eligibility", "This position is eligible for US visa sponsorship"),
+    ("Schedule Details", "Monday - Friday, Business Hours"),
+    ("Schedule Details", "This vacancy is not eligible for sponsorship for contractors."),
 ])
 def test_a_field_that_refuses_nobody_adds_no_line(prompt: str, value: str) -> None:
     assert _body_text(_with_fields((prompt, value))) == "Preferred Qualifications\nPython."

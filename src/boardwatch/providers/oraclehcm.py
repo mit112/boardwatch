@@ -143,8 +143,9 @@ _BODY_SECTIONS = (
     "ExternalResponsibilitiesStr",
 )
 # The requisition fields a tenant shows beside the ad and that decide who may apply (T526), by the
-# tenant's own prompt. Measured 2026-12-25 over 14,000 open postings: these six are the only prompts
-# that state a years bar, a clearance or a sponsorship refusal. A prompt not listed is not read.
+# tenant's own prompt. Measured 2026-12-25 over 14,000 open postings: these six were the prompts
+# that state a years bar, a clearance or a sponsorship refusal. A prompt not listed here or in
+# `_SPONSORSHIP_NOTES` is not read.
 _YEARS_PROMPTS = frozenset(
     {"Years", "Experience (In Years)", "Minimum Experience (Total Years)"}
 )
@@ -152,6 +153,22 @@ _CLEARANCE_PROMPT = "Does this position require a security clearance?"
 _SPONSORSHIP_PROMPTS = frozenset({"Sponsorship", "Eligible for sponsorship?"})
 _YEARS_VALUE = re.compile(r"\d+(?:\s*(?:-|to)\s*\d+)?\+?(?:\s*years)?", re.IGNORECASE)
 _SPONSORSHIP_REFUSED = re.compile(r"no(?:\s+-.*)?|sponsorship is not available", re.IGNORECASE)
+# Fields that may hold anything (T562): each is read for the one refusal a live ad was seen to
+# carry in it, and for nothing else. Measured 2026-12-27 on the stored payloads of the open ads.
+_SPONSORSHIP_NOTES = {
+    prompt: re.compile(wording, re.IGNORECASE)
+    for prompt, wording in (
+        ("Additional Info",
+         r"\Avisa / work permit sponsorship is not available for this position\.?\Z"),
+        ("Additional Information",
+         r"\A(?:please note that )?work permit sponsorship or facilitation (?:is )?"
+         r"not available for this position(?=\.|\Z)"),
+        ("US Visa Sponsorship Eligibility",
+         r"\Athis position is not eligible for us visa sponsorship\.?\Z"),
+        ("Schedule Details",
+         r"(?:\A|\n)\s*this vacancy is not eligible for sponsorship(?=\s*[/.]|\Z)"),
+    )
+}
 # Anything that would make the composite slug reinterpretable as a URL with a different
 # authority, path or query than the pair says (the Workday guard).
 _HOST_FORBIDDEN = frozenset(":@?#\\%[]")
@@ -944,7 +961,9 @@ def _field_lines(detail: dict[str, Any]) -> list[str]:
             lines.append(f"Years of experience required: {value}{unit}")
         elif prompt == _CLEARANCE_PROMPT and value.lower() == "yes":
             lines.append("Security clearance required: Yes")
-        elif prompt in _SPONSORSHIP_PROMPTS and _SPONSORSHIP_REFUSED.fullmatch(value):
+        elif (prompt in _SPONSORSHIP_PROMPTS and _SPONSORSHIP_REFUSED.fullmatch(value)) or (
+            prompt in _SPONSORSHIP_NOTES and _SPONSORSHIP_NOTES[prompt].search(value)
+        ):
             lines.append("Visa sponsorship is not available for this position.")
     return lines
 
