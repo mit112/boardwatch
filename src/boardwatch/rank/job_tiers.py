@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 
 from boardwatch.rank.leveling import FieldTier, clauses
 from boardwatch.rank.seniority_gate import trailing_level_token
-from boardwatch.rank.sponsors import SponsorIndex, normalize_employer
+from boardwatch.rank.sponsors import SponsorIndex, employer_keys, normalize_employer
 
 CONFIG_FILENAME = "job-tiers.toml"
 
@@ -156,7 +156,10 @@ class Employer:
 
 
 def read_employer(name: str, index: SponsorIndex, lists: EmployerLists) -> Employer:
-    key = normalize_employer(name)
+    # The name as written answers first; `employer_keys` then drops a bracket that only decorates.
+    key = next(
+        (k for k in employer_keys(name) if k in lists.staffing or k in lists.top), None
+    )
     record = index.lookup(name)
     filings = 0 if record is None else record.computing_rows
     if key in lists.staffing:
@@ -172,9 +175,12 @@ def read_employer(name: str, index: SponsorIndex, lists: EmployerLists) -> Emplo
 def board_employer(name: str, index: SponsorIndex, lists: EmployerLists) -> str:
     """The employer whose board holds the jobs posted under `name`. Two names of one employer give
     one answer: they file under one name, or the owner's `[boards]` joins them."""
-    key = normalize_employer(name)
-    key = index.aliases.get(key, key)
     boards = {index.aliases.get(ad, ad): board for ad, board in lists.boards.items()}
+    keys = employer_keys(name)
+    key = next(
+        (k for k in keys if k in index.aliases or k in lists.boards or k in boards), keys[-1]
+    )
+    key = index.aliases.get(key, key)
     board = boards.get(key, key)
     return index.aliases.get(board, board)
 

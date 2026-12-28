@@ -417,3 +417,44 @@ def test_cli_apply_refuses_while_a_run_holds_the_scan_lease(cli_env):
     assert result.exit_code == 2, result.output
     assert "archive refused" in result.output
     assert _dump(cli_env["engine"]) == before
+
+
+def _pile(tmp_path: Path, extra: int) -> tuple[Engine, tuple[int, ...]]:
+    """Ten open postings, each with four old identities, two recent ones and the current one, so
+    `--keep 2` would move 40 inputs to 10 current; `extra` postings carry a fifth old identity."""
+    engine = get_engine(tmp_path)
+    ensure_schema(engine)
+    s = Store(engine)
+    postings = tuple(s.posting(f"p{n}") for n in range(10))
+    versions = [s.version(pid, 0) for pid in postings]
+    for version in versions[:extra]:
+        s.evaluate(version, X)
+    for ident in [("pf", f"old{n}") for n in range(4)] + [B, C, CUR]:
+        for version in versions:
+            s.evaluate(version, ident)
+    return engine, postings
+
+
+@pytest.mark.parametrize(("extra", "due"), [(0, False), (1, True)])
+def test_doctor_says_an_archive_is_due_above_four_times_the_current_rows(
+    tmp_path, monkeypatch, extra, due
+):
+    import boardwatch.cli.doctor_cmd as doctor_cmd
+
+    engine, _ = _pile(tmp_path, extra)
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(doctor_cmd, "current_identity", lambda conn, settings: CUR)
+    before = _dump(engine)
+    result = CliRunner().invoke(app, ["--data-dir", str(tmp_path), "doctor", "--offline"])
+    output = " ".join(result.output.split())
+    assert "archive check failed" not in output, output
+    assert ("An eligibility archive is due" in output) is due, output
+    assert ("boardwatch eligibility archive --keep 2 --apply" in output) is due, output
+    assert _dump(engine) == before
+
+
+def test_the_sampled_ratio_is_close_to_the_exact_one_on_a_store_read_in_part(tmp_path, monkeypatch):
+    engine, _ = _pile(tmp_path, 0)
+    monkeypatch.setattr(ea, "_SAMPLE_VERSIONS", 5)  # every second version
+    reader = get_readonly_engine(tmp_path)
+    assert ea.superseded_ratio(reader, CUR, 2, None) == 4.0

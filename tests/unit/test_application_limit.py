@@ -7,7 +7,7 @@ the best leads up to the limit, hold the rest, and count only applications to jo
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from io import StringIO
 from pathlib import Path
 
@@ -17,15 +17,19 @@ from sqlalchemy import Connection, Engine, insert, select, update
 
 from boardwatch.cli.top_cmd import RankedResults, rank_open_postings
 from boardwatch.core.clock import utcnow
-from boardwatch.core.settings import Settings
+from boardwatch.core.settings import Settings, load_settings
+from boardwatch.delivery.api import ApiContext, detail_payload, queue_payload
 from boardwatch.delivery.queue import standing_queue_rows
 from boardwatch.rank.application_limit import (
     EMPLOYER_GROUPS_FILENAME,
+    ActiveCap,
     ApplicationLimit,
     GroupPlaces,
+    Period,
     load_employer_groups,
     read_application_limit,
 )
+from boardwatch.store.application_limit_queries import SlateLimits
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.delivery_queries import delivered_unapplied, lane_decision, queue_detail
 from boardwatch.store.ledger_queries import record_disposition
@@ -567,3 +571,337 @@ def test_a_job_found_today_does_not_take_the_place_of_a_better_older_one(engine:
         for posting_id in (best, second):
             update_posting(conn, posting_id, {"first_seen_at": utcnow() - timedelta(days=60)})
     assert _held(engine) == {new}
+
+
+# ------------------------------------------------------------------- the dates of a period (T561)
+
+
+SEASON = Period(date(2026, 7, 1), date(2026, 12, 31))
+
+
+def _local(day: date, hour: int = 12, minute: int = 0) -> datetime:
+    """A time on the user's own clock, as the store keeps it (naive UTC)."""
+    return datetime(day.year, day.month, day.day, hour, minute).astimezone(UTC).replace(tzinfo=None)
+
+
+def _season_full(*, at: datetime, today: date, window: int | None = None) -> bool:
+    limit = ApplicationLimit(count=1, window_days=window, quote="")
+    return GroupPlaces(applied=[at], period=SEASON).full(limit, _local(today))
+
+
+@pytest.mark.parametrize("today", [date(2026, 7, 1), date(2026, 12, 31)])
+def test_inside_a_period_only_what_was_sent_from_its_first_day_counts(today: date) -> None:
+    assert _season_full(at=_local(date(2026, 7, 1), 0, 0), today=today)
+    assert not _season_full(at=_local(date(2026, 6, 30), 23, 59), today=today)
+
+
+def test_the_places_come_back_the_day_after_a_period_ends() -> None:
+    last = _local(date(2026, 12, 31), 23, 59)
+    assert _season_full(at=last, today=date(2026, 12, 31))
+    assert not _season_full(at=last, today=date(2027, 1, 1))
+    assert _season_full(at=_local(date(2027, 1, 1), 0, 0), today=date(2027, 1, 1))
+
+
+def test_a_period_left_in_the_file_does_not_hold_for_good() -> None:
+    after = _local(date(2027, 1, 2))
+    assert _season_full(at=after, today=date(2028, 1, 1))
+    assert not _season_full(at=after, today=date(2028, 1, 4))
+
+
+def test_before_a_period_starts_the_year_rule_stands() -> None:
+    today = date(2026, 6, 30)
+    assert _season_full(at=_local(today - timedelta(days=364)), today=today)
+    assert not _season_full(at=_local(today - timedelta(days=366)), today=today)
+
+
+def test_a_period_longer_than_a_year_replaces_the_year() -> None:
+    limit = ApplicationLimit(count=1, window_days=None, quote="")
+    long = Period(date(2025, 1, 1), date(2026, 12, 31))
+    places = GroupPlaces(applied=[_local(date(2025, 2, 1))], period=long)
+    assert places.full(limit, _local(date(2026, 12, 1)))
+
+
+def test_the_ads_own_window_still_counts_inside_a_period() -> None:
+    today = date(2026, 9, 15)
+    assert _season_full(at=_local(today - timedelta(days=29)), today=today, window=30)
+    assert not _season_full(at=_local(today - timedelta(days=31)), today=today, window=30)
+    # Inside the ad's 30 days and before the period: the later start wins.
+    early = date(2026, 7, 5)
+    assert not _season_full(at=_local(date(2026, 6, 30)), today=early, window=30)
+
+
+def _groups(data_dir: Path, *, period: str = "", active: str = "") -> None:
+    extra = "".join(
+        f"  {name}: {{{value}}}\n" for name, value in (("period", period), ("active", active)) if value
+    )
+    (data_dir / EMPLOYER_GROUPS_FILENAME).write_text(
+        f"bytedance:\n  names: [ByteDance, TikTok]\n{extra}", encoding="utf-8"
+    )
+
+
+def test_a_period_in_the_file_frees_the_standing_leads(engine: Engine, data_dir: Path) -> None:
+    today = date.today()
+    with engine.begin() as conn:
+        lead, _ = _deliver(conn, "TikTok", age=1)
+        for _ in range(2):
+            _, job = _post(conn, "ByteDance", age=5)
+            _apply(conn, job, at=_local(today - timedelta(days=30)))
+    over = f"from: {today - timedelta(days=60)}, to: {today - timedelta(days=1)}"
+    running = f"from: {today - timedelta(days=60)}, to: {today}"
+    _groups(data_dir, period=running)
+    assert _held(engine) == {lead}
+    _groups(data_dir, period=over)
+    assert _held(engine) == set()
+
+
+# ------------------------------------------------------------- a cap on open applications (T563)
+
+
+SILENT = "No limit here."
+
+
+def _cap(data_dir: Path, *, limit: int = 10, open_: int = 9, ago: int = 0) -> None:
+    seen = date.today() - timedelta(days=ago)
+    _groups(data_dir, active=f"limit: {limit}, open: {open_}, seen: {seen}")
+
+
+def _three_silent(engine: Engine) -> list[tuple[int, int]]:
+    """Best first by age, delivered in another order, none stating a limit."""
+    with engine.begin() as conn:
+        third = _deliver(conn, "TikTok", age=90, body=SILENT)
+        best = _deliver(conn, "ByteDance", age=1, body=SILENT)
+        second = _deliver(conn, "TikTok", age=30, body=SILENT)
+    return [best, second, third]
+
+
+def test_the_cap_keeps_the_best_leads_up_to_the_free_places(engine: Engine, data_dir: Path) -> None:
+    (best, _), (second, _), (third, _) = _three_silent(engine)
+    with engine.begin() as conn:
+        other, _ = _deliver(conn, "Robinhood", age=400, body=SILENT)
+    _cap(data_dir, open_=9)
+    assert _held(engine) == {second, third}
+    _cap(data_dir, open_=8)
+    assert _held(engine) == {third}
+
+
+@pytest.mark.parametrize("status", ["rejected", "withdrawn"])
+def test_an_ended_application_gives_its_place_back(
+    engine: Engine, data_dir: Path, status: str
+) -> None:
+    _, (second, _), (third, _) = _three_silent(engine)
+    _cap(data_dir, open_=7, ago=3)
+    with engine.begin() as conn:
+        _, job = _post(conn, "TikTok", age=5, body=SILENT)
+        application = _apply(conn, job, at=_local(date.today() - timedelta(days=1)))
+        _set_status(conn, application, "interviewing")
+    assert _held(engine) == {third}
+    with engine.begin() as conn:
+        _set_status(conn, application, status)
+    assert _held(engine) == set()
+
+
+def _cap_full(*, seen_ago: int, open_: int, applied: datetime | None = None) -> bool:
+    today = date(2027, 3, 1)
+    cap = ActiveCap(limit=1, open_on_seen=open_, seen=today - timedelta(days=seen_ago))
+    return GroupPlaces(cap=cap, still_open=[applied]).full(None, _local(today))
+
+
+def test_the_count_in_the_file_stops_counting_after_90_days() -> None:
+    assert _cap_full(seen_ago=90, open_=1)
+    assert not _cap_full(seen_ago=91, open_=1)
+
+
+def test_an_application_stops_using_a_place_after_90_days() -> None:
+    today = date(2027, 3, 1)
+    assert _cap_full(seen_ago=200, open_=0, applied=_local(today - timedelta(days=90)))
+    assert not _cap_full(seen_ago=200, open_=0, applied=_local(today - timedelta(days=91)))
+
+
+def test_an_application_of_the_day_seen_is_already_in_the_count() -> None:
+    seen = date(2027, 3, 1) - timedelta(days=3)
+    assert not _cap_full(seen_ago=3, open_=0, applied=_local(seen, 23, 59))
+    assert _cap_full(seen_ago=3, open_=0, applied=_local(seen + timedelta(days=1), 0, 0))
+    assert not _cap_full(seen_ago=3, open_=0, applied=None)
+
+
+def test_a_cap_and_an_ads_limit_both_bind(engine: Engine, data_dir: Path) -> None:
+    """Three places under the cap and two under the ad's limit. The best lead states nothing, so it
+    uses a place under the cap only; the ad's third is held and takes no place under the cap."""
+    with engine.begin() as conn:
+        silent_best, _ = _deliver(conn, "TikTok", age=1, body=SILENT)
+        first, _ = _deliver(conn, "TikTok", age=10)
+        second, _ = _deliver(conn, "TikTok", age=20)
+        third, _ = _deliver(conn, "TikTok", age=30)
+        silent_after, _ = _deliver(conn, "TikTok", age=40, body=SILENT)
+        silent_last, _ = _deliver(conn, "TikTok", age=50, body=SILENT)
+    _cap(data_dir, limit=4, open_=0)
+    assert _held(engine) == {third, silent_last}
+    _cap(data_dir, limit=1, open_=0)
+    assert _held(engine) == {first, second, third, silent_after, silent_last}
+
+
+def test_a_by_hand_or_skipped_lead_takes_no_place_under_a_cap(
+    engine: Engine, data_dir: Path
+) -> None:
+    (best, best_job), (second, second_job), (third, _) = _three_silent(engine)
+    _cap(data_dir, open_=9)
+    with engine.begin() as conn:
+        mark_job_manual(conn, job_id=best_job, at=NOW)
+    assert _held(engine) == {third}
+    with engine.begin() as conn:
+        mark_job_skipped(conn, job_id=second_job, at=NOW)
+    assert _held(engine) == set()
+
+
+def test_a_windowed_report_holds_what_the_list_holds_under_a_cap(
+    engine: Engine, data_dir: Path
+) -> None:
+    (best, _), (second, _), (third, _) = _three_silent(engine)
+    _cap(data_dir)
+    with engine.connect() as conn:
+        rows = {r.posting_id: r.application_limit_reached for r in delivered_unapplied(
+            conn, skipped=set(), delivered_before=NOW + timedelta(days=1))}
+    assert rows == {best: False, second: True, third: True}
+
+
+def test_the_page_says_why_a_capped_lead_is_under_a_limit(
+    engine: Engine, data_dir: Path, tmp_path: Path
+) -> None:
+    with engine.begin() as conn:
+        stating, _ = _deliver(conn, "TikTok", age=1)
+        silent, _ = _deliver(conn, "TikTok", age=30, body=SILENT)
+    _cap(data_dir, open_=9)
+    cap = (
+        "Your employer list allows 10 active applications at ByteDance; "
+        f"9 were open on {date.today()}."
+    )
+    ctx = ApiContext(
+        settings=load_settings(), out_root=tmp_path, queue_root=tmp_path, owner_name="Ada",
+        platform="darwin",
+    )
+    with engine.connect() as conn:
+        page = queue_payload(conn, ctx)
+        listed = {row["posting_id"]: row for row in [*page["rows"], *page["review"]]}
+        panes = {p: detail_payload(conn, ctx, p) for p in (stating, silent)}
+    assert listed[silent]["application_limit"] == cap
+    assert listed[stating]["application_limit"] == f"{TWO} {cap}"
+    assert listed[silent]["review_reason"] == "application_limit_reached"
+    assert listed[stating]["review_reason"] is None
+    for posting_id, pane in panes.items():
+        assert pane is not None
+        for key in ("application_limit", "review_reason"):
+            assert pane["row"][key] == listed[posting_id][key]
+
+
+def test_the_ranker_gives_the_queues_answer_under_a_cap(engine: Engine, data_dir: Path) -> None:
+    with engine.begin() as conn:
+        posted = [_post(conn, "TikTok", age=age, body=SILENT)[0] for age in (2, 3, 4)]
+    _cap(data_dir, open_=9)
+    results = _rank(engine, data_dir)
+    assert [p.posting_id for p in results.visible] == posted[:1]
+    assert results.hidden_application_limit == 2
+    with engine.begin() as conn:
+        for posting_id in posted:
+            version_id = conn.execute(
+                select(posting_versions.c.id).where(posting_versions.c.posting_id == posting_id)
+            ).scalar_one()
+            conn.execute(insert(artifacts).values(
+                posting_version_id=version_id, kind="resume_tailored",
+                uri=f"/out/{posting_id}.typ", generator="boardwatch.tailor",
+                media_type="text/x-typst", meta_json={}, created_at=NOW, run_id=None,
+            ))
+    assert _held(engine) == set(posted[1:])
+
+
+def test_the_slate_counts_a_standing_capped_lead(engine: Engine, data_dir: Path) -> None:
+    with engine.begin() as conn:
+        _, standing_job = _deliver(conn, "ByteDance", age=1, body=SILENT)
+        record_disposition(
+            conn, standing_job, disposition="built", reason="lead_built", policy_version="v1",
+            now=NOW,
+        )
+        first, _ = _post(conn, "TikTok", age=2, body=SILENT)
+        _post(conn, "TikTok", age=3, body=SILENT)
+    _cap(data_dir, open_=8)
+    assert [p.posting_id for p in _rank(engine, data_dir).visible] == [first]
+
+
+def test_a_company_under_no_rule_never_reads_the_standing_leads(
+    engine: Engine, data_dir: Path
+) -> None:
+    with engine.begin() as conn:
+        posting_id, job_id = _post(conn, "Robinhood", age=1, body=SILENT)
+        version_id = conn.execute(
+            select(posting_versions.c.id).where(posting_versions.c.posting_id == posting_id)
+        ).scalar_one()
+    _cap(data_dir)
+    limits = SlateLimits(engine, Settings(data_dir=data_dir, config_dir=data_dir), now=utcnow())
+    assert limits.admit(version_id, job_id, "Robinhood")
+    assert limits._standing is None
+
+
+# ---------------------------------------------------------------------- the file's mapping form
+
+
+def test_a_group_may_state_names_a_period_and_a_cap(tmp_path: Path) -> None:
+    (tmp_path / EMPLOYER_GROUPS_FILENAME).write_text(
+        "a:\n  names: [Amazon, Twitch]\n"
+        "  period: {from: 2026-07-01, to: 2026-07-01}\n"
+        "  active: {limit: 1, open: 0, seen: 2026-07-01}\n"
+        "b: {names: [Other]}\nc: [Third]\n",
+        encoding="utf-8",
+    )
+    employers = load_employer_groups(tmp_path)
+    assert employers.problem is None
+    assert employers.key("Twitch") == "group:a" and employers.key("Third") == "group:c"
+    stated = employers.rules["group:a"]
+    assert stated.period == Period(date(2026, 7, 1), date(2026, 7, 1))
+    assert stated.active == ActiveCap(limit=1, open_on_seen=0, seen=date(2026, 7, 1))
+    assert employers.cap_sentence("Twitch") == (
+        "Your employer list allows 1 active application at Amazon; 0 were open on 2026-07-01."
+    )
+    assert employers.cap_sentence("Other") is None and employers.cap_sentence("Third") is None
+
+
+_OK_PERIOD = "period: {from: 2026-07-01, to: 2026-12-31}"
+_OK_ACTIVE = "active: {limit: 10, open: 10, seen: 2026-01-01}"
+
+
+@pytest.mark.parametrize(
+    "group",
+    [
+        "{" + _OK_ACTIVE + "}",
+        "{names: TikTok}",
+        "{names: []}",
+        "{names: [TikTok], cap: 3}",
+        "{names: [TikTok], period: null}",
+        "{names: [TikTok], period: {from: 2026-07-01}}",
+        "{names: [TikTok], period: {from: 2026-07-01, to: 2026-12-31, days: 3}}",
+        "{names: [TikTok], period: {from: soon, to: 2026-12-31}}",
+        "{names: [TikTok], period: {from: 2026-07-01 10:00:00, to: 2026-12-31}}",
+        "{names: [TikTok], period: {from: 2026-07-02, to: 2026-07-01}}",
+        "{names: [TikTok], period: {from: 2026-02-30, to: 2026-12-31}}",
+        "{names: [TikTok], active: 10}",
+        "{names: [TikTok], active: {limit: 10, open: 10}}",
+        "{names: [TikTok], active: {limit: 0, open: 0, seen: 2026-01-01}}",
+        "{names: [TikTok], active: {limit: true, open: 0, seen: 2026-01-01}}",
+        "{names: [TikTok], active: {limit: 10, open: -1, seen: 2026-01-01}}",
+        "{names: [TikTok], active: {limit: 10, open: false, seen: 2026-01-01}}",
+        "{names: [TikTok], active: {limit: 10, open: '3', seen: 2026-01-01}}",
+        "{names: [TikTok], active: {limit: 10, open: 3, seen: yesterday}}",
+        "{names: [TikTok], active: {limit: 10, open: 3, seen: 2999-01-01}}",
+    ],
+)
+def test_a_wrong_mapping_reads_as_a_problem_and_holds_nothing(
+    engine: Engine, data_dir: Path, group: str
+) -> None:
+    # A good group beside the bad one is dropped with it.
+    (data_dir / EMPLOYER_GROUPS_FILENAME).write_text(
+        f"good: {{names: [Acme], {_OK_PERIOD}, {_OK_ACTIVE}}}\nbad: {group}\n", encoding="utf-8"
+    )
+    employers = load_employer_groups(data_dir)
+    assert employers.problem is not None
+    assert not employers.group_of and not employers.rules
+    with engine.begin() as conn:
+        _deliver(conn, "Acme", age=1, body=SILENT)
+    assert _held(engine) == set()

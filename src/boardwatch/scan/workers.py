@@ -130,5 +130,5 @@ def board_deadline_snapshot(
     return BoardSnapshot(
         status="failed", postings=[], url=url, observed_validators=None,
         error=f"board deadline {cap:g}s exceeded", fetch_seconds=fetch_seconds,
-        released_after=released_after, head_scan=head_scan, **counts,
+        released_after=released_after, head_scan=head_scan, capped=True, **counts,
     )

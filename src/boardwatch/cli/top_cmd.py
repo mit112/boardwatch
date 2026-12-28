@@ -2373,9 +2373,10 @@ def _print_hidden_notices(
     if results.hidden_application_limit:
         # No flag drains it: the leads it waits on are on the queue page, and so is the way out.
         target.print(
-            f"{results.hidden_application_limit} held because the job says how many of its "
-            "employer's jobs you may apply to, and your applications and waiting leads already "
-            "use every place. They return when you skip one of those leads or the period passes.",
+            f"{results.hidden_application_limit} held because the job or your employer list "
+            "says how many of that employer's jobs you may apply to, and your applications and "
+            "waiting leads already use every place. They return when you skip one of those leads "
+            "or a place comes free.",
             markup=False,
         )
     if results.hidden_shared_ad:

@@ -82,6 +82,9 @@ _PARENT_KEY = {
 }
 #: `run_floor=None` (no delivery run yet): no run is old enough to matter, so every run is.
 _NO_FLOOR = 2**63 - 1
+#: Posting versions `superseded_ratio` reads, spread evenly over the ids: the cost does not grow
+#: with the store, and on the 2026-12-27 store it answered within 1% of the exact count.
+_SAMPLE_VERSIONS = 2000
 
 Identity = tuple[str, str]
 
@@ -144,11 +147,11 @@ def _driver(raw: Any) -> sqlite3.Connection:
     return cast(sqlite3.Connection, raw.driver_connection)
 
 
-def _identities_newest_first(cur: sqlite3.Cursor) -> list[Identity]:
+def _identities_newest_first(cur: sqlite3.Cursor, where: str = "") -> list[Identity]:
     return [
         (str(p), str(r))
         for p, r in cur.execute(
-            "SELECT profile_hash, rules_hash FROM main.eligibility_inputs "
+            f"SELECT profile_hash, rules_hash FROM main.eligibility_inputs {where} "
             "GROUP BY profile_hash, rules_hash ORDER BY max(id) DESC"
         )
     ]
@@ -169,15 +172,27 @@ class _Movable:
     params: tuple[object, ...]
 
 
-def _movable(current: Identity, kept: Sequence[Identity], run_floor: int | None) -> _Movable:
+def _movable(
+    current: Identity, kept: Sequence[Identity], run_floor: int | None, versions: str | None = None
+) -> _Movable:
+    """`versions`, a list of posting version ids in SQL, narrows the rows to those versions."""
+    # `CROSS JOIN` and `+p.status` make SQLite start from the listed ids, not from every open
+    # posting.
+    open_versions = (
+        """main.postings p
+            JOIN main.posting_versions pv INDEXED BY ix_posting_versions_posting_captured
+                ON pv.posting_id = p.id
+            WHERE p.status = 'open'"""
+        if versions is None
+        else f"""main.posting_versions pv
+            CROSS JOIN main.postings p ON p.id = pv.posting_id
+            WHERE pv.id IN ({versions}) AND +p.status = 'open'"""
+    )
     values = ", ".join("(?, ?)" for _ in range(len(kept) + 1))
     sql = f"""
         SELECT i.id FROM main.eligibility_inputs i
         WHERE i.posting_version_id IN (
-            SELECT pv.id FROM main.postings p
-            JOIN main.posting_versions pv INDEXED BY ix_posting_versions_posting_captured
-                ON pv.posting_id = p.id
-            WHERE p.status = 'open' AND NOT EXISTS (
+            SELECT pv.id FROM {open_versions} AND NOT EXISTS (
                 SELECT 1 FROM main.posting_versions n
                 WHERE n.posting_id = pv.posting_id
                 AND (n.captured_at, n.id) > (pv.captured_at, pv.id)))
@@ -234,6 +249,37 @@ def plan_archive(
         superseded=superseded,
         rows=dict(zip(TABLES, map(int, row), strict=True)),
     )
+
+
+def superseded_ratio(
+    engine: Engine, current: Identity, keep: int, run_floor: int | None
+) -> float:
+    """About how many times the current identity's inputs `archive_superseded` would move.
+
+    Reads only, for `doctor` (T557). `plan_archive` counts exactly but walks the whole identity
+    index; this applies the same rules to `_SAMPLE_VERSIONS` versions, evenly spaced. A store with
+    fewer versions is read whole, so its answer is exact. 0.0 when the sample holds no current row.
+    """
+    raw = engine.raw_connection()
+    try:
+        cur = _driver(raw).cursor()
+        top = cur.execute("SELECT max(id) FROM main.posting_versions").fetchone()[0] or 0
+        ids = range(1, top + 1, max(1, top // _SAMPLE_VERSIONS))
+        versions = ", ".join(map(str, ids))
+        sampled = f"WHERE posting_version_id IN ({versions})"
+        kept, _ = _split(_identities_newest_first(cur, sampled), current, keep)
+        movable = _movable(current, kept, run_floor, versions)
+        current_rows = cur.execute(
+            f"SELECT count(*) FROM main.eligibility_inputs {sampled} "
+            "AND profile_hash = ? AND rules_hash = ?",
+            current,
+        ).fetchone()[0]
+        moved_rows = cur.execute(
+            f"SELECT count(*) FROM ({movable.sql})", movable.params
+        ).fetchone()[0]
+    finally:
+        raw.close()
+    return moved_rows / current_rows if current_rows else 0.0
 
 
 def _target(table: str) -> str:

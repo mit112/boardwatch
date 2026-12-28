@@ -928,9 +928,15 @@ def _row_json(
         "provider_employment_type": row.provider_employment_type,
         # T451. The employer's limit in the job's own words. On every lead that states one, held or
         # not: a kept lead uses one of the places, so the owner has to see it before applying.
-        "application_limit": (
-            None if row.application_limit is None else row.application_limit.quote
-        ),
+        # T563: and then the owner's own cap, where the employer list states one.
+        "application_limit": " ".join(
+            text
+            for text in (
+                None if row.application_limit is None else row.application_limit.quote,
+                row.employer_cap,
+            )
+            if text is not None
+        ) or None,
         "apply_url": row.apply_url,
         "delivered_run_id": row.delivered_run_id,
         "tex_uri": row.tex_uri,

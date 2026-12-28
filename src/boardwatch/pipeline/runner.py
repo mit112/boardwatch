@@ -5259,6 +5259,9 @@ def _emit_funnel(
             throttle_exhausted=(
                 () if scan_summary is None else tuple(scan_summary.throttle_exhausted)
             ),
+            boards_retried=0 if scan_summary is None else scan_summary.retried,
+            boards_retried_better=0 if scan_summary is None else scan_summary.retried_better,
+            boards_retry_not_asked=0 if scan_summary is None else scan_summary.retry_not_asked,
             # `None` when no scan ran, so the artifact distinguishes "not measured" from
             # "measured and empty" (D-330). A lane never reaches the timing seam and is
             # deliberately absent rather than present at zero.

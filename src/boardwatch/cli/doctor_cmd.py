@@ -27,15 +27,23 @@ from boardwatch.cli.context import build_context
 from boardwatch.cli.run_cmd import DEFAULT_OUT_ROOT
 from boardwatch.core.clock import utcnow
 from boardwatch.delivery.queue import DEFAULT_QUEUE_ROOT
+from boardwatch.eligibility.preflight import current_identity
+from boardwatch.notify.delivery_drought import window_run_ids
 from boardwatch.scan.coordinator import ScanLockHeldError, default_providers, scan_lease
 from boardwatch.scan.health import probe_health
 from boardwatch.store import tables
 from boardwatch.store.db import DB_FILENAME, db_revision, schema_revision
+from boardwatch.store.eligibility_archive import superseded_ratio
 from boardwatch.store.queries import RUN_RUNNING, last_complete_scan_ages, reap_stale_runs
 
 console = Console()
 
 _TECTONIC_MIN_VERSION = (0, 15, 0)
+
+#: An `eligibility archive` is due when it would move more than this many times the current
+#: identity's inputs (T557). `_ARCHIVE_KEEP` is that command's own `--keep` default.
+_ARCHIVE_DUE_RATIO = 4
+_ARCHIVE_KEEP = 2
 
 
 def _format_bytes(value: int | None) -> str:
@@ -455,6 +463,26 @@ def doctor(ctx: typer.Context, offline: bool = typer.Option(False, "--offline"))
             "allow the program that starts boardwatch. doctor cannot read that setting."
         )
         console.print(note, style="dim")
+
+    # T557. Old rule results pile up and slow every run's reports. A warning, never `failed`.
+    if schema_ok:
+        try:
+            with app_ctx.engine.connect() as conn:
+                identity = current_identity(conn, app_ctx.settings)
+                window = window_run_ids(conn)
+            ratio = 0.0 if identity is None else superseded_ratio(
+                app_ctx.engine, identity, _ARCHIVE_KEEP, min(window) if window else None
+            )
+        except Exception as exc:  # noqa: BLE001 - never block doctor's own diagnostics
+            console.print(f"  ! archive check failed: {exc}", markup=False)
+        else:
+            if ratio > _ARCHIVE_DUE_RATIO:
+                console.print(
+                    "[yellow]An eligibility archive is due: old rule results are about "
+                    f"{ratio:.1f} times the current ones. Run `boardwatch eligibility archive "
+                    f"--keep {_ARCHIVE_KEEP} --apply`; to shrink the store file, run VACUUM "
+                    "afterwards while no run is active.[/yellow]"
+                )
 
     failed = (
         report.actionable
