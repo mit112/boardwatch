@@ -2089,6 +2089,11 @@ class ScanContext:
     # healthy run and is a different statement from the key being absent.
     throttle_retries: int = 0
     throttle_exhausted: tuple[str, ...] = ()
+    # T560. Boards asked a second time after a refused request, those that came back better,
+    # and those the retry tail left unasked. All `0` on a run nothing refused.
+    boards_retried: int = 0
+    boards_retried_better: int = 0
+    boards_retry_not_asked: int = 0
     # None means NOT MEASURED (a `--no-scan` run, or a stored funnel written before D-330),
     # which is a different statement from an empty tuple ("scanned, and nothing was timed").
     fetch_cost: tuple[ProviderFetchCost, ...] | None = None
@@ -3637,6 +3642,9 @@ def funnel_to_dict(funnel: RunFunnel) -> dict[str, object]:
             # identically. A non-empty list here always sits inside `boards_partial`.
             "throttle_retries": funnel.scan.throttle_retries,
             "throttle_exhausted": sorted(funnel.scan.throttle_exhausted),
+            "boards_retried": funnel.scan.boards_retried,
+            "boards_retried_better": funnel.scan.boards_retried_better,
+            "boards_retry_not_asked": funnel.scan.boards_retry_not_asked,
             # T354e. `null` when not measured, on the `fetch_cost` rule — never a
             # zeroed block, which would claim a retry that never ran.
             # `requests_per_recovered` is `null` when nothing healed — an
@@ -4178,6 +4186,13 @@ def funnel_to_markdown(funnel: RunFunnel) -> str:
                     if funnel.scan.throttle_exhausted
                     else "*Every one of them cleared; no board lost rows.*"
                 )
+            )
+            lines.append("")
+        if funnel.scan.boards_retried or funnel.scan.boards_retry_not_asked:
+            lines.append(
+                f"**{funnel.scan.boards_retried} refused board(s) were asked again**, "
+                f"{funnel.scan.boards_retried_better} came back better; "
+                f"{funnel.scan.boards_retry_not_asked} were not asked again."
             )
             lines.append("")
         if funnel.scan.pending_details is not None:

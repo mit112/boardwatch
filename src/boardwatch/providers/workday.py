@@ -131,6 +131,7 @@ from boardwatch.providers.base import (
 from boardwatch.rank.location_gate import resolve_countries
 
 _HOST_SUFFIX = ".myworkdayjobs.com"
+_DATA_CENTRE = re.compile(r"\.(wd\d+)" + re.escape(_HOST_SUFFIX) + "$")
 _PAGE_LIMIT = 20  # HARD server maximum: limit=21 returns HTTP 400, it is not clamped
 # 150 pages x 20 = 3000, comfortably past the server's own 2000 `total` cap. A backstop
 # only: normal termination is a short page (trap 2 above).
@@ -1125,6 +1126,20 @@ class WorkdayProvider:
         return tenant.strip().lower() or None
 
     @staticmethod
+    def throttle_group(slug: str) -> str | None:
+        """The data centre (`wd1`) of the board's host, or None for a host of another form.
+
+        T560: the 429s come by data centre, across employers' hosts. A provider that declares
+        this has a board with a refused request asked once more, one board a group at a time.
+        """
+        try:
+            host = split_target(slug)[0]
+        except ValueError:
+            return None
+        match = _DATA_CENTRE.search(host)
+        return None if match is None else match.group(1)
+
+    @staticmethod
     def normalize_slug(slug: str) -> str:
         host, tenant, site, facet = split_target(slug)
         triple = "/".join((host, tenant, site))
@@ -1197,6 +1212,11 @@ class WorkdayProvider:
     def fetch_board(self, fetcher: Fetcher, request: BoardRequest) -> BoardSnapshot:
         """The board, or with `request.head_scan` only its head (property 8)."""
         snapshot = self._fetch_board(fetcher, request)
+        throttle = fetcher.board_throttle()
+        if throttle is not None:
+            snapshot = snapshot.model_copy(update={
+                "throttle_retries": throttle[0], "throttle_exhausted": throttle[1],
+            })
         if not request.head_scan:
             return snapshot
         # A head is no enumeration of the board, so nothing that means the whole board describes

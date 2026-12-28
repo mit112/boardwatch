@@ -172,6 +172,10 @@ class BoardClock:
     requests: int = 0
     request_seconds: float = 0.0
     details: int = 0
+    #: T560. The 429 responses this board got, and its requests that still ended in one after
+    #: every retry. An over-cap `Retry-After` is neither: that host said not to come back soon.
+    throttled: int = 0
+    refused: int = 0
 
 
 @dataclass
@@ -600,6 +604,12 @@ class Fetcher:
             cost = self._costs.get(host)
             return 0 if cost is None else cost.attempts
 
+    def board_throttle(self) -> tuple[int, int] | None:
+        """(429s retried, requests refused after every retry) of the board this thread is
+        running (T560), or None outside a board."""
+        board: BoardClock | None = getattr(self._board, "deadline", None)
+        return None if board is None else (board.throttled - board.refused, board.refused)
+
     @property
     def effective_delay(self) -> float:
         return self._delay
@@ -778,6 +788,9 @@ class Fetcher:
                         method, url, validators, json_body, headers, deadline
                     )
         except _RetryableStatus as exc:
+            board: BoardClock | None = getattr(self._board, "deadline", None)
+            if board is not None and exc.status_code == 429:
+                board.refused += 1
             raise FetchFailure(
                 f"HTTP {exc.status_code} after {self._retry_attempts} attempts for {url}",
                 status_code=exc.status_code,
@@ -953,6 +966,9 @@ class Fetcher:
                     observed_status=response.status_code,
                     final_url=str(response.url),
                 )
+            board: BoardClock | None = getattr(self._board, "deadline", None)
+            if board is not None and response.status_code == 429:
+                board.throttled += 1
             raise _RetryableStatus(response.status_code, retry_after)
         if response.status_code != 200:
             raise FetchFailure(

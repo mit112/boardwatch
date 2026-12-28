@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from filelock import FileLock, Timeout
 from rich.console import Console
@@ -90,6 +90,10 @@ from boardwatch.store.sweep_queries import FULL_LISTING, latest_complete_listing
 from boardwatch.store.tables import board_scans, board_windows, companies, postings, runs
 
 SCAN_LOCK_MESSAGE = "another scan is already running; try again when it finishes."
+
+
+#: T560. How long second tries may go on once no first try is left anywhere; none starts later.
+RETRY_TAIL_SECONDS = 180.0
 
 
 class ScanLockHeldError(Exception):
@@ -223,6 +227,12 @@ class ScanSummary:
     #: operator's first question, and a bare number cannot answer it. A silent retry that hid a
     #: provider going PERMANENTLY 405 would be a monitoring failure; this is what makes it loud.
     throttle_exhausted: list[str] = field(default_factory=list)
+    #: T560. Boards with a refused request that were asked a second time, those of them whose
+    #: second answer was better, and those `RETRY_TAIL_SECONDS` left unasked (their first
+    #: answer was applied).
+    retried: int = 0
+    retried_better: int = 0
+    retry_not_asked: int = 0
     #: T354e. The pending-detail dispositions this run RECONCILED (`scan.apply` wrote them
     #: inside each board's transaction), tallied at the coordinator from `pending_outcomes`
     #: only after that board's apply COMMITTED (fix round 1): a rolled-back board's
@@ -505,6 +515,34 @@ def take_ready(
         in_flight[request.provider] += 1
         taken.append(queue.pop(0))
     return taken
+
+
+_Group = tuple[str, str]  # (provider name, the provider's own `throttle_group`)
+
+
+class _Held(NamedTuple):
+    """A refused board's first answer, not applied until it has been asked again (T560)."""
+
+    row: Any
+    prov: Provider
+    request: BoardRequest
+    snapshot: BoardSnapshot
+
+
+def _throttle_group(prov: Provider, request: BoardRequest) -> _Group | None:
+    declared = getattr(prov, "throttle_group", None)
+    group = None if declared is None else declared(request.slug)
+    return None if group is None else (request.provider, group)
+
+
+def _worth(snapshot: BoardSnapshot) -> tuple[int, int]:
+    """Which of a board's two answers to apply (T560): a read board over `partial` over
+    `failed`, and of two partials the one that listed more."""
+    if snapshot.status == "failed":
+        return 0, 0
+    if snapshot.status == "partial":
+        return 1, max(len(snapshot.listed_ids), len(snapshot.postings))
+    return 2, 0
 
 
 def default_providers() -> dict[str, Provider]:
@@ -1066,37 +1104,150 @@ def _scan_body(
         if console is not None:
             console.print(_host_order_note(last_busy, queues), markup=False)
         summary.dispatch_started = time.monotonic()
+        prov_of = {row.id: prov for row, prov, _ in work}
+        # Once a board: every dispatch below asks which groups are still queued.
+        group_by_id = {row.id: _throttle_group(prov, request) for row, prov, request in work}
         busy: set[str] = set()
         in_flight: Counter[str] = Counter()  # boards per provider, for `max_boards_in_flight`
         future_map: dict[Future[BoardSnapshot], tuple[Any, BoardRequest, str, float]] = {}
+
+        # T560. `held`: refused boards waiting for their second try, by company id. `retrying`:
+        # the second tries under way, each with the first answer it is compared with. A group
+        # takes a second try only while none of its boards is queued or in flight.
+        held: dict[int, _Held] = {}
+        retrying: dict[Future[BoardSnapshot], _Held] = {}
+        abandoned_ids: dict[Future[BoardSnapshot], int] = {}  # `abandoned`'s company ids
+        tail_end: float | None = None  # set once no first try is left anywhere
 
         def _release(host: str, provider: str) -> None:
             busy.discard(host)
             in_flight[provider] -= 1
 
+        def _submit(prov: Provider, row: Any, request: BoardRequest) -> Future[BoardSnapshot]:
+            updates: dict[str, Any] = {}
+            if _reads_known_ids(prov):
+                updates["known_posting_ids"] = _known_posting_ids(engine, row.id)
+            if _retries_pending(prov):
+                # T354: the board's pending-detail records at dispatch, beside its
+                # known ids — a record written by an earlier board cannot be this
+                # board's, and only this board's apply changes its own.
+                updates["pending_details"] = load_pending_details(engine, row.id)
+            if updates:
+                request = request.model_copy(update=updates)
+            # ONE instant for both halves of the cap: this loop's `wait` and the thread's
+            # own clock inside `Fetcher` (T192c).
+            start = time.monotonic()
+            future = pool.submit(fetch_board_job, prov, fetcher, request, start + cap, cap)
+            future_map[future] = (row, request, host_key(request.url), start)
+            return future
+
         def _submit_ready() -> None:
+            nonlocal tail_end
             for ended in [f for f in abandoned if f.done()]:
                 host, _, _, provider = abandoned.pop(ended)
                 _release(host, provider)
             for row, prov, request in take_ready(
                 queues, busy, settings.scan_workers - len(future_map) - len(abandoned), in_flight
             ):
-                updates: dict[str, Any] = {}
-                if _reads_known_ids(prov):
-                    updates["known_posting_ids"] = _known_posting_ids(engine, row.id)
-                if _retries_pending(prov):
-                    # T354: the board's pending-detail records at dispatch, beside its
-                    # known ids — a record written by an earlier board cannot be this
-                    # board's, and only this board's apply changes its own.
-                    updates["pending_details"] = load_pending_details(engine, row.id)
-                if updates:
-                    request = request.model_copy(update=updates)
-                # ONE instant for both halves of the cap: this loop's `wait` and the thread's
-                # own clock inside `Fetcher` (T192c).
-                start = time.monotonic()
-                future_map[
-                    pool.submit(fetch_board_job, prov, fetcher, request, start + cap, cap)
-                ] = (row, request, host_key(request.url), start)
+                _submit(prov, row, request)
+            # T560: second tries, after first tries have had the free workers.
+            if tail_end is None and not any(queues) and future_map.keys() <= retrying.keys():
+                tail_end = time.monotonic() + RETRY_TAIL_SECONDS
+            if not held or (tail_end is not None and time.monotonic() >= tail_end):
+                return
+            running = [entry[0].id for entry in future_map.values()]
+            running += [row_id for f, row_id in abandoned_ids.items() if f in abandoned]
+            blocked = {group_by_id[row_id] for row_id in running}
+            blocked |= {group_by_id[row.id] for queue in queues for row, _, _ in queue}
+            # Fewest requests first: more boards are read again inside the tail.
+            for key, first in sorted(
+                held.items(), key=lambda item: item[1].snapshot.fetch_requests or 0
+            ):
+                if settings.scan_workers - len(future_map) - len(abandoned) <= 0:
+                    break
+                group = group_by_id[key]
+                host = host_key(first.request.url)
+                limit = getattr(first.prov, "max_boards_in_flight", None)
+                if group in blocked or host in busy:
+                    continue
+                if limit is not None and in_flight[first.request.provider] >= limit:
+                    continue
+                blocked.add(group)
+                busy.add(host)
+                in_flight[first.request.provider] += 1
+                del held[key]
+                retrying[_submit(first.prov, first.row, first.request)] = first
+                summary.retried += 1
+
+        def _account(request: BoardRequest, snapshot: BoardSnapshot) -> None:
+            """What one TRY cost: its requests were sent, whichever answer is applied."""
+            # Accounted BEFORE the apply, and outside its try: the fetch already cost the run
+            # its seconds whether or not the apply then succeeds, and attributing cost only to
+            # boards that applied cleanly would hide the expensive failures.
+            # Accounted here, beside the fetch cost and for the same reason: the throttle
+            # cost the run its retries whether or not the apply then succeeded.
+            summary.throttle_retries += snapshot.throttle_retries or 0
+            # T354e fix 2: retry GETs were SENT whether or not the apply then
+            # succeeds, so they are counted here, before it. The DISPOSITIONS
+            # are tallied only after the apply commits (below): a rolled-back
+            # board's records survive, so its heals and drops never reconciled.
+            summary.pending_retry_gets += snapshot.pending_retry_gets
+            cost = summary.fetch_cost.setdefault(request.provider, ProviderFetchCost())
+            if snapshot.fetch_seconds is None:
+                cost.untimed += 1
+            else:
+                cost.seconds += snapshot.fetch_seconds
+
+        def _settle(row: Any, request: BoardRequest, snapshot: BoardSnapshot) -> None:
+            """Apply one board's answer and count it: once per board."""
+            summary.fetch_cost[request.provider].boards += 1
+            _record_gated(settings, summary, row.slug, request.provider, snapshot)
+            if snapshot.throttle_exhausted:
+                summary.throttle_exhausted.append(row.slug)
+            try:
+                result = apply_board(
+                    engine, snapshot, row.id, active_run_id, pipeline_scan=not finish,
+                    gate_key=gate_key,
+                    watermark_at=(
+                        sweep.started_at
+                        if sweep is not None and request.provider in armed else None
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 - one board's apply must not abort the scan
+                # A single board's apply failing — a data quirk tripping a DB constraint, as a
+                # duplicate Workable shortcode did — must cost that board its reach and nothing
+                # else, the same isolation the fetch path above already gives and the "additive
+                # breadth never fails the run" rule the lanes follow. apply_board's transaction
+                # has rolled back, so no partial rows survive; the next board opens a fresh one.
+                summary.failed += 1
+                summary.errors.append(f"{row.slug}: apply failed: {exc!r}")
+                progress.advance(item=row.slug)
+                return
+            # T354e fix 2: the apply committed, so this board's pending
+            # dispositions reconciled — tally them now (the GETs were
+            # already counted above, before the apply).
+            _tally_pending(summary, snapshot)
+            if result.empty_complete_guarded:
+                summary.empty_complete_guarded.append(row.slug)
+            summary.postings_seen += result.listed
+            summary.new += result.new
+            summary.closed += result.closed
+            summary.reopened += result.reopened
+            if result.status == "complete":
+                summary.complete += 1
+            elif result.status == "partial":
+                summary.partial += 1
+            elif result.status == "unchanged":
+                summary.unchanged += 1
+            elif result.status == "head":
+                summary.head += 1
+            else:
+                summary.failed += 1
+                if not finish:
+                    board_errors[row.id] = f"{row.slug}: {snapshot.error}"
+                else:
+                    summary.errors.append(f"{row.slug}: {snapshot.error}")
+            progress.advance(item=row.slug)
 
         # Never empty while work remains: a host is in `busy`, and a provider counted in
         # `in_flight`, only while one of its boards is in flight, so an empty `future_map` means
@@ -1104,18 +1255,25 @@ def _scan_body(
         # is offerable (a `max_boards_in_flight` is at least 1, so a provider with nothing in
         # flight is never at its cap). That is what makes the loop below terminate having
         # submitted each board exactly once, without a separate "anything left?" condition.
+        # A held board (T560) adds one dispatch at most, its second try is never held, and
+        # once no first try is left the tail's end applies whatever is still held, so it
+        # cannot keep the loop alive: it is offered when its group is idle, and until then the
+        # loop waits on the future that blocks the group, or on the tail's end.
         # The one exception is abandoned threads, which hold a worker, their host AND their
         # provider's count (a board in flight, just no longer ours): `future_map` can then be
         # empty with work queued, and the loop waits on those threads to free a worker, a host
         # or a provider slot.
         _submit_ready()
-        while future_map or unrecorded or (abandoned and any(queues)):
+        while future_map or unrecorded or held or (abandoned and any(queues)):
             now = time.monotonic()
-            idle = not future_map and not any(queues)  # only cap-failed boards' threads are left
+            # only cap-failed boards' threads are left
+            idle = not future_map and not any(queues) and not held
             due = [start + cap for *_, start in future_map.values()]
             due += [
                 start + cap + grace for f, (_, start, *_) in abandoned.items() if f not in reported
             ]
+            if held and tail_end is not None:
+                due.append(tail_end)
             timeout = 0.0 if idle else (max(0.0, min(due) - now) if due else None)
             done, _ = wait(
                 future_map.keys() | abandoned.keys() | unrecorded.keys(),
@@ -1168,6 +1326,7 @@ def _scan_body(
                     if future in overdue:
                         # before the refill: its worker is not handed out
                         abandoned[future] = (host, start, row.slug, request.provider)
+                        abandoned_ids[future] = row.id
                     else:
                         _release(host, request.provider)
                     _submit_ready()
@@ -1182,70 +1341,27 @@ def _scan_body(
                             observed_validators=None, error=f"unexpected worker error: {exc}",
                             released_after=request.released_after, head_scan=request.head_scan,
                         )
-                # Accounted BEFORE the apply, and outside its try: the fetch already cost the run
-                # its seconds whether or not the apply then succeeds, and attributing cost only to
-                # boards that applied cleanly would hide the expensive failures.
-                # Accounted here, beside the fetch cost and for the same reason: the throttle
-                # cost the run its retries whether or not the apply then succeeded.
-                summary.throttle_retries += snapshot.throttle_retries or 0
-                # T354e fix 2: retry GETs were SENT whether or not the apply then
-                # succeeds, so they are counted here, before it. The DISPOSITIONS
-                # are tallied only after the apply commits (below): a rolled-back
-                # board's records survive, so its heals and drops never reconciled.
-                summary.pending_retry_gets += snapshot.pending_retry_gets
-                _record_gated(settings, summary, row.slug, request.provider, snapshot)
-                if snapshot.throttle_exhausted:
-                    summary.throttle_exhausted.append(row.slug)
-                cost = summary.fetch_cost.setdefault(request.provider, ProviderFetchCost())
-                cost.boards += 1
-                if snapshot.fetch_seconds is None:
-                    cost.untimed += 1
+                _account(request, snapshot)
+                first = retrying.pop(future, None)
+                if first is None:
+                    if (
+                        snapshot.throttle_exhausted
+                        and not snapshot.capped
+                        and group_by_id[row.id] is not None
+                    ):
+                        held[row.id] = _Held(row, prov_of[row.id], request, snapshot)
+                        _submit_ready()
+                        continue
+                elif _worth(snapshot) < _worth(first.snapshot):
+                    request, snapshot = first.request, first.snapshot
                 else:
-                    cost.seconds += snapshot.fetch_seconds
-                try:
-                    result = apply_board(
-                        engine, snapshot, row.id, active_run_id, pipeline_scan=not finish,
-                        gate_key=gate_key,
-                        watermark_at=(
-                            sweep.started_at
-                            if sweep is not None and request.provider in armed else None
-                        ),
-                    )
-                except Exception as exc:  # noqa: BLE001 - one board's apply must not abort the scan
-                    # A single board's apply failing — a data quirk tripping a DB constraint, as a
-                    # duplicate Workable shortcode did — must cost that board its reach and nothing
-                    # else, the same isolation the fetch path above already gives and the "additive
-                    # breadth never fails the run" rule the lanes follow. apply_board's transaction
-                    # has rolled back, so no partial rows survive; the next board opens a fresh one.
-                    summary.failed += 1
-                    summary.errors.append(f"{row.slug}: apply failed: {exc!r}")
-                    progress.advance(item=row.slug)
-                    continue
-                # T354e fix 2: the apply committed, so this board's pending
-                # dispositions reconciled — tally them now (the GETs were
-                # already counted above, before the apply).
-                _tally_pending(summary, snapshot)
-                if result.empty_complete_guarded:
-                    summary.empty_complete_guarded.append(row.slug)
-                summary.postings_seen += result.listed
-                summary.new += result.new
-                summary.closed += result.closed
-                summary.reopened += result.reopened
-                if result.status == "complete":
-                    summary.complete += 1
-                elif result.status == "partial":
-                    summary.partial += 1
-                elif result.status == "unchanged":
-                    summary.unchanged += 1
-                elif result.status == "head":
-                    summary.head += 1
-                else:
-                    summary.failed += 1
-                    if not finish:
-                        board_errors[row.id] = f"{row.slug}: {snapshot.error}"
-                    else:
-                        summary.errors.append(f"{row.slug}: {snapshot.error}")
-                progress.advance(item=row.slug)
+                    summary.retried_better += _worth(snapshot) > _worth(first.snapshot)
+                _settle(row, request, snapshot)
+            if held and tail_end is not None and time.monotonic() >= tail_end:
+                for first in held.values():
+                    summary.retry_not_asked += 1
+                    _settle(first.row, first.request, first.snapshot)
+                held.clear()
     except BaseException:
         pool.shutdown(wait=True, cancel_futures=True)
         raise
@@ -1256,6 +1372,13 @@ def _scan_body(
         pool.shutdown(wait=False)
 
     progress.finish()
+    if (summary.retried or summary.retry_not_asked) and console is not None:
+        console.print(
+            f"scan: asked {summary.retried} refused board(s) again, "
+            f"{summary.retried_better} came back better; {summary.retry_not_asked} not asked "
+            "again",
+            markup=False,
+        )
     with engine.connect() as conn:
         if board_errors:
             summary.dead_boards = dead_for_three_scans(conn, active_run_id)
