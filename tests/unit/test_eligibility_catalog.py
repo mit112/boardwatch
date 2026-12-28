@@ -255,7 +255,9 @@ def test_the_bundled_catalog_carries_every_suppressor_kind(tmp_path: Path) -> No
     # T518: 5 -> 7, `no dual citizenship` and `dual citizenship is not`, which make a bar stricter.
     # T533: 7 -> 9, `not include internships` and `internships do not count`, which leave a years
     # bar standing.
-    assert all(len(p.cue_idioms) == 9 for p in patterns)
+    # T556: 9 -> 10, the words that send a reader away (`... will not be considered`), which make a
+    # ceiling and cancel no bar.
+    assert all(len(p.cue_idioms) == 10 for p in patterns)
 
 
 def test_an_override_wins_and_is_labelled(tmp_path: Path) -> None:

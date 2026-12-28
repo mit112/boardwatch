@@ -244,3 +244,97 @@ def test_the_catalog_accepts_a_required_ceiling_target(tmp_path: Path) -> None:
     floor = load_rules(tmp_path).family("experience_years").patterns[0]
     assert floor.bounded_above_as == "ceiling"
     assert len(floor.bounded_above_by) == 1
+
+
+# T556: a count that sends the reader away is a ceiling, though no cue word names one.
+STAY_AWAY = [
+    pytest.param("If you have more than 5 years of experience, please do not apply.",
+                 "If you have more than 5 years of experience", id="netapp"),
+    pytest.param("If you have 5+ years of experience (not including internships), this is not the "
+                 "role for you.", "If you have 5+ years of experience", id="not-the-role"),
+    pytest.param("Candidates with more than 5 years of experience will not be considered.",
+                 "Candidates with more than 5 years of experience", id="not-considered"),
+    pytest.param("If you have a Bachelor's degree with more than 2 years of relevant experience, "
+                 "excluding internships, or a Master's degree, please do not apply to this role.",
+                 "If you have a Bachelor's degree with more than 2 years of relevant experience",
+                 id="netapp-as-stored"),
+    pytest.param("If you have more than 5 years of experience please do not apply.",
+                 "If you have more than 5 years of experience", id="no-comma"),
+    pytest.param("If you have over 3 years of professional experience, please don’t apply.",
+                 "If you have over 3 years of professional experience", id="over-dont"),
+]
+
+
+@pytest.mark.parametrize("body,span", STAY_AWAY)
+def test_a_count_that_sends_the_reader_away_is_a_ceiling(catalog, body, span) -> None:
+    assert _rows(catalog, body) == ("eligible", [("total_years_maximum", "met", span)])
+    verdict, rows = _rows(catalog, body, 10)
+    assert (verdict, [(r, d) for r, d, _s in rows]) == (
+        "uncertain", [("total_years_maximum", "unknown")]
+    )
+
+
+@pytest.mark.parametrize("body", [
+    "You must have more than 5 years of experience. Please do not apply through agencies.",
+    "If you have more than 5 years of experience, please do not apply through an agency.",
+    "We require 5+ years of experience; other applications will not be considered.",
+    "If you have 5+ years of experience, do not hesitate to apply.",
+])
+def test_an_ordinary_bar_beside_those_words_stays_a_floor(catalog, body) -> None:
+    verdict, rows = _rows(catalog, body)
+    assert "total_years_maximum" not in [r for r, _d, _s in rows]
+    assert verdict == "ineligible"
+
+
+# These ask FOR the years. Their own negation words already write no row; none may become a ceiling.
+@pytest.mark.parametrize("body", [
+    "Unless you have more than 5 years of experience, please do not apply.",
+    "If you do not have 5+ years of experience, please do not apply.",
+    "Candidates without 5+ years of experience will not be considered.",
+    "Applicants with 5+ years of experience who lack a degree will not be considered.",
+])
+def test_a_demand_for_the_years_is_never_a_ceiling(catalog, body) -> None:
+    verdict, rows = _rows(catalog, body, 10)
+    assert "total_years_maximum" not in [r for r, _d, _s in rows]
+    assert verdict != "eligible"
+
+
+# T556: one short parenthesis between "years" and "of experience" leaves the bar readable.
+@pytest.mark.parametrize("body,rule", [
+    ("10+ years (not including internships or co-ops) of experience.", "total_years_minimum"),
+    ("10+ years (not including internships or co-ops) of software engineering experience.",
+     "scoped_years_minimum"),
+    ("8-10 years (post-graduation) of experience.", "range_years_minimum"),
+    ("10+ years (post-BS/MS) of experience.", "total_years_minimum"),
+    ("5 years (non-internship) of experience.", "total_years_minimum"),
+    ("5+ years (excluding internships) of experience.", "total_years_minimum"),
+])
+def test_a_parenthesis_inside_the_bar_is_read(catalog, body, rule) -> None:
+    verdict, rows = _rows(catalog, body)
+    assert (verdict, [(r, d) for r, d, _s in rows]) == ("ineligible", [(rule, "unmet")])
+
+
+@pytest.mark.parametrize("body", [
+    # A sentence ends inside it, or it is too long to be an aside.
+    "10+ years (see below. Then apply) of experience.",
+    "10+ years (" + "counted from the day of your first full-time paid role " * 3 + ") of experience.",
+    # What follows it is not "of experience".
+    "10 years (our anniversary) experience the difference.",
+    # A rung of a level ladder is not this opening's bar.
+    "5+ years (Senior) or 8+ years (Staff) of experience.",
+    "10+ years (with BS) of experience.",
+])
+def test_a_parenthesis_that_is_no_aside_writes_no_row(catalog, body) -> None:
+    assert _rows(catalog, body)[1] == []
+
+
+@pytest.mark.parametrize("body", [
+    "Bachelor's degree or 8+ years (not including internships) of experience.",
+    "8+ years (not including internships) of experience or equivalent.",
+])
+def test_a_parenthesis_bar_with_another_route_does_not_reject(catalog, body) -> None:
+    assert _rows(catalog, body)[0] != "ineligible"
+
+
+def test_a_hedged_parenthesis_bar_does_not_reject(catalog) -> None:
+    assert _rows(catalog, "8+ years (preferred) of experience.")[0] != "ineligible"
