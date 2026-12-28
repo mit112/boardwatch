@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A Workday board that was refused is asked once more in the same scan (T560).** Workday turns down 50 to 160 boards a night in short bursts, and their new
+  jobs came a night late. The second try waits until the rest of that data centre is done, asks one board at a time and adds at most a few minutes. The run
+  report says how many were asked again and how many came back better.
 - **An employer group can say when its limit starts again, and how many applications it keeps open (T561, T563).** In `employer-groups.yaml` a group may
   state a `period`, after which held jobs come back by themselves, and an `active` cap with the number its own page showed you. The best jobs up to the
   free places stay on the list and the rest wait in review. See `docs/configuration.md`.

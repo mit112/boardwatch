@@ -869,6 +869,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-837 | DECISIONS.md | A years count that sends the reader away is a ceiling, and only a known aside may stand inside a years bar (T556) |
 | D-838 | DECISIONS.md | A company name is also known without a bracket that holds its ticker, its country or its own initials (T559) |
 | D-839 | DECISIONS.md | Four free-text fields of Oracle sites are read for a sponsorship refusal, each for the one wording seen in it (T562, extends D-820) |
+| D-840 | DECISIONS.md | A board that a provider's data centre refused is asked once more in the same scan, and one of the two answers is applied (T560) |
 
 ---
 
@@ -39667,3 +39668,13 @@ internship rule. An endless list of study words in the second idiom: 15 s on a h
 **Measured 2026-12-27:** 1,891 open ads gain the line, and 861 of them move to `ineligible`.
 
 **Alternatives.** Searching every field for "sponsorship": six control texts that refuse nobody would each have written a refusal.
+
+## D-840 — A board that a provider's data centre refused is asked once more in the same scan, and one of the two answers is applied (T560)
+
+**Context.** Of about 1,300 Workday boards a night 52 to 162 ended in HTTP 429, nearly all in two data centres, and their new jobs came a night or more late. The refusals come in bursts and end within a minute or two.
+
+**Choice.** A provider may declare `throttle_group` (Workday: the data centre of the host). A board of such a group with a refused request is held, not applied, and asked again when no first try of its group is queued or in flight: one board a group at a time, after every first try that could use the worker, fewest requests first. Second tries end `RETRY_TAIL_SECONDS` (180) after the last first try; a board not asked again by then gets its first answer. One of the two answers is applied, the second unless it is worse, so a board still has one `board_scans` row a run, its misses are counted once, and a run killed in between reads the board again. What both tries cost is counted.
+
+Workday never said that it was refused: the 429s are now counted for each board by `Fetcher`, and Workday's snapshot carries them as Eightfold's does.
+
+**Alternatives.** One shared pace for a data centre: 7,800 requests to `wd1` in the present 32 minutes are 4 a second, so a pace that ends the refusals makes the scan longer. Applying both answers: `partial` twice would count misses and rows twice. Board order for the second tries: 4 of 64 boards would have fitted on run 3133, against 57 smallest first.
