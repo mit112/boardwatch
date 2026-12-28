@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A full run can wait for the judge's usage limit to lift (T565).** With `gate.limit_wait_s` set, a judge that is refused because the subscription's limit is
+  used up is asked again every five minutes, up to that many seconds a run. Without it the leads were delivered unjudged. Off by default.
 - **A Workday board that was refused is asked once more in the same scan (T560).** Workday turns down 50 to 160 boards a night in short bursts, and their new
   jobs came a night late. The second try waits until the rest of that data centre is done, asks one board at a time and adds at most a few minutes. The run
   report says how many were asked again and how many came back better.
