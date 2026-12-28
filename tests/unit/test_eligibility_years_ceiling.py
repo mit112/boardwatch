@@ -289,6 +289,17 @@ def test_a_count_that_sends_the_reader_away_is_a_ceiling(catalog, body, span) ->
     "Candidates with 5+ years of experience should apply, and junior engineers should not apply.",
     "We want people with 5+ years of experience, entry-level engineers should not apply.",
     "If you have 5+ years of experience, apply now, entry-level engineers should not apply.",
+    "We only hire people with 5+ years of experience so juniors should not apply.",
+    "We are hiring people with 5+ years of experience so new graduates should not apply.",
+    "We need candidates with more than 5 years of experience because junior profiles will not be "
+    "considered.",
+    "If you have 5+ years of experience, great, juniors should not apply.",
+    "If you have 5+ years of experience, welcome, new grads, please do not apply.",
+    "We want people with 5+ years of experience in Java, new graduates will not be considered.",
+    "We need people with 5+ years of experience as fresh graduates will not be considered.",
+    "Candidates with 5+ years of experience are hired first, new grads will not be considered.",
+    "If you have 5+ years of experience, new grads should know that they will not be considered.",
+    "Applicants with 5+ years of experience in sales or marketing should not apply twice.",
 ])
 def test_an_ordinary_bar_beside_those_words_stays_a_floor(catalog, body) -> None:
     verdict, rows = _rows(catalog, body)
