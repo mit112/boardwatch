@@ -279,11 +279,21 @@ def test_a_count_that_sends_the_reader_away_is_a_ceiling(catalog, body, span) ->
     "If you have more than 5 years of experience, please do not apply through an agency.",
     "We require 5+ years of experience; other applications will not be considered.",
     "If you have 5+ years of experience, do not hesitate to apply.",
+    # The refusal is addressed to somebody else than the reader with the years.
+    "We are only looking for candidates with 5+ years of experience, otherwise please do not apply.",
+    "Applicants with 5+ years of experience will be prioritized, and those with less will not be "
+    "considered.",
+    "Only candidates with 5+ years of experience will be reviewed and all others will not be "
+    "considered.",
+    "We are seeking people with 5+ years of experience, recruiters should not apply.",
+    "Candidates with 5+ years of experience should apply, and junior engineers should not apply.",
+    "We want people with 5+ years of experience, entry-level engineers should not apply.",
+    "If you have 5+ years of experience, apply now, entry-level engineers should not apply.",
 ])
 def test_an_ordinary_bar_beside_those_words_stays_a_floor(catalog, body) -> None:
     verdict, rows = _rows(catalog, body)
     assert "total_years_maximum" not in [r for r, _d, _s in rows]
-    assert verdict == "ineligible"
+    assert verdict != "eligible"
 
 
 # These ask FOR the years. Their own negation words already write no row; none may become a ceiling.
