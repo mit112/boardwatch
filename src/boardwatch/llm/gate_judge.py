@@ -19,8 +19,10 @@ subprocess.
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -65,6 +67,26 @@ from boardwatch.store.queries import (
 #: judge rather than two — `settings.gate.model` alone cannot say it, since the same alias
 #: means a different thing through an API provider.
 GATE_PROVIDER = "claude-code-agent"
+
+#: T565. The longest single pause before a judge refused on its usage limit is asked again.
+LIMIT_POLL_S = 300
+
+
+class LimitWait:
+    """The seconds one run may still spend waiting for the judge's usage limit to lift (T565),
+    shared by every judge call of that run."""
+
+    def __init__(self, seconds: int) -> None:
+        self.remaining = seconds
+
+    def pause(self) -> bool:
+        """Sleep one poll, or what is left if that is less; False, at once, when nothing is."""
+        step = min(LIMIT_POLL_S, self.remaining)
+        if step <= 0:
+            return False
+        time.sleep(step)
+        self.remaining -= step
+        return True
 
 
 class _HasPostingId(Protocol):
@@ -377,6 +399,21 @@ def _parse_verdicts(
     return verdicts, missing, tuple(seniority)
 
 
+def _failure_envelope(exc: subprocess.CalledProcessError) -> Mapping[str, object] | None:
+    """The one JSON object a failed judge call left on stdout, if that is what it left."""
+    try:
+        envelope = json.loads(exc.stdout or "")
+    except ValueError:
+        return None
+    return envelope if isinstance(envelope, Mapping) else None
+
+
+def _limit_refused(exc: subprocess.CalledProcessError) -> bool:
+    """Refused on the usage limit, read off the STRUCTURED status, never the message text."""
+    envelope = _failure_envelope(exc)
+    return envelope is not None and envelope.get("api_error_status") == 429
+
+
 def _failure_detail(exc: subprocess.CalledProcessError) -> str:
     """What a non-zero judge exit should SAY in the fail-open note.
 
@@ -391,11 +428,8 @@ def _failure_detail(exc: subprocess.CalledProcessError) -> str:
     as a whole, so this extraction simply never fires on that path.
     """
     stdout = exc.stdout or ""
-    try:
-        envelope = json.loads(stdout)
-    except ValueError:
-        envelope = None
-    if isinstance(envelope, Mapping):
+    envelope = _failure_envelope(exc)
+    if envelope is not None:
         result = envelope.get("result")
         if isinstance(result, str) and result.strip():
             detail = result.strip()
@@ -406,45 +440,68 @@ def _failure_detail(exc: subprocess.CalledProcessError) -> str:
     return ((exc.stderr or "").strip() or stdout.strip())[:300]
 
 
-def _ask(prompt: str, settings: Settings) -> tuple[str | None, str | None]:
-    """One call of the selected subscription CLI: `(stdout, None)`, or `(None, note)` on any
-    failure this stage must fail open on."""
+def _ask(
+    prompt: str, settings: Settings, *, wait: LimitWait | None = None,
+    console: Console | None = None,
+) -> tuple[str | None, str | None]:
+    """One answer of the selected subscription CLI: `(stdout, None)`, or `(None, note)` on any
+    failure this stage must fail open on. With `wait`, a call refused on the usage limit (T565)
+    is asked again after a pause, until it is answered, fails another way, or `wait` is spent."""
     codex = settings.gate.model.startswith("codex:")
     binary = "codex" if codex else "claude"
-    try:
-        if codex:
-            stdout = _call_codex(
-                prompt, model=settings.gate.model.removeprefix("codex:"),
-                timeout_s=settings.gate.call_timeout_s, effort=settings.gate.effort,
+    waited = 0
+    while True:
+        try:
+            if codex:
+                stdout = _call_codex(
+                    prompt, model=settings.gate.model.removeprefix("codex:"),
+                    timeout_s=settings.gate.call_timeout_s, effort=settings.gate.effort,
+                )
+            else:
+                stdout = _call_claude(
+                    prompt,
+                    model=settings.gate.model,
+                    claude_config_dir=settings.gate.claude_config_dir,
+                    timeout_s=settings.gate.call_timeout_s,
+                    effort=settings.gate.effort,
+                )
+        except FileNotFoundError:
+            return None, f"{binary} binary not found on PATH"
+        except subprocess.TimeoutExpired:
+            return None, f"{binary} timed out after {settings.gate.call_timeout_s}s"
+        except subprocess.CalledProcessError as exc:
+            if wait is not None and wait.remaining > 0 and _limit_refused(exc):
+                if console is not None and not waited:
+                    console.print(
+                        "gate: the judge's usage limit is reached; waiting up to "
+                        f"{math.ceil(wait.remaining / 60)} minute(s) for it to lift"
+                    )
+                before = wait.remaining
+                wait.pause()
+                waited += before - wait.remaining
+                continue
+            return None, f"{binary} exited {exc.returncode}: {_failure_detail(exc)}"
+        except OSError as exc:
+            # Everything else `subprocess.run` can raise launching a process: EACCES on a binary
+            # that is not executable, ENOMEM under fork. `FileNotFoundError` is an `OSError` too,
+            # so it is handled above and keeps its own note; this is the readable fallback, never
+            # an escape.
+            return None, (
+                f"{binary} could not be launched ({type(exc).__name__}, errno {exc.errno})"
             )
-        else:
-            stdout = _call_claude(
-                prompt,
-                model=settings.gate.model,
-                claude_config_dir=settings.gate.claude_config_dir,
-                timeout_s=settings.gate.call_timeout_s,
-                effort=settings.gate.effort,
+        except (ValueError, TypeError, KeyError) as exc:
+            return None, f"unusable {binary} response ({type(exc).__name__}): {exc}"
+        if console is not None and waited:
+            console.print(
+                f"gate: the judge answered again after {math.ceil(waited / 60)} minute(s)"
             )
-    except FileNotFoundError:
-        return None, f"{binary} binary not found on PATH"
-    except subprocess.TimeoutExpired:
-        return None, f"{binary} timed out after {settings.gate.call_timeout_s}s"
-    except subprocess.CalledProcessError as exc:
-        return None, f"{binary} exited {exc.returncode}: {_failure_detail(exc)}"
-    except OSError as exc:
-        # Everything else `subprocess.run` can raise launching a process: EACCES on a binary
-        # that is not executable, ENOMEM under fork. `FileNotFoundError` is an `OSError` too, so
-        # it is handled above and keeps its own note; this is the readable fallback, never an
-        # escape.
-        return None, f"{binary} could not be launched ({type(exc).__name__}, errno {exc.errno})"
-    except (ValueError, TypeError, KeyError) as exc:
-        return None, f"unusable {binary} response ({type(exc).__name__}): {exc}"
-    return stdout, None
+        return stdout, None
 
 
 def _judge_batch(
     batch: list[dict[str, object]], judging_policy: str, settings: Settings,
-    *, seniority_asked: bool = True,
+    *, seniority_asked: bool = True, wait: LimitWait | None = None,
+    console: Console | None = None,
 ) -> tuple[list[OracleVerdict] | None, str | None, tuple[str, ...]]:
     """Run one batch through the selected subscription CLI. `(verdicts, None, ...)` on success,
     `(None, note, ())` on any failure this stage must fail open on — a note describing WHAT
@@ -455,7 +512,10 @@ def _judge_batch(
     The third element is one `_SENIORITY_*` token per verdict returned (T107), and it is EMPTY
     on every fail-open path: a batch that answered nothing contributes nothing to the field
     coverage denominator, or a process outage would read as a parse-quality failure."""
-    stdout, note = _ask(_prompt(judging_policy, batch, seniority_asked=seniority_asked), settings)
+    stdout, note = _ask(
+        _prompt(judging_policy, batch, seniority_asked=seniority_asked), settings,
+        wait=wait, console=console,
+    )
     if stdout is None:
         return None, note, ()
     try:
@@ -481,7 +541,8 @@ def _judge_batch(
 
 
 def _second_read(
-    verdicts: list[OracleVerdict], batch: list[dict[str, object]], settings: Settings
+    verdicts: list[OracleVerdict], batch: list[dict[str, object]], settings: Settings,
+    *, wait: LimitWait | None = None, console: Console | None = None,
 ) -> tuple[list[OracleVerdict], str | None]:
     """The batch's verdicts after the second read (T527), and a note when the call failed: then
     every verdict stands as it was."""
@@ -490,7 +551,9 @@ def _second_read(
     items = [item for item in batch if str(item["label"]) in labels]
     if not items:
         return verdicts, None
-    stdout, note = _ask(second_read.prompt(items, unwanted), settings)
+    stdout, note = _ask(
+        second_read.prompt(items, unwanted), settings, wait=wait, console=console
+    )
     if stdout is None:
         return verdicts, note
     try:
@@ -562,6 +625,7 @@ def run_gate_stage(
     run_id: int | None,
     shortlist_ranks: Mapping[int, int] | None = None,
     console: Console | None = None,
+    wait: LimitWait | None = None,
 ) -> tuple[list[_T], GateStageResult]:
     """The whole stage: filter to leads that still need judging, judge them in batches,
     persist through the existing handshake, and hand back the slate minus anything this run
@@ -654,7 +718,8 @@ def run_gate_stage(
     progress = StageProgress("gate request items", len(items), console=console)
     for index, batch in enumerate(batches):
         batch_verdicts, note, batch_seniority = _judge_batch(
-            batch, judging_policy, settings, seniority_asked=seniority_asked
+            batch, judging_policy, settings, seniority_asked=seniority_asked,
+            wait=wait, console=console,
         )
         progress.advance(len(batch))  # requests attempted, including failed-open batches
         # Derived rather than reported back out of the parser, which already guarantees the
@@ -670,7 +735,9 @@ def run_gate_stage(
         if note is not None:
             errors.append(f"gate: batch {index + 1}/{len(batches)} partly failed open: {note}")
         if settings.gate.second_read and request["target_band"] == "entry":
-            batch_verdicts, note = _second_read(batch_verdicts, batch, settings)
+            batch_verdicts, note = _second_read(
+                batch_verdicts, batch, settings, wait=wait, console=console
+            )
             if note is not None:
                 errors.append(
                     f"gate: second read of batch {index + 1}/{len(batches)} failed open: {note}"
@@ -778,6 +845,7 @@ def run_gate_refresh(
     console: Console | None = None,
     observe: Callable[[Sequence[int]], None] | None = None,
     observe_sent: Callable[[Sequence[int], int], None] | None = None,
+    wait: LimitWait | None = None,
 ) -> GateRefreshResult:
     """T113: re-judge up to `gate.refresh_budget` of `leads` — the standing queue, in the order
     the caller wants them healed, released holds first (`_stale`) — whose gate reading is not
@@ -816,7 +884,7 @@ def run_gate_refresh(
         observe([lead.posting_id for lead in stale])
     results, errors, _ = _send_in_batches(
         engine, settings, stale, budget, run_id=run_id, name="gate refresh", console=console,
-        observe_sent=observe_sent,
+        observe_sent=observe_sent, wait=wait,
     )
     after = _stale(engine, settings, leads)
     return GateRefreshResult(
@@ -833,6 +901,7 @@ def _send_in_batches(
     run_id: int | None, name: str, breaker: int | None = None,
     console: Console | None = None,
     observe_sent: Callable[[Sequence[int], int], None] | None = None,
+    wait: LimitWait | None = None,
 ) -> tuple[list[GateStageResult], list[str], int]:
     """Walk `stale` through `run_gate_stage` ONE BATCH PER CALL until `budget` items were SENT —
     `run_gate_refresh`'s docstring says why each half of that matters. One result per call, and
@@ -860,7 +929,9 @@ def _send_in_batches(
             return results, errors, skipped
         chunk = list(stale[position : position + min(size, budget - sent)])
         position += len(chunk)
-        _, result = run_gate_stage(engine, settings, chunk, run_id=run_id, console=console)
+        _, result = run_gate_stage(
+            engine, settings, chunk, run_id=run_id, console=console, wait=wait
+        )
         results.append(result)
         if observe_sent is not None:
             observe_sent(list(result.sent_ids), position)
@@ -957,6 +1028,7 @@ def run_gate_backlog(
     observe: Callable[[Sequence[int]], None] | None = None,
     observe_sent: Callable[[Sequence[int], int], None] | None = None,
     order: Callable[[Sequence[int], set[int], set[int]], list[int]] | None = None,
+    wait: LimitWait | None = None,
 ) -> GateBacklogResult:
     """Judge up to `gate.backlog_budget` of `candidates` — `(posting_id, current
     posting_version_id)` for the in-field postings that ranked below the judged slate — that carry
@@ -998,7 +1070,7 @@ def run_gate_backlog(
         observe([lead.posting_id for lead in stale])
     results, errors, breaker_skipped = _send_in_batches(
         engine, settings, stale, budget, run_id=run_id, name="gate backlog",
-        breaker=BACKLOG_BREAKER, console=console, observe_sent=observe_sent,
+        breaker=BACKLOG_BREAKER, console=console, observe_sent=observe_sent, wait=wait,
     )
     return GateBacklogResult(
         candidates=len(stale),

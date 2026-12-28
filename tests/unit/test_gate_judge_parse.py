@@ -14,8 +14,10 @@ import json
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from rich.console import Console
 from sqlalchemy import Engine, create_engine, insert, select
 
 from boardwatch.core.clock import utcnow
@@ -23,7 +25,12 @@ from boardwatch.core.settings import GateTier, Settings
 from boardwatch.eligibility.final_gate import gate_engine_version
 from boardwatch.eligibility.oracle import OracleVerdict
 from boardwatch.llm import gate_judge
-from boardwatch.llm.gate_judge import _judge_batch, _parse_verdicts, run_gate_stage
+from boardwatch.llm.gate_judge import (
+    LimitWait,
+    _judge_batch,
+    _parse_verdicts,
+    run_gate_stage,
+)
 from boardwatch.store import tables
 from boardwatch.store.db import ensure_schema
 from boardwatch.store.posting_blobs import insert_posting
@@ -632,3 +639,174 @@ def test_codex_switch_misses_claude_cache_and_persists_its_own_provider(
     assert row.provider == "codex-agent"
     assert row.model == "codex:gpt-6.1-sol"
     assert row.raw_output_json["effort"] == "high"
+
+
+# --- T565: a judge refused on its usage limit is waited for, bounded --------------------------
+
+LIMIT_MESSAGE = "You've hit your 5-hour limit \u00b7 resets 1:50am (America/Chicago)"
+
+
+def _exit1(stdout: str) -> subprocess.CalledProcessError:
+    return subprocess.CalledProcessError(1, ["claude"], output=stdout, stderr="")
+
+
+def _refused(status: int | None = 429, message: str = LIMIT_MESSAGE) -> BaseException:
+    envelope: dict[str, object] = {"type": "result", "is_error": True, "result": message}
+    if status is not None:
+        envelope["api_error_status"] = status
+    return _exit1(json.dumps(envelope))
+
+
+def _sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Records every pause the stage takes, and takes none."""
+    slept: list[float] = []
+    monkeypatch.setattr(gate_judge, "time", SimpleNamespace(sleep=slept.append))
+    return slept
+
+
+def _script(
+    monkeypatch: pytest.MonkeyPatch, *outcomes: BaseException | str
+) -> list[str]:
+    """One outcome per judge call, the last repeating. Returns the prompts asked."""
+    prompts: list[str] = []
+
+    def call(prompt: str, **_k: object) -> str:
+        prompts.append(prompt)
+        outcome = outcomes[min(len(prompts), len(outcomes)) - 1]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(gate_judge, "_call_claude", call)
+    return prompts
+
+
+def test_a_usage_limit_refusal_is_waited_out_and_the_batch_is_judged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = _store(tmp_path)
+    posting_id, version_id = _seed(engine, "acme-limit")
+    slept = _sleeps(monkeypatch)
+    prompts = _script(
+        monkeypatch, _refused(), _refused(), _stdout([_verdict(str(posting_id))])
+    )
+    console = Console(record=True, width=200)
+
+    _, result = run_gate_stage(
+        engine, _settings(tmp_path), [_Lead(posting_id)], run_id=None,
+        console=console, wait=LimitWait(900),
+    )
+
+    assert slept == [300, 300]
+    assert len(prompts) == 3 and len(set(prompts)) == 1, "the same prompt is asked again"
+    assert result.failed_open_batches == 0
+    assert result.errors == ()
+    assert _persisted(engine) == {version_id: "eligible"}
+    said = [line for line in console.export_text().splitlines() if "the judge" in line]
+    assert len(said) == 2, said
+    assert "usage limit" in said[0] and "waiting" in said[0]
+    assert "answered again after 10 minute(s)" in said[1]
+
+
+def test_the_budget_is_spent_once_per_run_and_the_batch_then_fails_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = _store(tmp_path)
+    leads = [_Lead(_seed(engine, slug)[0]) for slug in ("acme-one", "acme-two")]
+    slept = _sleeps(monkeypatch)
+    prompts = _script(monkeypatch, _refused())
+
+    _, result = run_gate_stage(
+        engine, _settings(tmp_path, batch_size=1), leads, run_id=None, wait=LimitWait(700)
+    )
+
+    assert slept == [300, 300, 100]
+    assert len(prompts) == 5, "four asks of the first batch, one of the second"
+    assert result.failed_open_batches == 2
+    note = f"claude exited 1: {LIMIT_MESSAGE} (api_error_status 429)"
+    assert result.errors == (
+        f"gate: batch 1/2 failed open: {note}",
+        f"gate: batch 2/2 failed open: {note}",
+    )
+
+
+@pytest.mark.parametrize("budget", [0, None], ids=["a zero budget", "no budget"])
+def test_without_a_budget_a_refusal_fails_open_at_once(
+    budget: int | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slept = _sleeps(monkeypatch)
+    prompts = _script(monkeypatch, _refused(), _stdout([_verdict("1")]))
+    console = Console(record=True, width=200)
+
+    verdicts, note, _ = _judge_batch(
+        _batch("1"), "policy", _settings(tmp_path), console=console,
+        wait=None if budget is None else LimitWait(budget),
+    )
+
+    assert (len(prompts), slept) == (1, [])
+    assert verdicts is None and note is not None and "api_error_status 429" in note
+    assert console.export_text() == ""
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(_refused(401, "Invalid authentication credentials"), id="401"),
+        pytest.param(subprocess.TimeoutExpired(["claude"], 300), id="a timeout"),
+        pytest.param(_exit1("429 usage limit, not JSON"), id="non-JSON stdout"),
+        pytest.param(_exit1("[429]"), id="not an object"),
+        pytest.param(_refused(None), id="says limit, carries no status"),
+        pytest.param(_refused(500, "rate limit service error"), id="says limit, status 500"),
+    ],
+)
+def test_no_other_failure_waits_or_asks_again(
+    failure: BaseException, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slept = _sleeps(monkeypatch)
+    prompts = _script(monkeypatch, failure, _stdout([_verdict("1")]))
+
+    verdicts, note, _ = _judge_batch(
+        _batch("1"), "policy", _settings(tmp_path), wait=LimitWait(900)
+    )
+
+    assert (len(prompts), slept) == (1, [])
+    assert verdicts is None and note is not None
+
+
+def test_the_status_alone_decides_the_wait_not_the_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slept = _sleeps(monkeypatch)
+    _script(monkeypatch, _refused(429, "something else entirely"), _stdout([_verdict("1")]))
+
+    verdicts, note, _ = _judge_batch(
+        _batch("1"), "policy", _settings(tmp_path), wait=LimitWait(900)
+    )
+
+    assert slept == [300]
+    assert verdicts is not None and note is None
+
+
+def test_a_refused_second_read_is_waited_out_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = _store(tmp_path)
+    with engine.begin() as conn:
+        conn.execute(tables.profile.update().values(target_seniority_band="entry"))
+    posting_id, _ = _seed(engine, "acme-second")
+    settings = _settings(tmp_path)
+    settings = settings.model_copy(
+        update={"gate": settings.gate.model_copy(update={"second_read": True})}
+    )
+    slept = _sleeps(monkeypatch)
+    prompts = _script(
+        monkeypatch, _stdout([_verdict(str(posting_id))]), _refused(), _stdout([])
+    )
+
+    _, result = run_gate_stage(
+        engine, settings, [_Lead(posting_id)], run_id=None, wait=LimitWait(900)
+    )
+
+    assert len(prompts) == 3 and "SECOND reader" in prompts[1]
+    assert slept == [300]
+    assert result.errors == ()

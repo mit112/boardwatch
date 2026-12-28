@@ -100,6 +100,7 @@ from boardwatch.lanes.linkedin import LANE_PROVIDER as LINKEDIN_PROVIDER
 from boardwatch.lanes.linkedin import LinkedInLane, search_urls
 from boardwatch.llm.gate_judge import (
     GateStageResult,
+    LimitWait,
     run_gate_backlog,
     run_gate_refresh,
     run_gate_stage,
@@ -3419,6 +3420,8 @@ def _run_pipeline_leased(
         # WHOLE slate — both the apply and review lanes — which is what the
         # ticket asks for. `gate.enabled` defaults False; every seam below fails open (D-074)
         # rather than ever dropping a real job, and is counted rather than silently swallowed.
+        # T565: one wait budget for every judge call of this run. A daytime pass never waits.
+        judge_wait = LimitWait(0 if fresh_hours is not None else settings.gate.limit_wait_s)
         if settings.gate.enabled:
             console.print("[bold]gate[/bold]")
             # T366: train on the readings written before this run, ahead of every judge call, and
@@ -3428,7 +3431,8 @@ def _run_pipeline_leased(
             value_shadow.start(engine)
             value_shadow.observe_slate([lead.posting_id for lead in leads])
         leads, gate_result = run_gate_stage(
-            engine, settings, leads, run_id=run_id, shortlist_ranks=shortlist_ranks, console=console
+            engine, settings, leads, run_id=run_id, shortlist_ranks=shortlist_ranks,
+            console=console, wait=judge_wait,
         )
         if value_shadow is not None:
             value_shadow.sent_slate(gate_result.sent_ids)
@@ -3607,7 +3611,7 @@ def _run_pipeline_leased(
                         [*standing_queue_rows(refresh_conn), *manual_queue_rows(refresh_conn)]
                     )
                 refresh = run_gate_refresh(
-                    engine, settings, standing, run_id=run_id, console=console,
+                    engine, settings, standing, run_id=run_id, console=console, wait=judge_wait,
                     observe=value_shadow.observe_refresh if value_shadow else None,
                     observe_sent=value_shadow.sent_refresh if value_shadow else None,
                 )
@@ -4116,6 +4120,7 @@ def _run_pipeline_leased(
             try:
                 backlog = run_gate_backlog(
                     engine, settings, ranked.below_cutoff_in_field, run_id=run_id, console=console,
+                    wait=judge_wait,
                     first=ranked.below_cutoff_unread_entry,
                     observe=value_shadow.observe_backlog if value_shadow else None,
                     observe_sent=value_shadow.sent_backlog if value_shadow else None,

@@ -86,6 +86,11 @@ class GateTier(BaseModel):
     model: str = "sonnet"
     batch_size: int = Field(default=13, ge=1)
     call_timeout_s: int = Field(default=300, ge=1)
+    #: T565. The most seconds ONE full run may spend, in total, waiting for the judge's usage
+    #: limit to lift before it asks the same batch again. `0` — the default — never waits, the
+    #: behaviour before this field: the batch fails open. A `fresh_hours` pass never waits. It
+    #: changes WHEN a lead is judged, never its verdict.
+    limit_wait_s: int = Field(default=0, ge=0)
     #: The headless call's `--effort`. `None` passes no flag, so the CLI's own default applies —
     #: the behaviour before this field existed. Closed to the CLI's five levels, so a misspelt
     #: value fails at load rather than failing open on every batch of the run.
