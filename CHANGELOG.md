@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A LinkedIn job that no longer takes applications is recognised (T566).** Its public page keeps the title and the text and only leaves out the Apply button, so
+  it counted as open and stayed on the list. A job whose employer's own page is known is still asked there.
 - **A full run can wait for the judge's usage limit to lift (T565).** With `gate.limit_wait_s` set, a judge that is refused because the subscription's limit is
   used up is asked again every five minutes, up to that many seconds a run. Without it the leads were delivered unjudged. Off by default.
 - **A Workday board that was refused is asked once more in the same scan (T560).** Workday turns down 50 to 160 boards a night in short bursts, and their new

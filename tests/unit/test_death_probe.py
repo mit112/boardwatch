@@ -26,6 +26,7 @@ No network: the prober is injected, exactly as `run_cmd` injects the real one.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
@@ -438,6 +439,10 @@ def test_a_dead_url_closes_that_posting_and_never_its_siblings(
     assert _events(engine, live_id) == [] and _events(engine, other_live_id) == []
 
 
+def _linkedin_not_accepting(posting_id: int, url: str) -> Liveness:
+    return Liveness(posting_id, "dead", "linkedin_not_accepting", "no way to apply")
+
+
 def _linkedin_closed(posting_id: int, url: str) -> Liveness:
     """LinkedIn's guest top card marked closed (D-653)."""
     return Liveness(
@@ -445,8 +450,9 @@ def _linkedin_closed(posting_id: int, url: str) -> Liveness:
     )
 
 
+@pytest.mark.parametrize("answer", [_linkedin_closed, _linkedin_not_accepting])
 def test_two_linkedin_closed_answers_in_different_runs_close_the_posting(
-    tmp_path: Path,
+    answer: Callable[[int, str], Liveness], tmp_path: Path,
 ) -> None:
     engine = _store(tmp_path)
     posting_id = _posting(
@@ -456,11 +462,11 @@ def test_two_linkedin_closed_answers_in_different_runs_close_the_posting(
         url="https://www.linkedin.com/jobs/view/4458214586",
     )
 
-    first = _sweep(engine, _linkedin_closed)
+    first = _sweep(engine, answer)
     assert first.gone == 1
     assert _row(engine, posting_id) == ("open", 1, None)
     _age_the_probe(engine)
-    report = _sweep(engine, _linkedin_closed)
+    report = _sweep(engine, answer)
 
     assert report.closed == 1
     assert _row(engine, posting_id)[:2] == ("closed", 2)

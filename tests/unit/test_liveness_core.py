@@ -118,6 +118,7 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "workday_unposted",
         "oracle_unposted",
         "linkedin_closed",
+        "linkedin_not_accepting",
         "smartrecruiters_inactive",
         "eightfold_unposted",
         "adp_unposted",
@@ -135,9 +136,10 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "refetch_error",
         "no_url",
     }
-    # Every signal declares its verdict, and `dead` is reachable through exactly sixteen of them:
+    # Every signal declares its verdict, and `dead` is reachable through exactly seventeen of them:
     # a 404/410 from the URL asked about, Workday's CXS 403 naming S22, an Oracle HCM detail
-    # resource answering an empty `items`, LinkedIn's guest top card marked closed, and (D-684)
+    # resource answering an empty `items`, LinkedIn's guest top card marked
+    # closed or (D-842) with an empty place for the Apply button, and (D-684)
     # SmartRecruiters' `active: false`, Eightfold's `Position not found` and ADP's empty requisition,
     # (D-751) a measured careers host's own page marked closed, (D-753) an Apple detail page
     # whose data holds no `jobDetails`, Greenhouse's job resource answering `Job not found`, and a
@@ -150,6 +152,7 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "workday_unposted",
         "oracle_unposted",
         "linkedin_closed",
+        "linkedin_not_accepting",
         "smartrecruiters_inactive",
         "eightfold_unposted",
         "adp_unposted",
@@ -163,6 +166,62 @@ def test_the_catalogs_are_closed_and_pinned() -> None:
         "page_sent_to_list",
         "indeed_expired",
     ]
+
+
+# The Apply button's place in the guest top card, byte for byte as LinkedIn served it on 2026-12-28:
+# job 1424025, which its employer's own board had closed on 2026-12-11, and job 1502314, open.
+_CTA = '<div class="top-card-layout__cta-container flex flex-wrap mt-0.5 papabear:mt-0 ml-[-12px]">'
+NOT_ACCEPTING = f"{_CTA} <!----> <!----> </div>"
+ACCEPTING = (
+    f'{_CTA} <button class="apply-button apply-button--default top-card-layout__cta mt-2 ml-1.5 '
+    'h-auto babybear:flex-auto top-card-layout__cta--primary btn-md btn-primary" '
+    'data-tracking-control-name="public_jobs_apply-link-onsite">Apply</button> <!----> </div>'
+)
+
+
+def _top_card(cta: str, *, title: str = "top-card-layout__title", after: str = "") -> bytes:
+    return (
+        f'<section class="top-card-layout"><h2 class="{title}">Engineer</h2>{cta}</section>'
+        f'<div class="show-more-less-html"><p>The job.</p>{after}</div>'
+    ).encode()
+
+
+def test_a_linkedin_card_with_an_empty_place_for_the_button_is_DEAD() -> None:  # noqa: N802
+    """T566: "Not currently accepting applications", which the guest page never says in words."""
+    result = verdict_for_linkedin_guest(7, 200, _top_card(NOT_ACCEPTING))
+    assert (result.verdict, result.signal) == ("dead", "linkedin_not_accepting")
+    assert result.withholds is True
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(_top_card(ACCEPTING), id="a button"),
+        pytest.param(_top_card(""), id="no such element"),
+        pytest.param(_top_card(NOT_ACCEPTING.replace("cta-container", "actions")), id="renamed"),
+        pytest.param(_top_card(NOT_ACCEPTING.replace("cta-container", "cta-container-x")),
+                     id="a longer class name"),
+        pytest.param(_top_card(f"{_CTA} Apply on the site </div>"), id="text in it"),
+        pytest.param(_top_card(f"{_CTA} <!-- <x> --> <a href='#'>Apply</a></div>"), id="a link in it"),
+        pytest.param(_top_card(ACCEPTING, after=NOT_ACCEPTING), id="only in the description"),
+    ],
+)
+def test_any_other_linkedin_card_stays_ALIVE(body: bytes) -> None:  # noqa: N802
+    """The empty element is the evidence, not a missing button: a redesign must not close leads."""
+    assert verdict_for_linkedin_guest(7, 200, body).verdict == "alive"
+
+
+def test_an_empty_place_for_the_button_says_nothing_without_a_job_or_after_a_redirect() -> None:
+    no_title = verdict_for_linkedin_guest(7, 200, _top_card(NOT_ACCEPTING, title="other"))
+    moved = verdict_for_linkedin_guest(7, 200, _top_card(NOT_ACCEPTING), redirected=True)
+    assert (no_title.verdict, moved.verdict) == ("unknown", "unknown")
+    assert moved.signal == "refetch_gone_after_redirect"
+
+
+def test_a_card_full_of_comments_is_read_in_linear_time() -> None:
+    """Comments that could be split in more than one way made such a pattern exponential."""
+    body = _top_card(f"{_CTA}{'<!---->' * 5000}<b>x</b></div>")
+    assert verdict_for_linkedin_guest(7, 200, body).verdict == "alive"
 
 
 def test_every_signal_in_the_catalog_is_actually_emitted() -> None:
@@ -179,6 +238,7 @@ def test_every_signal_in_the_catalog_is_actually_emitted() -> None:
         verdict_for_linkedin_guest(
             1, 200, b'<figcaption class="closed-job__flavor--closed"></figcaption>'
         ).signal,
+        verdict_for_linkedin_guest(1, 200, _top_card(NOT_ACCEPTING)).signal,
         verdict_for_smartrecruiters_posting(
             1, 200, b'{"id": "9", "active": false}', posting_ref="9"
         ).signal,

@@ -155,6 +155,7 @@ SIGNALS: tuple[str, ...] = (
     "workday_unposted",  # Workday's CXS 403 naming error S22 — yields `dead`
     "oracle_unposted",  # Oracle HCM's detail resource answering an empty `items` — yields `dead`
     "linkedin_closed",  # LinkedIn's guest top card marked closed — yields `dead`
+    "linkedin_not_accepting",  # LinkedIn's guest top card with no way to apply — yields `dead`
     "smartrecruiters_inactive",  # SmartRecruiters' posting API `active: false` — yields `dead`
     "eightfold_unposted",  # Eightfold's position_details 404 `Position not found` — yields `dead`
     "adp_unposted",  # ADP's requisition resource answering an empty requisition — yields `dead`
@@ -184,6 +185,7 @@ SIGNAL_VERDICTS: dict[str, str] = {
     "workday_unposted": "dead",
     "oracle_unposted": "dead",
     "linkedin_closed": "dead",
+    "linkedin_not_accepting": "dead",
     "smartrecruiters_inactive": "dead",
     "eightfold_unposted": "dead",
     "adp_unposted": "dead",
@@ -227,6 +229,16 @@ _LINKEDIN_CLOSED = re.compile(
 # Present on every job's top card, open or closed. A 200 without it is not a job page at all (a
 # login wall, an error shell), so it says nothing and must not clear earned strikes.
 _LINKEDIN_TOP_CARD_TITLE = b"top-card-layout__title"
+# The top card's place for the Apply button, holding nothing but whitespace and comments: the job
+# reads "Not currently accepting applications" when signed in, which the guest page never says
+# (T566, D-842). The EMPTY element is the evidence, never a missing button: if LinkedIn renames the
+# element or its buttons this stops matching and the job reads as it did before, so a redesign
+# cannot close every LinkedIn lead.
+_LINKEDIN_NO_APPLY = re.compile(
+    rb"""<div\b[^>]*\bclass\s*=\s*["'](?:[^"']*\s)?top-card-layout__cta-container(?=["'\s])[^>]*>"""
+    rb"""(?:\s|<!--(?:(?!-->).)*-->)*</div\s*>""",
+    re.DOTALL,
+)
 # Where the job description starts: the class attribute of its section, not the bare name, which a
 # title could carry as text. The top card is served before it.
 _LINKEDIN_DESCRIPTION = re.compile(
@@ -558,8 +570,9 @@ def verdict_for_linkedin_guest(
     """Classify an answer from a job's LinkedIn guest endpoint (`lanes/linkedin.guest_posting_url`).
 
     The top card of a 200, the part before the description, decides it: the closed class is `dead`
-    (`linkedin_closed`), a title without it is `alive`, and no title is `unknown`. A death reached
-    through a redirect is `unknown`, by the module's redirect rule.
+    (`linkedin_closed`), a title over an empty place for the Apply button is `dead` too
+    (`linkedin_not_accepting`), any other title is `alive`, and no title is `unknown`. A death
+    reached through a redirect is `unknown`, by the module's redirect rule.
 
     A 404 with an EMPTY body is `dead` (T467): LinkedIn's answer for a job it removed. Measured
     2026-12-22: all 15 such jobs read "the job posting has been removed" signed in, and 0 of 4 open
@@ -595,6 +608,20 @@ def verdict_for_linkedin_guest(
             detail="linkedin guest top card closed",
         )
     if _LINKEDIN_TOP_CARD_TITLE in top_card:
+        if _LINKEDIN_NO_APPLY.search(top_card):
+            if redirected:
+                return Liveness(
+                    posting_id=posting_id,
+                    verdict="unknown",
+                    signal="refetch_gone_after_redirect",
+                    detail="linkedin guest without a way to apply, after a redirect",
+                )
+            return Liveness(
+                posting_id=posting_id,
+                verdict="dead",
+                signal="linkedin_not_accepting",
+                detail="linkedin guest top card has no way to apply",
+            )
         return verdict_for_status(posting_id, status_code)
     return Liveness(
         posting_id=posting_id,
