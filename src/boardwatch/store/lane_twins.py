@@ -20,6 +20,7 @@ from boardwatch.core.near_duplicate import (
 from boardwatch.core.normalize import normalize_company, normalize_title
 from boardwatch.core.posting_identity import normalized_locations
 from boardwatch.core.text_overlap import Shingles, body_overlap, shingle_overlap, shingles
+from boardwatch.lanes.quality import is_employer_body
 from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.same_place import may_be_same_place
 from boardwatch.store.identity_queries import load_near_duplicate_evidence
@@ -45,6 +46,12 @@ MIN_SAME_TEXT = 0.9
 # Five-word runs a body needs before its text is evidence. Two short bodies are alike by chance, and
 # one stock line ("description not available") stands for hundreds of jobs.
 MIN_RUNS = 60
+
+# Two texts this long, in five-word runs, that share less than this part of the shorter one's runs
+# are two openings. On the labeled pairs of 2026-12-10 that share a cross_host key and hold the
+# employer's own text on both sides, 105 of 113 such pairs were different jobs (24 employers).
+MIN_PROOF_RUNS = 400
+MIN_SHARED_RUNS = 0.5
 
 # Words that say who a job is for, or how it is worked, and not what it is.
 _AUDIENCE = frozenset(
@@ -118,7 +125,8 @@ def _none_shared(ours: frozenset[Any], theirs: frozenset[Any]) -> bool:
 def proven_different(a: PostingEvidence, b: PostingEvidence) -> bool:
     """Whether two copies in one `cross_host` group are provably two openings: pay ranges whose low
     AND high ends both differ, or years bars, degrees or job numbers with nothing in common (each
-    stated on both sides: silence proves nothing).
+    stated on both sides: silence proves nothing), or two long texts of the employer's own that
+    share less than half of the shorter one (`_other_text`; measured at `MIN_PROOF_RUNS`).
 
     Measured on the labeled held pairs of 2026-12-11 in the queue: pay separated 28 different jobs
     and 2 copies of one job, years 2 and 0. The requisition ids in two LINKS are not proof: on the
@@ -136,7 +144,23 @@ def proven_different(a: PostingEvidence, b: PostingEvidence) -> bool:
     left, right = body_pay_figures(a.body_text), body_pay_figures(b.body_text)
     if left and right and _apart(min(left), min(right)) and _apart(max(left), max(right)):
         return True
-    return "experience_years" in distinguishing_evidence(a, b)
+    if "experience_years" in distinguishing_evidence(a, b):
+        return True
+    return _other_text(a, b)  # last: the costliest
+
+
+def _other_text(a: PostingEvidence, b: PostingEvidence) -> bool:
+    """Two long texts that share less than half the five-word runs of the one with fewer. Not the
+    Jaccard overlap: a long ad that holds the whole of a shorter one is not another job. An
+    aggregator's page restates the ad in its own words, so there other words prove nothing."""
+    # n words make at most n - 4 runs, so a shorter body needs no runs built.
+    if any(len(_words(e.body_text)) < MIN_PROOF_RUNS + 4 for e in (a, b)):
+        return False
+    if not (is_employer_body(a.body_text) and is_employer_body(b.body_text)):
+        return False
+    left, right = _word_runs(a.body_text), _word_runs(b.body_text)
+    fewer = min(len(left), len(right))
+    return fewer >= MIN_PROOF_RUNS and len(left & right) < MIN_SHARED_RUNS * fewer
 
 
 def _apart(x: int, y: int) -> bool:
@@ -244,9 +268,13 @@ def _unescaped(body: str) -> str:
     return body.replace("\\", "")
 
 
+def _words(body: str) -> list[str]:
+    return _WORD.findall(_unescaped(body).lower())
+
+
 def _word_runs(body: str) -> Shingles:
     """Five-word runs of the words alone, so the marks of a markdown body change nothing."""
-    return shingles(" ".join(_WORD.findall(_unescaped(body).lower())))
+    return shingles(" ".join(_words(body)))
 
 
 def text_copies(

@@ -397,3 +397,96 @@ def test_one_text_under_two_ids_of_an_employers_board_is_one_job() -> None:
 
     assert not proven_different(posting("10530257"), posting("10567489"))
     assert proven_different(posting(None, f"{_LONG} Job ID: 10530257"), posting("10567489"))
+
+
+# T567: two long texts that share less than half of the shorter one are two openings.
+
+
+def _runs(text: str) -> set[tuple[str, ...]]:
+    """The five-word runs of a text of plain words, counted apart from the code under test."""
+    words = text.split()
+    return {tuple(words[i : i + 5]) for i in range(len(words) - 4)}
+
+
+def _ev(body: str, url: str | None = None) -> PostingEvidence:
+    return PostingEvidence(
+        posting_id=1, url=url, body_text=body, salary_min=None, salary_max=None,
+        salary_currency=None, salary_period=None,
+    )
+
+
+def _proven(a: PostingEvidence, b: PostingEvidence) -> bool:
+    answer = proven_different(a, b)
+    assert proven_different(b, a) is answer
+    return answer
+
+
+@pytest.mark.parametrize(
+    ("shared_words", "shared_runs", "proof"),
+    [(204, 200, False), (203, 199, True)],
+    ids=["exactly-half", "just-under-half"],
+)
+def test_less_than_half_of_the_text_must_be_shared(
+    shared_words: int, shared_runs: int, proof: bool
+) -> None:
+    ours = _words(404)
+    theirs = f"{_words(shared_words)} {_words(404 - shared_words, 'x')}"
+    assert (len(_runs(ours)), len(_runs(theirs))) == (400, 400)
+    assert len(_runs(ours) & _runs(theirs)) == shared_runs
+    assert _proven(_ev(ours), _ev(theirs)) is proof
+
+
+def _cycle(period: int) -> str:
+    """800 words that repeat every `period`, so `period` distinct five-word runs."""
+    return " ".join(f"c{i % period}" for i in range(800))
+
+
+@pytest.mark.parametrize(
+    ("ours", "runs", "proof"),
+    [
+        (_words(403), 399, False),
+        (_words(404), 400, True),
+        (_cycle(399), 399, False),
+        (_cycle(400), 400, True),
+    ],
+    ids=["399", "400", "399-of-800-words", "400-of-800-words"],
+)
+def test_each_text_needs_four_hundred_distinct_runs(ours: str, runs: int, proof: bool) -> None:
+    theirs = _words(404, "x")
+    assert (len(_runs(ours)), len(_runs(theirs))) == (runs, 400)
+    assert not _runs(ours) & _runs(theirs)
+    assert _proven(_ev(ours), _ev(theirs)) is proof
+
+
+def test_a_long_text_that_holds_the_whole_of_a_shorter_one_is_no_proof() -> None:
+    short, long = _words(404), f"{_words(404)} {_words(800, 'x')}"
+    assert (len(_runs(short)), len(_runs(long)), len(_runs(short) & _runs(long))) == (400, 1200, 400)
+    assert not _proven(_ev(short), _ev(long))
+
+
+def test_the_marks_of_a_markdown_body_are_not_another_text() -> None:
+    marked = " ".join(f"**w{i}**\\-" for i in range(404))
+    assert not _proven(_ev(marked), _ev(_words(404)))
+
+
+@pytest.mark.parametrize(
+    ("page", "proof"),
+    [
+        ("", True),
+        ("APPLY WITH AUTOFILL H1B Sponsor Likely", False),
+    ],
+    ids=["own-text", "an-aggregators-page"],
+)
+def test_different_words_prove_nothing_where_a_page_restates_the_ad(
+    page: str, proof: bool
+) -> None:
+    """The text decides and not the link: the page was also stored under the employer's own URL."""
+    theirs = _ev(_words(404, "x"), "https://jobs.example.com/2")
+    assert _proven(_ev(f"{_words(404)} {page}", "https://jobs.example.com/1"), theirs) is proof
+
+
+def test_the_words_counted_are_the_words_of_the_runs() -> None:
+    """202 hyphenated tokens are 404 words, so 400 runs."""
+    ours = " ".join(f"w{i}-w{i + 1}" for i in range(0, 404, 2))
+    assert (len(ours.split()), len(_runs(ours.replace("-", " ")))) == (202, 400)
+    assert _proven(_ev(ours), _ev(_words(404, "x")))
