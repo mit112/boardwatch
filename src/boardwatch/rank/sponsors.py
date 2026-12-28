@@ -28,6 +28,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from boardwatch.eligibility.facts import Facts
+from boardwatch.rank.location_data import NON_US_COUNTRIES, US_COUNTRY_SEGMENTS
 
 SPONSORS_FILENAME = "sponsors.json"
 EXCLUSIONS_FILENAME = "sponsor-exclusions.txt"
@@ -63,6 +64,16 @@ _LEGAL_SUFFIXES = frozenset(
 _DBA = re.compile(r"\s(?:dba|d/b/a)\s")
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 
+_TRAILING_BRACKET = re.compile(r"^(?P<head>.*?)\s*\((?P<inner>[^()]*)\)\s*$")
+#: "NYSE: WELL", "NASDAQ:EA".
+_STOCK_TICKER = re.compile(
+    r"(?:nyse(?: ?american| arca)?|nasdaq(?: ?gs)?|amex|lse|tsxv?|asx|nse|bse|hkex|sehk|six|sgx|krx"
+    r"|jse|tse|fra|etr|xetra|euronext|otc(?:qb|qx|markets)?)\s*:\s*[a-z0-9.\-]{1,10}",
+    re.IGNORECASE,
+)
+_COUNTRY_FORMS = NON_US_COUNTRIES | US_COUNTRY_SEGMENTS | {"uk"}
+_SMALL_WORDS = frozenset({"and", "for", "of", "the"})
+
 
 def normalize_employer(name: str) -> str:
     """The exact-match key for an employer name. Empty when nothing usable survives."""
@@ -76,6 +87,37 @@ def normalize_employer(name: str) -> str:
     while tokens and tokens[-1] in _LEGAL_SUFFIXES:
         tokens.pop()
     return " ".join(tokens)
+
+
+def _is_initials(short: str, long: str) -> bool:
+    letters = short.casefold().replace(".", "")
+    words = normalize_employer(long).split()
+    return len(letters) > 1 and letters in (
+        "".join(word[0] for word in words),
+        "".join(word[0] for word in words if word not in _SMALL_WORDS),
+    )
+
+
+def employer_keys(name: str) -> tuple[str, ...]:
+    """The keys an employer name may be known by, the name as written first (T559).
+
+    The second is the name without ONE trailing bracket, where that bracket holds a stock ticker
+    with its exchange, a country, or the name's own initials (either way round). Any other bracket
+    may name another company, such as a dealer's, so it stays.
+    """
+    written = normalize_employer(name)
+    if (found := _TRAILING_BRACKET.match(name)) is None:
+        return (written,)
+    head, inner = found["head"].strip(), found["inner"].strip()
+    if not (
+        _STOCK_TICKER.fullmatch(inner)
+        or inner.casefold() in _COUNTRY_FORMS
+        or _is_initials(inner, head)
+        or _is_initials(head, inner)
+    ):
+        return (written,)
+    bare = normalize_employer(head)
+    return (written, bare) if bare else (written,)
 
 
 class SponsorRecord(BaseModel):
@@ -132,7 +174,9 @@ class SponsorIndex:
 
         An alias is written by hand, so it may name a company shorter than `MIN_KEY_LENGTH`. An
         exclusion still wins over it."""
-        key = normalize_employer(company_name)
+        keys = employer_keys(company_name)
+        known = (self.exclusions, self.aliases, self.records, self.staffing)
+        key = next((k for k in keys if any(k in names for names in known)), keys[-1])
         if key in self.exclusions:
             return None
         if key in self.aliases:

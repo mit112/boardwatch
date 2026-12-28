@@ -17,6 +17,7 @@ from boardwatch.rank.job_tiers import (
     Tier,
     TierReason,
     asks_for_a_year,
+    board_employer,
     load_employer_lists,
     names_a_higher_level,
     read_employer,
@@ -332,3 +333,48 @@ def test_an_unusable_file_is_reported_and_not_half_used(tmp_path: Path, text: st
     lists = load_employer_lists(tmp_path)
     assert lists.problem is not None and CONFIG_FILENAME in lists.problem
     assert (lists.top, lists.staffing) == (frozenset(), frozenset())
+
+
+_TOP_BARE = EmployerLists(top=frozenset({
+    "welltower", "united parcel service", "lseg", "boston consulting group", "electronic arts",
+    "samsung semiconductor", "t mobile", "ups", "amazon",
+}))
+
+
+@pytest.mark.parametrize("name", [
+    # T559: a stock ticker with its exchange, a country, or the name's own initials either way round.
+    "Welltower Inc. (NYSE: WELL)", "Welltower Inc. (NASDAQ:WELL)",
+    "Samsung Semiconductor Inc (US)", "Amazon (USA)", "Amazon (UK)", "Amazon (India)",
+    "United Parcel Service (UPS)", "LSEG (London Stock Exchange Group)",
+    "Boston Consulting Group (BCG)", "Electronic Arts (EA)", "Electronic Arts Inc. (EA)",
+    "UPS (United Parcel Service)",
+])
+def test_a_bracket_that_only_decorates_a_name_does_not_hide_a_top_employer(name: str) -> None:
+    assert read_employer(name, _index(), _TOP_BARE).top
+
+
+@pytest.mark.parametrize("name", [
+    "T-Mobile (Wireless Vision, LLC)", "Amazon (Payments)", "Electronic Arts (XY)",
+    "Welltower (Contractor: WELL)",
+    # One trailing bracket only.
+    "Welltower (US) (NYSE: WELL)",
+])
+def test_any_other_bracket_stays_part_of_the_name(name: str) -> None:
+    assert not read_employer(name, _index(), _TOP_BARE).top
+
+
+def test_the_name_as_written_answers_before_the_name_without_its_bracket() -> None:
+    lists = EmployerLists(
+        top=frozenset({"acme", "globex us"}), staffing=frozenset({"acme us", "globex"})
+    )
+    assert read_employer("Acme (US)", _index(), lists).staffing is True
+    assert read_employer("Globex (US)", _index(), lists).top
+
+
+def test_a_bracketed_name_finds_the_filings_and_the_board_of_the_bare_name() -> None:
+    index = _index(**{"welltower": _record(100), "welltower us": _record(1)})
+    assert read_employer("Welltower Inc. (NYSE: WELL)", index, EmployerLists()).top
+    assert index.lookup("Welltower (US)") == _record(1)
+    lists = EmployerLists(boards={"welltower": "ventas"})
+    assert board_employer("Welltower Inc. (NYSE: WELL)", _index(), lists) == "ventas"
+    assert board_employer("Initech (US)", _index(), lists) == "initech"
