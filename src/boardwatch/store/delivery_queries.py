@@ -75,6 +75,7 @@ from boardwatch.lanes.dereference import posting_requisition_key
 from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.application_limit import (
     ApplicationLimit,
+    load_employer_groups,
     read_application_limit,
 )
 from boardwatch.rank.role_gate import RoleVerdict, taxonomy_role_verdict
@@ -271,10 +272,18 @@ class QueueRow:
     revised_since_build: bool = False
     #: T451. The limit this posting's own text puts on applications to its employer, or None.
     application_limit: ApplicationLimit | None = None
+    #: T563. Why the lead is under a cap the owner's employer list states; None when it is not.
+    employer_cap: str | None = None
     #: T451. Whether that limit is used up by better leads and the owner's applications, from
     #: `application_limit_queries.limit_standing`. A comparison between leads, so it is derived
     #: over a whole read and never from this row alone.
     application_limit_reached: bool = False
+
+    @property
+    def under_a_limit(self) -> bool:
+        """Whether the ad's limit or the owner's cap makes this lead compete for a place."""
+        return self.application_limit is not None or self.employer_cap is not None
+
     #: T452. Whether this is an old job on a board that stopped posting (`store/dormant_boards.py`).
     dormant_board: bool = False
     #: Whether this ad's text is under many employer names (`store/shared_ads.py`).
@@ -629,6 +638,7 @@ def _queue_row(
     band: TitleBandReader | None = None,
     revised_since_build: bool = False,
     application_limit: ApplicationLimit | None = None,
+    employer_cap: str | None = None,
     dormant_board: bool = False,
     shared_ad: bool = False,
     target_countries: tuple[str, ...] = (),
@@ -676,6 +686,7 @@ def _queue_row(
         marked_not_senior=marked_not_senior,
         revised_since_build=revised_since_build,
         application_limit=application_limit,
+        employer_cap=employer_cap,
         dormant_board=dormant_board,
         shared_ad=shared_ad,
         target_countries=target_countries,
@@ -1639,6 +1650,7 @@ def delivered_unapplied(
     # profile -- the same condition every other identity-scoped read here already guards.
     employment_type_preference = None if facts is None else facts.employment_type_preference
     internship_preference = None if facts is None else facts.internship_preference
+    employers = load_employer_groups(settings.config_dir)
     standing = [
         _queue_row(
             row,
@@ -1658,6 +1670,7 @@ def delivered_unapplied(
                 if (version := versions.get(int(row.posting_id))) is None
                 else read_application_limit(version.body_text)
             ),
+            employer_cap=employers.cap_sentence(str(row.company)),
             dormant_board=int(row.posting_id) in dormant,
             shared_ad=int(row.posting_id) in shared,
             target_countries=target_countries,
@@ -1672,7 +1685,7 @@ def delivered_unapplied(
     if applied_too or delivered_since is not None or delivered_before is not None:
         reached = (
             _past_application_limit(conn)
-            if any(row.application_limit is not None for row in standing)
+            if any(row.under_a_limit for row in standing)
             else set()
         )
     else:
@@ -1680,7 +1693,7 @@ def delivered_unapplied(
     return [
         replace(row, application_limit_reached=True)
         # A windowed read can show an older posting of the job, which may state no limit itself.
-        if row.job_id in reached and row.application_limit is not None
+        if row.job_id in reached and row.under_a_limit
         else row
         for row in standing
         if row.job_id not in skipped
@@ -2240,6 +2253,7 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
         conn, {posting_id: int(row.job_id)}, judge=gate, now=utcnow()
     )
     limit = None if version is None else read_application_limit(version.body_text)
+    employer_cap = load_employer_groups(settings.config_dir).cap_sentence(str(row.company))
     return QueueDetail(
         row=replace(_queue_row(
             row,
@@ -2267,12 +2281,14 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
             ),
             internship_preference=None if facts is None else facts.internship_preference,
             application_limit=limit,
+            employer_cap=employer_cap,
             shared_ad=bool(shared_ad_posting_ids(conn, [posting_id])),
             dormant_board=bool(dormant_board_posting_ids(
                 conn, [posting_id], days=settings.dormant_board_days, now=utcnow()
             )),
         ), application_limit_reached=(
-            limit is not None and int(row.job_id) in _past_application_limit(conn)
+            (limit is not None or employer_cap is not None)
+            and int(row.job_id) in _past_application_limit(conn)
         )),
         jd_body=_jd_body(version, quarantined=quarantined),
         jd_absent_reason=_jd_absent_reason(version, quarantined=quarantined),

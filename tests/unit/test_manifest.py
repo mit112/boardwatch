@@ -432,6 +432,15 @@ def test_routing_hash_moves_with_the_employer_groups_file(tmp_path: Path) -> Non
     settings.config_dir.mkdir(parents=True, exist_ok=True)
     (settings.config_dir / "employer-groups.yaml").write_text("a: [One, Two]\n", encoding="utf-8")
     assert routing_hash(settings) != before
+    # T561, T563: the same names with a cap, then another count of open ones.
+    seen = {before, routing_hash(settings)}
+    for open_ in (1, 2):
+        (settings.config_dir / "employer-groups.yaml").write_text(
+            f"a: {{names: [One, Two], active: {{limit: 3, open: {open_}, seen: 2026-01-01}}}}\n",
+            encoding="utf-8",
+        )
+        assert routing_hash(settings) not in seen
+        seen.add(routing_hash(settings))
 
 
 def test_routing_hash_moves_with_the_dormant_board_age_and_config_hash_does_not(

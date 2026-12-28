@@ -539,6 +539,7 @@ def routing_hash(settings: Settings) -> str:
     """
     _assert_exhaustive()
     _assert_routing_exhaustive()
+    employers = load_employer_groups(settings.config_dir)
     return digest(
         {
             "knobs": {
@@ -547,8 +548,10 @@ def routing_hash(settings: Settings) -> str:
             "modules": digest_of_sources(
                 [_routing_source(name) for name in _ROUTING_MODULES]
             ),
-            # Which companies share one application limit (T451): user config, not a module.
-            "employer_groups": dict(load_employer_groups(settings.config_dir).group_of),
+            # Which companies share one application limit (T451), with the dates and caps their
+            # groups state (T561, T563): user config, not a module.
+            "employer_groups": dict(employers.group_of),
+            "employer_rules": {key: repr(rules) for key, rules in employers.rules.items()},
         }
     )
 

@@ -10,14 +10,19 @@ A lead on the apply-by-hand list neither holds a place nor is held. That list is
 sent in bulk because of their site, not a choice between them: on 2026-12-21 it had 29 open
 TikTok and ByteDance graduate jobs, which would have used a limit of two and left none to apply to.
 
+**A cap the owner's file states (T563)** binds every lead of its group, whether or not the ad
+states a limit, and counts every application to the group that has no recorded end. A lead is kept
+only when its ad's limit and the cap both have a place.
+
 **An application to a job that states NO limit uses no place (owner, 2026-12-21).** TikTok's
 graduate jobs state a limit of two and its experienced jobs state none, so ten applications to
 experienced jobs leave both graduate places open. `withdrawn` is an undone application.
 
 **The drain is that nothing is stored.** Every read counts again, so a held lead comes back by
 itself when a kept one is skipped or closes, when an application is withdrawn, or when the window
-passes (`UNSTATED_WINDOW_DAYS` where the text gives none). The owner who prefers a held lead applies
-to it, and that application then uses the place.
+passes (`UNSTATED_WINDOW_DAYS` where the text gives none, or the group's `period`). A cap's places
+come back when an application is marked rejected or grows old. The owner who prefers a held lead
+applies to it, and that application then uses the place.
 """
 
 from __future__ import annotations
@@ -49,12 +54,11 @@ if TYPE_CHECKING:  # its runtime import is function-local, to break the cycle wi
     from boardwatch.store.delivery_queries import QueueRow
 
 
-def _jobs_stating_limits(
+def _postings_under(
     conn: Connection, job_ids: Collection[int], employers: EmployerGroups, keys: Collection[str]
-) -> dict[int, str]:
-    """job id -> employer key, for each job with a posting under `keys` that states a limit."""
-    group_of: dict[int, str] = {}
-    job_of: dict[int, int] = {}
+) -> dict[int, tuple[int, str]]:
+    """posting id -> (job id, employer key), for each posting of `job_ids` under `keys`."""
+    found: dict[int, tuple[int, str]] = {}
     for chunk in id_chunks(sorted(job_ids)):
         for row in conn.execute(
             select(postings.c.id, postings.c.job_id, companies.c.name)
@@ -63,13 +67,8 @@ def _jobs_stating_limits(
         ):
             group = employers.key(str(row.name))
             if group in keys:
-                group_of[int(row.id)] = group
-                job_of[int(row.id)] = int(row.job_id)
-    return {
-        job_of[posting_id]: group_of[posting_id]
-        for posting_id, version in current_posting_versions(conn, list(job_of)).items()
-        if read_application_limit(version.body_text) is not None
-    }
+                found[int(row.id)] = (int(row.job_id), group)
+    return found
 
 
 @dataclass(frozen=True)
@@ -78,7 +77,7 @@ class LimitStanding:
     reached: set[int] = field(default_factory=set)
     #: Jobs that hold a place.
     keeping: set[int] = field(default_factory=set)
-    #: The places used, for each employer group with a lead that states a limit.
+    #: The places used, for each employer group with a lead under a limit or a cap.
     places: dict[str, GroupPlaces] = field(default_factory=dict)
 
 
@@ -99,7 +98,7 @@ def limit_standing(
     )
 
     employers = load_employer_groups(settings.config_dir)
-    keys = {employers.key(row.company) for row in rows if row.application_limit is not None}
+    keys = {employers.key(row.company) for row in rows if row.under_a_limit}
     if not keys:
         return LimitStanding()
     places = _places_used(conn, employers, keys)
@@ -112,7 +111,7 @@ def limit_standing(
     competing = [
         row
         for row in rows
-        if row.application_limit is not None
+        if row.under_a_limit
         and row.job_id not in withheld
         and row.posting_id not in copies
         and lane_decision(row).lane == ""
@@ -120,11 +119,11 @@ def limit_standing(
     standing = LimitStanding(places=places)
     for row in best_first(conn, settings, competing):
         group = places[employers.key(row.company)]
-        if row.application_limit is not None and group.full(row.application_limit, now):
+        if group.full(row.application_limit, now):
             standing.reached.add(row.job_id)
         else:
             standing.keeping.add(row.job_id)
-            group.waiting += 1
+            group.take(row.application_limit)
     return standing
 
 
@@ -133,25 +132,47 @@ def _places_used(
 ) -> dict[str, GroupPlaces]:
     """Each employer's places before the Apply list takes any: the applications sent."""
     submitted: dict[int, datetime | None] = {}
+    rejected: set[int] = set()
     for row in conn.execute(
-        select(applications.c.job_id, applications.c.submitted_at)
+        select(applications.c.job_id, applications.c.submitted_at, applications.c.status)
         .where(applications.c.status.in_(APPLIED_STATUSES))
         .order_by(applications.c.attempt_no)
     ):
-        submitted[int(row.job_id)] = (
+        job_id = int(row.job_id)
+        submitted[job_id] = (
             None if row.submitted_at is None else to_naive_utc(row.submitted_at)
         )
+        # The latest attempt speaks for the job, as for its date.
+        (rejected.add if row.status == "rejected" else rejected.discard)(job_id)
+    under = _postings_under(conn, submitted, employers, keys)
+    stating = {
+        under[posting_id][0]: under[posting_id][1]
+        for posting_id, version in current_posting_versions(conn, list(under)).items()
+        if read_application_limit(version.body_text) is not None
+    }
     by_group: dict[str, list[datetime | None]] = defaultdict(list)
-    for job_id, group in _jobs_stating_limits(conn, submitted, employers, keys).items():
+    for job_id, group in stating.items():
         by_group[group].append(submitted[job_id])
-    return {key: GroupPlaces(applied=by_group[key]) for key in keys}
+    still_open: dict[str, list[datetime | None]] = defaultdict(list)
+    for job_id, group in dict(under.values()).items():
+        if job_id not in rejected:
+            still_open[group].append(submitted[job_id])
+    return {
+        key: GroupPlaces(
+            applied=by_group[key],
+            period=None if (rules := employers.rules.get(key)) is None else rules.period,
+            cap=None if rules is None else rules.active,
+            still_open=still_open[key],
+        )
+        for key in keys
+    }
 
 
 class SlateLimits:
     """The ranker's view of the same places, so a lead the queue would hold takes no slate slot.
 
-    The standing leads are read once, when the first candidate that states a limit asks: a
-    shortlist where none does pays one body read per lead and nothing else.
+    The standing leads are read once, when the first candidate under a limit or a cap asks: a
+    shortlist where none is pays one body read per lead and nothing else.
     """
 
     def __init__(self, engine: Engine, settings: Settings, *, now: datetime) -> None:
@@ -165,7 +186,7 @@ class SlateLimits:
         self.problem = self._employers.problem
 
     def admit(self, version_id: int | None, job_id: int | None, company: str) -> bool:
-        """True, taking a place where the job states a limit; False when its limit is used up.
+        """True, taking a place where a limit or a cap binds the job; False when one is used up.
 
         `version_id` is the version the ranker's own snapshot named. One body is read and dropped:
         holding many is what once pushed a run into swap.
@@ -175,7 +196,7 @@ class SlateLimits:
                 select(posting_versions.c.body_text).where(posting_versions.c.id == version_id)
             ).scalar_one_or_none()
             limit = None if body is None else read_application_limit(body)
-            if limit is None:
+            if limit is None and self._employers.cap_sentence(company) is None:
                 return True
             if self._standing is None:
                 self._standing = self._read(conn)
@@ -190,7 +211,7 @@ class SlateLimits:
         places = self._standing.places[group]
         if places.full(limit, self._now):
             return False
-        places.waiting += 1
+        places.take(limit)
         return True
 
     def _read(self, conn: Connection) -> LimitStanding:

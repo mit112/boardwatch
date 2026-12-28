@@ -283,6 +283,26 @@ example_group:
 
 Each group is counted as one employer. Without the file, every company name is counted on its own.
 
+A group may also state two things no job text does. Write it as a mapping with `names` and either or both of `period` and
+`active`:
+
+```yaml
+example_group:
+  names: [Example Inc, Example Labs]
+  period: {from: 2027-01-01, to: 2027-06-30}
+  active: {limit: 10, open: 4, seen: 2027-01-15}
+```
+
+- `period` is for a limit a job text states without saying when it starts again. From `from` to `to`, both days included,
+  only applications you sent from `from` on use a place. After `to`, only those sent after `to` do. A period the job text
+  states itself ("in 30 days") still applies, whichever starts later.
+- `active` is for an employer that lets you keep only so many applications open. `limit` is that number and `open` is what
+  the employer's own page showed on the day `seen`. Applications you record after that day add to it until you mark them
+  rejected or withdrawn. It holds every lead of the group past the free places, whether or not the job text states a limit.
+  `open` and each recorded application stop counting after 90 days, so update both values when you look at that page again.
+
+A mistake in the file (an unknown key, a wrong date or number) makes boardwatch ignore the whole file and say why.
+
 A bound company's bare trailing number ("Software Engineer 5", "Software Engineer 5 - Payments", but not "Software Engineer, Python 3") is read
 through its scheme too. For an unbound company it is ignored, so a title like "Engineer 2" is neither
 abstained nor read as a level.
