@@ -77,7 +77,7 @@ def _stub_judge(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
     def judge(
         batch: list[dict[str, object]], judging_policy: str, settings: Settings,
-        *, seniority_asked: bool = True,
+        *, seniority_asked: bool = True, **_k: object,
     ) -> tuple[list[OracleVerdict] | None, str | None, tuple[str, ...]]:
         labels = [str(item["label"]) for item in batch]
         batches.append(labels)

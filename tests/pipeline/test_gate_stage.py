@@ -226,6 +226,7 @@ def _arm_gate(
     effort: str | None = None,
     backlog_budget: int = 0,
     second_read: bool = False,
+    limit_wait_s: int = 0,
 ) -> None:
     config_dir = load_settings(data_dir=data_dir).config_dir
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -234,6 +235,7 @@ def _arm_gate(
         f"call_timeout_s = 30\nseniority_hold = {str(seniority_hold).lower()}\n"
         f"second_read = {str(second_read).lower()}\n"
         f"refresh_budget = {refresh_budget}\nbacklog_budget = {backlog_budget}\n"
+        f"limit_wait_s = {limit_wait_s}\n"
         + ("" if effort is None else f"effort = \"{effort}\"\n"),
         encoding="utf-8",
     )
@@ -2641,3 +2643,92 @@ def test_a_second_read_that_refuses_holds_the_lead_before_its_resume_is_built(
     verdict = raw["gate_verdict"]
     assert verdict["seniority_fit"] == ("no" if held else "unclear")
     assert verdict["second_read_quote"] == (EVIDENCE if held else None)
+
+
+# --- T565: one wait budget per run, and none for a daytime pass -------------------------------
+
+
+def _scripted_judge(
+    monkeypatch: pytest.MonkeyPatch, script: list[bool]
+) -> tuple[list[bool], list[float]]:
+    """Each call takes the next `script` entry: True answers every item `eligible`, False refuses
+    it on the usage limit, as does every call past the end. No process and no real pause. Returns
+    the calls made and the pauses taken."""
+    import subprocess
+
+    from boardwatch.llm import gate_judge
+
+    calls: list[bool] = []
+    slept: list[float] = []
+
+    def call(prompt: str, **_k: object) -> str:
+        answers = len(calls) < len(script) and script[len(calls)]
+        calls.append(answers)
+        if not answers:
+            refusal = {"type": "result", "is_error": True, "api_error_status": 429,
+                       "result": "You've hit your 5-hour limit"}
+            raise subprocess.CalledProcessError(1, ["claude"], output=json.dumps(refusal))
+        items = json.loads(prompt.split("ITEMS:\n", 1)[1])
+        verdicts = [
+            {"label": item["label"], "decision": "eligible", "reason": None, "evidence": "",
+             "confidence": "high"}
+            for item in items
+        ]
+        return json.dumps({"is_error": False, "result": json.dumps(verdicts)})
+
+    monkeypatch.setattr(gate_judge, "_call_claude", call)
+    monkeypatch.setattr(gate_judge, "time", SimpleNamespace(sleep=slept.append))
+    return calls, slept
+
+
+def test_the_slate_the_refresh_and_the_backlog_share_one_wait_budget(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run 1 delivers one lead. The model switch then strands its reading, so run 2 has a slate
+    lead, a standing lead to refresh and two backlog postings. 900 seconds buy three pauses in
+    all: one for the slate, one for the refresh, one for the backlog's first batch."""
+    _ready(env)
+    for n in range(4):
+        _seed(env, slug=f"acme-limit-{n}")
+    _arm_gate(env)
+    _scripted_judge(monkeypatch, [True])
+    first = _depth_pipeline(env, tmp_path / "apps", top_n=1)
+    assert first.fatal is None and first.gate_judged == 1, first.errors
+
+    _arm_gate(
+        env, batch_size=1, model="haiku", refresh_budget=1, backlog_budget=2, limit_wait_s=900
+    )
+    calls, slept = _scripted_judge(monkeypatch, [False, True, False, True])
+    second = _depth_pipeline(env, tmp_path / "apps", top_n=1)
+
+    assert second.fatal is None, second.fatal
+    assert slept == [300, 300, 300]
+    assert len(calls) == 7
+    assert (second.gate_judged, second.gate_failed_open) == (1, 0)
+    assert (second.gate_refresh_sent, second.gate_refresh_pending_after) == (1, 0)
+    assert (second.gate_backlog_sent, second.gate_backlog_failed_open) == (2, 2)
+
+
+@pytest.mark.parametrize(
+    ("fresh_hours", "pauses"),
+    [pytest.param(8, [], id="daytime"), pytest.param(None, [300, 300, 300], id="full run")],
+)
+def test_only_a_full_run_waits_for_the_usage_limit(
+    fresh_hours: int | None, pauses: list[int], env: Path, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ready(env)
+    _seed(env)
+    _arm_gate(env, limit_wait_s=900)
+    calls, slept = _scripted_judge(monkeypatch, [])
+    settings = load_settings(data_dir=env)
+
+    summary = run_pipeline(
+        get_engine(env), settings, console=Console(quiet=True), out_root=tmp_path / "apps",
+        resume_path=settings.config_dir / "resume.yaml", skip_scan=True, fresh_hours=fresh_hours,
+    )
+
+    assert summary.fatal is None, summary.fatal
+    assert slept == pauses
+    assert len(calls) == len(pauses) + 1
+    assert summary.gate_failed_open == 1

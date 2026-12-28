@@ -131,6 +131,7 @@ success.
 | `gate.model` | string, a Claude alias or `codex:<model>` | `sonnet` | The CLI and model the judge runs on; the full string keys its cached verdicts | next run |
 | `gate.batch_size` | int, ≥ 1 | 13 | Leads per call | next run |
 | `gate.call_timeout_s` | int, ≥ 1 | 300 | Seconds per call | next run |
+| `gate.limit_wait_s` | int, ≥ 0 | 0 (never wait) | The most seconds one full run spends, in total, waiting for the judge's usage limit to lift: a call refused with status 429 is asked again every 300 seconds. When the time is used up the batch fails open as before. A daytime (`fresh_hours`) pass never waits. Claude CLI judge only | next run |
 | `gate.effort` | `low` \| `medium` \| `high` \| `xhigh` \| `max` | unset | The call's `--effort`; unset passes no flag, so the CLI default applies | next run |
 | `gate.depth` | int, ≥ 0 | 0 | Leads judged, counted against `--top` delivered; 0 = only the shortlist | next run |
 | `gate.refresh_budget` | int, ≥ 0 | 0 (off) | Standing-queue and apply-by-hand leads re-judged per run when their reading is missing or stale | next run |

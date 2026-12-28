@@ -210,6 +210,9 @@ _GATE_IRRELEVANT: frozenset[str] = frozenset(
         "claude_config_dir",  # machine-local — which login answers, not which verdict
         "batch_size",  # pure batching, like max_calls_per_run
         "call_timeout_s",  # throughput, same class as retry_attempts/scan_workers
+        # T565. `backlog_budget`'s class: whether a run waits out the judge's usage limit changes
+        # when a posting is judged, never its verdict.
+        "limit_wait_s",
         # T63. Changes WHEN a posting is judged, never the verdict any posting receives: a
         # deeper slate reaches the same judge under the same identity and every verdict is
         # persisted the same way. Restamping `policy_version` for it would invalidate every
@@ -366,6 +369,9 @@ _ROUTING_RELEVANT: frozenset[str] = frozenset(
         # stay out of `config_hash`.
         "gate.batch_size",
         "gate.call_timeout_s",
+        # T565. The same question again: a run that waits out the usage limit judges batches that
+        # otherwise fail open and reach the lane split with no verdict.
+        "gate.limit_wait_s",
         "gate.depth",
         # T113. The same question for the STANDING queue: how many delivered leads carry a current
         # gate verdict when `sync_queue` files them, and 0-B's promotion reads exactly that.

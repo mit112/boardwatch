@@ -169,7 +169,8 @@ EXPECTED_SETTINGS_DEFAULTS: dict[str, object] = {
     # `claude_config_dir` is machine-local (None ships inert, same reasoning as
     # jobapps_discovery_dir); `model`/`effort`/`batch_size`/`call_timeout_s`/`depth`/
     # `refresh_budget`/`backlog_budget` are cost knobs that say nothing about roles, seniority,
-    # geography or field.
+    # geography or field. `limit_wait_s` is one too: how long a run waits out the judge's usage
+    # limit, 0 = never.
     #
     # `seniority_hold` is OFF for the same reason `enabled` is, and it is NEUTRAL despite its
     # name: it does not encode a view about which seniority anyone should target — the target
@@ -184,6 +185,7 @@ EXPECTED_SETTINGS_DEFAULTS: dict[str, object] = {
         "model": "sonnet",
         "batch_size": 13,
         "call_timeout_s": 300,
+        "limit_wait_s": 0,
         "effort": None,
         "depth": 0,
         "refresh_budget": 0,
@@ -200,6 +202,7 @@ EXPECTED_SETTINGS_DEFAULTS: dict[str, object] = {
     "GateTier.model": "sonnet",
     "GateTier.batch_size": 13,
     "GateTier.call_timeout_s": 300,
+    "GateTier.limit_wait_s": 0,
     "GateTier.effort": None,
     "GateTier.depth": 0,
     "GateTier.refresh_budget": 0,
@@ -278,6 +281,7 @@ SETTINGS_FIELD_CLASS: dict[str, str] = {
     "GateTier.model": "capability",
     "GateTier.batch_size": "operational",
     "GateTier.call_timeout_s": "operational",
+    "GateTier.limit_wait_s": "operational",
     "GateTier.effort": "capability",
     "GateTier.depth": "operational",
     "GateTier.refresh_budget": "operational",
