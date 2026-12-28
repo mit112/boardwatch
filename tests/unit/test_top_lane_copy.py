@@ -843,6 +843,32 @@ def test_a_twin_proven_to_be_another_opening_holds_nothing(
     assert ("indeed" in _providers(env, results)) is (hidden == 0)
 
 
+@pytest.mark.parametrize(
+    ("other_word", "hidden"), [("beta", 0), ("alpha", 1)], ids=["other-text", "same-text"]
+)
+def test_a_delivered_copy_with_another_long_text_holds_nothing(
+    env: Path, other_word: str, hidden: int
+) -> None:
+    """T567: same company, title and place; only the two texts say whether it is one opening."""
+    first, second = (" ".join(f"{word}{i}" for i in range(404)) for word in ("alpha", other_word))
+    assert len({tuple(second.split()[i : i + 5]) for i in range(400)}) == 400
+    engine = _seed(env, [
+        (*_lane(0, provider="linkedin")[:5], first, GROUP),
+        (*_lane(1, provider="indeed")[:5], second, GROUP),
+        *FILLER,
+    ])
+    with engine.begin() as conn:
+        for slug in ("linkedin-acme", "indeed-acme"):
+            conn.execute(companies.update().where(companies.c.slug == slug).values(name="Acme"))
+    _delivered_by_a_PRIOR_run(engine, _posting_id(engine, "linkedin-acme"))
+    candidate = _posting_id(engine, "indeed-acme")
+
+    results = rank_open_postings(engine, _settings(env), limit=10)
+
+    assert results.hidden_lane_copy == hidden
+    assert (candidate in _visible_ids(results)) is (hidden == 0)
+
+
 def test_two_requisition_numbers_alone_do_not_release_a_twin(env: Path) -> None:
     """D-757: identical text under two requisition ids is one job."""
     engine = _seed(env, [

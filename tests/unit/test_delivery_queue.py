@@ -3761,6 +3761,27 @@ def test_a_lane_lead_that_pays_differently_is_not_filed_as_the_boards_copy(
         assert lane_copy_posting_ids(conn) == {lane_id}
 
 
+@pytest.mark.parametrize(
+    ("other_word", "copy"), [("beta", False), ("alpha", True)], ids=["other-text", "same-text"]
+)
+def test_a_lane_lead_with_another_long_text_is_not_filed_as_the_boards_copy(
+    engine: Engine, apps: Path, other_word: str, copy: bool
+) -> None:
+    """T567, as the ranker reads it."""
+    first, second = (" ".join(f"{word}{i}" for i in range(404)) for word in ("alpha", other_word))
+    assert len({tuple(second.split()[i : i + 5]) for i in range(400)}) == 400
+    with engine.begin() as conn:
+        board_id, _ = _deliver(conn, apps, "board", provider="greenhouse")
+        lane_id, _ = _deliver(conn, apps, "lane", provider="jobapps")
+        update_posting(conn, board_id, {"body_text": first})
+        update_posting(conn, lane_id, {"body_text": second})
+        for posting_id in (board_id, lane_id):
+            _cross_host(conn, posting_id, "same-place-and-title")
+
+    with engine.connect() as conn:
+        assert lane_copy_posting_ids(conn) == ({lane_id} if copy else set())
+
+
 def test_two_employer_board_copies_of_one_job_BOTH_stay(
     engine: Engine, root: Path, apps: Path
 ) -> None:

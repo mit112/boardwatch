@@ -872,6 +872,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-840 | DECISIONS.md | A board that a provider's data centre refused is asked once more in the same scan, and one of the two answers is applied (T560) |
 | D-841 | DECISIONS.md | A full run waits for the judge's usage limit to lift, up to a time the user sets (T565) |
 | D-842 | DECISIONS.md | A LinkedIn job whose public page has an empty place for the Apply button takes no applications, and that counts as closed (T566) |
+| D-843 | DECISIONS.md | Two long ads that share less than half of the shorter one's text are two openings (T567) |
 
 ---
 
@@ -39698,3 +39699,15 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **The empty element is the evidence, not a missing button.** If LinkedIn renames the element or adds something to it, nothing matches and the job reads as open, as before. A rule on the missing button would close every LinkedIn job on the day of a redesign.
 
 **Alternatives.** A signed-in check: it needs the owner's account and a browser every night. A strike when the employer's own copy closed: an employer may post the job again, which is why D-691 only asks first.
+
+## D-843 — Two long ads that share less than half of the shorter one's text are two openings (T567)
+
+**Context.** A never-delivered copy from an aggregator is held when a delivered posting has the same company, title and place, unless something proves two openings (D-762). Proof was pay, years, degrees or a stated job number. An employer that posts many jobs under one plain title states none of these apart: six Microsoft jobs waited behind one copy of a seventh.
+
+**Choice.** `proven_different` also compares the text, last. Both ads have at least 400 five-word runs, and they share less than half of the runs of the shorter one. Both texts are the employer's own (`is_employer_body`). On the pairs labeled on 2026-12-10 that share a `cross_host` key this is right for 105 of 113, over 24 employers. The queue and the ranker read the one predicate, as before.
+
+**Shared part of the shorter ad, not Jaccard.** A cut-off copy of one ad shares all of its own text with the full one and little of the whole. Jaccard calls that pair different.
+
+**An aggregator's page is left out.** jobright restates an ad in its own words: with a jobright link in the pair and no look at the text the rule is right for 8 of 31. The text decides and not the link, because the same page is also stored under LinkedIn's, Handshake's and the employer's own links. A page this check does not know still passes: five of the first 82 releases were a career site's menu saved as the ad (T569).
+
+**Alternatives.** Two job numbers in two links: refused by D-762, it frees 15 copies for 7 different jobs. A shorter minimum of 250 runs: 136 right and 22 wrong, most of the wrong ones a staffing firm that rewrites its own ad. A wrong release costs one more lead on the list; a wrong hold hides a job for as long as the copy is open.
