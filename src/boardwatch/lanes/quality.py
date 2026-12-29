@@ -243,7 +243,7 @@ def assess_body(html: str, *, title: str) -> tuple[str, BodyRejection | None]:
 # body is the fingerprint (`catalog_fingerprint`, which moves on any marker edit) keying the
 # corpus re-sweep, and the drain re-running this current detector against each held body.
 
-FOREIGN_BODY_CATALOG_VERSION = 4
+FOREIGN_BODY_CATALOG_VERSION = 5
 
 # Page furniture and derived labels that only an aggregator's own UI emits. Every member is
 # measured against the live corpus (2026-09-01), not imagined: the first five are jobright's
@@ -322,6 +322,16 @@ UNDECODED_RATIO_THRESHOLD = 0.05
 
 _UNDECODED_MARKER = "structural:undecoded"
 
+# generic role text (T570): the description of an employer's internal grade, stored as the ad of
+# every job on that grade. It says nothing of the job's own bars, so a judge finds none. Over all
+# 670,537 open bodies (2026-12-28) 154 OPEN with this sentence, all of one employer but one, and
+# none of them states years or sponsorship; 78 more say it further down, each a full ad that states
+# both. So the place decides, not the phrase.
+_GENERIC_ROLE_OPENING = r"\W*in\s+the\s+assigned\s+job\s+role\s+of\b"
+_GENERIC_ROLE_RE = re.compile(_GENERIC_ROLE_OPENING, re.IGNORECASE)
+
+_GENERIC_ROLE_MARKER = "structural:generic_role_text"
+
 # A second structural class ("chrome-only": `count_section_markers(text) == 0` and the body
 # clears `MIN_BODY_CHARS` — `meets_body_floor` inverted) was measured and NOT shipped. Over the
 # same 61,927-body corpus it holds 2,979 bodies (4.81%) — Palantir, Toyota, TransPerfect and
@@ -363,12 +373,18 @@ def _is_machine_shaped(text: str) -> bool:
 # The closed set of markers a structural (non-phrase) class may add to `foreign_body_markers`.
 # Each one condemns a body ALONE — unlike the phrase catalog, there is no two-marker floor,
 # because a structural class is not a short token a real JD could plausibly say once.
-_STRUCTURAL_MARKERS: tuple[str, ...] = (_MACHINE_SHAPED_MARKER, _UNDECODED_MARKER)
+_STRUCTURAL_MARKERS: tuple[str, ...] = (
+    _MACHINE_SHAPED_MARKER,
+    _UNDECODED_MARKER,
+    _GENERIC_ROLE_MARKER,
+)
 
 
 def _structural_body_markers(text: str) -> tuple[str, ...]:
     if text.count("\ufffd") > UNDECODED_RATIO_THRESHOLD * len(text):
         return (_UNDECODED_MARKER,)
+    if _GENERIC_ROLE_RE.match(text):
+        return (_GENERIC_ROLE_MARKER,)
     return (_MACHINE_SHAPED_MARKER,) if _is_machine_shaped(text) else ()
 
 
@@ -419,6 +435,7 @@ def catalog_fingerprint() -> str:
             *_STRUCTURAL_MARKERS,
             str(MACHINE_SHAPED_DENSITY_THRESHOLD),
             str(UNDECODED_RATIO_THRESHOLD),
+            _GENERIC_ROLE_OPENING,
         )
     )
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]

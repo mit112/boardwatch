@@ -93,8 +93,8 @@ def test_the_catalog_is_closed_and_fingerprinted() -> None:
     edit invalidates the whole corpus's checks, which is a real cost and must not be silent.
     """
     assert MIN_FOREIGN_MARKERS == 2
-    assert FOREIGN_BODY_CATALOG_VERSION == 4
-    assert catalog_fingerprint() == "e390f681c928e88e"
+    assert FOREIGN_BODY_CATALOG_VERSION == 5
+    assert catalog_fingerprint() == "7f059f48b737fd6e"
     assert foreign_body_markers(" ".join(_EXPECTED_MARKERS)) == tuple(_EXPECTED_MARKERS)
 
 
@@ -316,6 +316,28 @@ def test_undecoded_bytes_are_held() -> None:
     with pytest.raises(ForeignBodyText) as caught:
         require_employer_body(body)
     assert caught.value.markers == ("structural:undecoded",)
+
+
+# posting 187908 (stored with the asterisks by one lane, without them by another), live store,
+# trimmed. 86 open jobs from ".NET" to "React" hold this one text (T570).
+GENERIC_ROLE_TEXT = """**In the assigned Job Role of Technology Consultant 2, your Area Of Responsibility will be as below:**
+* Contribute to the requirements elicitation process by documenting assigned parts of business requirements
+* Participate in coding and integrate new features or updates into existing applications
+**Your contribution to the team:**
+* A passion for design and hands-on coding experience
+"""
+
+
+@pytest.mark.parametrize("body", [GENERIC_ROLE_TEXT, GENERIC_ROLE_TEXT.replace("*", "")])
+def test_a_grades_description_is_not_the_ad_of_the_job(body: str) -> None:
+    with pytest.raises(ForeignBodyText) as caught:
+        require_employer_body(body)
+    assert caught.value.markers == ("structural:generic_role_text",)
+
+
+def test_a_full_ad_that_quotes_the_grades_description_is_kept() -> None:
+    """The same employer's full ads carry the paragraph after the job's own requirements."""
+    assert is_employer_body(ASHBY_MODAL_JD + "\n" + GENERIC_ROLE_TEXT)
 
 
 def test_a_job_description_with_a_few_broken_characters_is_kept() -> None:

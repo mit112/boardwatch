@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A generic description of a grade is no longer read as the job's ad (T570).** One employer's jobs reach the job sites with the text of their internal grade,
+  which states no years and no sponsorship, so a judge cleared them. Such a text now holds back the verdict until the real ad is read.
 - **The run report says how many waiting jobs can never be judged (T568).** A copied aggregator page or a text of a few lines is never sent to the judge, but
   counted as waiting. The backlog line now names them apart.
 - **jobright's bot check no longer counts as an open job (T571).** The page answers like any other, so a closed job lost its strike. It now says nothing.
