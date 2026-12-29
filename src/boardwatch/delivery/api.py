@@ -66,12 +66,12 @@ import os
 import subprocess
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
-from functools import partial
+from functools import cache, partial
 from itertools import repeat
 from pathlib import Path
 from typing import Any, get_args
@@ -81,6 +81,7 @@ from sqlalchemy import Connection, Row, and_, func, select
 from boardwatch.core.clock import to_naive_utc, utcnow
 from boardwatch.core.lineage import META_PREFIX
 from boardwatch.core.settings import Settings
+from boardwatch.core.text_overlap import text_digest
 from boardwatch.delivery.answers import (
     IDENTITY_FIELDS,
     RESUME_FILENAME,
@@ -128,7 +129,7 @@ from boardwatch.rank.job_tiers import (
     says_entry,
     tier_reason,
 )
-from boardwatch.rank.leveling import rank_tier
+from boardwatch.rank.leveling import FieldTier, rank_tier
 from boardwatch.rank.role_gate import taxonomy_role_verdict
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
 from boardwatch.rank.slate_order import (
@@ -172,10 +173,10 @@ from boardwatch.store.delivery_queries import (
     QueueRow,
     applied_rows,
     delivered_unapplied,
-    lane_copy_posting_ids,
     lane_decision,
+    past_application_limit,
     queue_detail,
-    requisition_copy_posting_ids,
+    standing_leads,
 )
 from boardwatch.store.form_question_bank_queries import form_question_bank
 from boardwatch.store.freshness_queries import (
@@ -354,6 +355,11 @@ def _iso_utc(dt: datetime | None) -> str | None:
 
 
 def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
+    """`GET /api/queue`: see `queue_and_limits`, which it is without the second answer."""
+    return queue_and_limits(conn, ctx)[0]
+
+
+def queue_and_limits(conn: Connection, ctx: ApiContext) -> tuple[dict[str, Any], frozenset[int]]:
     """`GET /api/queue`: every delivered, unapplied, unskipped, unreported, non-ineligible lead,
     ranked now, split into the APPLY lane (`rows`) and the REVIEW lane (`review`), with the
     owner's apply-by-hand leads in their own list (`manual`, the `_manual` folder).
@@ -371,6 +377,9 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     sort is stable, so leads that score equally — and every lead when there is no profile to score
     against — keep `delivered_unapplied`'s most-recent-delivery-first order rather than an
     arbitrary one.
+
+    With it, the jobs held as past their employer's application limit: the detail pane needs that
+    for one lead, and only the whole list says which they are.
     """
     # A reported lead is one the owner flagged as wrongly-called-eligible, held for investigation
     # rather than applied to. It leaves the queue exactly as a skip does — same exclusion, its own
@@ -385,7 +394,7 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     twins = applied_identical_jds(conn)
     # One read for the whole page too (T401): the jobs applied to per employer, last 30 days.
     recent = recent_applications_by_company(conn, utcnow())
-    every = delivered_unapplied(conn, skipped=excluded)
+    every, lane_copy = standing_leads(conn, skipped=excluded)
     # An ineligible lead is not work: it is drained to `_ineligible` on disk, so the page must
     # not list it either, or the folder tree and the page disagree about the same lead. It is
     # COUNTED though — see `_counts`. Silently dropping rows from a report is the failure this
@@ -409,8 +418,6 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     # Lane and requisition copies share `_lane_copy` on disk (D-655) and leave both page lists.
     # Below `ineligible`, as `_wanted_location` ranks it, and asked of the ONE predicate the folder
     # tree asks, so the two cannot disagree about which leads it names.
-    lane_only = lane_copy_posting_ids(conn)
-    lane_copy = lane_only | requisition_copy_posting_ids(conn, standing=every, lane_copy=lane_only)
     open_rows = [row for row in rest if not _rejected(row)]
     kept = [row for row in open_rows if row.posting_id not in lane_copy]
     drained = len(rest) - len(open_rows)
@@ -531,7 +538,8 @@ def queue_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
         facts, now,
     )
     payload["job_tiers"] = {"problem": employers.lists.problem}
-    return payload
+    # `past_application_limit`'s answer: a skipped or reported job never competes for a place.
+    return payload, frozenset(row.job_id for row in every if row.application_limit_reached)
 
 
 def _rank_key(
@@ -763,7 +771,13 @@ def waiting_payload(conn: Connection, ctx: ApiContext) -> dict[str, Any]:
     }
 
 
-def detail_payload(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[str, Any] | None:
+def detail_payload(
+    conn: Connection,
+    ctx: ApiContext,
+    posting_id: int,
+    *,
+    past_limit: Callable[[], Collection[int]] | None = None,
+) -> dict[str, Any] | None:
     """`GET /api/queue/<id>`: one lead in full, or None when nothing was ever delivered for it.
 
     A posting with **no current version** returns the detail with `jd_body: null` rather than
@@ -771,7 +785,7 @@ def detail_payload(conn: Connection, ctx: ApiContext, posting_id: int) -> dict[s
     `projection/posting.py` raises) and the API picks tolerate and says so, because a detail
     request that raised would take a whole page down over one missing row.
     """
-    detail = queue_detail(conn, posting_id)
+    detail = queue_detail(conn, posting_id, past_limit=past_limit)
     if detail is None:
         return None
     facts = _live_facts(conn, ctx.settings, [detail.row])[detail.row.posting_id]
@@ -1177,6 +1191,32 @@ def _last_finished_run(conn: Connection) -> Row[Any] | None:
 # ------------------------------------------------------------------------ live score and coverage
 
 
+#: The entry tier the readings beside it were made with, and (title, body digest) -> `says_entry`,
+#: `asks_for_a_year`. Both read one ad and the tier, nothing else, and took a quarter of each build
+#: of the job list. One value, so that a request never adds a reading to another tier's.
+_ENTRY_READINGS: tuple[FieldTier, dict[tuple[str, str], tuple[bool, bool]]] | None = None
+
+
+def _entry_reader(tier: FieldTier | None) -> Callable[[str, str], tuple[bool | None, bool]]:
+    """`says_entry` and `asks_for_a_year` of a (title, body) under `tier`, each ad read once."""
+    global _ENTRY_READINGS
+    if tier is None:
+        return lambda title, body: (None, False)
+    held = _ENTRY_READINGS
+    if held is None or held[0] != tier or len(held[1]) >= TERM_CACHE_MAX:
+        held = _ENTRY_READINGS = (tier, {})
+    known = held[1]
+
+    def read(title: str, body: str) -> tuple[bool, bool]:
+        key = (title, text_digest(body))
+        if (reading := known.get(key)) is None:
+            reading = (says_entry(title, body, tier), asks_for_a_year(title, body, tier))
+            known[key] = reading
+        return reading
+
+    return read
+
+
 def _live_facts(
     conn: Connection, settings: Settings, rows: Sequence[QueueRow]
 ) -> dict[int, LiveFacts]:
@@ -1211,6 +1251,7 @@ def _live_facts(
     posting_ids = [row.posting_id for row in rows]
     inputs = _posting_inputs(conn, posting_ids, taxonomy_version)
     versions = current_posting_versions(conn, posting_ids)
+    read_entry = _entry_reader(entry_tier)
 
     facts: dict[int, LiveFacts] = {}
     for row in rows:
@@ -1243,6 +1284,7 @@ def _live_facts(
             )
         )
         body = "" if version is None else version.body_text
+        entry, a_year = read_entry(row.title, body)
         facts[row.posting_id] = LiveFacts(
             score=score,
             why=why,
@@ -1274,10 +1316,8 @@ def _live_facts(
                 ),
             ),
             kinds=kinds_named(row.title, work),
-            says_entry=None if entry_tier is None else says_entry(row.title, body, entry_tier),
-            asks_for_a_year=(
-                entry_tier is not None and asks_for_a_year(row.title, body, entry_tier)
-            ),
+            says_entry=entry,
+            asks_for_a_year=a_year,
             pay=filed or (None if version is None else pay_in_text(version.body_text)),
         )
     return facts
@@ -1529,6 +1569,7 @@ def gaps_payload(
     lane: str = "all",
     now: datetime | None = None,
     until: datetime | None = None,
+    past_limit: Callable[[], Collection[int]] | None = None,
 ) -> dict[str, Any]:
     """The requirement terms the delivered leads of the last `days` ask for, bucketed against the
     MASTER résumé (T383, D-732). `boardwatch gaps` and the web panel (T384) both read this.
@@ -1545,6 +1586,7 @@ def gaps_payload(
 
     `until` ends the window: only deliveries strictly before it count (the panel's previous
     window, T384). `postings` names every example once, with what the panel links it by.
+    `past_limit` answers for `past_application_limit`, for a caller that asks for two windows.
     """
     since = (now or utcnow()) - timedelta(days=days)
     payload: dict[str, Any] = {
@@ -1581,6 +1623,7 @@ def gaps_payload(
         for row in delivered_unapplied(
             conn, skipped=set(), applied_too=True, delivered_since=to_naive_utc(since),
             delivered_before=None if until is None else to_naive_utc(until),
+            past_limit=past_limit,
         )
         if row.verdict != "ineligible"
     ]
@@ -1672,9 +1715,13 @@ def gaps_panel_payload(
     """`GET /api/gaps?days=` (T384): `gaps_payload` over [now - days, now], and under
     `comparison` what rose since [now - 2·days, now - days)."""
     now = now or utcnow()
-    current = gaps_payload(conn, ctx, days=days, now=now)
+    # Read off the whole standing list, so once for both windows, and only if one needs it.
+    past_limit = cache(partial(past_application_limit, conn))
+    current = gaps_payload(conn, ctx, days=days, now=now, past_limit=past_limit)
     edge = now - timedelta(days=days)
-    previous = gaps_payload(conn, ctx, days=days, now=edge, until=edge)
+    previous = gaps_payload(
+        conn, ctx, days=days, now=edge, until=edge, past_limit=past_limit
+    )
     return {**current, "comparison": rising_terms(current, previous)}
 
 
@@ -2672,6 +2719,7 @@ __all__ = [
     "form_questions_payload",
     "funnel_payload",
     "lead_folder",
+    "queue_and_limits",
     "queue_payload",
     "rejected_payload",
     "resolve_owner_name",

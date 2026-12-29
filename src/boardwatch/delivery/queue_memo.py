@@ -15,6 +15,7 @@ from collections.abc import Callable
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
+from typing import NamedTuple
 
 from boardwatch.delivery.api import ApiContext
 from boardwatch.delivery.apply_routes import load_apply_routes
@@ -80,20 +81,34 @@ def queue_stamp(ctx: ApiContext) -> tuple[Stamp, bool]:
     )
 
 
+class QueueAnswer(NamedTuple):
+    """`queue_and_limits` as it is kept: the served list, and the jobs past an employer's limit."""
+
+    body: bytes
+    past_limit: frozenset[int]
+
+
 class QueueMemo:
     """One built answer. The lock is held while building, so a request that arrives during a build
     waits for that one instead of starting a second."""
 
-    def __init__(self, ctx: ApiContext, build: Callable[[], bytes]) -> None:
+    def __init__(self, ctx: ApiContext, build: Callable[[], QueueAnswer]) -> None:
         self._ctx = ctx
         self._build = build
         self._lock = threading.Lock()
-        self._built: tuple[Stamp, bytes] | None = None
+        self._built: tuple[Stamp, QueueAnswer] | None = None
 
     def stamp(self) -> tuple[Stamp, bool]:
         return queue_stamp(self._ctx)
 
     def body(self) -> bytes:
+        return self._answer().body
+
+    def past_limit(self) -> frozenset[int]:
+        """For the detail pane: the very answer the list beside it was served from."""
+        return self._answer().past_limit
+
+    def _answer(self) -> QueueAnswer:
         with self._lock:
             # Taken BEFORE the build reads the store: a commit that lands between the two leaves a
             # newer answer under an older stamp, which the next request rebuilds. The other order

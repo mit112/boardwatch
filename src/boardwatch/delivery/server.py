@@ -87,7 +87,7 @@ from boardwatch.delivery.api import (
     gaps_panel_payload,
     local_today,
     near_miss_payload,
-    queue_payload,
+    queue_and_limits,
     rejected_payload,
     resolve_pdf,
     reveal,
@@ -100,7 +100,7 @@ from boardwatch.delivery.api import (
 )
 from boardwatch.delivery.companions import read_companions
 from boardwatch.delivery.queue import reconcile_queue, refresh_queue
-from boardwatch.delivery.queue_memo import QueueMemo
+from boardwatch.delivery.queue_memo import QueueAnswer, QueueMemo
 from boardwatch.eligibility.catalog import CatalogError
 from boardwatch.eligibility.facts import ProfileRowInvalid
 from boardwatch.eligibility.preflight import current_identity
@@ -424,9 +424,7 @@ class ReviewServer(ThreadingHTTPServer):
             code_fingerprint=code_fingerprint(),
             schema_chain=schema_chain(),
         )
-        self.queue_memo = QueueMemo(
-            ctx, lambda: _json_bytes(_read_store(self.deps, queue_payload))
-        )
+        self.queue_memo = QueueMemo(ctx, lambda: _queue_answer(self.deps))
 
     @property
     def url(self) -> str:
@@ -750,7 +748,12 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     def _detail(self, posting_id: int) -> None:
         payload = self._read(
-            lambda conn, ctx: {"detail": detail_payload(conn, ctx, posting_id)}
+            lambda conn, ctx: {
+                "detail": detail_payload(
+                    conn, ctx, posting_id,
+                    past_limit=cast(ReviewServer, self.server).queue_memo.past_limit,
+                )
+            }
         )["detail"]
         if payload is None:
             self._error(HTTPStatus.NOT_FOUND, "no delivered lead for that posting")
@@ -1588,6 +1591,13 @@ def _read_store(deps: ServerDeps, work: Any) -> dict[str, Any]:
             return result
     finally:
         engine.dispose()
+
+
+def _queue_answer(deps: ServerDeps) -> QueueAnswer:
+    payload, past_limit = _read_store(
+        deps, lambda conn, ctx: {"answer": queue_and_limits(conn, ctx)}
+    )["answer"]
+    return QueueAnswer(_json_bytes(payload), past_limit)
 
 
 def _is_locked(exc: OperationalError) -> bool:

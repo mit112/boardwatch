@@ -5421,15 +5421,14 @@ def test_a_reconcile_reads_the_delivered_leads_once_for_its_three_derived_drains
     with engine.begin() as conn:
         _deliver(conn, apps, "one")
     unwithheld: list[int] = []
-    real = delivery_queries.delivered_unapplied
+    real = delivery_queries._delivered
 
-    def counted(conn: Connection, *, skipped: set[int]) -> list[QueueRow]:
-        if not skipped:
-            unwithheld.append(1)
-        return real(conn, skipped=skipped)
+    def counted(conn: Connection, **asked: Any) -> tuple[list[QueueRow], set[int] | None]:
+        unwithheld.append(1)
+        return real(conn, **asked)
 
-    monkeypatch.setattr(delivery_queries, "delivered_unapplied", counted)
-    monkeypatch.setattr(queue, "delivered_unapplied", counted)
+    # Under `delivered_unapplied` and `standing_leads` both, so no read of the list escapes it.
+    monkeypatch.setattr(delivery_queries, "_delivered", counted)
     with engine.connect() as conn:
         report = reconcile_queue(conn, root=root, owner_name=OWNER)
 
