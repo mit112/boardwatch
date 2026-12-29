@@ -175,6 +175,21 @@ def held_version_ids(conn: Connection, posting_version_ids: Sequence[int]) -> se
     return held
 
 
+def stub_posting_ids(conn: Connection, posting_ids: Sequence[int], *, below: int) -> set[int]:
+    """Which of these postings hold a current body of fewer than `below` characters, trimmed."""
+    stubs: set[int] = set()
+    for chunk in id_chunks(list(posting_ids)):
+        stubs.update(
+            int(posting_id)
+            for posting_id in conn.execute(
+                select(postings.c.id).where(
+                    postings.c.id.in_(chunk), postings.c.body_trimmed_len < below
+                )
+            ).scalars()
+        )
+    return stubs
+
+
 def drain_quarantine(conn: Connection, *, now: datetime) -> int:
     """Release every held body that may re-enter. Returns the number released.
 

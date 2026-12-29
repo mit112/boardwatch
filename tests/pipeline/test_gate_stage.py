@@ -2282,6 +2282,7 @@ def test_the_backlog_judges_below_the_slate_within_budget_and_the_funnel_reports
     assert {k: v for k, v in gate.items() if k.startswith("backlog_")} == {
         "backlog_budget": 2,
         "backlog_candidates": 3,
+        "backlog_unjudgeable": 0,
         "backlog_sent": 2,
         "backlog_judged": 2,
         "backlog_eligible": 2,
@@ -2290,6 +2291,36 @@ def test_the_backlog_judges_below_the_slate_within_budget_and_the_funnel_reports
         "backlog_failed_open_batches": 0,
         "backlog_breaker_skipped": 0,
     }
+
+
+@_needs_an_executable_fake
+@pytest.mark.real_stub_floor
+def test_the_backlog_counts_the_postings_it_can_never_send(
+    env: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T568: a withheld body and a stub wait for ever, so they are counted apart; one that is both
+    counts once. The budget covers all five, and only the two ordinary ones are sent."""
+    from boardwatch.llm.gate_judge import run_gate_backlog
+    from boardwatch.store.quarantine_queries import record_quarantine
+
+    _ready(env)
+    ad = BODY + " You will own the billing service with four other engineers." * 8
+    good = [_seed(env, slug=f"acme-ok-{n}", body=ad) for n in range(2)]
+    copied = _seed(env, slug="acme-copied", body=ad + "\nApply on employer site\nH1B Sponsor Likely")
+    stub = _seed(env, slug="acme-stub", body="Backend Engineer, Austin")
+    both = _seed(env, slug="acme-both", body="Backend Engineer, Boston")
+    handed = _candidates(env, [*good, copied, stub, both])
+    versions = dict(handed)
+    with get_engine(env).begin() as conn:
+        for posting_id in (copied, both):
+            record_quarantine(conn, posting_version_id=versions[posting_id], posting_id=posting_id,
+                              markers=("apply on employer site", "h1b sponsor likely"), now=utcnow())
+    _arm_gate(env, batch_size=1, backlog_budget=5)
+    monkeypatch.setenv("GATE_FAKE_MODE", "ok")
+
+    result = run_gate_backlog(get_engine(env), load_settings(data_dir=env), handed, run_id=None)
+
+    assert (result.candidates, result.unjudgeable, result.sent) == (5, 3, 2)
 
 
 @_needs_an_executable_fake
