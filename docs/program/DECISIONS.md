@@ -877,6 +877,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-845 | DECISIONS.md | A body that opens with an employer's grade description is not the job's ad; no general rule for shared texts (T569, T570) |
 | D-846 | DECISIONS.md | The death probe asks LinkedIn on a background thread while the scan runs, and the sweep still chooses and settles (T572) |
 | D-847 | DECISIONS.md | The last check before a delivery finds first who could hold the lead, and reads the deliveries of those only (T573) |
+| D-848 | DECISIONS.md | A full re-read writes a batch with one statement a table, and SQLite's cache stays as it is (T575) |
 
 ---
 
@@ -39767,3 +39768,17 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **Alternatives.** Keeping the sets over the loop: the check would compare a lead with the store as it was before the loop, which is what it exists to rule out. A second, short version of the rule for one lead: two rules that can drift. Joining on the lead's key inside the delivered statement: SQLite walks `artifacts` first and tests the key last, 60 ms against 7 with the versions named. An index on `artifacts` by posting version: a schema change for about 2 s a night; look again with the viewer, which asks by posting (T576). Finding the requisition number as text in SQL: 31 against 36 ms, and a wrapped URL may hold it encoded.
 
 **Measured** on two clones of the same bytes: 103 leads came to the loop in the same order, the same two were withdrawn there, the same 101 were delivered, and the run reports differ only in the code version; the check 135.3 to 15.3 s, and with T574 the ranking and tailor stages 298.0 to 154.6 s.
+
+---
+
+## D-848 — A full re-read writes a batch with one statement a table, and SQLite's cache stays as it is (T575)
+
+**Context.** After a rules change every open posting is judged again, 669,490 of them, by a pool of workers and one writer. T575 suspected the insert into `eligibility_inputs`: its unique index is over a hash, so each row lands on a random page, and SQLite's default cache is 2 MB.
+
+**What was measured.** The verdicts were recorded once, and the real loop wrote them on a fresh APFS clone for each arm. The random pages are not the main cost: over 50,000 postings that insert took 5.2 of the writer's 34.4 s and the commits 4.3. Two thirds were Python: SQLAlchemy built and sent one statement for each row, about eight a posting, 467 of 690 microseconds.
+
+**Choice.** `record_deterministic_evaluations` writes a batch of 200 postings with one statement a table. The insert still decides: only an evaluation that `RETURNING` names gets requirements, so one that was there already keeps its verdict, its children and its run. One commit a batch, as before. Each identity is verified before the batch is written, so one wrong posting stops the whole batch. The function is in `store/`, because `engine.py` is part of the engine version and any edit there re-reads every posting.
+
+**Measured** with the real pool of 12 workers, 25,000 postings from four places in the corpus: 21.8 to 18.0 s on average, 10% at two places and 25% at the other two, and the same rows with the same ids in all four tables. For a full pass that is about 100 s of ten minutes, computed and not run. The parent uses half the CPU time. With no writer at all one of the slices takes 15.1 s against 15.9, so only the pattern search is left.
+
+**Alternatives.** A cache of 256 MB: 15.1 against 15.3 s, nothing, because the pages are cold and not evicted. `synchronous=NORMAL` with rarer checkpoints: 14.3 s, not worth a weaker commit on the one append-only ledger. `record_evaluation` stays for the judge and the model lane, which write one row at a time.
