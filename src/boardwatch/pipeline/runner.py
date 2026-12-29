@@ -117,7 +117,9 @@ from boardwatch.notify.lane_kept_none import lanes_that_kept_none
 from boardwatch.notify.liveness_blind import check_liveness_blind
 from boardwatch.notify.scan_health import degraded_scan_alert, scan_outage_alert
 from boardwatch.pipeline.death_probe import (
+    LinkedInHeadStart,
     ListingProber,
+    linkedin_pages,
     mass_death_alert,
     strike_from_shortlist,
     sweep_unwatched_deaths,
@@ -2813,6 +2815,9 @@ def _run_pipeline_leased(
     # for precisely this case (`_persist_seed_work`). What a refusing run now costs that it did
     # not before is the background network alone.
     lane_thread: Thread | None = None
+    # D-846: a second thread that fetches only, chained behind the first. Never joined on an early
+    # return either; the `finally` below tells it to stop.
+    head_start: LinkedInHeadStart | None = None
     lane_stage_result: list[tuple[list[_LaneFetch], list[str], float]] = []
     if not skip_scan:
         console.print("[bold]scan[/bold]")
@@ -2820,7 +2825,7 @@ def _run_pipeline_leased(
         lane_console = console
 
         def _start_lane_stage(started_run_id: int) -> None:
-            nonlocal lane_thread
+            nonlocal lane_thread, head_start
             if status is not None:
                 status.set_run(started_run_id)
             if not settings.lanes_enabled:
@@ -2833,6 +2838,24 @@ def _run_pipeline_leased(
                 daemon=True,
             )
             lane_thread.start()
+            if (
+                liveness_prober is not None
+                and settings.death_probe_budget > 0
+                and asks_linkedin_guest(settings)
+            ):
+                head_start = LinkedInHeadStart(
+                    lambda: linkedin_pages(
+                        engine,
+                        run_id=started_run_id,
+                        budget=settings.death_probe_budget,
+                        ttl_hours=settings.death_probe_ttl_hours,
+                        last_hosts=settings.death_probe_last_hosts,
+                        ads_by_key=indeed_prober is not None,
+                    ),
+                    liveness_prober,
+                    console=console,
+                )
+                head_start.start(after=lane_thread)
 
         # Not wrapped, and under the lease `run_pipeline` already holds: a second acquisition of
         # `scan.lock` from this process would contend with that one (T133).
@@ -3096,16 +3119,14 @@ def _run_pipeline_leased(
             priority_ids = _closed_twin_priority(engine, console)
             swept_ads: dict[int, str] = {}
 
-            def reading_ads(posting_id: int, url: str) -> Liveness:
-                result = liveness_prober(posting_id, url)
+            def keep_ad(posting_id: int, result: Liveness) -> None:
                 if result.ad_html is not None:
                     swept_ads[posting_id] = result.ad_html
-                return result
 
             try:
                 summary.death_probe = sweep_unwatched_deaths(
                     engine,
-                    prober=reading_ads,
+                    prober=liveness_prober,
                     listing_prober=listing_prober,
                     run_id=run_id,
                     budget=settings.death_probe_budget,
@@ -3117,6 +3138,8 @@ def _run_pipeline_leased(
                     indeed_prober=indeed_prober,
                     workers=settings.scan_workers,
                     console=console,
+                    head_start=head_start,
+                    on_answer=keep_ad,
                 )
             except Exception as exc:  # noqa: BLE001 - never mask the run's own outcome
                 message = f"death probe: sweep failed ({type(exc).__name__}: {exc})"
@@ -3145,6 +3168,12 @@ def _run_pipeline_leased(
                     f"unknown, {probe.closed_by_listing} closed "
                     f"({probe.companies_refused} refused by budget)"
                 )
+            if head_start is not None:
+                head_start.finish()  # ended by the sweep already, unless the sweep failed first
+                if head_start.error is not None:
+                    message = f"death probe: LinkedIn's head start failed ({head_start.error})"
+                    stage_errors.append(message)
+                    summary.errors.append(message)
             # Before the eligibility pass below, which reads the stored text in this same run.
             live_errors, swept = _reject_by_live_text(engine, settings, swept_ads, console)
             summary.live_text_swept = len(swept)
@@ -4178,6 +4207,8 @@ def _run_pipeline_leased(
             summary.fatal = message
         raise
     finally:
+        if head_start is not None:
+            head_start.stop()
         # After all scan-driven work, before either artifact. No scan means no evidence and
         # no watch changes; with the setting off this makes no migration probes at all.
         if scan_summary is not None and settings.follow_board_moves and scan_summary.dead_boards:

@@ -136,6 +136,7 @@ def test_every_probe_bucket_reaches_the_artifact() -> None:
         "guard_attempted": 0,
         "guard_closed": 0,
         "cost": None,
+        "beside_scan": None,
     }
 
 
@@ -200,6 +201,7 @@ def test_an_unswept_run_reports_UNMEASURED_rather_than_zero() -> None:  # noqa: 
         "guard_attempted": None,
         "guard_closed": None,
         "cost": None,
+        "beside_scan": None,
     }
 
 
