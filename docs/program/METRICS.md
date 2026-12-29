@@ -17200,5 +17200,15 @@ combined pattern in front of it, no title answered differently. With one exclusi
 the hash. The parent spent 80 of 119 s in `record_evaluation`, 45 of them on the insert into `eligibility_inputs`. The workers
 waited for a task 19% of the time, start-up included; 36% of `evaluate` is the pattern search itself.
 
+**After T573 and T574** (2026-12-28, 21:40; two new clones of one state of the store, both sampled; 103 leads came to the loop in the same order, the same two were withdrawn there, the same 101 were delivered, and the run reports differ only in the code version):
+
+| Local stage (replay) | Before, wall s | After, wall s | What moved it |
+|---|---:|---:|---|
+| `tailor` | 157.3 | 36.9 | the check before a delivery, 135.3 to 15.3 s (T573) |
+| `eligibility` | 140.7 | 117.7 | the title exclusions, 25.5 to 4.8 s (T574); the role check stays at 15 s |
+
+The other local stages are not compared: tests ran beside the last two minutes of the first arm. After the change they took
+74 (`funnel`), 27 (`queue_sync`), 14 (`resume_sweep`), 14 (`near_miss`) and 12 s (`soft_detectors`).
+
 **Not measured:** the viewer (T576), and the network stages with the sampler. The pace of a host is not a lever here: it is
 the courtesy rule.
