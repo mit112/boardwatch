@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A job read from job-apps no longer carries another job's ad when two short links differ only in upper and lower case (T578).** job-apps takes such links for
+  one job, so a Rubrik job was judged on ByteDance's text. The ad file says which link its text came from; one that names another link is now left out, and
+  counted, and the folder with the job's own ad is read instead where there is one.
 - **A generic description of a grade is no longer read as the job's ad (T570).** One employer's jobs reach the job sites with the text of their internal grade,
   which states no years and no sponsorship, so a judge cleared them. Such a text now holds back the verdict until the real ad is read.
 - **The run report says how many waiting jobs can never be judged (T568).** A copied aggregator page or a text of a few lines is never sent to the judge, but

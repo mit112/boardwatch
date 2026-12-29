@@ -283,6 +283,32 @@ def strip_header(text: str) -> str | None:
     return text[index + len(_HEADER_MARKER) :].lstrip("\n")
 
 
+# The one host in the tree whose links are codes that case alone tells apart. job-apps folds a
+# link's case to compare it, so `/1vE` (Rubrik) and `/1VE` (ByteDance) are one job to it, and the
+# record of one then lies beside the ad of the other. The ad file's own header still names the link
+# its text was fetched from. Measured 2026-12-29 over 58,997 folders (T578): 533 records carry such
+# a link, 69 of them beside a header with another one, and all 69 headers name another title too.
+# Not every host: on Workday two spellings are one page, and three such records hold the right ad.
+_SHORT_LINK = "https://go.vansh.nyc/"
+_HEADER_LINK = re.compile(r"^URL:[ \t]*(\S+)", re.MULTILINE)
+
+
+def is_another_jobs_ad(record: _Record) -> bool:
+    """Does the header of this record's ad file name another short link than the record?
+
+    The only line of the header this module reads. False when there is no header or no link in it:
+    that is no evidence, and `_body` judges the file as it always has.
+    """
+    if not record.direct_url.startswith(_SHORT_LINK):
+        return False
+    try:
+        text = (record.folder / _JD_NAME).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    found = _HEADER_LINK.search(text.partition(_HEADER_MARKER)[0])
+    return found is not None and found.group(1) != record.direct_url
+
+
 # Every other lane measures 0.0% backslash escapes over the live store; job-apps' files are
 # markdown-escaped and 29.2% of the bodies this lane ingests (473 of 1,620) carry one. The
 # escapes are INVISIBLE to the eligibility catalog rather than merely ugly: `3\+ years of
@@ -783,6 +809,10 @@ class JobAppsLane:
                 # no posting behind it. Counted, because a silent drop is indistinguishable from
                 # a record the lane never saw.
                 tally.record("not_attemptable")
+                continue
+            if is_another_jobs_ad(record):
+                # Before the id is taken: a folder with this job's own ad shares it (T578).
+                tally.record("rejected_quality_gate")
                 continue
             if record.posting_id in seen_posting_ids:
                 # One duplicated `posting_id` exists in the live tree. Same bucket, same reason.
