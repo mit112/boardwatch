@@ -282,6 +282,7 @@ class PageClosedMarkers:
     not_found_query: tuple[str, str] | None = None  # an unknown id is sent to `/?key=value`
     not_found_path: str | None = None  # or a job that is gone is sent to this exact path
     gone_statuses: frozenset[int] = GONE_STATUSES  # statuses that mean gone on this host
+    challenge_markup: bytes | None = None  # its bot check, a 200 that says nothing of the job
 
 
 # T382 part (1), D-751. `jobs.saic.com`, measured 2026-12-09 through the probe's own `Fetcher`: 8 of
@@ -305,7 +306,10 @@ PAGE_CLOSED_MARKERS: dict[str, PageClosedMarkers] = {
         closed_markup=b">This job has expired on Indeed</h3>", open_markup=b'"expired":false'
     ),
     "jobright.ai": PageClosedMarkers(
-        closed_markup=b">This job has closed.<", open_markup=b'"isDeleted":false'
+        closed_markup=b">This job has closed.<",
+        open_markup=b'"isDeleted":false',
+        # 2 of 41 pages on 2026-12-28, one of them a job of June.
+        challenge_markup=b"<title>Security check | Jobright</title>",
     ),
     "recruiting.paylocity.com": PageClosedMarkers(
         closed_markup=b'<div class="badjob">',
@@ -889,6 +893,7 @@ def verdict_for_marked_page(
     """Classify a 200 page fetch on a `PAGE_CLOSED_MARKERS` host (D-751). `dead` when the page
     asked about is marked closed and carries no open markup, or when the site sent the request to
     its own not-found page (that redirect IS the answer, so the redirect rule does not apply to it).
+    `unknown` when the host's bot check answered instead (T571): read as `alive` it clears a strike.
     Every other answer is the plain page's reading: a 200 is `alive`, exactly as before."""
     markers = PAGE_CLOSED_MARKERS[host]
     final, asked = urlsplit(final_url), urlsplit(asked_url)
@@ -902,6 +907,13 @@ def verdict_for_marked_page(
                 verdict="dead",
                 signal="page_marked_closed",
                 detail=f"redirected to the not-found page {final_url}",
+            )
+        if markers.challenge_markup is not None and markers.challenge_markup in body:
+            return Liveness(
+                posting_id=posting_id,
+                verdict="unknown",
+                signal="refetch_error",
+                detail=f"{host} answered with its bot check",
             )
         if markers.closed_markup in body and markers.open_markup not in body:
             return _dead_unless_redirected(

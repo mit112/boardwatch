@@ -784,6 +784,19 @@ def test_a_marked_host_is_read_for_its_own_closed_marking(
 
 
 @respx.mock
+def test_jobrights_bot_check_says_nothing_about_the_job(tmp_path: Path) -> None:
+    """A 200 whose title is the site's bot check, as served on 2026-12-28. `alive` would clear the
+    strike of a job that is closed."""
+    url = "https://jobright.ai/jobs/info/1"
+    page = b"<!doctype html><head><title>Security check | Jobright</title></head>"
+    respx.get(url).mock(return_value=httpx.Response(200, content=page))
+
+    result = build_prober(_settings(tmp_path))(42, url)
+
+    assert (result.verdict, result.signal) == ("unknown", "refetch_error")
+
+
+@respx.mock
 def test_a_closed_marking_on_another_jobs_page_is_unknown(tmp_path: Path) -> None:
     """Indeed, Taleo and Paycor name the job in the query, so the path alone does not say which
     job the page that answered is about."""
