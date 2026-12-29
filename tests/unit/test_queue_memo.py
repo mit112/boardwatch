@@ -242,6 +242,24 @@ def test_an_answer_built_just_after_a_write_is_not_kept(
     assert memo.body() == b"not needed"
 
 
+def test_a_pane_opened_right_after_a_click_builds_no_list_of_its_own(
+    ctx: ApiContext, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    """Within the settling time the list is built for each request (above). The pane takes the
+    answer the list was just served from, and stops trusting it once the store is still."""
+    limits = iter([frozenset({1}), frozenset({2}), frozenset({3}), frozenset({4})])
+    memo = QueueMemo(ctx, lambda: QueueAnswer(b"list", next(limits)))
+    (ctx.settings.config_dir / "written.txt").write_text("just now", encoding="utf-8")
+    monkeypatch.setattr(queue_memo, "SETTLE_S", 600.0)
+    memo.body()
+    assert memo.past_limit() == {1}
+    memo.body()  # the list itself is built again
+    assert memo.past_limit() == {2}
+    monkeypatch.setattr(queue_memo, "SETTLE_S", -60.0)  # nothing was written, and time has passed
+    assert memo.past_limit() == {3}
+    assert memo.past_limit() == {3}
+
+
 def test_packaged_data_that_moves_rebuilds(
     live: Live, builds: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch  # noqa: F811
 ) -> None:
