@@ -292,15 +292,15 @@ def record_deterministic_evaluations(
             for item in items
         ],
     )
-    by_fingerprint = {item.input_fingerprint: item for item in items}
-    by_input = {
-        int(row.id): by_fingerprint[row.input_fingerprint]
+    input_ids = {
+        row.input_fingerprint: int(row.id)
         for row in conn.execute(
-            select(eligibility_inputs.c.id, eligibility_inputs.c.input_fingerprint)
-            .where(eligibility_inputs.c.input_fingerprint.in_(by_fingerprint))
-            .order_by(eligibility_inputs.c.id)
+            select(eligibility_inputs.c.id, eligibility_inputs.c.input_fingerprint).where(
+                eligibility_inputs.c.input_fingerprint.in_([i.input_fingerprint for i in items])
+            )
         )
     }
+    by_input = {input_ids[item.input_fingerprint]: item for item in items}
     inserted = conn.execute(
         _INSERT_EVALUATIONS,
         [

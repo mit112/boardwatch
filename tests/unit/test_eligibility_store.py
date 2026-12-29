@@ -262,16 +262,28 @@ def test_a_batch_leaves_an_evaluation_that_is_already_there_alone(
     assert len(_all(engine, eligibility_support)) == 2
 
 
-def test_a_batch_under_a_new_engine_version_reuses_the_input(
+def test_a_batch_under_a_new_engine_version_reuses_the_inputs_and_keeps_its_own_order(
     engine: Engine, version_id: int
 ) -> None:
-    item = DeterministicEvaluation(version_id, "fp-A", "uncertain", [_requirement("a", "q")])
-    _batch(engine, [item])
-    _batch(engine, [item], engine_version="2")
-    assert len(_all(engine, eligibility_inputs)) == 1
+    """The delivered postings stand first in a pass, whatever order their inputs were stored in."""
+    items = [
+        DeterministicEvaluation(v, f"fp-{v}", "uncertain", [_requirement("a", "q")])
+        for v in _more_versions(engine, version_id, 2)
+    ]
+    _batch(engine, items)
+    _batch(engine, [items[2], items[0], items[1]], engine_version="2")
+    assert len(_all(engine, eligibility_inputs)) == 3
     with engine.connect() as conn:
-        assert [r.engine_version for r in get_evaluations(conn, version_id)] == ["1", "2"]
-    assert len(_all(engine, eligibility_requirements)) == 2
+        judged = conn.execute(
+            select(eligibility_evaluations.c.engine_version, eligibility_inputs.c.posting_version_id)
+            .join(eligibility_inputs, eligibility_inputs.c.id == eligibility_evaluations.c.input_id)
+            .order_by(eligibility_evaluations.c.id)
+        ).all()
+    first, second, third = (item.posting_version_id for item in items)
+    assert [tuple(r) for r in judged] == [
+        ("1", first), ("1", second), ("1", third), ("2", third), ("2", first), ("2", second),
+    ]
+    assert len(_all(engine, eligibility_requirements)) == 6
 
 
 def test_a_batch_keeps_each_quote_with_its_own_requirement_past_one_page(

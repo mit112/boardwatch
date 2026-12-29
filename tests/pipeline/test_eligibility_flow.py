@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from rich.console import Console
-from sqlalchemy import event, insert, select, update
+from sqlalchemy import Connection, event, insert, select, update
 from typer.testing import CliRunner
 
 from boardwatch.cli.app import app
@@ -710,6 +710,24 @@ def _install(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     assert _run(data_dir, ["init"], INIT_INPUT).exit_code == 0
     _set_facts_and_policy(data_dir)
     return data_dir
+
+
+def test_each_commit_adds_one_whole_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pass that is stopped leaves whole batches behind, and the next one goes on from there."""
+    monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setattr(preflight, "BATCH_SIZE", 2)
+    _seed_many(tmp_path / "data", 5)
+    ctx = build_context(tmp_path / "data")
+    at_commit = [0]
+
+    @event.listens_for(ctx.engine, "commit")
+    def _count(conn: Connection) -> None:
+        stored = conn.exec_driver_sql("SELECT count(*) FROM eligibility_evaluations").scalar_one()
+        if stored != at_commit[-1]:
+            at_commit.append(stored)
+
+    run_eligibility(ctx.engine, ctx.settings, Console(quiet=True), workers=1)
+    assert at_commit == [0, 2, 4, 5]
 
 
 def test_a_batch_with_one_wrong_fingerprint_writes_nothing(
