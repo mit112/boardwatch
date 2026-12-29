@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from boardwatch.core.normalize import normalize_body
 
 _SHINGLE_WORDS = 5
@@ -27,3 +29,8 @@ def shingle_overlap(left: Shingles, right: Shingles) -> float:
 
 def body_overlap(a: str, b: str) -> float:
     return shingle_overlap(shingles(a), shingles(b))
+
+
+def text_digest(text: str) -> str:
+    """Stands for a text in the key of a remembered answer, so that no body is kept in memory."""
+    return hashlib.blake2b(text.encode("utf-8", "surrogatepass"), digest_size=16).hexdigest()

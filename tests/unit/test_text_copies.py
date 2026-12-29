@@ -4,17 +4,20 @@ own text whatever employer name each carries. Every name is made up.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import insert
 from sqlalchemy.engine import Engine
 
 from boardwatch.core.near_duplicate import PostingEvidence
+from boardwatch.store import lane_twins
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.lane_twins import proven_different, text_copies, title_words
-from boardwatch.store.posting_blobs import insert_posting
+from boardwatch.store.posting_blobs import insert_posting, update_posting
 from boardwatch.store.tables import companies, jobs
 
 NOW = datetime(2026, 11, 10, 12, 0, 0)
@@ -490,3 +493,87 @@ def test_the_words_counted_are_the_words_of_the_runs() -> None:
     ours = " ".join(f"w{i}-w{i + 1}" for i in range(0, 404, 2))
     assert (len(ours.split()), len(_runs(ours.replace("-", " ")))) == (202, 400)
     assert _proven(_ev(ours), _ev(_words(404, "x")))
+
+
+# T576: what a comparison said is remembered, by all it reads of the two ads.
+
+
+@pytest.fixture()
+def compared(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """Nothing remembered yet, and one entry per call of the two costly reads."""
+    calls: list[str] = []
+
+    def counting(name: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*args: Any) -> Any:
+            calls.append(name)
+            return real(*args)
+
+        return call
+
+    for name in ("proven_different", "_word_runs"):
+        monkeypatch.setattr(lane_twins, name, counting(name, getattr(lane_twins, name)))
+    lane_twins._COMPARED.clear()
+    yield calls
+    lane_twins._COMPARED.clear()
+
+
+def test_the_same_rows_are_compared_once(engine: Engine, compared: list[str]) -> None:
+    """One pair is a copy and one is not: a "no" is remembered too."""
+    lane = _add(engine, "Acme")
+    copy = _add(engine, "Bolt")
+    unlike = _add(engine, "Cobalt", body=_words(93))
+    assert _copies(engine, lane, copy, unlike) == (copy,)
+    assert set(compared) == {"proven_different", "_word_runs"}
+    compared.clear()
+    assert _copies(engine, lane, copy, unlike) == (copy,)
+    assert compared == []
+
+
+@pytest.mark.parametrize("changed", ["lane", "holder"])
+def test_an_ad_whose_text_changed_is_compared_again(
+    engine: Engine, compared: list[str], changed: str
+) -> None:
+    """A kept answer would hide a live job. Same length and same first half as before."""
+    ids = {"lane": _add(engine, "Acme"), "holder": _add(engine, "Bolt")}
+    assert _copies(engine, ids["lane"], ids["holder"]) == (ids["holder"],)
+    with engine.begin() as conn:
+        update_posting(conn, ids[changed], {"body_text": f"{_words(50)} {_words(54, 'z')}"})
+    assert _copies(engine, ids["lane"], ids["holder"]) == ()
+
+
+@pytest.mark.parametrize(
+    ("number", "url", "change"),
+    [
+        ("10505107", "careers", {"provider_posting_id": "10575843"}),
+        (
+            "7a8f3e6c-d576-41af-a81e-123456789012",
+            "10505107",
+            {"url": "https://jobs.example.com/10575843"},
+        ),
+    ],
+    ids=["board-id", "url"],
+)
+def test_a_new_number_on_the_employers_board_is_compared_again(
+    engine: Engine, compared: list[str], number: str, url: str, change: dict[str, str]
+) -> None:
+    """No text changes: only a column `proven_different` reads the board's own number from."""
+    lane, holder = _pair(engine, "Job ID: A10505107", "", provider="amazon", number=number)
+    with engine.begin() as conn:
+        update_posting(conn, holder, {"url": f"https://jobs.example.com/{url}"})
+    assert _copies(engine, lane, holder) == (holder,)
+    with engine.begin() as conn:
+        update_posting(conn, holder, change)
+    assert _copies(engine, lane, holder) == ()
+
+
+def test_a_full_memory_starts_again_and_answers_the_same(
+    engine: Engine, compared: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lane_twins, "COMPARED_MAX", 1)
+    lane = _add(engine, "Acme")
+    near = _add(engine, "Bolt", body=_words(99))
+    exact = _add(engine, "Cobalt")
+    unlike = _add(engine, "Dune", body=_words(93))
+    for _ in range(2):
+        assert _copies(engine, lane, near, exact, unlike) == (exact, near)
+        assert len(lane_twins._COMPARED) == 1
