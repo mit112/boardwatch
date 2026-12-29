@@ -287,9 +287,9 @@ def test_a_refused_page_is_left_for_the_sweep(engine: Engine, linkedin: int) -> 
 @pytest.mark.parametrize(
     ("refusals", "asked", "said"),
     [
-        ({0, 1, 2, 3, 4}, 2, "LinkedIn refused 2 pages in a row after 0 answered"),
+        ({0, 1, 2, 3, 4}, 2, "no answer to 2 pages in a row, after 0 answered"),
         ({0, 2, 4}, 5, None),
-        ({1, 2}, 3, "LinkedIn refused 2 pages in a row after 1 answered"),
+        ({1, 2}, 3, "no answer to 2 pages in a row, after 1 answered"),
         (set(), 5, None),
     ],
 )

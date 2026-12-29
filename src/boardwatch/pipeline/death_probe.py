@@ -1130,7 +1130,7 @@ class LinkedInHeadStart:
             progress.finish()
             if refused >= _HEAD_START_REFUSALS:
                 self.error = (
-                    f"LinkedIn refused {refused} pages in a row after {len(self._answers)} answered"
+                    f"no answer to {refused} pages in a row, after {len(self._answers)} answered"
                 )
         except Exception as exc:  # noqa: BLE001 - without a head start the sweep asks every page
             self.error = f"{type(exc).__name__}: {exc}"
