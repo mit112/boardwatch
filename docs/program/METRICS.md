@@ -17215,10 +17215,13 @@ fed with recorded verdicts, 20,000 postings:
 
 | Writer alone | Wall s |
 |---|---:|
-| today | 15.3 |
+| today | 15.3, 15.8 |
 | `cache_size` 256 MB | 15.1 |
 | `synchronous=NORMAL`, checkpoint every 20,000 pages | 14.3 |
-| one statement a table for a batch of 200 | 6.5 |
+| one statement a table for a batch of 200 | 6.5 to 8.2, five arms |
+
+The spread of the last line is the cold reads under the insert into `eligibility_inputs`, 2.5 to 3.9 s; the rest took 4.1 to 4.3 s
+each time.
 
 Then the whole stage with 12 workers, 25,000 postings from each start in the pending order. All rows of the four tables were the
 same in every pair, ids included:
