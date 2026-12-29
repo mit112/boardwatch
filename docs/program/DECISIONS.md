@@ -874,6 +874,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-842 | DECISIONS.md | A LinkedIn job whose public page has an empty place for the Apply button takes no applications, and that counts as closed (T566) |
 | D-843 | DECISIONS.md | Two long ads that share less than half of the shorter one's text are two openings (T567) |
 | D-844 | DECISIONS.md | The waiting jobs nobody can judge are counted, not fetched; jobright's bot check is no answer (T568, T571) |
+| D-845 | DECISIONS.md | A body that opens with an employer's grade description is not the job's ad; no general rule for shared texts (T569, T570) |
 
 ---
 
@@ -39722,3 +39723,13 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **The bot check.** Two of the pages were jobright's "Security check", answered with 200. `verdict_for_marked_page` read them as `alive`, which clears the strike of a closed job. The page's own title now reads as `unknown`. It is named for this host only: a page with neither marking stays `alive`, as D-751 chose, because an open page of another host may carry none.
 
 **Alternatives.** Dropping the 566 from the waiting jobs: a later copy or the employer's own text can still replace the page, and then the job is judged. Reading any page without the open marking as `unknown`: not measured on the other seven hosts.
+
+## D-845 — A body that opens with an employer's grade description is not the job's ad; no general rule for shared texts (T569, T570)
+
+**Context.** Infosys jobs reach Indeed with the description of a grade ("In the assigned Job Role of Technology Consultant 2 ...") as their ad. 86 open jobs from ".NET" to "React" hold one such text. It states no bar, so the judge cleared 96 of them, while every live ad read refuses sponsorship.
+
+**Choice.** A structural marker beside the two of T26 and T458: a body that OPENS with that sentence is not the employer's ad for this job, and its verdict is withheld through the quarantine and its drain. Over 670,537 open bodies 154 open with it, and none of them states years or sponsorship. 78 more say it further down; each is a full ad and states both. The sentence alone would have withheld those 78.
+
+**No general rule.** Within one employer 10,944 texts stand under more than one title, on 115,655 jobs. Of 90 such groups read, about one in fifty is harmful, and no signal separates them: the best was right for 5 of 12. One text under many titles is mostly one job in many places or levels.
+
+**Alternatives.** Refusing any text shared by several titles: it would withhold tens of thousands of good ads. Dropping the employer: a user's own choice, not the product's. Counting the phrase as an ordinary marker, which needs a second one: these texts carry no other.
