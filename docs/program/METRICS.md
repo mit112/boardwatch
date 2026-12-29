@@ -291,6 +291,7 @@ section has no row or a row has no section, and `make check` depends on it (D-10
 | METRICS.md | Session — 2026-11-24 · scan preparation: known ids loaded per board at dispatch, 5x fleet under today's 1x peak RSS (T350 item 1) |
 | METRICS.md | Session — 2026-12-12 · eligibility, dedup and dead-lead measurements from a sampled-labeling sprint |
 | METRICS.md | Session — 2026-12-21 · professional licence inventory replay (#902, slice 1) |
+| METRICS.md | Session — 2026-12-28 · flame graph of the nightly and of a full re-read (T572 to T576) |
 
 ---
 
@@ -17165,3 +17166,39 @@ Frozen input SHA-256 values for reproduction with the private study files follow
 
 - `jds.jsonl` — `4a0561ecb4212a7ecf0f9b3022365f4842c17c7eb5da89578c2ea061c6e25c73`
 - `tenants.json` — `6893452a435861b3643d78fbda5d8aad9d6c50426fd410e063d218cadae86e89`
+
+## Session — 2026-12-28 · flame graph of the nightly and of a full re-read (T572 to T576)
+
+**Method.** An in-process sampler (standard library, 10 ms) records for each thread the wall time and the CPU time it used,
+so the rest is waiting. On a program with known phases it read 2.00, 1.12, 2.00 and 1.02 s against 2.00, 1.11, 2.01 and
+1.02. The nightly's local stages ran as `run --project --top 40 --no-scan` through `tools/replay.py` on two APFS clones of
+the same bytes: 503.5 s plain, 501.1 s sampled, the same 101 leads in the same order, no differing funnel path. A replay runs
+no network stage, so scan and death probe are read from the funnels of runs 3146 and 3161.
+
+| Network stage | Run 3146 | Run 3161 | What sets it |
+|---|---:|---:|---|
+| `scan` | 2,158 s | 2,381 s | one host's queue: Ashby 2,109 and 2,161 s, Greenhouse 2,023 and 2,130 s, nearly all of it the pace of one request a second |
+| `death_probe` | 2,446 s | 2,011 s | LinkedIn alone, after the scan: 726 pages in 2,319 s, 591 pages in 1,907 s (T572) |
+
+| Local stage (replay) | Wall s | CPU s | Largest part |
+|---|---:|---:|---|
+| `tailor` | 181 | 142 | the recheck before a delivery, 157 s; the résumé tools about 20 s (T573) |
+| `eligibility` | 156 | 89 | ranking 147 s, of it 22.8 s in the title exclusions (T574) |
+| `funnel` | 80 | 34 | `sweep_duplicates` 30 s, `apply_lane_cohort` 15 s |
+| `queue_sync` | 32 | 20 | `_sync_locked` 19 s, `_reconcile_locked` 13 s |
+| `resume_sweep` | 21 | 14 | `standing_queue_rows` 17 s |
+| `near_miss` | 19 | 15 | one read of titles, 13 s |
+| `soft_detectors` | 11 | 9 | `apply_lane_cohort` 9 s |
+
+One statement, the delivered read of `_delivered_select`, is 105 of the 501 s, 81 of them inside the recheck. 177 of the 501 s
+are waiting, most of it reads of the store.
+
+**Title exclusions (T574).** 226 exclusions over 60,000 stored titles: 36.0 microseconds a title in the loop, 6.2 with one
+combined pattern in front of it, no title answered differently. With one exclusion left out 4,857 differ.
+
+**Full re-read (T575),** 12 workers, the first two minutes, 102,600 of 669,395 postings, after a rules change that only moves
+the hash. The parent spent 80 of 119 s in `record_evaluation`, 45 of them on the insert into `eligibility_inputs`. The workers
+waited for a task 19% of the time, start-up included; 36% of `evaluate` is the pattern search itself.
+
+**Not measured:** the viewer (T576), and the network stages with the sampler. The pace of a host is not a lever here: it is
+the courtesy rule.
