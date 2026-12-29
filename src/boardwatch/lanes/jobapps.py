@@ -296,8 +296,8 @@ _HEADER_LINK = re.compile(r"^URL:[ \t]*(\S+)", re.MULTILINE)
 def is_another_jobs_ad(record: _Record) -> bool:
     """Does the header of this record's ad file name another short link than the record?
 
-    The only line of the header this module reads. False when there is no header or no link in it:
-    that is no evidence, and `_body` judges the file as it always has.
+    The only line of the header this module reads. False when the file states no link: that is no
+    evidence, and `_body` judges the file as it always has.
     """
     if not record.direct_url.startswith(_SHORT_LINK):
         return False
