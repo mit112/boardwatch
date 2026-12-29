@@ -918,6 +918,17 @@ class DeathProbeCost:
 
 
 @dataclass(frozen=True)
+class BesideScan:
+    """D-846: LinkedIn pages asked while the scan ran. `taken` of the `asked` were settled by the
+    sweep; the rest went unused. `seconds` is what the taken ones cost, which `cost` counts too and
+    the `death_probe` stage did not wait for."""
+
+    asked: int
+    taken: int
+    seconds: float
+
+
+@dataclass(frozen=True)
 class DeathProbeReport:
     """D-325: what the measured-death sweep did to the postings the scanner cannot reach.
 
@@ -999,6 +1010,8 @@ class DeathProbeReport:
     guard_closed: int = 0
     # T344. None when the sweep that built this report did not time its probes.
     cost: tuple[DeathProbeCost, ...] | None = None
+    # None when the run gave LinkedIn no head start (no scan, or the LinkedIn lane is off).
+    beside_scan: BesideScan | None = None
 
     @property
     def closed(self) -> int:
@@ -1038,6 +1051,7 @@ def death_probe_to_dict(report: DeathProbeReport | None) -> dict[str, object]:
             "guard_attempted": None,
             "guard_closed": None,
             "cost": None,
+            "beside_scan": None,
         }
     return {
         "instrumented": True,
@@ -1067,6 +1081,11 @@ def death_probe_to_dict(report: DeathProbeReport | None) -> dict[str, object]:
         "guard_attempted": report.guard_attempted,
         "guard_closed": report.guard_closed,
         "cost": None if report.cost is None else _death_probe_cost_to_dict(report.cost),
+        "beside_scan": None if report.beside_scan is None else {
+            "asked": report.beside_scan.asked,
+            "taken": report.beside_scan.taken,
+            "seconds": round(report.beside_scan.seconds, 3),
+        },
     }
 
 
@@ -3387,6 +3406,11 @@ def _death_probe_cost_markdown(probe: DeathProbeReport | None) -> list[str]:
         out.append(
             f"- `{kind}`: {asked} asked in {seconds:.1f} s ({seconds / asked:.2f} s each) · "
             f"{sum(r.gone for r in rows)} gone · {sum(r.closed for r in rows)} closed"
+        )
+    if (early := probe.beside_scan) is not None:
+        out.append(
+            f"- beside the scan: {early.asked} LinkedIn page(s) asked, {early.taken} settled here "
+            f"({early.seconds:.1f} s of `linkedin_guest` this stage did not wait for)"
         )
     shown = _costliest(probe.cost)[:10]
     out += [

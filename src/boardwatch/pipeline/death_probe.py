@@ -159,6 +159,8 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import chain
+from threading import Event, Thread
 from time import monotonic
 from typing import Any, Literal
 from urllib.parse import quote
@@ -187,6 +189,7 @@ from boardwatch.core.politeness import Fetcher, FetchFailure, host_key
 from boardwatch.core.settings import Settings
 from boardwatch.lanes.indeed import AD_PAGE_HOSTS, STATUS_KEYS_PER_REQUEST
 from boardwatch.lanes.linkedin import LANE_PROVIDER as LINKEDIN_PROVIDER
+from boardwatch.lanes.linkedin import guest_posting_url
 from boardwatch.pipeline.liveness import (
     IndeedStatusProber,
     LivenessProber,
@@ -196,7 +199,7 @@ from boardwatch.pipeline.liveness import (
 )
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.providers.greenhouse import HOSTED_JOB_URL as GREENHOUSE_JOB_URL
-from boardwatch.reports.run_funnel import DeathProbeCost, DeathProbeReport
+from boardwatch.reports.run_funnel import BesideScan, DeathProbeCost, DeathProbeReport
 from boardwatch.scan.apply import CLOSE_AFTER_MISSES
 from boardwatch.store.application_destinations import verified_application_url
 from boardwatch.store.db import write_connection
@@ -666,89 +669,40 @@ def mass_death_alert(costs: Iterable[DeathProbeCost]) -> str | None:
     )
 
 
-def sweep_unwatched_deaths(
+@dataclass(frozen=True)
+class _Choice:
+    """What one sweep asks about, read before anything is asked or written."""
+
+    now: datetime
+    cutoff: datetime
+    due: int
+    unprobeable: int
+    candidates: Sequence[Row[Any]]
+    guarded_ids: list[int]
+    guard_rows: int
+    guard_rows_unjudgeable: int
+    indeed_due: int
+    indeed_rows: Sequence[Row[Any]]
+    due_companies: Sequence[Row[Any]]
+
+
+def _choose(
     engine: Engine,
     *,
-    prober: LivenessProber,
-    listing_prober: ListingProber | None,
     run_id: int,
     budget: int,
-    company_budget: int,
     ttl_hours: int,
-    linkedin_can_close: bool = False,
-    priority_ids: frozenset[int] = frozenset(),
-    last_hosts: Collection[str] = (),
-    indeed_prober: IndeedStatusProber | None = None,
-    workers: int = 1,
-    console: Console | None = None,
-) -> DeathProbeReport:
-    """Probe the unreachable-by-the-scanner class two ways and close the proven-dead postings.
+    linkedin_can_close: bool,
+    priority_ids: frozenset[int],
+    last_hosts: Collection[str],
+    ads_by_key: bool,
+    guards_known: bool = True,
+) -> _Choice:
+    """The reading half of `sweep_unwatched_deaths`, whose docstring says why each row is chosen.
 
-    Writes, unlike `pipeline/liveness.py::check_leads` — that one probes the SHORTLIST and its
-    "reads URLs; writes nothing, ever" contract is what stops a flaky CDN retiring a live lead.
-    This is a different question over a different population, and that difference is the whole
-    of D-325.
-
-    The class is partitioned by `companies.provider`: rows under `LISTING_ENDPOINTS` are asked
-    about through their company's list endpoint, everything else through its own URL. `budget`
-    counts postings and bounds the URL half; `company_budget` counts COMPANIES and bounds the
-    listing half, because one GET there answers every open row a company holds.
-
-    `listing_prober=None` leaves the listing half unasked and reports its whole due set as
-    `companies_refused`, the same direction `budget=0` takes on the URL path: a half that did
-    not run must read as refused work, never as a clean corpus.
-
-    Both budgets go to the rows carrying a STANDING LEAD first (T90). The priority reorders the
-    due set and never widens it, so it cannot become "always the same leads": a probed row leaves
-    the due set for `ttl_hours`, and the next run's budget flows to the rest of the class.
-    That holds only while the held rows are fewer than the budget, so a fifth of the URL budget
-    is reserved for never-asked rows no lead holds (T284, D-696).
-
-    T334 (D-705) adds a second URL population: the open postings of WATCHED boards the guard has
-    refused for `GUARD_DRAIN_NIGHTS` consecutive pipeline nights (`guarded_for_the_drain`),
-    except a row of a provider in `URL_PROBE_BLIND_PROVIDERS` whose asked page is not a job page
-    its job API answers for, which is counted and left open.
-    They share the URL budget and the same two-strike rule; `due`, `attempted`, `gone`,
-    `closed_by_url` and the rest keep covering the whole URL path, and the `guard_*` fields are
-    the part of them that came from this population. Up to `budget // 10` is reserved for them
-    (those no standing lead holds, least-recently-probed first), so the leads and the never-asked
-    reserve cannot starve the drain and it cannot starve either of them: with none handed over
-    the split is T284's plus T416's struck slice, and with some the leads' share is
-    `budget - budget // 5 - budget // 4 - budget // 10` (each reserve capped, unused capacity
-    flowing back to the main order).
-
-    `priority_ids` (D-691) is a second, prior reordering inside the same budget: a layer wrapper
-    whose only employer twin is closed is asked about before the rest of the due set. It is a
-    suspicion, not a close — the probe's own answer decides — and the due set is untouched, so a
-    priority row that comes back alive leaves for `ttl_hours` like any other.
-
-    T416: up to `budget // STRUCK_RESERVE_DIVISOR` (a quarter) of the URL budget is reserved
-    for due rows HOLDING A STRIKE (`death_strikes > 0`), least-recently-probed first, built
-    exactly like the never-asked reserve below and disjoint from it and from the
-    handed-over rows' reserve. A bounded slice, not a sort key: an `unknown` answer keeps
-    the strike AND re-stamps the row, so a struck row answering unknown is due again every
-    24 h and as a key would sit ahead of every unstruck row in the main order forever — the
-    pool (LinkedIn 1,431 struck rows, ~38% unknown; IBM 23 of 23) can exceed the main budget
-    and take it permanently, starving previously-probed unstruck rows. The slice caps that
-    at a quarter of the budget and rotates the pool by last probe. It reorders the due set
-    only — `_past_ttl` still gates every row, so a row struck an hour ago is not due and is
-    not asked again.
-
-    `linkedin_can_close` says whether `prober` asks a LinkedIn job-view URL through the guest
-    endpoint (D-653). Without it those rows go last (`PROBED_LAST_PROVIDERS`).
-
-    `indeed_prober` (D-800) answers for the rows whose page is an Indeed ad, up to
-    `INDEED_STATUS_REQUESTS` requests of 100, in the same lead-first order and outside `budget`.
-    Those rows leave the URL path; `due`, `attempted`, `gone` and the rest count them, and the
-    `indeed` cost row says which part they are. Without it they are pages like any other.
-
-    `workers` hosts are asked side by side (`ask_side_by_side`); each host is still paced alone.
-
-    `last_hosts` (T344, D-718) are hosts whose answer has never closed anything (an aggregator
-    that answers every closed job 200, a page that blocks the probe). Their rows are asked after
-    every other due row, the standing-lead and priority orders included, and take no slot of
-    any reserve (the never-asked one, the struck one, or the handed-over rows'). The due set
-    is unchanged: they are still asked when budget is left.
+    `guards_known=False` is a choice made while the scan still runs (D-846). A guarded board this
+    run has not scanned yet is not known to be one, so the handed-over rows' share of the budget
+    is taken as used in full: the main order then ends no later than the sweep's own will.
     """
     now = utcnow()
     cutoff = now - timedelta(hours=ttl_hours)
@@ -801,7 +755,7 @@ def sweep_unwatched_deaths(
         _past_ttl(cutoff),
         ~cannot_ask,
     )
-    url_due = past_due if indeed_prober is None else and_(past_due, ~on_indeed_page)
+    url_due = past_due if not ads_by_key else and_(past_due, ~on_indeed_page)
     # A candidate row of a WATCHED company is, by construction of `url_companies`, a handed-over
     # one. Selected with each row so the loop can attribute without a second query.
     guard_row = companies.c.watched.is_(True)
@@ -905,7 +859,7 @@ def sweep_unwatched_deaths(
         # when a lead holds it, and never out of a reserve: with every other host asked side by
         # side, LinkedIn's queue alone sets how long the sweep takes.
         reserve_where.append(~linkedin_job_view)
-        if indeed_prober is not None:
+        if ads_by_key:
             reserve_where.append(~on_indeed_page)
         if last_hosts:
             reserve_where.append(~on_last_host)
@@ -946,7 +900,7 @@ def sweep_unwatched_deaths(
             postings.c.id.notin_([row.id for row in reserved]),
         ]
         struck_where.append(~linkedin_job_view)
-        if indeed_prober is not None:
+        if ads_by_key:
             struck_where.append(~on_indeed_page)
         if last_hosts:
             struck_where.append(~on_last_host)
@@ -979,6 +933,9 @@ def sweep_unwatched_deaths(
             .order_by(postings.c.last_death_probe_at.asc(), postings.c.id.asc())
             .limit(budget // GUARD_DRAIN_RESERVE_DIVISOR)
         ).all()
+        guard_share = (
+            len(guard_reserved) if guards_known else budget // GUARD_DRAIN_RESERVE_DIVISOR
+        )
         ordered = conn.execute(
             select(*row_columns)
             .select_from(board)
@@ -992,7 +949,7 @@ def sweep_unwatched_deaths(
                 )
             )
             .order_by(*url_order)
-            .limit(budget - len(reserved) - len(struck_reserved) - len(guard_reserved))
+            .limit(budget - len(reserved) - len(struck_reserved) - guard_share)
         ).all()
         candidates = [*ordered, *reserved, *struck_reserved, *guard_reserved]
         # What the drain did NOT hand to the URL probe, and what it did: one pass over the open
@@ -1014,7 +971,7 @@ def sweep_unwatched_deaths(
         # The Indeed half. The same order as the URL half's; a hundred ads cost one request.
         indeed_due = 0
         indeed_rows: Sequence[Row[Any]] = []
-        if indeed_prober is not None:
+        if ads_by_key:
             asked_by_key = and_(past_due, on_indeed_page)
             indeed_due = int(
                 conn.execute(select(func.count()).select_from(board).where(asked_by_key)).scalar_one()
@@ -1055,10 +1012,233 @@ def sweep_unwatched_deaths(
                 companies.c.id.asc(),
             )
         ).all()
+    return _Choice(
+        now=now,
+        cutoff=cutoff,
+        due=int(counts.due),
+        unprobeable=int(counts.unprobeable),
+        candidates=candidates,
+        guarded_ids=guarded_ids,
+        guard_rows=guard_rows,
+        guard_rows_unjudgeable=guard_rows_unjudgeable,
+        indeed_due=indeed_due,
+        indeed_rows=indeed_rows,
+        due_companies=due_companies,
+    )
 
+
+def linkedin_pages(
+    engine: Engine,
+    *,
+    run_id: int,
+    budget: int,
+    ttl_hours: int,
+    last_hosts: Collection[str],
+    ads_by_key: bool,
+) -> list[tuple[int, str]]:
+    """The `(posting id, page)` pairs the sweep would ask LinkedIn's guest endpoint about if it ran
+    now, in its order (D-846). `priority_ids` is left out: it moves a few rows at most, and a page
+    missing here is asked by the sweep."""
+    chosen = _choose(
+        engine,
+        run_id=run_id,
+        budget=budget,
+        ttl_hours=ttl_hours,
+        linkedin_can_close=True,
+        priority_ids=frozenset(),
+        last_hosts=last_hosts,
+        ads_by_key=ads_by_key,
+        guards_known=False,
+    )
+    pages = [(int(row.id), asked_url(row.url, row.destination)) for row in chosen.candidates]
+    return [(posting_id, page) for posting_id, page in pages if guest_posting_url(page) is not None]
+
+
+# This many refused pages in a row end the head start. Below the three after which the prober stops
+# being patient (`_LINKEDIN_REFUSED_IN_A_ROW`), so the sweep still begins with a patient one.
+_HEAD_START_REFUSALS = 2
+
+
+class LinkedInHeadStart:
+    """The sweep's LinkedIn pages, asked on a background thread while the scan runs (T572, D-846).
+
+    It FETCHES ONLY, as the lane thread does (T37). An answer counts when the sweep, which still
+    makes its own choice after the lanes have landed, takes it for the same posting and the same
+    page; one it does not take is dropped. So a run that ends before its sweep leaves no strike and
+    no stamp, and its rows are due again.
+
+    It begins when the lanes have stopped fetching: LinkedIn's lane needs the host first, and no
+    answer is then older than a sighting. The pace is the prober's, on the process's one host clock.
+    """
+
+    def __init__(
+        self,
+        pages: Callable[[], Sequence[tuple[int, str]]],
+        prober: LivenessProber,
+        *,
+        console: Console | None = None,
+    ) -> None:
+        self._pages = pages
+        self._prober = prober
+        self._console = console
+        self._stop = Event()
+        self._thread: Thread | None = None
+        self._answers: dict[tuple[int, str], tuple[Liveness, float]] = {}
+        self.asked = 0
+        #: Why it ended before it was told to; None otherwise.
+        self.error: str | None = None
+
+    def start(self, after: Thread) -> None:
+        self._thread = Thread(
+            target=self._run, args=(after,), name="linkedin-head-start", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Ask no further page. The one in flight ends by its own deadline."""
+        self._stop.set()
+
+    def finish(self) -> Mapping[tuple[int, str], tuple[Liveness, float]]:
+        """Stop, wait for the page in flight, and hand over each answer with its seconds."""
+        self.stop()
+        if self._thread is not None:
+            self._thread.join()
+        return self._answers
+
+    def _run(self, after: Thread) -> None:
+        try:
+            after.join()
+            if self._stop.is_set():
+                return
+            pages = self._pages()
+            progress = StageProgress(
+                "LinkedIn pages beside the scan", len(pages), console=self._console
+            )
+            refused = 0
+            for posting_id, page in pages:
+                if self._stop.is_set() or refused >= _HEAD_START_REFUSALS:
+                    break
+                started = monotonic()
+                answer = self._prober(posting_id, page)
+                self.asked += 1
+                if answer.verdict == "unknown":
+                    refused += 1  # not an answer: the sweep asks this page again
+                else:
+                    refused = 0
+                    self._answers[(posting_id, page)] = (answer, monotonic() - started)
+                progress.advance(item=str(posting_id))
+            progress.finish()
+            if refused >= _HEAD_START_REFUSALS:
+                self.error = (
+                    f"no answer to {refused} pages in a row, after {len(self._answers)} answered"
+                )
+        except Exception as exc:  # noqa: BLE001 - without a head start the sweep asks every page
+            self.error = f"{type(exc).__name__}: {exc}"
+
+
+def sweep_unwatched_deaths(
+    engine: Engine,
+    *,
+    prober: LivenessProber,
+    listing_prober: ListingProber | None,
+    run_id: int,
+    budget: int,
+    company_budget: int,
+    ttl_hours: int,
+    linkedin_can_close: bool = False,
+    priority_ids: frozenset[int] = frozenset(),
+    last_hosts: Collection[str] = (),
+    indeed_prober: IndeedStatusProber | None = None,
+    workers: int = 1,
+    console: Console | None = None,
+    head_start: LinkedInHeadStart | None = None,
+    on_answer: Callable[[int, Liveness], None] | None = None,
+) -> DeathProbeReport:
+    """Probe the unreachable-by-the-scanner class two ways and close the proven-dead postings.
+
+    Writes, unlike `pipeline/liveness.py::check_leads` — that one probes the SHORTLIST and its
+    "reads URLs; writes nothing, ever" contract is what stops a flaky CDN retiring a live lead.
+    This is a different question over a different population, and that difference is the whole
+    of D-325.
+
+    The class is partitioned by `companies.provider`: rows under `LISTING_ENDPOINTS` are asked
+    about through their company's list endpoint, everything else through its own URL. `budget`
+    counts postings and bounds the URL half; `company_budget` counts COMPANIES and bounds the
+    listing half, because one GET there answers every open row a company holds.
+
+    `listing_prober=None` leaves the listing half unasked and reports its whole due set as
+    `companies_refused`, the same direction `budget=0` takes on the URL path: a half that did
+    not run must read as refused work, never as a clean corpus.
+
+    Both budgets go to the rows carrying a STANDING LEAD first (T90). The priority reorders the
+    due set and never widens it, so it cannot become "always the same leads": a probed row leaves
+    the due set for `ttl_hours`, and the next run's budget flows to the rest of the class.
+    That holds only while the held rows are fewer than the budget, so a fifth of the URL budget
+    is reserved for never-asked rows no lead holds (T284, D-696).
+
+    T334 (D-705) adds a second URL population: the open postings of WATCHED boards the guard has
+    refused for `GUARD_DRAIN_NIGHTS` consecutive pipeline nights (`guarded_for_the_drain`),
+    except a row of a provider in `URL_PROBE_BLIND_PROVIDERS` whose asked page is not a job page
+    its job API answers for, which is counted and left open.
+    They share the URL budget and the same two-strike rule; `due`, `attempted`, `gone`,
+    `closed_by_url` and the rest keep covering the whole URL path, and the `guard_*` fields are
+    the part of them that came from this population. Up to `budget // 10` is reserved for them
+    (those no standing lead holds, least-recently-probed first), so the leads and the never-asked
+    reserve cannot starve the drain and it cannot starve either of them: with none handed over
+    the split is T284's plus T416's struck slice, and with some the leads' share is
+    `budget - budget // 5 - budget // 4 - budget // 10` (each reserve capped, unused capacity
+    flowing back to the main order).
+
+    `priority_ids` (D-691) is a second, prior reordering inside the same budget: a layer wrapper
+    whose only employer twin is closed is asked about before the rest of the due set. It is a
+    suspicion, not a close — the probe's own answer decides — and the due set is untouched, so a
+    priority row that comes back alive leaves for `ttl_hours` like any other.
+
+    T416: up to `budget // STRUCK_RESERVE_DIVISOR` (a quarter) of the URL budget is reserved
+    for due rows HOLDING A STRIKE (`death_strikes > 0`), least-recently-probed first, built
+    exactly like the never-asked reserve below and disjoint from it and from the
+    handed-over rows' reserve. A bounded slice, not a sort key: an `unknown` answer keeps
+    the strike AND re-stamps the row, so a struck row answering unknown is due again every
+    24 h and as a key would sit ahead of every unstruck row in the main order forever — the
+    pool (LinkedIn 1,431 struck rows, ~38% unknown; IBM 23 of 23) can exceed the main budget
+    and take it permanently, starving previously-probed unstruck rows. The slice caps that
+    at a quarter of the budget and rotates the pool by last probe. It reorders the due set
+    only — `_past_ttl` still gates every row, so a row struck an hour ago is not due and is
+    not asked again.
+
+    `linkedin_can_close` says whether `prober` asks a LinkedIn job-view URL through the guest
+    endpoint (D-653). Without it those rows go last (`PROBED_LAST_PROVIDERS`).
+
+    `indeed_prober` (D-800) answers for the rows whose page is an Indeed ad, up to
+    `INDEED_STATUS_REQUESTS` requests of 100, in the same lead-first order and outside `budget`.
+    Those rows leave the URL path; `due`, `attempted`, `gone` and the rest count them, and the
+    `indeed` cost row says which part they are. Without it they are pages like any other.
+
+    `workers` hosts are asked side by side (`ask_side_by_side`); each host is still paced alone.
+
+    `last_hosts` (T344, D-718) are hosts whose answer has never closed anything (an aggregator
+    that answers every closed job 200, a page that blocks the probe). Their rows are asked after
+    every other due row, the standing-lead and priority orders included, and take no slot of
+    any reserve (the never-asked one, the struck one, or the handed-over rows'). The due set
+    is unchanged: they are still asked when budget is left.
+
+    `head_start` (D-846) is ended here. A chosen row whose page it has already answered is settled
+    from that answer; the choice, the strikes and the stamps are the same with it as without.
+    `on_answer` is called with each page's answer as it is settled.
+    """
+    chosen = _choose(
+        engine,
+        run_id=run_id,
+        budget=budget,
+        ttl_hours=ttl_hours,
+        linkedin_can_close=linkedin_can_close,
+        priority_ids=priority_ids,
+        last_hosts=last_hosts,
+        ads_by_key=indeed_prober is not None,
+    )
+    now, cutoff, candidates = chosen.now, chosen.cutoff, chosen.candidates
+    indeed_rows, due_companies = chosen.indeed_rows, chosen.due_companies
     asked_companies = due_companies[:company_budget] if listing_prober is not None else []
-    url_progress = StageProgress("death probe URLs", len(candidates), console=console)
-
     gone = unknown = alive = closed_by_url = strikes_cleared = 0
     guard_attempted = guard_closed = 0
     linkedin_guest: dict[str, int] | None = None
@@ -1121,10 +1301,13 @@ def sweep_unwatched_deaths(
                 settle(row, answers[int(row.id)], tally)
 
     asked_rows = {int(row.id): row for row in candidates}
-    for posting_id, asked, result, seconds in ask_side_by_side(
-        [(int(row.id), asked_url(row.url, row.destination)) for row in candidates],
-        prober,
-        workers=workers,
+    questions = [(int(row.id), asked_url(row.url, row.destination)) for row in candidates]
+    answered = {} if head_start is None else head_start.finish()
+    ready = [(*question, *answered[question]) for question in questions if question in answered]
+    to_ask = [question for question in questions if question not in answered]
+    url_progress = StageProgress("death probe URLs", len(to_ask), console=console)
+    for posting_id, asked, result, seconds in chain(
+        ready, ask_side_by_side(to_ask, prober, workers=workers)
     ):
         row = asked_rows[posting_id]
         guard_attempted += 1 if row.guarded else 0
@@ -1147,7 +1330,10 @@ def sweep_unwatched_deaths(
             linkedin_guest["attempted"] += 1
             linkedin_guest[bucket] += 1
         settle(row, result, tally)
-        url_progress.advance(item=str(posting_id))
+        if on_answer is not None:
+            on_answer(posting_id, result)
+        if (posting_id, asked) not in answered:
+            url_progress.advance(item=str(posting_id))
 
     url_progress.finish()
     listing_absent = listing_present = listing_unknown = closed_by_listing = 0
@@ -1243,10 +1429,10 @@ def sweep_unwatched_deaths(
 
         listing_progress.finish()
     return DeathProbeReport(
-        due=int(counts.due) + indeed_due,
-        unprobeable=int(counts.unprobeable),
+        due=chosen.due + chosen.indeed_due,
+        unprobeable=chosen.unprobeable,
         attempted=len(candidates) + len(indeed_rows),
-        budget_refused=int(counts.due) - len(candidates) + indeed_due - len(indeed_rows),
+        budget_refused=chosen.due - len(candidates) + chosen.indeed_due - len(indeed_rows),
         gone=gone,
         unknown=unknown,
         alive=alive,
@@ -1260,12 +1446,15 @@ def sweep_unwatched_deaths(
         listing_present=listing_present,
         listing_unknown=listing_unknown,
         linkedin_guest=linkedin_guest,
-        guard_boards=len(guarded_ids),
-        guard_rows=guard_rows,
-        guard_rows_unjudgeable=guard_rows_unjudgeable,
+        guard_boards=len(chosen.guarded_ids),
+        guard_rows=chosen.guard_rows,
+        guard_rows_unjudgeable=chosen.guard_rows_unjudgeable,
         guard_attempted=guard_attempted,
         guard_closed=guard_closed,
         cost=_frozen_costs(tallies),
+        beside_scan=None if head_start is None else BesideScan(
+            asked=head_start.asked, taken=len(ready), seconds=sum(s for *_, s in ready)
+        ),
     )
 
 
@@ -1362,6 +1551,7 @@ __all__ = [
     "GuardedBoard",
     "LISTING_ENDPOINTS",
     "LISTING_SIGNALS",
+    "LinkedInHeadStart",
     "Listing",
     "ListingProber",
     "URL_PROBE_BLIND_PROVIDERS",
@@ -1369,6 +1559,7 @@ __all__ = [
     "boards_that_cannot_close",
     "build_listing_prober",
     "guarded_for_the_drain",
+    "linkedin_pages",
     "parse_listing",
     "sweep_unwatched_deaths",
     "unreachable_by_the_scanner",

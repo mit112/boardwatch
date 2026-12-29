@@ -875,6 +875,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-843 | DECISIONS.md | Two long ads that share less than half of the shorter one's text are two openings (T567) |
 | D-844 | DECISIONS.md | The waiting jobs nobody can judge are counted, not fetched; jobright's bot check is no answer (T568, T571) |
 | D-845 | DECISIONS.md | A body that opens with an employer's grade description is not the job's ad; no general rule for shared texts (T569, T570) |
+| D-846 | DECISIONS.md | The death probe asks LinkedIn on a background thread while the scan runs, and the sweep still chooses and settles (T572) |
 
 ---
 
@@ -39733,3 +39734,18 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **No general rule.** Within one employer 10,944 texts stand under more than one title, on 115,655 jobs. Of 90 such groups read, about one in fifty is harmful, and no signal separates them: the best was right for 5 of 12. One text under many titles is mostly one job in many places or levels.
 
 **Alternatives.** Refusing any text shared by several titles: it would withhold tens of thousands of good ads. Dropping the employer: a user's own choice, not the product's. Counting the phrase as an ordinary marker, which needs a second one: these texts carry no other.
+
+## D-846 — The death probe asks LinkedIn on a background thread while the scan runs, and the sweep still chooses and settles (T572)
+
+**Context.** LinkedIn's queue alone sets how long the death probe takes: 591 pages at 3 s apart were 1,907 of its 2,011 s on run 3161, after a scan of 2,381 s during which that host was idle once the lane had ended at 798 s. No other host of the probe needed more than 261 s. The pace is a courtesy rule and stays.
+
+**Choice.** A second background thread waits for the lane thread, picks the LinkedIn pages the sweep would ask about, and asks them until the sweep begins. It fetches only, as the lane thread does (D-473), so the store keeps one writer. The sweep is not moved and still makes its own choice after the lanes have landed. For a row it chose whose page was already answered it settles that answer; it asks every other page itself.
+- **Which rows are due.** The same choice, run when the lanes have stopped fetching. A row must be due at that moment, so two strikes stay a TTL apart. Rows the lanes find that night are not in it, and need not be: of the 591 pages of run 3161 none was first seen in that run. Guarded boards are mostly not scanned yet at that point, so their tenth of the budget is taken as used in full; without that the early choice held 194 pages the sweep then left out (550 against 356, on a clone), with it none.
+- **What an answer is good for.** Only the posting AND the page it was asked for. A lane that has since recorded the employer's page makes the LinkedIn answer worthless, and the employer's page is asked. Strikes are read after the lanes have landed, so a sighting still clears them first. Every lane has finished fetching before the first page is asked, so an answer is never older than a sighting.
+- **A run that ends before its sweep** (an outage, a refused projection, Ctrl-C) settles nothing: no strike, no stamp, and the rows are due again. Once the scan has returned the thread is told to stop; a run killed inside the scan takes the thread with it.
+- **A refusal is not an answer.** An `unknown` is not kept, so the sweep asks that page again, and two in a row end the head start: LinkedIn is then left alone until the sweep, which reports it in the run's errors.
+- **The report** keeps the full cost of the answers the sweep settled, and `death_probe.beside_scan` says how many were asked early, how many the sweep took, and the seconds it did not wait for.
+
+**Alternatives.** Settling on the background thread: a second writer, which cost a whole board once (D-473). Settling the early choice without choosing again: it would act on rows closed, re-addressed or stamped in between. Asking every host early: the scan is waiting for those hosts. Putting LinkedIn rows that no lead holds last (469 of the 591): the same time saved, but behind 37,000 other due rows they would not be reached again (D-325). Taking the probe's answers in the shortlist check: 2 of its 86 LinkedIn pages had been asked in the same run, about 6 s.
+
+**Expected, not yet seen in a run:** 1,326 to 1,598 s less on each of the last four full runs, computed from their funnels.

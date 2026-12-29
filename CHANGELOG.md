@@ -263,6 +263,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **A nightly asks LinkedIn whether jobs are still open while the scan runs, not after it (T572).** LinkedIn's queue alone made that step last over half an
+  hour, and the site was idle during the scan. It is asked no faster and about the same pages; the answers count at the same point of the run as before, and
+  a run that ends early counts none. The run report says how many pages were asked early (`death_probe.beside_scan`). Only with the LinkedIn lane on.
 - **The last check before a job from LinkedIn, Indeed or another search site is delivered takes a third of the time (T558).** It compared every held copy
   with its twin to answer for one job. It now compares that job's twins only.
 - **Fitting a résumé from your profile to the page takes about a tenth of the time (T522).** Its entries are fitted before it is made, by compiling them
