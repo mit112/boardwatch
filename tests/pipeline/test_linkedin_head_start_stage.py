@@ -10,7 +10,6 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from threading import Event, current_thread
-from time import sleep
 from typing import Any
 
 import pytest
@@ -70,11 +69,11 @@ class Prober:
     """Answers every page closed, and records on which thread each was asked. What the shortlist
     check asks later in the run is kept apart: it is a different question about the same jobs."""
 
-    def __init__(self, *, enough: int = 1, pause: float = 0.0) -> None:
+    def __init__(self, *, enough: int = 1) -> None:
         self.asked: list[tuple[int, str, str]] = []
         self.by_the_shortlist: list[int] | None = None
         self.enough = Event()
-        self._enough, self._pause = enough, pause
+        self._enough = enough
         self.on_ask: Callable[[], None] = lambda: None
         self.on_shortlist: Callable[[], None] = lambda: None
 
@@ -84,7 +83,6 @@ class Prober:
             self.by_the_shortlist.append(posting_id)
             return closed
         self.on_ask()
-        sleep(self._pause)
         self.asked.append((posting_id, url, current_thread().name))
         if len(self.asked) >= self._enough:
             self.enough.set()
@@ -92,6 +90,30 @@ class Prober:
 
     def early(self) -> list[int]:
         return [pid for pid, _url, thread in self.asked if thread == THREAD]
+
+
+def _held_at(
+    page: int, prober: Prober, monkeypatch: pytest.MonkeyPatch
+) -> list[LinkedInHeadStart]:
+    """The head start does not get past its `page`th page until it is told to stop: how far it comes
+    is decided here, and not by how fast the machine is. Returns those that were told, as they are."""
+    told = Event()
+    stopped: list[LinkedInHeadStart] = []
+    stop = LinkedInHeadStart.stop
+
+    def noted(self: LinkedInHeadStart) -> None:
+        if self not in stopped:
+            stopped.append(self)
+        stop(self)
+        told.set()
+
+    def hold() -> None:
+        if current_thread().name == THREAD and len(prober.asked) == page - 1:
+            told.wait(WAIT)
+
+    monkeypatch.setattr(LinkedInHeadStart, "stop", noted)
+    prober.on_ask = hold
+    return stopped
 
 
 def _scan(until: Event | None, *, outage: bool = False) -> Callable[..., ScanSummary]:
@@ -197,27 +219,28 @@ def test_the_background_thread_reads_the_store_and_never_writes_it(
 def test_a_run_that_ends_before_its_sweep_leaves_no_strike_no_stamp_and_stops_asking(
     env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ids = _jobs(env, 40)
-    prober = Prober(enough=2, pause=0.05)
+    ids = _jobs(env, 6)
+    prober = Prober(enough=2)
+    stopped = _held_at(3, prober, monkeypatch)
     summary = _run(
         env, tmp_path / "apps", monkeypatch, prober, _scan(prober.enough, outage=True)
     )
 
     assert summary.fatal is not None, "the fake outage did not end the run"
-    assert len(prober.early()) >= 2, "nothing was asked, so there was nothing to leave behind"
-    asked = len(prober.asked)
-    sleep(0.5)  # ten pages' time
-    assert len(prober.asked) <= asked + 1, "it went on asking after the run had ended"
-    assert len(prober.asked) < len(ids)
+    (head_start,) = stopped
+    assert head_start._thread is not None
+    head_start._thread.join(WAIT)
+    assert prober.early() == ids[:3], "two pages, the one in flight, and none after it was told"
+    assert len(prober.asked) == 3
     assert set(_rows(env).values()) == {("open", 0, False)}
 
 
 def test_a_run_settles_the_same_with_a_head_start_as_without(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Three of six pages are answered early. Each page is asked once either way."""
+    """Four of six pages are answered early. Each page is asked once either way."""
 
-    def night(name: str, scan_until: Callable[[Prober], Event | None]) -> tuple[Any, Any, Prober]:
+    def night(name: str, *, head_start: bool) -> tuple[Any, Any, list[int]]:
         monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / name / "cfg"))
         data_dir = tmp_path / name / "data"
         ids = _jobs(data_dir, 6)
@@ -226,19 +249,21 @@ def test_a_run_settles_the_same_with_a_head_start_as_without(
                 update(tables.postings).where(tables.postings.c.id.in_(ids[::2]))
                 .values(death_strikes=1)
             )
-        prober = Prober(enough=3, pause=0.1)
+        prober = Prober(enough=3)
+        _held_at(4, prober, monkeypatch)
         summary = _run(
-            data_dir, tmp_path / name / "apps", monkeypatch, prober, _scan(scan_until(prober))
+            data_dir, tmp_path / name / "apps", monkeypatch, prober,
+            _scan(prober.enough if head_start else None),
         )
         assert summary.fatal is None, summary.errors
-        return _rows(data_dir), sorted(p[:2] for p in prober.asked), prober
+        return _rows(data_dir), sorted(p[:2] for p in prober.asked), prober.early()
 
-    with_rows, with_pages, with_prober = night("with", lambda prober: prober.enough)
+    with_rows, with_pages, early = night("with", head_start=True)
     monkeypatch.setattr(LinkedInHeadStart, "start", lambda self, after: None)
-    without_rows, without_pages, without_prober = night("without", lambda _prober: None)
+    without_rows, without_pages, none_early = night("without", head_start=False)
 
-    assert 3 <= len(with_prober.early()) < 6, "it must be cut short, or the sweep asked nothing"
-    assert without_prober.early() == []
+    assert early == list(with_rows)[:4], "the sweep must have two left to ask"
+    assert none_early == []
     assert with_pages == without_pages
     assert len({pid for pid, _url in with_pages}) == len(with_pages) == 6
     assert with_rows == without_rows
@@ -310,31 +335,23 @@ def test_a_sweep_that_fails_still_ends_it_before_the_shortlist_check(
     env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The shortlist check asks LinkedIn too, and one thread at a time may."""
-    _jobs(env, 40)
+    _jobs(env, 6)
 
     def broken(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("disk I/O error")
 
     monkeypatch.setattr(runner_mod, "sweep_unwatched_deaths", broken)
-    started: list[LinkedInHeadStart] = []
-    start = LinkedInHeadStart.start
-
-    def noted(self: LinkedInHeadStart, after: Any) -> None:
-        started.append(self)
-        start(self, after)
-
-    monkeypatch.setattr(LinkedInHeadStart, "start", noted)
-    prober = Prober(enough=2, pause=0.1)  # four seconds of pages, and the check comes within one
-    still_running: list[bool] = []
+    prober = Prober(enough=2)
+    stopped = _held_at(3, prober, monkeypatch)
+    alive_at_the_check: list[list[bool]] = []
 
     def at_the_check() -> None:
-        thread = started[0]._thread
-        assert thread is not None
-        still_running.append(thread.is_alive())
+        threads = [head_start._thread for head_start in stopped]
+        alive_at_the_check.append([t is not None and t.is_alive() for t in threads])
 
     prober.on_shortlist = at_the_check
     summary = _run(env, tmp_path / "apps", monkeypatch, prober, _scan(prober.enough))
 
     assert any("sweep failed (RuntimeError: disk I/O error)" in e for e in summary.errors)
-    assert len(prober.early()) >= 2, "it had not begun, so there was nothing to end"
-    assert still_running == [False]
+    assert len(prober.early()) == 3, "it had begun, and had more to ask"
+    assert alive_at_the_check == [[False]], "told to stop, and ended, before the check"
