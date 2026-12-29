@@ -76,6 +76,7 @@ class Prober:
         self.enough = Event()
         self._enough, self._pause = enough, pause
         self.on_ask: Callable[[], None] = lambda: None
+        self.on_shortlist: Callable[[], None] = lambda: None
 
     def __call__(self, posting_id: int, url: str) -> Liveness:
         closed = Liveness(posting_id, "dead", "linkedin_closed", "linkedin guest top card closed")
@@ -118,6 +119,7 @@ def _run(
     def check_leads(*args: Any, **kwargs: Any) -> Any:
         if prober is not None and prober.by_the_shortlist is None:
             prober.by_the_shortlist = []
+            prober.on_shortlist()
         return shortlist_check(*args, **kwargs)
 
     shortlist_check = CHECK_LEADS
@@ -272,7 +274,7 @@ def test_a_head_start_that_fails_is_reported_and_the_sweep_asks_the_page(
     summary = _run(env, tmp_path / "apps", monkeypatch, prober, _scan(None))
 
     assert summary.fatal is None, summary.errors
-    assert any("head start failed (RuntimeError: no such table)" in e for e in summary.errors)
+    assert any("ended early (RuntimeError: no such table)" in e for e in summary.errors)
     assert [(pid, url) for pid, url, _thread in prober.asked] == [(job, _page(0))]
     assert _rows(env) == {job: ("open", 1, True)}
 
@@ -302,3 +304,37 @@ def test_the_ad_of_a_page_answered_early_is_still_read_against_the_rules(
     assert summary.fatal is None, summary.errors
     assert prober.early() == [job]
     assert read[0] == {job: ad}, "the first reading of the run is the sweep's"
+
+
+def test_a_sweep_that_fails_still_ends_it_before_the_shortlist_check(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shortlist check asks LinkedIn too, and one thread at a time may."""
+    _jobs(env, 40)
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("disk I/O error")
+
+    monkeypatch.setattr(runner_mod, "sweep_unwatched_deaths", broken)
+    started: list[LinkedInHeadStart] = []
+    start = LinkedInHeadStart.start
+
+    def noted(self: LinkedInHeadStart, after: Any) -> None:
+        started.append(self)
+        start(self, after)
+
+    monkeypatch.setattr(LinkedInHeadStart, "start", noted)
+    prober = Prober(enough=2, pause=0.1)  # four seconds of pages, and the check comes within one
+    still_running: list[bool] = []
+
+    def at_the_check() -> None:
+        thread = started[0]._thread
+        assert thread is not None
+        still_running.append(thread.is_alive())
+
+    prober.on_shortlist = at_the_check
+    summary = _run(env, tmp_path / "apps", monkeypatch, prober, _scan(prober.enough))
+
+    assert any("sweep failed (RuntimeError: disk I/O error)" in e for e in summary.errors)
+    assert len(prober.early()) >= 2, "it had not begun, so there was nothing to end"
+    assert still_running == [False]

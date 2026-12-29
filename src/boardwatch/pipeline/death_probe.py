@@ -1085,6 +1085,7 @@ class LinkedInHeadStart:
         self._thread: Thread | None = None
         self._answers: dict[tuple[int, str], tuple[Liveness, float]] = {}
         self.asked = 0
+        #: Why it ended before it was told to; None otherwise.
         self.error: str | None = None
 
     def start(self, after: Thread) -> None:
@@ -1127,6 +1128,10 @@ class LinkedInHeadStart:
                     self._answers[(posting_id, page)] = (answer, monotonic() - started)
                 progress.advance(item=str(posting_id))
             progress.finish()
+            if refused >= _HEAD_START_REFUSALS:
+                self.error = (
+                    f"LinkedIn refused {refused} pages in a row after {len(self._answers)} answered"
+                )
         except Exception as exc:  # noqa: BLE001 - without a head start the sweep asks every page
             self.error = f"{type(exc).__name__}: {exc}"
 

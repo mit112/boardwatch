@@ -8,6 +8,7 @@ sightings have landed. No network: the prober is injected.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from threading import Event, Thread
@@ -16,7 +17,7 @@ import pytest
 from sqlalchemy import Engine, update
 
 from boardwatch.core.clock import utcnow
-from boardwatch.core.liveness import Liveness
+from boardwatch.core.liveness import LinkedInGuestObservation, Liveness
 from boardwatch.core.models import BoardSnapshot, RawPosting
 from boardwatch.pipeline import liveness
 from boardwatch.pipeline.death_probe import (
@@ -248,16 +249,23 @@ def test_early_and_late_answers_are_settled_and_reported_alike(
     engine: Engine, linkedin: int
 ) -> None:
     ids = [_job(engine, linkedin, n) for n in range(4)]
-    early = _ran(_pages(engine)[:3], _dead)
+
+    def guest(posting_id: int, url: str) -> Liveness:
+        return replace(_dead(posting_id, url), linkedin_guest=LinkedInGuestObservation(200))
+
+    early = _ran(_pages(engine)[:3], guest)
     settled: list[int] = []
-    asked = Asked(_dead)
+    asked = Asked(guest)
     report = _sweep(engine, asked, early, on_answer=lambda pid, _answer: settled.append(pid))
 
     assert asked.pages == [(ids[3], _page(3))]
     assert sorted(settled) == ids
     assert [_row(engine, i)[:2] for i in ids] == [("open", 1)] * 4
     assert report.cost is not None and report.beside_scan is not None
-    assert [(c.asked, c.gone) for c in report.cost] == [(4, 4)]
+    assert [(c.kind, c.asked, c.gone) for c in report.cost] == [("linkedin_guest", 4, 4)]
+    assert report.linkedin_guest == {
+        "attempted": 4, "http_200": 4, "http_404": 0, "other_non_200": 0, "no_response": 0
+    }
     assert (report.beside_scan.asked, report.beside_scan.taken) == (3, 3)
     assert 0 < report.beside_scan.seconds <= report.cost[0].seconds
 
@@ -277,12 +285,20 @@ def test_a_refused_page_is_left_for_the_sweep(engine: Engine, linkedin: int) -> 
 
 
 @pytest.mark.parametrize(
-    ("refusals", "asked"), [({0, 1, 2, 3, 4}, 2), ({0, 2, 4}, 5), ({1, 2}, 3), (set(), 5)]
+    ("refusals", "asked", "said"),
+    [
+        ({0, 1, 2, 3, 4}, 2, "LinkedIn refused 2 pages in a row after 0 answered"),
+        ({0, 2, 4}, 5, None),
+        ({1, 2}, 3, "LinkedIn refused 2 pages in a row after 1 answered"),
+        (set(), 5, None),
+    ],
 )
-def test_two_refusals_in_a_row_end_it(refusals: set[int], asked: int) -> None:
+def test_two_refusals_in_a_row_end_it_and_are_reported(
+    refusals: set[int], asked: int, said: str | None
+) -> None:
     pages = [(n, _page(n)) for n in range(5)]
     early = _ran(pages, lambda pid, url: (_refused if pid in refusals else _open)(pid, url))
-    assert early.asked == asked
+    assert (early.asked, early.error) == (asked, said)
 
 
 def test_it_ends_before_the_prober_stops_being_patient() -> None:

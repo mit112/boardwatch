@@ -29,6 +29,7 @@ from boardwatch.reports.abstain import build_abstain_report
 from boardwatch.reports.run_funnel import (
     ARTIFACT_VERSION,
     DEATH_PROBE_COST_ROWS,
+    BesideScan,
     DeathProbeCost,
     DeathProbeReport,
     RunFunnel,
@@ -316,3 +317,18 @@ def test_the_probe_cost_keeps_the_costliest_hosts_and_sums_the_rest_so_it_reconc
 def test_a_sweep_that_did_not_time_its_probes_says_so() -> None:
     assert funnel_to_dict(_funnel(_sample()))["death_probe"]["cost"] is None  # type: ignore[index]
     assert "probe cost: **not measured** this run." in funnel_to_markdown(_funnel(_sample()))
+
+
+def test_the_pages_asked_beside_the_scan_reach_the_artifact_and_the_page() -> None:
+    """D-846. The stage's own time no longer says what LinkedIn cost, so the report has to."""
+    cost = (_cost("linkedin_guest", "www.linkedin.com", 20.0, asked=6),)
+    without = replace(_sample(), cost=cost)
+    report = replace(without, beside_scan=BesideScan(asked=5, taken=4, seconds=12.5))
+
+    payload = funnel_to_dict(_funnel(report))["death_probe"]
+    assert payload["beside_scan"] == {"asked": 5, "taken": 4, "seconds": 12.5}  # type: ignore[index]
+    assert (
+        "- beside the scan: 5 LinkedIn page(s) asked, 4 settled here "
+        "(12.5 s of `linkedin_guest` this stage did not wait for)"
+    ) in funnel_to_markdown(_funnel(report))
+    assert "beside the scan" not in funnel_to_markdown(_funnel(without))
