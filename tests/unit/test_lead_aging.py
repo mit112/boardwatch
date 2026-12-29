@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Connection, Engine, insert, text, update
+from sqlalchemy import Connection, Engine, event, insert, text, update
 
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.lead_aging_queries import lead_aging, source_yield
@@ -347,3 +347,47 @@ def test_an_application_withdrawn_out_of_the_applied_set_is_not_applied(engine: 
     assert got["outcomes"]["applied"]["count"] == 0
     assert got["outcomes"]["closed"]["count"] == 1
     assert yielded == {"ashby": {"built": 1, "applied": 0}}
+
+
+def _event(conn: Connection, posting: int, kind: str, at: datetime) -> None:
+    conn.execute(
+        insert(posting_events).values(
+            posting_id=posting, kind=kind, run_id=_run(conn), created_at=at
+        )
+    )
+
+
+def test_only_the_delivered_postings_events_are_read(engine: Engine) -> None:
+    with engine.begin() as conn:
+        delivered, _ = _lead(conn, "d1")
+        _event(conn, delivered, "closed", D0 + timedelta(days=2))
+        never, _ = _lead(conn, "n1")
+        # Never delivered: its one artifact is not a tailored one.
+        conn.execute(
+            update(artifacts)
+            .where(artifacts.c.uri.contains("n1"))
+            .values(kind="cover_letter")
+        )
+        _event(conn, never, "closed", D0 + timedelta(days=1))
+        _event(conn, never, "reopened", D0 + timedelta(days=3))
+
+        statements: list[tuple[str, object]] = []
+
+        def note(_c: object, _cur: object, sql: str, params: object, *_: object) -> None:
+            if "FROM posting_events" in sql and "posting_events.kind IN" in sql:
+                statements.append((sql, params))
+
+        event.listen(engine, "before_cursor_execute", note)
+        try:
+            got = lead_aging(conn)
+        finally:
+            event.remove(engine, "before_cursor_execute", note)
+        read = [
+            row.posting_id
+            for sql, params in statements
+            for row in conn.exec_driver_sql(sql, params)
+        ]
+
+    assert read == [delivered]
+    assert got["leads"] == 1
+    assert got["outcomes"]["closed"] == {"count": 1, "median_days": 2.0, "p90_days": 2.0}

@@ -105,6 +105,13 @@ def _first_deliveries(conn: Connection) -> dict[int, _Lead]:
     # mistake, not the posting closing: the closed event just before that undo is dropped.
     undo = owner_undo_runs(conn)
     history: dict[int, list[tuple[tuple[datetime, int], str, int]]] = {}
+    # `posting_events` has no index by posting: one scan that SQLite filters itself (0.2 s), not
+    # 2.3 s of every posting's rows brought into Python.
+    delivered_postings = (
+        select(posting_versions.c.posting_id)
+        .join(artifacts, artifacts.c.posting_version_id == posting_versions.c.id)
+        .where(artifacts.c.kind == TAILORED_KIND)
+    )
     for r in conn.execute(
         select(
             posting_events.c.id,
@@ -112,7 +119,10 @@ def _first_deliveries(conn: Connection) -> dict[int, _Lead]:
             posting_events.c.kind,
             posting_events.c.run_id,
             posting_events.c.created_at,
-        ).where(posting_events.c.kind.in_(("closed", "reopened")))
+        ).where(
+            posting_events.c.kind.in_(("closed", "reopened")),
+            posting_events.c.posting_id.in_(delivered_postings),
+        )
     ):
         history.setdefault(int(r.posting_id), []).append(
             ((_naive(r.created_at), int(r.id)), str(r.kind), int(r.run_id))
