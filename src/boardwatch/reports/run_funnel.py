@@ -1227,6 +1227,7 @@ class GateCounters:
     #: when an armed backlog raised — the refresh's split exactly.
     backlog_budget: int = 0
     backlog_candidates: int | None = 0
+    backlog_unjudgeable: int | None = 0
     backlog_sent: int | None = 0
     backlog_judged: int | None = 0
     backlog_eligible: int | None = 0
@@ -1264,6 +1265,7 @@ def gate_to_dict(gate: GateCounters | None) -> dict[str, object]:
             "refresh_pending_after": None,
             "backlog_budget": None,
             "backlog_candidates": None,
+            "backlog_unjudgeable": None,
             "backlog_sent": None,
             "backlog_judged": None,
             "backlog_eligible": None,
@@ -1299,6 +1301,7 @@ def gate_to_dict(gate: GateCounters | None) -> dict[str, object]:
         "refresh_pending_after": gate.refresh_pending_after if armed else None,
         "backlog_budget": gate.backlog_budget,
         "backlog_candidates": gate.backlog_candidates if backlog_armed else None,
+        "backlog_unjudgeable": gate.backlog_unjudgeable if backlog_armed else None,
         "backlog_sent": gate.backlog_sent if backlog_armed else None,
         "backlog_judged": gate.backlog_judged if backlog_armed else None,
         "backlog_eligible": gate.backlog_eligible if backlog_armed else None,
@@ -1367,7 +1370,8 @@ def _gate_lines(gate: GateCounters | None) -> tuple[str, ...]:
         if not gate.backlog_budget
         else "backlog FAILED and measured nothing — see this run's errors"
         if gate.backlog_candidates is None
-        else f"backlog: {gate.backlog_candidates} in-field posting(s) below the slate unjudged · "
+        else f"backlog: {gate.backlog_candidates} in-field posting(s) below the slate unjudged, "
+        f"{gate.backlog_unjudgeable} of them never sent (a copied page or a stub) · "
         f"{gate.backlog_sent} sent (budget {gate.backlog_budget}) · {gate.backlog_judged} judged "
         f"({gate.backlog_eligible} eligible, {gate.backlog_ineligible} ineligible, "
         f"{gate.backlog_uncertain} uncertain) · {gate.backlog_failed_open_batches} batch(es) "

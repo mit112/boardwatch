@@ -789,6 +789,7 @@ class PipelineSummary:
     # when `gate.backlog_budget` is 0, `None` when an armed pass raised — the refresh's split
     # exactly. See `llm.gate_judge.GateBacklogResult`.
     gate_backlog_candidates: int | None = 0
+    gate_backlog_unjudgeable: int | None = 0
     gate_backlog_sent: int | None = 0
     gate_backlog_judged: int | None = 0
     gate_backlog_eligible: int | None = 0
@@ -2865,6 +2866,7 @@ def _run_pipeline_leased(
             summary.gate_refresh_candidates = summary.gate_refresh_sent = None
             summary.gate_refresh_pending_after = None
             summary.gate_backlog_candidates = summary.gate_backlog_sent = None
+            summary.gate_backlog_unjudgeable = None
             summary.gate_backlog_judged = summary.gate_backlog_eligible = None
             summary.gate_backlog_ineligible = summary.gate_backlog_uncertain = None
             summary.gate_backlog_failed_open = summary.gate_backlog_breaker_skipped = None
@@ -4127,6 +4129,7 @@ def _run_pipeline_leased(
                     order=value_shadow.order_backlog if value_shadow else None,
                 )
                 summary.gate_backlog_candidates = backlog.candidates
+                summary.gate_backlog_unjudgeable = backlog.unjudgeable
                 summary.gate_backlog_sent = backlog.sent
                 summary.gate_backlog_judged = backlog.judged
                 summary.gate_backlog_eligible = backlog.eligible
@@ -4136,13 +4139,15 @@ def _run_pipeline_leased(
                 summary.gate_backlog_breaker_skipped = backlog.breaker_skipped
                 backlog_errors = backlog.errors
                 console.print(
-                    f"gate backlog: {backlog.candidates} posting(s) unjudged, {backlog.sent} sent, "
+                    f"gate backlog: {backlog.candidates} posting(s) unjudged "
+                    f"({backlog.unjudgeable} of them unjudgeable), {backlog.sent} sent, "
                     f"{backlog.judged} judged ({backlog.eligible} eligible, "
                     f"{backlog.ineligible} ineligible, {backlog.uncertain} uncertain), "
                     f"{backlog.failed_open_batches} batch(es) failed open"
                 )
             except Exception as exc:  # noqa: BLE001 - the backlog must never cost the slate
                 summary.gate_backlog_candidates = None
+                summary.gate_backlog_unjudgeable = None
                 summary.gate_backlog_sent = None
                 summary.gate_backlog_judged = None
                 summary.gate_backlog_eligible = None
@@ -5358,6 +5363,7 @@ def _emit_funnel(
                 refresh_pending_after=summary.gate_refresh_pending_after,
                 backlog_budget=settings.gate.backlog_budget,
                 backlog_candidates=summary.gate_backlog_candidates,
+                backlog_unjudgeable=summary.gate_backlog_unjudgeable,
                 backlog_sent=summary.gate_backlog_sent,
                 backlog_judged=summary.gate_backlog_judged,
                 backlog_eligible=summary.gate_backlog_eligible,

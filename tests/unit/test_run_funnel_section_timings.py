@@ -168,6 +168,8 @@ def test_a_scanning_runs_artifact_is_unchanged_apart_from_the_timing_key() -> No
         assert payload["scan"].pop("boards_retried") == 0  # type: ignore[union-attr]
         assert payload["scan"].pop("boards_retried_better") == 0  # type: ignore[union-attr]
         assert payload["scan"].pop("boards_retry_not_asked") == 0  # type: ignore[union-attr]
+        # T568's additive key, None on a funnel no gate reported into
+        assert payload["gate"].pop("backlog_unjudgeable") is None  # type: ignore[union-attr]
         # T259's additive key, not instrumented on a funnel no sweep reported into
         assert payload.pop("resume_sweep")["instrumented"] is False  # type: ignore[index]
 

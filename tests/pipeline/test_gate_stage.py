@@ -2190,6 +2190,10 @@ def test_the_refresh_order_is_promotable_then_apply_then_rest_newest_first_and_n
 # ---------------------------------------------------------------------------
 
 
+#: An aggregator's rendered page: `is_employer_body` refuses it by its two labels.
+COPIED_PAGE = BODY + "\nApply on employer site\nH1B Sponsor Likely"
+
+
 def _backlog_counts(summary: object) -> tuple[object, ...]:
     return tuple(
         getattr(summary, f"gate_backlog_{name}")
@@ -2263,9 +2267,11 @@ def test_the_backlog_judges_below_the_slate_within_budget_and_the_funnel_reports
     env: Path, tmp_path: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Four postings, `--top 1`: three rank below the slate, a budget of two sends two, one call
-    each. Neither is delivered — the slate's lead is the run's only delivery — and each now
+    each. A fifth holds a
+    copied page, which waits and is never sent. Neither is delivered — the slate's lead is the run's only delivery — and each now
     carries a current `eligible`, which is what ranks it in tier 1 next run."""
     _ready(env)
+    copied = _seed(env, slug="acme-copied", body=COPIED_PAGE)
     ids = [_seed(env, slug=f"acme-backlog-{n}") for n in range(4)]
     _arm_gate(env, batch_size=1, backlog_budget=2)
     monkeypatch.setenv("GATE_FAKE_MODE", "ok")
@@ -2274,14 +2280,16 @@ def test_the_backlog_judges_below_the_slate_within_budget_and_the_funnel_reports
 
     assert summary.fatal is None, summary.fatal
     assert _calls(fake_claude) == 3, "one slate call and two backlog calls"
-    assert _backlog_counts(summary) == (3, 2, 2, 2, 0, 0, 0, 0)
+    assert _backlog_counts(summary) == (4, 2, 2, 2, 0, 0, 0, 0)
+    assert _current_gate_verdict(env, copied) is None
     [delivered] = [lead.posting_id for lead in summary.tailored]
     judged = [p for p in ids if p != delivered and _current_gate_verdict(env, p) == "eligible"]
     assert len(judged) == 2, "the backlog judged two postings below the slate"
     gate = _funnel_gate(summary)
     assert {k: v for k, v in gate.items() if k.startswith("backlog_")} == {
         "backlog_budget": 2,
-        "backlog_candidates": 3,
+        "backlog_candidates": 4,
+        "backlog_unjudgeable": 1,
         "backlog_sent": 2,
         "backlog_judged": 2,
         "backlog_eligible": 2,
@@ -2290,6 +2298,43 @@ def test_the_backlog_judges_below_the_slate_within_budget_and_the_funnel_reports
         "backlog_failed_open_batches": 0,
         "backlog_breaker_skipped": 0,
     }
+
+
+@_needs_an_executable_fake
+@pytest.mark.real_stub_floor
+def test_the_backlog_counts_the_postings_it_can_never_send(
+    env: Path, fake_claude: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T568: a withheld body and a stub wait for ever, so they are counted apart; one that is both
+    counts once, also when it is handed in as `first`. A stub read before the floor existed is not waiting."""
+    from boardwatch.llm.gate_judge import run_gate_backlog
+    from boardwatch.store.quarantine_queries import record_quarantine
+
+    _ready(env)
+    ad = BODY + " You will own the billing service with four other engineers." * 8
+    good = [_seed(env, slug=f"acme-ok-{n}", body=ad) for n in range(2)]
+    copied = _seed(env, slug="acme-copied", body=ad + COPIED_PAGE)
+    stub = _seed(env, slug="acme-stub", body="Backend Engineer, Austin")
+    both = _seed(env, slug="acme-both", body="Backend Engineer, Boston")
+    handed = _candidates(env, [both, *good, copied, stub])
+    versions = dict(handed)
+    _arm_gate(env, batch_size=1, backlog_budget=5)
+    monkeypatch.setenv("GATE_FAKE_MODE", "ok")
+    engine, settings = get_engine(env), load_settings(data_dir=env)
+    read = _seed(env, slug="acme-read-before-the-floor", body="Backend Engineer, Denver")
+    monkeypatch.setattr("boardwatch.eligibility.gate_handshake.STUB_BODY_CHARS", 0)
+    assert run_gate_backlog(engine, settings, _candidates(env, [read]), run_id=None).sent == 1
+    monkeypatch.setattr("boardwatch.eligibility.gate_handshake.STUB_BODY_CHARS", 500)
+    with engine.begin() as conn:
+        for posting_id in (copied, both):
+            record_quarantine(conn, posting_version_id=versions[posting_id], posting_id=posting_id,
+                              markers=("apply on employer site", "h1b sponsor likely"), now=utcnow())
+
+    handed += _candidates(env, [read])
+
+    result = run_gate_backlog(engine, settings, handed[1:], first=handed[:1], run_id=None)
+
+    assert (result.candidates, result.unjudgeable, result.sent) == (5, 3, 2)
 
 
 @_needs_an_executable_fake

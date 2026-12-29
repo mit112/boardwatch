@@ -33,6 +33,7 @@ from sqlalchemy import Connection, Engine
 
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import Settings
+from boardwatch.eligibility import gate_handshake
 from boardwatch.eligibility.catalog import RulesCatalog, load_rules
 from boardwatch.eligibility.facts import Facts, ProfileRowInvalid, parse_policy
 from boardwatch.eligibility.final_gate import gate_effort_key
@@ -54,6 +55,7 @@ from boardwatch.llm import second_read
 from boardwatch.llm.codex_gate import call_codex as _call_codex
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.rank.slate_order import SLATE_NEW_DAYS
+from boardwatch.store.quarantine_queries import held_version_ids, stub_posting_ids
 from boardwatch.store.queries import (
     CurrentVersion,
     current_posting_versions,
@@ -952,6 +954,7 @@ class GateBacklogResult:
     from the setting and the funnel reports the backlog as not armed.
 
     `candidates` is how many of the leads handed in had no current reading when the pass began,
+    `unjudgeable` how many of those `build_gate_request` never sends (T568),
     `sent` how many items its requests carried (at most `gate.backlog_budget`), and the rest are
     the stage's own tallies summed over its batches — `failed_open_batches` batches, not items,
     exactly as the slate's count is. `breaker_skipped` is how many items the budget still allowed
@@ -959,6 +962,7 @@ class GateBacklogResult:
     """
 
     candidates: int = 0
+    unjudgeable: int = 0
     sent: int = 0
     judged: int = 0
     eligible: int = 0
@@ -1020,6 +1024,15 @@ def _backlog(
     ], once_eligible, new
 
 
+def _unjudgeable(engine: Engine, versions: Mapping[int, int]) -> int:
+    """How many of these postings (id to current version id) `build_gate_request` never sends: a
+    withheld body, or a stub. Read from the stored facts of both, so no body is loaded."""
+    with engine.connect() as conn:
+        held = held_version_ids(conn, list(versions.values()))
+        stubs = stub_posting_ids(conn, list(versions), below=gate_handshake.STUB_BODY_CHARS)
+    return len(stubs | {posting for posting, version in versions.items() if version in held})
+
+
 def run_gate_backlog(
     engine: Engine, settings: Settings, candidates: Sequence[tuple[int, int]], *,
     run_id: int | None,
@@ -1068,12 +1081,15 @@ def run_gate_backlog(
     stale = ahead + stale
     if observe is not None:
         observe([lead.posting_id for lead in stale])
+    unread = {lead.posting_id for lead in stale}
+    unjudgeable = _unjudgeable(engine, {p: v for p, v in [*first, *candidates] if p in unread})
     results, errors, breaker_skipped = _send_in_batches(
         engine, settings, stale, budget, run_id=run_id, name="gate backlog",
         breaker=BACKLOG_BREAKER, console=console, observe_sent=observe_sent, wait=wait,
     )
     return GateBacklogResult(
         candidates=len(stale),
+        unjudgeable=unjudgeable,
         sent=sum(r.sent for r in results),
         judged=sum(r.judged for r in results),
         eligible=sum(r.eligible for r in results),
