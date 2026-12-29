@@ -873,6 +873,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-841 | DECISIONS.md | A full run waits for the judge's usage limit to lift, up to a time the user sets (T565) |
 | D-842 | DECISIONS.md | A LinkedIn job whose public page has an empty place for the Apply button takes no applications, and that counts as closed (T566) |
 | D-843 | DECISIONS.md | Two long ads that share less than half of the shorter one's text are two openings (T567) |
+| D-844 | DECISIONS.md | The waiting jobs nobody can judge are counted, not fetched; jobright's bot check is no answer (T568, T571) |
 
 ---
 
@@ -39711,3 +39712,13 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **An aggregator's page is left out.** jobright restates an ad in its own words: with a jobright link in the pair and no look at the text the rule is right for 8 of 31. The text decides and not the link, because the same page is also stored under LinkedIn's, Handshake's and the employer's own links. A page this check does not know still passes: five of the first 82 releases were a career site's menu saved as the ad (T569).
 
 **Alternatives.** Two job numbers in two links: refused by D-762, it frees 15 copies for 7 different jobs. A shorter minimum of 250 runs: 136 right and 22 wrong, most of the wrong ones a staffing firm that rewrites its own ad. A wrong release costs one more lead on the list; a wrong hold hides a job for as long as the copy is open.
+
+## D-844 — The waiting jobs nobody can judge are counted, not fetched; jobright's bot check is no answer (T568, T571)
+
+**Context.** Of 2,558 waiting jobs never judged, 422 hold an aggregator's page and 144 a text under 500 characters. Neither is ever sent (D-406, T528), so the count of waiting jobs overstated the work by a fifth. The open question was whether to fetch the employer's text for them.
+
+**Choice.** Count them apart in the run report and fetch nothing. Of 40 drawn at random and opened once, 35 said "This job has closed" and one was a 404. None of the 36 job pages, and none of three open control pages, named the employer's link without a sign-in. With links from elsewhere the most it could bring is about 0.45 good jobs a night. The count is read from the withheld rows and the stored text length, so no text is loaded.
+
+**The bot check.** Two of the pages were jobright's "Security check", answered with 200. `verdict_for_marked_page` read them as `alive`, which clears the strike of a closed job. The page's own title now reads as `unknown`. It is named for this host only: a page with neither marking stays `alive`, as D-751 chose, because an open page of another host may carry none.
+
+**Alternatives.** Dropping the 566 from the waiting jobs: a later copy or the employer's own text can still replace the page, and then the job is judged. Reading any page without the open marking as `unknown`: not measured on the other seven hosts.

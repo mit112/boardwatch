@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The run report says how many waiting jobs can never be judged (T568).** A copied aggregator page or a text of a few lines is never sent to the judge, but
+  counted as waiting. The backlog line now names them apart.
+- **jobright's bot check no longer counts as an open job (T571).** The page answers like any other, so a closed job lost its strike. It now says nothing.
 - **Openings with one title and place are told apart by their text (T567).** Six Microsoft "Software Engineer, Redmond" jobs were held behind a LinkedIn copy
   of a seventh. Two long ads that share less than half of the shorter one are now two jobs. An aggregator's page proves nothing by this, as it restates the ad.
 - **A LinkedIn job that no longer takes applications is recognised (T566).** Its public page keeps the title and the text and only leaves out the Apply button, so
