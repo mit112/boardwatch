@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from rich.console import Console
@@ -19,6 +20,7 @@ from boardwatch.eligibility.audit import VerdictPresentation, load_audit
 from boardwatch.eligibility.catalog import load_rules
 from boardwatch.eligibility.engine import engine_version
 from boardwatch.eligibility.facts import parse_facts, parse_policy
+from boardwatch.eligibility.hashing import IdentityMismatchError, InputIdentity
 from boardwatch.eligibility.preflight import current_identity, run_eligibility
 from boardwatch.store import tables
 from boardwatch.store.artifacts import record_artifact
@@ -710,6 +712,31 @@ def _install(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return data_dir
 
 
+def test_a_batch_with_one_wrong_fingerprint_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ledger is append-only, so a wrong identity must be refused BEFORE the write, for every
+    posting of a batch and not only its first or last."""
+    data_dir = _install(tmp_path / "wrong", monkeypatch)
+    ctx = build_context(data_dir)
+    with ctx.engine.connect() as conn:
+        versions = list(conn.execute(select(tables.posting_versions.c.id)).scalars())
+    wrong = sorted(versions)[1]
+    real = preflight.build_identity
+
+    def one_wrong(*, posting_version_id: int, **kwargs: Any) -> InputIdentity:
+        identity = real(posting_version_id=posting_version_id, **kwargs)
+        if posting_version_id != wrong:
+            return identity
+        return replace(identity, input_fingerprint="0" * 64)
+
+    monkeypatch.setattr(preflight, "build_identity", one_wrong)
+    with pytest.raises(IdentityMismatchError):
+        run_eligibility(ctx.engine, ctx.settings, Console(quiet=True))
+    with ctx.engine.connect() as conn:
+        assert conn.execute(select(tables.eligibility_inputs.c.id)).all() == []
+
+
 def test_the_parallel_path_writes_exactly_what_the_serial_path_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -755,6 +782,10 @@ def test_the_parallel_path_writes_exactly_what_the_serial_path_writes(
 
     serial_rows, parallel_rows = _ledger(serial_dir), _ledger(parallel_dir)
     assert serial_rows == parallel_rows
+    with parallel_ctx.engine.connect() as conn:
+        runs = conn.execute(select(tables.eligibility_evaluations.c.run_id).distinct()).scalars()
+        assert list(runs) == [parallel_stats.run_id]
+    assert parallel_stats.run_id is not None
     verdicts = {row[0]: row[6] for row in serial_rows}
     assert len(verdicts) == len(PARALLEL_BODIES)
     assert len(set(verdicts.values())) >= 2, verdicts  # not one uniform verdict

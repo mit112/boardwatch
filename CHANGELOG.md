@@ -267,6 +267,8 @@ All notable changes to this project are documented here. The format follows
   out in the meantime. For a job from a search site that check read every past delivery four times. It now looks first for jobs that could be a copy and
   reads only those; a job with a requisition number is still compared with every job that was delivered or applied to.
   It still reads the store at that moment, so a job you apply to or skip while a run works is still held back.
+- **A changed rule is applied to all stored jobs in less time (T575).** The verdicts of 200 jobs are now stored with a handful of statements instead of about
+  1,600. Reading everything again takes a tenth to a quarter less time, and the stored verdicts are the same.
 - **Ranking tries your excluded titles in one step (T574).** A title that holds none of them is cleared at once and not compared with each one. The same
   jobs are hidden for the same reason. The first scan after this update reads some boards in full.
 - **A nightly asks LinkedIn whether jobs are still open while the scan runs, not after it (T572).** LinkedIn's queue alone made that step last over half an
