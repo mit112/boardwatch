@@ -17200,5 +17200,68 @@ combined pattern in front of it, no title answered differently. With one exclusi
 the hash. The parent spent 80 of 119 s in `record_evaluation`, 45 of them on the insert into `eligibility_inputs`. The workers
 waited for a task 19% of the time, start-up included; 36% of `evaluate` is the pattern search itself.
 
-**Not measured:** the viewer (T576), and the network stages with the sampler. The pace of a host is not a lever here: it is
-the courtesy rule.
+**After T573 and T574** (2026-12-28, 21:40; two new clones of one state of the store, both sampled; 103 leads came to the loop in the same order, the same two were withdrawn there, the same 101 were delivered, and the run reports differ only in the code version):
+
+| Local stage (replay) | Before, wall s | After, wall s | What moved it |
+|---|---:|---:|---|
+| `tailor` | 157.3 | 36.9 | the check before a delivery, 135.3 to 15.3 s (T573) |
+| `eligibility` | 140.7 | 117.7 | the title exclusions, 25.5 to 4.8 s (T574); the role check stays at 15 s |
+
+The other local stages are not compared: tests ran beside the last two minutes of the first arm. After the change they took
+74 (`funnel`), 27 (`queue_sync`), 14 (`resume_sweep`), 14 (`near_miss`) and 12 s (`soft_detectors`).
+
+**The writer of a full re-read (T575, 2026-12-29).** Each arm is a fresh APFS clone of the same bytes. First the writer alone,
+fed with recorded verdicts, 20,000 postings:
+
+| Writer alone | Wall s |
+|---|---:|
+| today | 15.3, 15.8 |
+| `cache_size` 256 MB | 15.1 |
+| `synchronous=NORMAL`, checkpoint every 20,000 pages | 14.3 |
+| one statement a table for a batch of 200 | 6.5 to 8.2, five arms |
+
+The spread of the last line is the cold reads under the insert into `eligibility_inputs`, 2.5 to 3.9 s; the rest took 4.1 to 4.3 s
+each time.
+
+Then the whole stage with 12 workers, 25,000 postings from each start in the pending order. All rows of the four tables were the
+same in every pair, ids included:
+
+| Start | Today, wall s | Batch, wall s |
+|---|---:|---:|
+| 25,000 | 23.0, 23.5 | 20.3, 21.4 |
+| 200,000 | 20.1 | 14.9 |
+| 400,000 | 21.2, 21.2 | 15.9, 15.9 |
+| 620,000 | 22.6 | 20.3 |
+
+With no writer the slice at 400,000 takes 15.1 s. The figure of 2026-12-28 for the insert, 45 of 119 s, was taken by the sampler
+with 12 workers beside it and holds SQLAlchemy's own time as well.
+
+**The viewer (T576, 2026-12-29),** on a clone, seconds. "Cold" is a fresh clone, so nothing of the store is in the system's cache;
+"warm" is the second time. "Rebuilt" is the list after any change of the store. Process CPU where the disk was not quiet.
+
+| Page | Cold, before | Warm, before | Warm, after |
+|---|---:|---:|---:|
+| job list, first after a restart | 18.8 | 8.2 | 6.9 |
+| job list, rebuilt | - | 7.0 to 7.6 | 3.2 to 3.3 |
+| one lead under an application limit | - | 3.5 to 3.8 | 0.2 |
+| any other lead | - | 0.2 | 0.2 |
+| skip or undo, with the folders filed | - | 5.0 | 2.9 |
+| rejected | 6.4 | 3.4 | 2.5 |
+| gaps, 7 days | 8.8 | 9.0 | 3.1 |
+| lead aging | 2.5 | 2.4 | 0.3 |
+| source yield | 2.5 | 2.6 | 0.2 |
+| build costs | 2.7 | 2.5 | 0.5 |
+| company hiring | 12.6 | 0.1 | not changed |
+| judge agreement | 3.9 | 0.4 | not changed |
+| JD changes | 3.0 | 0.3 | not changed |
+| posting lifetime | 2.6 | 0.03 | not changed |
+| applied | 1.4 | 0.3 | not changed |
+| store hygiene | 1.3 | 1.0 | not changed |
+
+The other pages take under 0.4 s cold. Cold, the first list after the change takes 17.8 s: it reads the same 1.4 GB. What is
+left of a rebuild is spread over 14 reads, none above 0.3 s but the comparison for the limits.
+
+**The sampler misleads where a call lets go of the interpreter lock.** It gets its turn exactly there, so `blake2b` on a long
+text showed 0.85 s a build and takes 0.01 by a plain timer. Check a surprising frame with `process_time` before acting on it.
+
+**Not measured:** the network stages with the sampler. The pace of a host is not a lever here: it is the courtesy rule.

@@ -44,10 +44,9 @@ from boardwatch.eligibility.engine import (
     EvaluationResult,
     engine_version,
     evaluate,
-    write_evaluation,
 )
 from boardwatch.eligibility.facts import Facts, Policy, parse_facts, parse_policy
-from boardwatch.eligibility.hashing import build_identity
+from boardwatch.eligibility.hashing import build_identity, verify_identity
 from boardwatch.eligibility.posting_country import (
     countries_of,
     current_open_version,
@@ -56,6 +55,10 @@ from boardwatch.eligibility.posting_country import (
 from boardwatch.eligibility.resolve import declared_fields
 from boardwatch.pipeline.progress import StageProgress
 from boardwatch.rank.role_taxonomy import declared_field, load_role_taxonomy
+from boardwatch.store.eligibility import (
+    DeterministicEvaluation,
+    record_deterministic_evaluations,
+)
 from boardwatch.store.quarantine_queries import drain_quarantine, sweep_bodies
 from boardwatch.store.queries import (
     ensure_run,
@@ -461,25 +464,36 @@ def run_eligibility(
             results = list(islice(evaluated, len(chunk)))
             # The write stays SERIAL and in the parent: one commit per batch, so a crash
             # between batches leaves a consistent, resumable state exactly as before.
+            items = []
+            for (posting_version_id, _countries), result in zip(chunk, results, strict=True):
+                identity = build_identity(
+                    posting_version_id=posting_version_id,
+                    facts=facts,
+                    policy=policy,
+                    catalog=catalog,
+                    declared_fields=fields,
+                )
+                verify_identity(identity, posting_version_id=posting_version_id)
+                items.append(
+                    DeterministicEvaluation(
+                        posting_version_id=posting_version_id,
+                        input_fingerprint=identity.input_fingerprint,
+                        verdict=result.verdict,  # type: ignore[arg-type]
+                        requirements=result.requirements,
+                    )
+                )
             with engine.begin() as conn:
-                for (posting_version_id, _countries), result in zip(
-                    chunk, results, strict=True
-                ):
-                    identity = build_identity(
-                        posting_version_id=posting_version_id,
-                        facts=facts,
-                        policy=policy,
-                        catalog=catalog,
-                        declared_fields=fields,
-                    )
-                    write_evaluation(
-                        conn,
-                        posting_version_id=posting_version_id,
-                        identity=identity,
-                        result=result,
-                        run_id=run_id,
-                    )
-                    stats.evaluated += 1
+                record_deterministic_evaluations(
+                    conn,
+                    profile_hash=identity.profile_hash,
+                    profile_snapshot=identity.profile_snapshot,
+                    rules_hash=identity.rules_hash,
+                    rules_snapshot=identity.rules_snapshot,
+                    engine_version=engine_version(),
+                    items=items,
+                    run_id=run_id,
+                )
+            stats.evaluated += len(items)
             progress.advance(len(chunk))  # parent-side, after the batch committed
     finally:
         if pool is not None:

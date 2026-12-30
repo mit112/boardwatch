@@ -876,6 +876,10 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-844 | DECISIONS.md | The waiting jobs nobody can judge are counted, not fetched; jobright's bot check is no answer (T568, T571) |
 | D-845 | DECISIONS.md | A body that opens with an employer's grade description is not the job's ad; no general rule for shared texts (T569, T570) |
 | D-846 | DECISIONS.md | The death probe asks LinkedIn on a background thread while the scan runs, and the sweep still chooses and settles (T572) |
+| D-847 | DECISIONS.md | The last check before a delivery finds first who could hold the lead, and reads the deliveries of those only (T573) |
+| D-848 | DECISIONS.md | A full re-read writes a batch with one statement a table, and SQLite's cache stays as it is (T575) |
+| D-849 | DECISIONS.md | The viewer remembers what it read in an ad's text, never what it read in the store, and `artifacts` gets no index (T576) |
+| D-850 | DECISIONS.md | An ad file whose own header names another short link is not the job's ad; the copy rule gets no check for it (T578) |
 
 ---
 
@@ -39749,3 +39753,66 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **Alternatives.** Settling on the background thread: a second writer, which cost a whole board once (D-473). Settling the early choice without choosing again: it would act on rows closed, re-addressed or stamped in between. Asking every host early: the scan is waiting for those hosts. Putting LinkedIn rows that no lead holds last (469 of the 591): the same time saved, but behind 37,000 other due rows they would not be reached again (D-325). Taking the probe's answers in the shortlist check: 2 of its 86 LinkedIn pages had been asked in the same run, about 6 s.
 
 **Expected, not yet seen in a run:** 1,326 to 1,598 s less on each of the last four full runs, computed from their funnels.
+
+## D-847 — The last check before a delivery finds first who could hold the lead, and reads the deliveries of those only (T573)
+
+**Context.** `_execution_inputs` reads a lead's admission facts again before the loop, at the lead's turn and after its résumé is projected. For a lead of a search site it read every delivery on record four times each time, built sets of them and looked up one posting: 135.3 of the tailor stage's 157.3 s in a replay of 103 leads. T558 had narrowed the comparison of the texts and left the sets.
+
+**Choice.**
+- **Who could hold it comes first.** `lane_twins.possible_holders` starts from the lead's own keys: the open postings under its `cross_host` key, by index, and the open postings of search sites with its company and title where one of the two names no place. The second read still walks the names of the 14,000 companies the sites brought, 13 ms, because no column holds a normalised name. Of the replay's 68 delivered leads of search sites 46 have no such posting, and for them no delivery is read. Of the 22 that have one, 7 have one that was ever delivered.
+- **Then the ranker's own rule.** `_held_lane_copy_ids` is asked with its seeds read for those few postings. The rule is written once; only what it reads is narrower.
+- **No requisition, no read.** The holders of a requisition are read for a lead that names one, 46 of the 101 delivered. That read stays one of all holders, because the number stands inside a URL and no index leads to it.
+- **One narrow statement for every holder read.** `_open_deliveries` carries what those rules look at. The page's statement carries more and groups every board scan on record again each time. The ranker, the queue sync and the viewer read the narrow one now.
+- **The key of a URL is remembered, by its text.** Each requisition check read the key of about 7,000 stored jobs, 38 ms of parsing. The key depends on nothing but the text.
+
+**What has to stay true.** The check sees the store at that moment, in one snapshot, and keeps nothing it read from the store for the next lead or the next time. Tests deliver a copy after the first check, before the lead's turn and while its résumé is projected. For each read there is a case that fails when that read is kept over the loop.
+
+**Alternatives.** Keeping the sets over the loop: the check would compare a lead with the store as it was before the loop, which is what it exists to rule out. A second, short version of the rule for one lead: two rules that can drift. Joining on the lead's key inside the delivered statement: SQLite walks `artifacts` first and tests the key last, 60 ms against 7 with the versions named. An index on `artifacts` by posting version: a schema change for about 2 s a night; look again with the viewer, which asks by posting (T576). Finding the requisition number as text in SQL: 31 against 36 ms, and a wrapped URL may hold it encoded.
+
+**Measured** on two clones of the same bytes: 103 leads came to the loop in the same order, the same two were withdrawn there, the same 101 were delivered, and the run reports differ only in the code version; the check 135.3 to 15.3 s, and with T574 the ranking and tailor stages 298.0 to 154.6 s.
+
+---
+
+## D-848 — A full re-read writes a batch with one statement a table, and SQLite's cache stays as it is (T575)
+
+**Context.** After a rules change every open posting is judged again, 669,490 of them, by a pool of workers and one writer. T575 suspected the insert into `eligibility_inputs`: its unique index is over a hash, so each row lands on a random page, and SQLite's default cache is 2 MB.
+
+**What was measured.** The verdicts were recorded once, and the real loop wrote them on a fresh APFS clone for each arm. The random pages are not the main cost: over 50,000 postings that insert took 5.2 of the writer's 34.4 s and the commits 4.3. Two thirds were Python: SQLAlchemy built and sent one statement for each row, about eight a posting, 467 of 690 microseconds.
+
+**Choice.** `record_deterministic_evaluations` writes a batch of 200 postings with one statement a table. The insert still decides: only an evaluation that `RETURNING` names gets requirements, so one that was there already keeps its verdict, its children and its run. One commit a batch, as before. Each identity is verified before the batch is written, so one wrong posting stops the whole batch. The function is in `store/`, because `engine.py` is part of the engine version and any edit there re-reads every posting.
+
+**Measured** with the real pool of 12 workers, 25,000 postings from four places in the corpus: 21.8 to 18.0 s on average, 10% at two places and 25% at the other two, and the same rows with the same ids in all four tables. The ids follow the order of the batch, delivered postings first, also where the inputs were stored before. For a full pass that is about 100 s of ten minutes, computed and not run. The parent uses half the CPU time. With no writer at all one of the slices takes 15.1 s against 15.9, so only the pattern search is left.
+
+**Alternatives.** A cache of 256 MB: 15.1 against 15.3 s, nothing, because the pages are cold and not evicted. `synchronous=NORMAL` with rarer checkpoints: 14.3 s, not worth a weaker commit on the one append-only ledger. `record_evaluation` stays for the judge and the model lane, which write one row at a time.
+
+---
+
+## D-849 — The viewer remembers what it read in an ad's text, never what it read in the store, and `artifacts` gets no index (T576)
+
+**Context.** The first list after a restart was known to take 20 to 32 s, and nothing else about the viewer had been measured. That list is built before anyone asks (T429). What the owner waits for is a click: 5.0 s for the mark, which files the folders again, and 7.0 s for the new list. Both read every standing lead, 10,347 of them, found the copies among them twice, and read the same ads with the same patterns each time.
+
+**Choice.**
+- **A reading of a text is remembered, by a digest of the text.** Two are kept: whether two ads are one job by their text (`lane_twins._COMPARED`), and whether an ad takes a beginner or asks for a year (`api._entry_reader`). The key holds everything else the reading looks at: all of `PostingEvidence`, or the title and the entry tier. The rows come from the store every time, so an ad that changed is another key. No body is kept in memory. D-847 stands: nothing the delivery check reads from the store is kept.
+- **The copies come with the leads.** `standing_leads` returns both. An employer's application limit had asked for the copies already, and the page, the reconcile and the folder sync asked again; the folder sync also read the whole list twice.
+- **The pane takes the limit from the list beside it.** Whether one lead is past its employer's limit depends on every standing lead, 3.5 s for one pane. The kept answer of T429 now holds those jobs too, under the same stamp of the store and the configuration. Within 5 s of a write the list is built for each request (T429); the pane then takes the answer the list was last served from, because the next job opens right after a click, and trusts only a settled one afterwards. So the pane and the list cannot disagree, a limit that ends within the hour shows in both at the next build, and a list that cannot be built is also an error in the pane of such a lead.
+- **Events are filtered in SQL.** `posting_events` has no index by posting. One scan that SQLite filters takes 0.2 s; bringing 1,026,000 rows into Python took 2.3.
+
+**No index on `artifacts` by posting version** (left open by D-847). With it SQLite starts the delivery check's statement at the open postings: 572 ms instead of 6. The page's own join does not use it.
+
+**Left alone.** The first list after a restart: 18.8 s before, 17.8 after, with the pages of the store out of the cache. It reads 1.4 GB in 33 statements, the largest 345 MB, and the page is built in the background. Answering a click before the folders are filed: the same work a moment later, beside the build of the list. Keeping the standing leads between the mark and the list: an answer built within 5 s of a write may not be kept (T429).
+
+**Measured** on clones of one store, the answers byte for byte the same: rows, copies, the folder sync's leads, the 55 jobs past a limit, twelve panes, and the list, rejected and gaps pages.
+
+## D-850 — An ad file whose own header names another short link is not the job's ad; the copy rule gets no check for it (T578)
+
+**Context.** The jobapps lane stored other jobs' texts as the ad. Two causes, both upstream in job-apps. (1) It folds a link's case to compare it. The links of one new-grad list are codes that case alone tells apart (`go.vansh.nyc/1vE` is Rubrik's, `/1VE` ByteDance's), so two jobs become one, and the record of one lies beside the ad of the other. (2) Its Indeed backfill puts the text of another job of the same employer under a title.
+
+**Measured 2026-12-29.** Of 58,997 folders 533 hold such a link; in 69 the ad file's own header names another one, and all 69 headers name another title too. The lane reads 36 of them. Stored and open were 29 wrong texts of this kind. 11 of those jobs had been cleared by the judge and 10 of the 11 delivered. Of the lane's 12,054 open texts 301 open with a role line that shares no word with the title; of those without the first cause 46 were cleared or on a list, and 26 of the 46 read as another job, nearly always of the same employer.
+
+**Choice.** The lane leaves out a record whose ad file names another short link, before the record's id is taken, because a folder with the right ad may share that id. It is counted as `rejected_quality_gate`. It reads one line of the header, the link, and none of job-apps' judgement. Over the real tree: 36 left out, 27 of them with no other folder; 3 jobs get their own ad, a fourth gets another wrong one, of the second cause; no job is added and the time is the same.
+
+**One host and not every link.** Three other records differ from their header in case only and hold the right ad: two Workday spellings are one page. Comparing titles as well does not help, since all three titles are respelled too.
+
+**What stays.** A text already stored under a record with no right folder keeps standing, because the lane says nothing about it any more: 26 open jobs. One of them was cleared and never delivered.
+
+**Alternatives.** A check in the copy rule of D-843: of its 32 releases two hold a wrong text, one of each cause, and the first is gone with this. Withholding every text that opens with another role: 20 of the 46 read are the job's own ad under another heading. The record does say that a text came from the backfill (`provenance`), but 12,988 folders carry that mark and most of their texts are right. The place to refuse such a text is the backfill.

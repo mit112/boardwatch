@@ -79,6 +79,9 @@ class LimitStanding:
     keeping: set[int] = field(default_factory=set)
     #: The places used, for each employer group with a lead under a limit or a cap.
     places: dict[str, GroupPlaces] = field(default_factory=dict)
+    #: The lane and requisition copies among the leads; None when no lead is under a limit, because
+    #: then nothing here asked.
+    copies: set[int] | None = None
 
 
 def limit_standing(
@@ -116,7 +119,7 @@ def limit_standing(
         and row.posting_id not in copies
         and lane_decision(row).lane == ""
     ]
-    standing = LimitStanding(places=places)
+    standing = LimitStanding(places=places, copies=copies)
     for row in best_first(conn, settings, competing):
         group = places[employers.key(row.company)]
         if group.full(row.application_limit, now):

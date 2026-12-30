@@ -309,6 +309,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from urllib.parse import parse_qs, urlparse, urlsplit
 
 from boardwatch.core.board_urls import parse_board_target
@@ -633,6 +634,9 @@ def unwrapped_redirect(url: str) -> str:
 _WORKDAY_COUNTER = re.compile(r"(?<=\d{3})-[1-9]\d?$")
 
 
+# The holder rules read the key of every delivered or applied job each time they are asked, about
+# 7,000 jobs in 38 ms (T573). It depends on the text alone, so this keeps nothing of the store.
+@lru_cache(maxsize=1 << 16)
 def requisition_key(url: str) -> tuple[str, str, str] | None:
     """(provider, employer scope, requisition) for a posting URL, or None when it names none.
 

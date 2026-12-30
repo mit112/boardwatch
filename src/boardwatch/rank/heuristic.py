@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -221,16 +221,22 @@ def location_fit(
     return 0.0
 
 
-@lru_cache(maxsize=256)
-def _exclusion_pattern(excluded: str) -> re.Pattern[str]:
-    """Compile one user exclusion into a case-insensitive, word-bounded matcher.
+def _bounded(exclusions: Iterable[str]) -> re.Pattern[str]:
+    """Compile user exclusions into one case-insensitive, word-bounded matcher.
 
     `(?<!\\w)` / `(?!\\w)` rather than `\\b` because the exclusion is arbitrary user text: a
     profile carrying `Sr.` or `(contract)` starts or ends on a non-word character, where `\\b`
-    asserts the opposite of what is wanted. Cached because `exclude_titles` is a short, stable
-    list re-tested against every posting in the corpus — 26,997 times per run.
+    asserts the opposite of what is wanted.
     """
-    return re.compile(rf"(?<!\w){re.escape(excluded.strip())}(?!\w)", re.IGNORECASE)
+    words = "|".join(re.escape(excluded.strip()) for excluded in exclusions)
+    return re.compile(rf"(?<!\w)(?:{words})(?!\w)", re.IGNORECASE)
+
+
+@lru_cache(maxsize=256)
+def _exclusion_pattern(excluded: str) -> re.Pattern[str]:
+    """One exclusion's matcher. Cached because `exclude_titles` is a short, stable list re-tested
+    against every posting in the corpus — 26,997 times per run."""
+    return _bounded([excluded])
 
 
 @lru_cache(maxsize=256)
@@ -238,6 +244,18 @@ def _names_masked_phrase(excluded: str) -> bool:
     """Whether the exclusion itself contains a phrase the mask blanks (T448). Cached for the
     same reason as `_exclusion_pattern`: it is asked per exclusion of every posting."""
     return mask_non_seniority_phrases(excluded) != excluded
+
+
+@lru_cache(maxsize=16)
+def _any_exclusion(
+    exclusions: tuple[str, ...],
+) -> tuple[re.Pattern[str] | None, re.Pattern[str] | None]:
+    """All of a profile's exclusions as one matcher for the masked title and one for the raw title
+    (T448), or `None` where no exclusion reads that one. An alternation matches exactly where one
+    of its parts does, so together they say WHETHER an exclusion fires, never which."""
+    raw = [excluded for excluded in exclusions if _names_masked_phrase(excluded)]
+    masked = [excluded for excluded in exclusions if not _names_masked_phrase(excluded)]
+    return _bounded(masked) if masked else None, _bounded(raw) if raw else None
 
 
 # Closed catalog. `hidden_hard_filter` deliberately stays ONE bucket (D-251, D-264: a new
@@ -298,8 +316,14 @@ def hard_filter_verdict(
     # ("II", "Senior"; T471, D-786). Every other exclusion still wins, in whatever order they are
     # listed, so the loop goes on instead of clearing the title.
     tier = profile.entry_tier
+    #
+    # Three titles in four name no exclusion at all, and one search each says so (T574).
     masked_title = mask_non_seniority_phrases(posting_title)
-    for excluded in profile.exclude_titles:
+    on_masked, on_raw = _any_exclusion(profile.exclude_titles)
+    fires = (on_masked is not None and on_masked.search(masked_title) is not None) or (
+        on_raw is not None and on_raw.search(posting_title) is not None
+    )
+    for excluded in profile.exclude_titles if fires else ():
         haystack = posting_title if _names_masked_phrase(excluded) else masked_title
         if _exclusion_pattern(excluded).search(haystack):
             if tier and is_level_word(excluded, tier) and entry_beats_level(posting_title, tier):

@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A job read from job-apps no longer carries another job's ad when two short links differ only in upper and lower case (T578).** job-apps takes such links for
+  one job, so a Rubrik job was judged on ByteDance's text. The ad file says which link its text came from; one that names another link is now left out, and
+  counted, and the folder with the job's own ad is read instead where there is one.
 - **A generic description of a grade is no longer read as the job's ad (T570).** One employer's jobs reach the job sites with the text of their internal grade,
   which states no years and no sponsorship, so a judge cleared them. Such a text now holds back the verdict until the real ad is read.
 - **The run report says how many waiting jobs can never be judged (T568).** A copied aggregator page or a text of a few lines is never sent to the judge, but
@@ -263,6 +266,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The last check before a delivery takes about a tenth of the time (T573).** Before each job is delivered, it is checked once more that no copy of it went
+  out in the meantime. For a job from a search site that check read every past delivery four times. It now looks first for jobs that could be a copy and
+  reads only those; a job with a requisition number is still compared with every job that was delivered or applied to.
+  It still reads the store at that moment, so a job you apply to or skip while a run works is still held back.
+- **A click in the web page is done in half the time (T576).** Marking a job and getting the new list took 12 s on a store of 10,000 standing jobs and takes 6.
+  A job whose employer limits applications opens in 0.2 s instead of 3.8. The skill-gaps, lead-aging, source and build-cost panels open two to nine times sooner.
+- **A changed rule is applied to all stored jobs in less time (T575).** The verdicts of 200 jobs are now stored with a handful of statements instead of about
+  1,600. Reading everything again takes a tenth to a quarter less time, and the stored verdicts are the same.
+- **Ranking tries your excluded titles in one step (T574).** A title that holds none of them is cleared at once and not compared with each one. The same
+  jobs are hidden for the same reason. The first scan after this update reads some boards in full.
 - **A nightly asks LinkedIn whether jobs are still open while the scan runs, not after it (T572).** LinkedIn's queue alone made that step last over half an
   hour, and the site was idle during the scan. It is asked no faster and about the same pages; the answers count at the same point of the run as before, and
   a run that ends early counts none. The run report says how many pages were asked early (`death_probe.beside_scan`). Only with the LinkedIn lane on.

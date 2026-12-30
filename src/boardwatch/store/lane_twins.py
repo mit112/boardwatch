@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from sqlalchemy import Connection, Select, select
+from sqlalchemy import ColumnElement, Connection, Select, select
 
+from boardwatch.core.identity_kinds import IDENTITY_ALGORITHM_VERSION
 from boardwatch.core.near_duplicate import (
     PostingEvidence,
     body_pay_figures,
@@ -19,7 +20,13 @@ from boardwatch.core.near_duplicate import (
 )
 from boardwatch.core.normalize import normalize_company, normalize_title
 from boardwatch.core.posting_identity import normalized_locations
-from boardwatch.core.text_overlap import Shingles, body_overlap, shingle_overlap, shingles
+from boardwatch.core.text_overlap import (
+    Shingles,
+    body_overlap,
+    shingle_overlap,
+    shingles,
+    text_digest,
+)
 from boardwatch.lanes.quality import is_employer_body
 from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.same_place import may_be_same_place
@@ -27,9 +34,12 @@ from boardwatch.store.identity_queries import load_near_duplicate_evidence
 from boardwatch.store.param_chunks import id_chunks
 from boardwatch.store.queries import current_posting_version_ids
 from boardwatch.store.tables import (
+    artifacts,
     companies,
     eligibility_evaluations,
     eligibility_inputs,
+    posting_identities,
+    posting_versions,
     postings,
 )
 
@@ -238,6 +248,45 @@ def open_copies(
     return out
 
 
+def possible_holders(conn: Connection, posting_id: int) -> set[int]:
+    """The open postings that could hold this lane one as their copy, from its own keys (T573):
+    those that share its `cross_host` key, and, where one of the two names no place, the lane
+    postings of its company and title (that is mutual, so `open_copies` finds them from here too).
+
+    More than do hold it, and only a few: 95 at most in one group on the live store. Whether one
+    was ever delivered, or proves to be another job, is for the rule that asks
+    (`cli/top_cmd._held_lane_copy_ids`)."""
+    own = posting_identities.alias()
+    group = conn.execute(
+        select(posting_identities.c.posting_id)
+        .join(
+            own,
+            (own.c.kind == posting_identities.c.kind)
+            & (own.c.identity_key == posting_identities.c.identity_key)
+            & (own.c.algorithm_version == posting_identities.c.algorithm_version),
+        )
+        .join(postings, postings.c.id == posting_identities.c.posting_id)
+        .where(
+            own.c.posting_id == posting_id,
+            own.c.kind == "cross_host",
+            own.c.algorithm_version == IDENTITY_ALGORITHM_VERSION,
+            posting_identities.c.posting_id != posting_id,
+            postings.c.status == "open",
+        )
+    ).scalars()
+    return {*map(int, group), *open_copies(conn, lane_postings(conn, [posting_id]).values())}
+
+
+def deliveries_of(posting_ids: Collection[int]) -> ColumnElement[bool]:
+    """Narrows a read that starts at `artifacts` to the deliveries of these few postings.
+
+    By version id: `artifacts` has no index by version, so SQLite walks all of it whatever is asked,
+    and this turns every other row away before the joins (7 ms a statement against 60)."""
+    return artifacts.c.posting_version_id.in_(
+        select(posting_versions.c.id).where(posting_versions.c.posting_id.in_(posting_ids))
+    )
+
+
 def is_copy(a: PostingEvidence, b: PostingEvidence) -> bool:
     return body_overlap(a.body_text, b.body_text) >= MIN_BODY_OVERLAP and not proven_different(a, b)
 
@@ -277,6 +326,28 @@ def _word_runs(body: str) -> Shingles:
     return shingles(" ".join(_words(body)))
 
 
+def _shared_text(
+    lane: PostingEvidence, other: PostingEvidence, ours: Shingles, theirs: Shingles
+) -> float:
+    """How much of their text two ads share when they are one job by it, else 0."""
+    if len(ours) < MIN_RUNS:
+        return 0.0
+    overlap = shingle_overlap(ours, theirs)
+    if overlap < MIN_SAME_TEXT:
+        return 0.0
+    # `proven_different` reads years and pay in the text, and "2\\+ years" hides a years bar.
+    lane, other = (replace(e, body_text=_unescaped(e.body_text)) for e in (lane, other))
+    return 0.0 if proven_different(lane, other) else overlap
+
+
+#: What `_shared_text` said about two ads, by all it reads of them, with a digest for the text. The
+#: rows are read each time and only the comparison is remembered, so an ad that changed is another
+#: key. The page asks twice for each list and again after every click: 11,158 pairs, the same ones.
+_COMPARED: dict[tuple[PostingEvidence, PostingEvidence], float] = {}
+#: Past this many the memory starts again. A run's shortlist has more pairs than a page.
+COMPARED_MAX = 100_000
+
+
 def text_copies(
     conn: Connection, lanes: Iterable[int], holders: Iterable[int]
 ) -> dict[int, tuple[int, ...]]:
@@ -306,25 +377,30 @@ def text_copies(
         )
     }
     evidence = evidence_for(conn, pairs)
-    runs = {posting_id: _word_runs(e.body_text) for posting_id, e in evidence.items()}
-    # `proven_different` reads years and pay in the text, and "2\\+ years" hides a years bar.
-    evidence = {
-        posting_id: replace(e, body_text=_unescaped(e.body_text))
+    keys = {
+        posting_id: replace(e, body_text=text_digest(e.body_text))
         for posting_id, e in evidence.items()
     }
+    runs: dict[int, Shingles] = {}
+
+    def shared(lane_id: int, other: int) -> float:
+        pair = (keys[lane_id], keys[other])
+        if (known := _COMPARED.get(pair)) is not None:
+            return known
+        for posting_id in (lane_id, other):
+            if posting_id not in runs:
+                runs[posting_id] = _word_runs(evidence[posting_id].body_text)
+        answer = _shared_text(evidence[lane_id], evidence[other], runs[lane_id], runs[other])
+        if len(_COMPARED) >= COMPARED_MAX:
+            _COMPARED.clear()
+        _COMPARED[pair] = answer
+        return answer
+
     out: dict[int, tuple[int, ...]] = {}
     for lane_id, near in pairs.items():
-        if len(runs[lane_id]) < MIN_RUNS:
-            continue
-        ranked = sorted((-shingle_overlap(runs[lane_id], runs[other]), other) for other in near)
-        same = tuple(
-            other
-            for overlap, other in ranked
-            if -overlap >= MIN_SAME_TEXT
-            and not proven_different(evidence[lane_id], evidence[other])
-        )
+        same = sorted((-overlap, other) for other in near if (overlap := shared(lane_id, other)))
         if same:
-            out[lane_id] = same
+            out[lane_id] = tuple(other for _, other in same)
     return out
 
 

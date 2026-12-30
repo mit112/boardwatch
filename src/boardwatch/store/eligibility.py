@@ -222,6 +222,129 @@ def record_evaluation(
     return eval_id
 
 
+@dataclass(frozen=True)
+class DeterministicEvaluation:
+    """One posting's part of a batch: what differs from its neighbours under one identity."""
+
+    posting_version_id: int
+    input_fingerprint: str
+    verdict: EligibilityVerdict
+    requirements: Sequence[RequirementItem]
+
+
+#: Built once, for the reason above: building and dispatching one statement a row was two thirds of
+#: the writer's time in a full re-read (T575).
+_INSERT_INPUTS = sqlite_insert(eligibility_inputs).on_conflict_do_nothing(
+    index_elements=[eligibility_inputs.c.input_fingerprint]
+)
+_INSERT_EVALUATIONS = (
+    sqlite_insert(eligibility_evaluations)
+    .on_conflict_do_nothing(
+        index_elements=[
+            eligibility_evaluations.c.input_id,
+            eligibility_evaluations.c.engine_version,
+        ],
+        index_where=text("engine_kind = 'deterministic'"),
+    )
+    .returning(eligibility_evaluations.c.id, eligibility_evaluations.c.input_id)
+)
+_INSERT_REQUIREMENTS = insert(eligibility_requirements).returning(
+    eligibility_requirements.c.id,
+    eligibility_requirements.c.evaluation_id,
+    eligibility_requirements.c.ordinal,
+)
+_INSERT_SUPPORT = insert(eligibility_support)
+
+
+def record_deterministic_evaluations(
+    conn: Connection,
+    *,
+    profile_hash: str,
+    profile_snapshot: dict[str, Any],
+    rules_hash: str,
+    rules_snapshot: dict[str, Any],
+    engine_version: str,
+    items: Sequence[DeterministicEvaluation],
+    run_id: int | None = None,
+) -> None:
+    """`record_evaluation` for a batch of postings judged under ONE identity: the same rows, one
+    statement a table.
+
+    The insert still decides, never a read before it: an evaluation `RETURNING` does not name was
+    there already, so its children exist and it keeps the run that first produced it.
+    """
+    now = utcnow()
+    conn.execute(
+        _INSERT_SNAPSHOT,
+        [
+            {"kind": "profile", "hash": profile_hash, "snapshot": profile_snapshot},
+            {"kind": "rules", "hash": rules_hash, "snapshot": rules_snapshot},
+        ],
+    )
+    conn.execute(
+        _INSERT_INPUTS,
+        [
+            {
+                "posting_version_id": item.posting_version_id, "profile_hash": profile_hash,
+                "rules_hash": rules_hash, "input_fingerprint": item.input_fingerprint,
+                "created_at": now,
+            }
+            for item in items
+        ],
+    )
+    input_ids = {
+        row.input_fingerprint: int(row.id)
+        for row in conn.execute(
+            select(eligibility_inputs.c.id, eligibility_inputs.c.input_fingerprint).where(
+                eligibility_inputs.c.input_fingerprint.in_([i.input_fingerprint for i in items])
+            )
+        )
+    }
+    by_input = {input_ids[item.input_fingerprint]: item for item in items}
+    inserted = conn.execute(
+        _INSERT_EVALUATIONS,
+        [
+            {
+                "input_id": input_id, "engine_kind": "deterministic",
+                "engine_version": engine_version, "verdict": item.verdict,
+                "raw_output_json": None, "created_at": now, "run_id": run_id,
+            }
+            for input_id, item in by_input.items()
+        ],
+    ).all()
+    requirements = {
+        (int(row.id), ordinal): req
+        for row in inserted
+        for ordinal, req in enumerate(by_input[int(row.input_id)].requirements)
+    }
+    if not requirements:
+        return
+    support = [
+        {
+            "requirement_id": int(row.id), "ordinal": ordinal,
+            "profile_locator_json": sup.profile_locator,
+            "evidence_quote": sup.evidence_quote, "support_kind": sup.support_kind,
+        }
+        for row in conn.execute(
+            _INSERT_REQUIREMENTS,
+            [
+                {
+                    "evaluation_id": eval_id, "ordinal": ordinal, "rule_id": req.rule_id,
+                    "requiredness": req.requiredness, "requirement_text": req.requirement_text,
+                    "jd_locator_json": req.jd_locator, "disposition": req.disposition,
+                    "rationale": req.rationale,
+                }
+                for (eval_id, ordinal), req in requirements.items()
+            ],
+        ).all()
+        for ordinal, sup in enumerate(
+            requirements[int(row.evaluation_id), int(row.ordinal)].support
+        )
+    ]
+    if support:
+        conn.execute(_INSERT_SUPPORT, support)
+
+
 def get_evaluations(conn: Connection, posting_version_id: int) -> list[Row[Any]]:
     return list(
         conn.execute(

@@ -45,12 +45,12 @@ write: `load_settings` creates no directory, and neither does `load_rules`.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Connection, Row, Select, func, null, select
+from sqlalchemy import ColumnElement, Connection, Row, Select, func, null, select
 from sqlalchemy.sql import Subquery
 
 from boardwatch.core.clock import to_naive_utc, utcnow
@@ -474,6 +474,45 @@ def _delivered_select() -> Select[Any]:
         .join(companies, postings.c.company_id == companies.c.id)
         .outerjoin(ever_complete, ever_complete.c.company_id == companies.c.id)
         .where(artifacts.c.kind == TAILORED_KIND)
+    )
+
+
+def _open_deliveries(
+    *columns: ColumnElement[Any], among: ColumnElement[bool] | None = None
+) -> Select[Any]:
+    """One row per tailored artifact whose posting is open and has a job: who may hold a copy.
+
+    `_delivered_select` answers for a page. It carries every column a lead shows and groups the
+    whole of `board_scans` again at each execution, which the holder reads below never look at:
+    90 ms a statement on the live store, 33 without (T573). `among` narrows the read to the
+    postings a caller names (`lane_twins.deliveries_of`).
+    """
+    stmt = (
+        select(
+            postings.c.id.label("posting_id"), postings.c.job_id, companies.c.provider, *columns
+        )
+        .select_from(artifacts)
+        .join(posting_versions, artifacts.c.posting_version_id == posting_versions.c.id)
+        .join(postings, posting_versions.c.posting_id == postings.c.id)
+        .join(companies, postings.c.company_id == companies.c.id)
+        .where(
+            artifacts.c.kind == TAILORED_KIND,
+            postings.c.status == "open",
+            postings.c.job_id.is_not(None),
+        )
+    )
+    return stmt if among is None else stmt.where(among)
+
+
+def _cross_host_deliveries(
+    *columns: ColumnElement[Any], among: ColumnElement[bool] | None = None
+) -> Select[Any]:
+    """`_open_deliveries` with each posting's CURRENT `cross_host` key; one with none is absent."""
+    return _open_deliveries(posting_identities.c.identity_key, *columns, among=among).join(
+        posting_identities,
+        (posting_identities.c.posting_id == postings.c.id)
+        & (posting_identities.c.kind == "cross_host")
+        & (posting_identities.c.algorithm_version == IDENTITY_ALGORITHM_VERSION),
     )
 
 
@@ -939,7 +978,7 @@ def standing_slate_keys(
 
 
 def standing_board_cross_host_keys(
-    conn: Connection, *, skipped: set[int]
+    conn: Connection, *, skipped: set[int], among: ColumnElement[bool] | None = None
 ) -> dict[str, tuple[int, ...]]:
     """`cross_host` identity key -> the EMPLOYER-BOARD posting ids standing in the owner's queue.
 
@@ -978,21 +1017,12 @@ def standing_board_cross_host_keys(
     **Reached by a JOIN outward from `artifacts`, never by collecting ids and binding them.** This
     module binds no id list at all — that shape hit SQLite's 32,766 bound-parameter cap at six call
     sites on 2026-08-23 and killed every scheduled run from that day on — so the drain sets and the
-    provider test are applied in Python over the joined rows.
+    provider test are applied in Python over the joined rows. `among` is a caller's own few postings
+    (one lead and those that could hold it, T573): nothing caps them, but one job has few copies.
     """
     applied = applied_job_ids(conn)
     reported = reported_job_ids(conn)
-    rows = conn.execute(
-        _delivered_select()
-        .add_columns(posting_identities.c.identity_key)
-        .join(
-            posting_identities,
-            (posting_identities.c.posting_id == postings.c.id)
-            & (posting_identities.c.kind == "cross_host")
-            & (posting_identities.c.algorithm_version == IDENTITY_ALGORITHM_VERSION),
-        )
-        .where(postings.c.status == "open", postings.c.job_id.is_not(None))
-    ).all()
+    rows = conn.execute(_cross_host_deliveries(among=among)).all()
     held: dict[str, list[int]] = {}
     for row in rows:
         job_id = int(row.job_id)
@@ -1010,7 +1040,7 @@ def standing_board_cross_host_keys(
 
 
 def delivered_cross_host_keys(
-    conn: Connection,
+    conn: Connection, *, among: ColumnElement[bool] | None = None
 ) -> tuple[dict[str, tuple[int, ...]], frozenset[int]]:
     """`cross_host` identity key -> every DELIVERED posting id in that group, board OR lane; and
     every delivered open posting id, reported or not.
@@ -1037,17 +1067,7 @@ def delivered_cross_host_keys(
     reasons `standing_board_cross_host_keys` gives.
     """
     reported = reported_job_ids(conn)
-    rows = conn.execute(
-        _delivered_select()
-        .add_columns(posting_identities.c.identity_key)
-        .join(
-            posting_identities,
-            (posting_identities.c.posting_id == postings.c.id)
-            & (posting_identities.c.kind == "cross_host")
-            & (posting_identities.c.algorithm_version == IDENTITY_ALGORITHM_VERSION),
-        )
-        .where(postings.c.status == "open", postings.c.job_id.is_not(None))
-    ).all()
+    rows = conn.execute(_cross_host_deliveries(among=among)).all()
     held: dict[str, list[int]] = {}
     delivered: set[int] = set()
     for row in rows:
@@ -1061,16 +1081,16 @@ def delivered_cross_host_keys(
     return {key: tuple(ids) for key, ids in held.items()}, frozenset(delivered)
 
 
-def delivered_open_posting_ids(conn: Connection) -> tuple[frozenset[int], frozenset[int]]:
+def delivered_open_posting_ids(
+    conn: Connection, *, among: ColumnElement[bool] | None = None
+) -> tuple[frozenset[int], frozenset[int]]:
     """(delivered open postings that may hold a copy, every delivered open posting).
 
     `delivered_cross_host_keys`' two sets with no identity join: a posting with no location has no
     `cross_host` key, so that read cannot see it. The same drain: a closed or reported delivery
     holds nothing."""
     reported = reported_job_ids(conn)
-    rows = conn.execute(
-        _delivered_select().where(postings.c.status == "open", postings.c.job_id.is_not(None))
-    ).all()
+    rows = conn.execute(_open_deliveries(among=among)).all()
     return (
         frozenset(int(row.posting_id) for row in rows if int(row.job_id) not in reported),
         frozenset(int(row.posting_id) for row in rows),
@@ -1102,7 +1122,11 @@ def requisition_holder_urls(
     holders: dict[int, tuple[str | None, str | None, str | None]] = {}
     delivered: set[int] = set()
     for row in conn.execute(
-        _delivered_select().where(postings.c.status == "open", postings.c.job_id.is_not(None))
+        _open_deliveries(
+            postings.c.url,
+            jobapps_employer_url().label("employer_url"),
+            verified_application_url().label("verified_url"),
+        )
     ).all():
         posting_id = int(row.posting_id)
         delivered.add(posting_id)
@@ -1307,15 +1331,11 @@ def lane_copy_posting_ids(conn: Connection) -> set[int]:
     # 32,766 bound-parameter cap at six call sites on 2026-08-23 and the drain sets have been
     # applied in Python over joined rows ever since.
     rows = conn.execute(
-        _delivered_select()
-        .add_columns(posting_identities.c.identity_key)
-        .join(
-            posting_identities,
-            (posting_identities.c.posting_id == postings.c.id)
-            & (posting_identities.c.kind == "cross_host")
-            & (posting_identities.c.algorithm_version == IDENTITY_ALGORITHM_VERSION),
+        _cross_host_deliveries(
+            postings.c.url,
+            jobapps_employer_url().label("employer_url"),
+            verified_application_url().label("verified_url"),
         )
-        .where(postings.c.status == "open", postings.c.job_id.is_not(None))
     ).all()
     # Every holder is one of these rows: the seed reads this same select, join and filter.
     job_of = {int(row.posting_id): int(row.job_id) for row in rows}
@@ -1521,6 +1541,7 @@ def delivered_unapplied(
     applied_too: bool = False,
     delivered_since: datetime | None = None,
     delivered_before: datetime | None = None,
+    past_limit: Callable[[], Collection[int]] | None = None,
 ) -> list[QueueRow]:
     """Every delivered, unapplied, unskipped lead across ALL runs, one row per canonical job.
 
@@ -1545,8 +1566,41 @@ def delivered_unapplied(
     delivered leads in a window asked for, applied or not. A job counts when it has a delivery in
     the window, and its posting is chosen among those deliveries by the same `_supersedes`.
     `delivered_before` closes the window (strictly before), for the web panel's previous window
-    (T384).
+    (T384). `past_limit` answers for `past_application_limit`, for a caller that asks for two.
     """
+    return _delivered(
+        conn, skipped=skipped, applied_too=applied_too, delivered_since=delivered_since,
+        delivered_before=delivered_before, past_limit=past_limit,
+    )[0]
+
+
+def standing_leads(conn: Connection, *, skipped: set[int]) -> tuple[list[QueueRow], set[int]]:
+    """`delivered_unapplied`, and which postings are lane or requisition copies of another lead.
+
+    The page, the reconcile after every click and the folder sync all ask both, and an employer's
+    application limit has asked for the copies already, so they are worked out once.
+
+    `skipped` may not name a job the requisition read would still count: one that is neither
+    skipped, reported nor moved to manual."""
+    rows, copies = _delivered(conn, skipped=skipped)
+    if copies is None:
+        lane_only = lane_copy_posting_ids(conn)
+        copies = lane_only | requisition_copy_posting_ids(
+            conn, standing=rows, lane_copy=lane_only
+        )
+    return rows, copies
+
+
+def _delivered(
+    conn: Connection,
+    *,
+    skipped: set[int],
+    applied_too: bool = False,
+    delivered_since: datetime | None = None,
+    delivered_before: datetime | None = None,
+    past_limit: Callable[[], Collection[int]] | None = None,
+) -> tuple[list[QueueRow], set[int] | None]:
+    """`delivered_unapplied`, with the copies among the leads where the limits asked for them."""
     applied = set() if applied_too else applied_job_ids(conn)
     settings = load_settings()
     stmt = _delivered_select()
@@ -1683,14 +1737,14 @@ def delivered_unapplied(
     # standing lead: `skipped` is applied after it, and a windowed or applied-too read asks the
     # whole list. A comparison over what one caller kept gave two callers two answers for one lead.
     if applied_too or delivered_since is not None or delivered_before is not None:
-        reached = (
-            _past_application_limit(conn)
-            if any(row.under_a_limit for row in standing)
-            else set()
-        )
+        copies: set[int] | None = None
+        reached: Collection[int] = set()
+        if any(row.under_a_limit for row in standing):
+            reached = past_application_limit(conn) if past_limit is None else past_limit()
     else:
-        reached = limit_standing(conn, settings, standing, now=now).reached
-    return [
+        limits = limit_standing(conn, settings, standing, now=now)
+        reached, copies = limits.reached, limits.copies
+    rows_out = [
         replace(row, application_limit_reached=True)
         # A windowed read can show an older posting of the job, which may state no limit itself.
         if row.job_id in reached and row.under_a_limit
@@ -1698,9 +1752,10 @@ def delivered_unapplied(
         for row in standing
         if row.job_id not in skipped
     ]
+    return rows_out, copies
 
 
-def _past_application_limit(conn: Connection) -> set[int]:
+def past_application_limit(conn: Connection) -> set[int]:
     """The jobs the standing LIST holds as past their employer's limit (T451)."""
     return {
         row.job_id
@@ -2158,8 +2213,16 @@ def applied_rows(conn: Connection) -> list[AppliedRow]:
     return built
 
 
-def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
+def queue_detail(
+    conn: Connection,
+    posting_id: int,
+    *,
+    past_limit: Callable[[], Collection[int]] | None = None,
+) -> QueueDetail | None:
     """One delivered lead in full, or None when `posting_id` has no tailored artifact.
+
+    `past_limit` gives `past_application_limit`'s answer without the read of every standing lead
+    behind it (3.5 s, where the rest of the pane takes 0.2). Asked only for a lead under a limit.
 
     Deliberately NOT filtered by applied/skipped: the queue page offers an undo on both, so the
     detail of a lead that just left the list still has to be readable.
@@ -2288,7 +2351,8 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
             )),
         ), application_limit_reached=(
             (limit is not None or employer_cap is not None)
-            and int(row.job_id) in _past_application_limit(conn)
+            and int(row.job_id)
+            in (past_application_limit(conn) if past_limit is None else past_limit())
         )),
         jd_body=_jd_body(version, quarantined=quarantined),
         jd_absent_reason=_jd_absent_reason(version, quarantined=quarantined),
@@ -2366,7 +2430,9 @@ __all__ = [
     "ineligible_job_ids",
     "lane_decision",
     "leads_in_view",
+    "past_application_limit",
     "queue_detail",
     "queue_folder_sources",
+    "standing_leads",
     "standing_slate_keys",
 ]

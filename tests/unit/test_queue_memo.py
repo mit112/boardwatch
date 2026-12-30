@@ -11,20 +11,25 @@ import os
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Connection, Engine
 
 from boardwatch.delivery import queue_memo
 from boardwatch.delivery import server as server_mod
-from boardwatch.delivery.api import ApiContext
-from boardwatch.delivery.queue_memo import QueueMemo, keep_queue_warm
+from boardwatch.delivery.api import ApiContext, detail_payload, queue_payload
+from boardwatch.delivery.queue_memo import QueueAnswer, QueueMemo, keep_queue_warm
+from boardwatch.rank.application_limit import EMPLOYER_GROUPS_FILENAME
+from boardwatch.store import delivery_queries
 from boardwatch.store.db import DB_FILENAME
+from boardwatch.store.queue_state import mark_job_manual
 from tests.unit.test_web_server import (  # noqa: F401 - `_scratch_dirs`, `engine`, `ctx`, `live` are fixtures
+    JD_ELIGIBLE,
+    NOW,
     Live,
     _deliver,
     _scratch_dirs,
@@ -57,14 +62,18 @@ def _set_hour(monkeypatch: pytest.MonkeyPatch, hour: int) -> None:
 def builds(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """One entry per real build behind the served route."""
     counted: list[int] = []
-    real = server_mod.queue_payload
+    real = server_mod.queue_and_limits
 
-    def counting(*args: Any) -> dict[str, Any]:
+    def counting(*args: Any) -> tuple[dict[str, Any], frozenset[int]]:
         counted.append(1)
         return real(*args)
 
-    monkeypatch.setattr(server_mod, "queue_payload", counting)
+    monkeypatch.setattr(server_mod, "queue_and_limits", counting)
     return counted
+
+
+def _memo(ctx: ApiContext, build: Callable[[], bytes]) -> QueueMemo:  # noqa: F811
+    return QueueMemo(ctx, lambda: QueueAnswer(build(), frozenset()))
 
 
 def _queue(live: Live) -> dict[str, Any]:  # noqa: F811
@@ -207,7 +216,7 @@ def test_a_commit_during_the_build_is_in_the_next_answer(
             marker.write_text("x", encoding="utf-8")
         return answer
 
-    memo = QueueMemo(ctx, build)
+    memo = _memo(ctx, build)
     assert memo.body() == b"before"
     assert memo.body() == b"after"
 
@@ -222,7 +231,7 @@ def test_an_answer_built_just_after_a_write_is_not_kept(
     db = tmp_path / "data" / DB_FILENAME
     written = [p for p in (db, db.with_name(f"{DB_FILENAME}-wal")) if p.exists()]
     answers = iter([b"before the commit was visible", b"after", b"not needed"])
-    memo = QueueMemo(ctx, lambda: next(answers))
+    memo = _memo(ctx, lambda: next(answers))
     for path in (*ctx.settings.config_dir.iterdir(), *written):
         os.utime(path, (time.time() - 60, time.time() - 60))
     os.utime(written[-1], (time.time() - 1, time.time() - 1))
@@ -231,6 +240,24 @@ def test_an_answer_built_just_after_a_write_is_not_kept(
     os.utime(written[-1], (time.time() - 60, time.time() - 60))
     assert memo.body() == b"not needed"  # still for long enough: this one is kept
     assert memo.body() == b"not needed"
+
+
+def test_a_pane_opened_right_after_a_click_builds_no_list_of_its_own(
+    ctx: ApiContext, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    """Within the settling time the list is built for each request (above). The pane takes the
+    answer the list was just served from, and stops trusting it once the store is still."""
+    limits = iter([frozenset({1}), frozenset({2}), frozenset({3}), frozenset({4})])
+    memo = QueueMemo(ctx, lambda: QueueAnswer(b"list", next(limits)))
+    (ctx.settings.config_dir / "written.txt").write_text("just now", encoding="utf-8")
+    monkeypatch.setattr(queue_memo, "SETTLE_S", 600.0)
+    memo.body()
+    assert memo.past_limit() == {1}
+    memo.body()  # the list itself is built again
+    assert memo.past_limit() == {2}
+    monkeypatch.setattr(queue_memo, "SETTLE_S", -60.0)  # nothing was written, and time has passed
+    assert memo.past_limit() == {3}
+    assert memo.past_limit() == {3}
 
 
 def test_packaged_data_that_moves_rebuilds(
@@ -257,7 +284,7 @@ def test_a_failed_build_is_reported_and_tried_again(ctx: ApiContext) -> None:  #
             raise outcome
         return outcome
 
-    memo = QueueMemo(ctx, build)
+    memo = _memo(ctx, build)
     with pytest.raises(OSError, match="no store"):
         memo.body()
     assert memo.body() == b"built"
@@ -276,7 +303,7 @@ def test_requests_that_arrive_together_share_one_build(ctx: ApiContext) -> None:
         second_build.wait(timeout=0.5)
         return b"x"
 
-    memo = QueueMemo(ctx, build)
+    memo = _memo(ctx, build)
     got: list[bytes] = []
     threads = [threading.Thread(target=lambda: got.append(memo.body())) for _ in range(4)]
     threads[0].start()
@@ -297,7 +324,7 @@ def test_the_warmer_builds_at_once_and_then_only_when_a_change_has_settled(
     ctx: ApiContext,  # noqa: F811
 ) -> None:
     built: list[int] = []
-    memo = QueueMemo(ctx, lambda: bytes(built.append(1) or b"x"))
+    memo = _memo(ctx, lambda: bytes(built.append(1) or b"x"))
     changing = ctx.settings.config_dir / "run-output.txt"
     seen: list[int] = []
 
@@ -334,7 +361,7 @@ def test_the_work_that_waits_for_the_first_build_starts_once_after_it(
 
     with pytest.raises(_Stop):
         keep_queue_warm(
-            QueueMemo(ctx, build), sleep=sleep, first_built=lambda: order.append("waiting work")
+            _memo(ctx, build), sleep=sleep, first_built=lambda: order.append("waiting work")
         )
     assert order[:3] == ["build", "waiting work", "look"]
     assert order.count("waiting work") == 1
@@ -349,7 +376,7 @@ def test_the_warmer_outlives_a_failure(ctx: ApiContext) -> None:  # noqa: F811
             raise OSError("the store is not mounted yet")
         return outcome
 
-    memo = QueueMemo(ctx, build)
+    memo = _memo(ctx, build)
     looks: list[int] = []
 
     def sleep(_seconds: float) -> None:
@@ -361,3 +388,80 @@ def test_the_warmer_outlives_a_failure(ctx: ApiContext) -> None:  # noqa: F811
         keep_queue_warm(memo, sleep=sleep)
     assert memo.body() == b"built"
     assert next(outcomes, None) is None  # built by the warmer, not by the call above
+
+
+# ------------------------------------------------- T576: the pane takes the limit from the list
+
+ONE_ONLY = f"{JD_ELIGIBLE}\nPlease note we accept only one application per candidate."
+HELD = "application_limit_reached"
+
+
+def _one_employer(ctx: ApiContext, *keys: str) -> None:  # noqa: F811
+    """`_deliver` gives every lead a company of its own; this makes them one employer."""
+    names = ", ".join(f"Acme {key}" for key in keys)
+    path = ctx.settings.config_dir / EMPLOYER_GROUPS_FILENAME
+    path.write_text(f"acme: [{names}]\n", encoding="utf-8")
+
+
+def _reasons(answer: dict[str, Any]) -> dict[int, str | None]:
+    return {r["posting_id"]: r["review_reason"] for r in answer["rows"] + answer["review"]}
+
+
+def _pane(live: Live, posting_id: int) -> str | None:  # noqa: F811
+    response = call(live, f"/api/queue/{posting_id}", bearer=live.token)
+    assert response.status == 200
+    reason: str | None = response.json()["row"]["review_reason"]
+    return reason
+
+
+def test_the_pane_takes_the_limit_from_the_list_it_was_served_with(
+    live: Live, engine: Engine, ctx: ApiContext, builds: list[int],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _one_employer(ctx, "a", "b")
+    with engine.begin() as conn:
+        a, _ = _deliver(conn, "a", body=ONE_ONLY)
+        b, _ = _deliver(conn, "b", body=ONE_ONLY)
+    listed = _reasons(_queue(live))
+    assert set(listed) == {a, b}
+    assert sorted(listed.values(), key=str) == [None, HELD]
+    reads: list[int] = []
+    real = delivery_queries.past_application_limit
+
+    def counted(conn: Connection) -> set[int]:
+        reads.append(1)
+        return real(conn)
+
+    monkeypatch.setattr(delivery_queries, "past_application_limit", counted)
+    assert {a: _pane(live, a), b: _pane(live, b)} == listed
+    assert (len(builds), reads) == (1, [])
+
+
+def test_an_application_holds_the_other_lead_in_the_pane_at_once(
+    live: Live, engine: Engine, ctx: ApiContext  # noqa: F811
+) -> None:
+    """The list is not asked again: the kept answer must notice the application by itself."""
+    _one_employer(ctx, "hand", "b")
+    with engine.begin() as conn:
+        hand, hand_job = _deliver(conn, "hand", body=ONE_ONLY)
+        b, _ = _deliver(conn, "b", body=ONE_ONLY)
+        mark_job_manual(conn, job_id=hand_job, at=NOW)
+    assert _reasons(_queue(live)) == {b: None}
+    assert _pane(live, b) is None
+    assert call(live, f"/api/queue/{hand}/applied", method="POST", bearer=live.token).status == 200
+    assert _pane(live, b) == HELD
+
+
+def test_a_pane_asked_for_without_the_kept_answer_holds_the_same_lead(
+    engine: Engine, ctx: ApiContext  # noqa: F811
+) -> None:
+    """The CLI and MCP path."""
+    _one_employer(ctx, "a", "b")
+    with engine.begin() as conn:
+        a, _ = _deliver(conn, "a", body=ONE_ONLY)
+        b, _ = _deliver(conn, "b", body=ONE_ONLY)
+    with engine.connect() as conn:
+        listed = _reasons(queue_payload(conn, ctx))
+        panes = {p: detail_payload(conn, ctx, p) for p in (a, b)}
+    assert sorted(listed.values(), key=str) == [None, HELD]
+    assert {p: pane["row"]["review_reason"] for p, pane in panes.items() if pane} == listed

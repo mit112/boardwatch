@@ -583,6 +583,53 @@ def test_a_duplicate_posting_id_is_ingested_once_and_counted(tmp_path):
     assert result.tally.counts["not_attemptable"] == 1
 
 
+def _short_link_jd(link: str, title: str, body: str) -> str:
+    """The ad file job-apps writes, whose own header names the job the text was fetched for."""
+    header = _HEADER.replace("https://example.invalid/x", link).replace("Software Engineer", title)
+    return f"{header}{_MARKER}\n\n{body}"
+
+
+def test_an_ad_whose_header_holds_another_short_link_is_not_this_jobs_ad(tmp_path):
+    # Rubrik 1481095 (T578): go.vansh.nyc/1vE and /1VE are two jobs, and job-apps folds the case.
+    # The wrong folder sorts first, so it must not use up the id the right one shares with it.
+    mine, theirs = "https://go.vansh.nyc/1vE?s=A", "https://go.vansh.nyc/1VE?s=A"
+    shared = {"direct_url": mine, "acquisition": "vanshb03", "posting_id": "pst_1"}
+    wrong = _short_link_jd(theirs, "GPU Resource Efficiency", "ByteDance's ad.\n")
+    right = _short_link_jd(mine, "Virtual Platform", "Rubrik's ad.\n")
+    _write(tmp_path / "src", "2026-12-09", "a", jd=wrong, **shared)
+    alone = _collect(tmp_path / "src", tmp_path)
+    assert _postings(alone) == []
+    assert alone.tally.counts["rejected_quality_gate"] == 1
+
+    _write(tmp_path / "src", "2026-12-09", "b", jd=right, **shared)
+    both = _collect(tmp_path / "src", tmp_path)
+    assert [posting.body_text for posting in _postings(both)] == ["Rubrik's ad.\n"]
+    assert both.tally.counts["rejected_quality_gate"] == 1
+
+
+@pytest.mark.parametrize(
+    ("link", "header_link"),
+    [
+        # A Workday host reads both spellings as one page: Salesforce JR353585 in the live tree.
+        (
+            "https://salesforce.wd12.myworkdayjobs.com/external_career_site/job/SF/MTS_JR353585",
+            "https://salesforce.wd12.myworkdayjobs.com/External_Career_Site/job/SF/MTS_JR353585",
+        ),
+        ("https://go.vansh.nyc/1vE?s=A", "https://go.vansh.nyc/1vE?s=A"),
+        # A header that states no link says nothing about whose ad it is.
+        ("https://go.vansh.nyc/1vE?s=A", ""),
+    ],
+)
+def test_an_ad_is_kept_when_its_header_does_not_name_another_short_link(
+    tmp_path, link, header_link
+):
+    jd = _short_link_jd(header_link, "A respelled title", _BODY)
+    _write(tmp_path / "src", "2026-12-09", "a", direct_url=link, acquisition="vanshb03", jd=jd)
+    assert [posting.body_text for posting in _postings(_collect(tmp_path / "src", tmp_path))] == [
+        _BODY
+    ]
+
+
 def test_two_records_dereferencing_to_one_posting_are_ingested_once(tmp_path):
     """The convergence case, and the one that would ABORT the lane stage if it slipped through.
 
