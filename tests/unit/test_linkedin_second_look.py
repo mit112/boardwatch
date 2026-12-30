@@ -116,10 +116,9 @@ def test_a_strike_inside_its_ttl_is_not_asked_and_its_place_is_not_lost(
 def test_no_lead_and_no_page_of_another_host_gives_up_its_place(
     engine: Engine, linkedin: int
 ) -> None:
-    """Budget 10: two leads, four pages on another site and four LinkedIn pages no lead holds. One
-    lead has the oldest strike of all: the order asks it already, and it is asked once."""
+    """Budget 10: two leads, four pages on another site and four LinkedIn pages no lead holds."""
     other = _company(engine, slug="other", watched=False)
-    leads = [_job(engine, linkedin, 0), _job(engine, linkedin, 1, struck_hours_ago=95)]
+    leads = [_job(engine, linkedin, n) for n in range(2)]
     for posting_id in leads:
         _deliver_lead(engine, posting_id)
     elsewhere = [
@@ -135,6 +134,16 @@ def test_no_lead_and_no_page_of_another_host_gives_up_its_place(
     assert set(leads) | set(elsewhere) <= set(asked)
     assert set(asked) & set(struck) == set(struck[:2])
     assert set(asked) & set(never) == set(never[:2])
+
+
+def test_a_struck_lead_is_asked_once_and_is_no_second_look(engine: Engine, linkedin: int) -> None:
+    """It has the oldest strike of all, and the order asks it already."""
+    lead = _job(engine, linkedin, 0, struck_hours_ago=95)
+    _deliver_lead(engine, lead)
+    never = [_job(engine, linkedin, 10 + n) for n in range(6)]
+    struck = [_job(engine, linkedin, 100 + n, struck_hours_ago=90 - n) for n in range(4)]
+
+    assert sorted(_asked(engine, 5)) == sorted([lead, *never[:2], *struck[:2]])
 
 
 def test_second_looks_the_order_reached_by_itself_count_toward_the_half(
