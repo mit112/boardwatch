@@ -17210,5 +17210,31 @@ waited for a task 19% of the time, start-up included; 36% of `evaluate` is the p
 The other local stages are not compared: tests ran beside the last two minutes of the first arm. After the change they took
 74 (`funnel`), 27 (`queue_sync`), 14 (`resume_sweep`), 14 (`near_miss`) and 12 s (`soft_detectors`).
 
+**The writer of a full re-read (T575, 2026-12-29).** Each arm is a fresh APFS clone of the same bytes. First the writer alone,
+fed with recorded verdicts, 20,000 postings:
+
+| Writer alone | Wall s |
+|---|---:|
+| today | 15.3, 15.8 |
+| `cache_size` 256 MB | 15.1 |
+| `synchronous=NORMAL`, checkpoint every 20,000 pages | 14.3 |
+| one statement a table for a batch of 200 | 6.5 to 8.2, five arms |
+
+The spread of the last line is the cold reads under the insert into `eligibility_inputs`, 2.5 to 3.9 s; the rest took 4.1 to 4.3 s
+each time.
+
+Then the whole stage with 12 workers, 25,000 postings from each start in the pending order. All rows of the four tables were the
+same in every pair, ids included:
+
+| Start | Today, wall s | Batch, wall s |
+|---|---:|---:|
+| 25,000 | 23.0, 23.5 | 20.3, 21.4 |
+| 200,000 | 20.1 | 14.9 |
+| 400,000 | 21.2, 21.2 | 15.9, 15.9 |
+| 620,000 | 22.6 | 20.3 |
+
+With no writer the slice at 400,000 takes 15.1 s. The figure of 2026-12-28 for the insert, 45 of 119 s, was taken by the sampler
+with 12 workers beside it and holds SQLAlchemy's own time as well.
+
 **Not measured:** the viewer (T576), and the network stages with the sampler. The pace of a host is not a lever here: it is
 the courtesy rule.
