@@ -555,6 +555,12 @@ NEVER_ASKED_RESERVE_DIVISOR = 5
 # of the budget and rotates the pool by last probe, so the rest of the class is always reached.
 STRUCK_RESERVE_DIVISOR = 4
 
+# T577 (D-851): one in this many of the main order's LinkedIn pages no lead holds is a second look.
+# The struck reserve leaves LinkedIn out (D-800), and the never-asked rows fill the main order, so
+# without a share of its own a strike there waited behind 21,052 rows (measured 2026-12-30: 2,919
+# open jobs with one strike, none of them among the 356 pages of the next sweep).
+LINKEDIN_SECOND_LOOK_DIVISOR = 2
+
 # T334 (D-705). A watched board is handed to the URL probe after this many CONSECUTIVE nights on
 # which the empty-complete guard refused its scan (`board_scans.empty_guarded`). Distinct
 # calendar days, not scans: a manual run on the same day is the same night. Measured on four
@@ -936,8 +942,15 @@ def _choose(
         guard_share = (
             len(guard_reserved) if guards_known else budget // GUARD_DRAIN_RESERVE_DIVISOR
         )
+        # A page of LinkedIn's that no reserve takes and nobody waits for (T577). A row with an
+        # employer's page recorded is asked there and costs LinkedIn nothing.
+        unheld_linkedin_page = and_(
+            linkedin_job_view,
+            func.coalesce(verified_application_url(), "") == "",
+            ~has_a_standing_lead,
+        )
         ordered = conn.execute(
-            select(*row_columns)
+            select(*row_columns, case((unheld_linkedin_page, 1), else_=0).label("unheld_linkedin"))
             .select_from(board)
             .where(
                 and_(
@@ -951,7 +964,33 @@ def _choose(
             .order_by(*url_order)
             .limit(budget - len(reserved) - len(struck_reserved) - guard_share)
         ).all()
-        candidates = [*ordered, *reserved, *struck_reserved, *guard_reserved]
+        # T577 (D-851): half of those pages go to rows HOLDING A STRIKE, least-recently-probed
+        # first, each in the place of the unstruck one furthest back, so LinkedIn is asked exactly
+        # as many pages as before. `url_due` gates them like every row: two strikes stay a TTL
+        # apart. A choice made early (`guards_known=False`) has a shorter main order, and with it a
+        # smaller share of the same queue, so its pages stay among the sweep's.
+        second_looks: Sequence[Row[Any]] = []
+        if linkedin_can_close:
+            unheld = [row for row in ordered if row.unheld_linkedin]
+            unstruck = [row.id for row in unheld if not row.death_strikes]
+            struck_already = len(unheld) - len(unstruck)
+            second_looks = conn.execute(
+                select(*row_columns)
+                .select_from(board)
+                .where(
+                    and_(
+                        url_due,
+                        unheld_linkedin_page,
+                        postings.c.death_strikes > 0,
+                        postings.c.id.notin_([row.id for row in unheld]),
+                    )
+                )
+                .order_by(postings.c.last_death_probe_at.asc(), postings.c.id.asc())
+                .limit(max(0, len(unheld) // LINKEDIN_SECOND_LOOK_DIVISOR - struck_already))
+            ).all()
+            given_up = set(unstruck[len(unstruck) - len(second_looks) :])
+            ordered = [row for row in ordered if row.id not in given_up]
+        candidates = [*ordered, *second_looks, *reserved, *struck_reserved, *guard_reserved]
         # What the drain did NOT hand to the URL probe, and what it did: one pass over the open
         # rows of the boards past the threshold. The blind providers' rows are counted here and
         # nowhere else, because they never become candidates.
@@ -1205,6 +1244,10 @@ def sweep_unwatched_deaths(
     at a quarter of the budget and rotates the pool by last probe. It reorders the due set
     only — `_past_ttl` still gates every row, so a row struck an hour ago is not due and is
     not asked again.
+
+    T577 (D-851): that reserve leaves LinkedIn's rows out, so half of the LinkedIn pages in the
+    main order that no lead holds go to such rows holding a strike, least-recently-probed first.
+    The number of LinkedIn pages is the same with it as without.
 
     `linkedin_can_close` says whether `prober` asks a LinkedIn job-view URL through the guest
     endpoint (D-653). Without it those rows go last (`PROBED_LAST_PROVIDERS`).

@@ -880,6 +880,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-848 | DECISIONS.md | A full re-read writes a batch with one statement a table, and SQLite's cache stays as it is (T575) |
 | D-849 | DECISIONS.md | The viewer remembers what it read in an ad's text, never what it read in the store, and `artifacts` gets no index (T576) |
 | D-850 | DECISIONS.md | An ad file whose own header names another short link is not the job's ad; the copy rule gets no check for it (T578) |
+| D-851 | DECISIONS.md | Half of the LinkedIn pages that no lead holds are second looks at a struck job, at the same number of pages (T577) |
 
 ---
 
@@ -39816,3 +39817,17 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **What stays.** A text already stored under a record with no right folder keeps standing, because the lane says nothing about it any more: 26 open jobs. One of them was cleared and never delivered.
 
 **Alternatives.** A check in the copy rule of D-843: of its 32 releases two hold a wrong text, one of each cause, and the first is gone with this. Withholding every text that opens with another role: 20 of the 46 read are the job's own ad under another heading. The record does say that a text came from the backfill (`provenance`), but 12,988 folders carry that mark and most of their texts are right. The place to refuse such a text is the backfill.
+
+## D-851 — Half of the LinkedIn pages that no lead holds are second looks at a struck job, at the same number of pages (T577)
+
+**Context.** Two gone answers close a job (D-325). D-800 kept LinkedIn's rows out of the quarter of the budget that goes to struck ones, because LinkedIn's queue sets how long the sweep takes. The main order asks rows never asked first, and 21,052 LinkedIn jobs that no lead holds were never asked, so a strike there was not followed by a second look. On 2026-12-30 2,919 open jobs of that kind carried one strike, the oldest listed from 12-17, 2,592 the day before. The next sweep would ask 488 LinkedIn pages: 132 for leads, 356 for jobs no lead holds, and none of the 356 for a struck one.
+
+**Choice.** Of the LinkedIn pages in the main order that no lead holds, half go to such jobs with a strike, the least recently asked first. Each takes the place of the unstruck one furthest back, so LinkedIn is asked exactly as many pages as before, and a lead or another site's page never gives up its place. Struck rows the order reached by itself count toward the half. Where fewer struck jobs are due, the first looks keep the places.
+- **When a second look is allowed** does not change: the row must be past `death_probe_ttl_hours` (20 by default), and the answers come from different runs.
+- **Least recently asked, not first struck.** An answer that says nothing keeps the strike and stamps the row, so a row that is refused every night goes to the back and cannot hold a place (T416).
+- **The early choice of D-846 stays inside the sweep's.** It ends the main order sooner, so its half is the front of the same two queues.
+- **Not without the guest check.** The plain job page answers 200 for a closed job, so a second look there would clear the strike.
+
+**Measured** with both versions on the live store, read-only: 488 LinkedIn pages each; 178 went out, none of them struck; 178 came in, all struck; the leads and all 1,912 pages of other hosts are the same, and the early choice picks the same 488. The three struck jobs that answered on 2026-12-29 were all gone, and D-800 counted 2% of first answers taken back, so about 170 more closes a night are expected. That is an estimate; the ticket closes on the counted number.
+
+**Alternatives.** A reserve for LinkedIn beside the others: more pages on the one host that sets the time. Struck rows first among all: rows never asked would wait behind a queue that gets a few hundred new strikes a night. All of the pages: the same, for as long as the 2,919 last.
