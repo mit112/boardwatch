@@ -879,6 +879,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-847 | DECISIONS.md | The last check before a delivery finds first who could hold the lead, and reads the deliveries of those only (T573) |
 | D-848 | DECISIONS.md | A full re-read writes a batch with one statement a table, and SQLite's cache stays as it is (T575) |
 | D-849 | DECISIONS.md | The viewer remembers what it read in an ad's text, never what it read in the store, and `artifacts` gets no index (T576) |
+| D-850 | DECISIONS.md | An ad file whose own header names another short link is not the job's ad; the copy rule gets no check for it (T578) |
 
 ---
 
@@ -39801,3 +39802,17 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **Left alone.** The first list after a restart: 18.8 s before, 17.8 after, with the pages of the store out of the cache. It reads 1.4 GB in 33 statements, the largest 345 MB, and the page is built in the background. Answering a click before the folders are filed: the same work a moment later, beside the build of the list. Keeping the standing leads between the mark and the list: an answer built within 5 s of a write may not be kept (T429).
 
 **Measured** on clones of one store, the answers byte for byte the same: rows, copies, the folder sync's leads, the 55 jobs past a limit, twelve panes, and the list, rejected and gaps pages.
+
+## D-850 — An ad file whose own header names another short link is not the job's ad; the copy rule gets no check for it (T578)
+
+**Context.** The jobapps lane stored other jobs' texts as the ad. Two causes, both upstream in job-apps. (1) It folds a link's case to compare it. The links of one new-grad list are codes that case alone tells apart (`go.vansh.nyc/1vE` is Rubrik's, `/1VE` ByteDance's), so two jobs become one, and the record of one lies beside the ad of the other. (2) Its Indeed backfill puts the text of another job of the same employer under a title.
+
+**Measured 2026-12-29.** Of 58,997 folders 533 hold such a link; in 69 the ad file's own header names another one, and all 69 headers name another title too. The lane reads 36 of them. Stored and open were 29 wrong texts of this kind. 11 of those jobs had been cleared by the judge and 10 of the 11 delivered. Of the lane's 12,054 open texts 301 open with a role line that shares no word with the title; of those without the first cause 46 were cleared or on a list, and 26 of the 46 read as another job, nearly always of the same employer.
+
+**Choice.** The lane leaves out a record whose ad file names another short link, before the record's id is taken, because a folder with the right ad may share that id. It is counted as `rejected_quality_gate`. It reads one line of the header, the link, and none of job-apps' judgement. Over the real tree: 36 left out, 27 of them with no other folder; 3 jobs get their own ad, a fourth gets another wrong one, of the second cause; no job is added and the time is the same.
+
+**One host and not every link.** Three other records differ from their header in case only and hold the right ad: two Workday spellings are one page. Comparing titles as well does not help, since all three titles are respelled too.
+
+**What stays.** A text already stored under a record with no right folder keeps standing, because the lane says nothing about it any more: 26 open jobs. One of them was cleared and never delivered.
+
+**Alternatives.** A check in the copy rule of D-843: of its 32 releases two hold a wrong text, one of each cause, and the first is gone with this. Withholding every text that opens with another role: 20 of the 46 read are the job's own ad under another heading. The record does say that a text came from the backfill (`provenance`), but 12,988 folders carry that mark and most of their texts are right. The place to refuse such a text is the backfill.
