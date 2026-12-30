@@ -20,7 +20,13 @@ from boardwatch.core.near_duplicate import (
 )
 from boardwatch.core.normalize import normalize_company, normalize_title
 from boardwatch.core.posting_identity import normalized_locations
-from boardwatch.core.text_overlap import Shingles, body_overlap, shingle_overlap, shingles
+from boardwatch.core.text_overlap import (
+    Shingles,
+    body_overlap,
+    shingle_overlap,
+    shingles,
+    text_digest,
+)
 from boardwatch.lanes.quality import is_employer_body
 from boardwatch.providers.registry import PROVIDER_NAMES
 from boardwatch.rank.same_place import may_be_same_place
@@ -320,6 +326,28 @@ def _word_runs(body: str) -> Shingles:
     return shingles(" ".join(_words(body)))
 
 
+def _shared_text(
+    lane: PostingEvidence, other: PostingEvidence, ours: Shingles, theirs: Shingles
+) -> float:
+    """How much of their text two ads share when they are one job by it, else 0."""
+    if len(ours) < MIN_RUNS:
+        return 0.0
+    overlap = shingle_overlap(ours, theirs)
+    if overlap < MIN_SAME_TEXT:
+        return 0.0
+    # `proven_different` reads years and pay in the text, and "2\\+ years" hides a years bar.
+    lane, other = (replace(e, body_text=_unescaped(e.body_text)) for e in (lane, other))
+    return 0.0 if proven_different(lane, other) else overlap
+
+
+#: What `_shared_text` said about two ads, by all it reads of them, with a digest for the text. The
+#: rows are read each time and only the comparison is remembered, so an ad that changed is another
+#: key. The page asks twice for each list and again after every click: 11,158 pairs, the same ones.
+_COMPARED: dict[tuple[PostingEvidence, PostingEvidence], float] = {}
+#: Past this many the memory starts again. A run's shortlist has more pairs than a page.
+COMPARED_MAX = 100_000
+
+
 def text_copies(
     conn: Connection, lanes: Iterable[int], holders: Iterable[int]
 ) -> dict[int, tuple[int, ...]]:
@@ -349,25 +377,30 @@ def text_copies(
         )
     }
     evidence = evidence_for(conn, pairs)
-    runs = {posting_id: _word_runs(e.body_text) for posting_id, e in evidence.items()}
-    # `proven_different` reads years and pay in the text, and "2\\+ years" hides a years bar.
-    evidence = {
-        posting_id: replace(e, body_text=_unescaped(e.body_text))
+    keys = {
+        posting_id: replace(e, body_text=text_digest(e.body_text))
         for posting_id, e in evidence.items()
     }
+    runs: dict[int, Shingles] = {}
+
+    def shared(lane_id: int, other: int) -> float:
+        pair = (keys[lane_id], keys[other])
+        if (known := _COMPARED.get(pair)) is not None:
+            return known
+        for posting_id in (lane_id, other):
+            if posting_id not in runs:
+                runs[posting_id] = _word_runs(evidence[posting_id].body_text)
+        answer = _shared_text(evidence[lane_id], evidence[other], runs[lane_id], runs[other])
+        if len(_COMPARED) >= COMPARED_MAX:
+            _COMPARED.clear()
+        _COMPARED[pair] = answer
+        return answer
+
     out: dict[int, tuple[int, ...]] = {}
     for lane_id, near in pairs.items():
-        if len(runs[lane_id]) < MIN_RUNS:
-            continue
-        ranked = sorted((-shingle_overlap(runs[lane_id], runs[other]), other) for other in near)
-        same = tuple(
-            other
-            for overlap, other in ranked
-            if -overlap >= MIN_SAME_TEXT
-            and not proven_different(evidence[lane_id], evidence[other])
-        )
+        same = sorted((-overlap, other) for other in near if (overlap := shared(lane_id, other)))
         if same:
-            out[lane_id] = same
+            out[lane_id] = tuple(other for _, other in same)
     return out
 
 

@@ -87,11 +87,10 @@ from boardwatch.store.delivery_queries import (
     closed_job_ids,
     delivered_unapplied,
     ineligible_job_ids,
-    lane_copy_posting_ids,
     lane_decision,
     queue_folder_sources,
-    requisition_copy_posting_ids,
     review_job_ids,
+    standing_leads,
 )
 from boardwatch.store.owner_holds import owner_holds
 from boardwatch.store.queries import canonical_job_ids
@@ -391,13 +390,14 @@ def standing_queue_rows(conn: Connection) -> list[QueueRow]:
     each exclusion is there is `_sync_locked`'s comment."""
     withheld = (
         set(skipped_job_ids(conn)) | set(reported_job_ids(conn)) | set(manual_job_ids(conn))
-        | set(owner_holds(conn))
     )
-    lane_copy = lane_copy_posting_ids(conn) | requisition_copy_posting_ids(conn)
+    held = owner_holds(conn)
+    rows, lane_copy = standing_leads(conn, skipped=withheld)
     return [
         row
-        for row in delivered_unapplied(conn, skipped=withheld)
+        for row in rows
         if row.verdict != "ineligible" and row.posting_id not in lane_copy
+        and row.job_id not in held
     ]
 
 
@@ -1319,16 +1319,11 @@ def _reconcile_locked(conn: Connection, *, root: Path, owner_name: str = "") -> 
     reported = reported_job_ids(conn)
     manual = manual_job_ids(conn)
     held = set(owner_holds(conn))
-    # One read for every drain derived from it, on this connection's one snapshot. Unwithheld, it
-    # is a valid `standing` for the requisition read too: that excludes its withheld jobs itself.
-    delivered = delivered_unapplied(conn, skipped=set())
+    # One read for every drain derived from it, on this connection's one snapshot.
+    delivered, lane_copy = standing_leads(conn, skipped=set())
     closed = closed_job_ids(conn, rows=delivered)
     ineligible = ineligible_job_ids(conn, rows=delivered)
     review = review_job_ids(conn, rows=delivered)
-    lane_only = lane_copy_posting_ids(conn)
-    lane_copy = lane_only | requisition_copy_posting_ids(
-        conn, standing=delivered, lane_copy=lane_only
-    )
     entries, unclassified = _index(root)
     # Refreshed before `_wanted_location` reads `entry.job_id`: a folder whose canonical job moved
     # would otherwise be filed against the identity it was written under rather than the one it

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import select, update
 from sqlalchemy.engine import Connection, Engine
 
 from boardwatch.core.clock import utcnow
+from boardwatch.delivery import api
 from boardwatch.delivery.api import ApiContext, detail_payload, queue_payload
 from boardwatch.eligibility.facts import Facts, Policy
 from boardwatch.rank.job_tiers import CONFIG_FILENAME
@@ -247,3 +249,26 @@ def test_the_page_is_told_when_the_lists_cannot_be_read(
     assert (problem is not None and CONFIG_FILENAME in problem) is broken
     assert detail is not None and "job_tier" not in detail["row"]
 
+
+
+def test_a_second_list_build_reads_no_ad_again(
+    served: Served, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    engine, ctx, config_dir = served
+    _top(config_dir, "Acme said")
+    monkeypatch.setattr(api, "_ENTRY_READINGS", None)
+    read: list[str] = []
+    real = api.says_entry
+
+    def counting(title: str, *args: Any) -> bool:
+        read.append(title)
+        return real(title, *args)
+
+    monkeypatch.setattr(api, "says_entry", counting)
+    body = JD_ELIGIBLE + "\nWe ask for 0 to 2 years of experience."
+    with engine.begin() as conn:
+        said = _lead(conn, "said", title="Software Engineer", body=body)
+    assert _tiers(engine, ctx)[said] == GOLD
+    assert read == ["Software Engineer"]
+    assert _tiers(engine, ctx)[said] == GOLD
+    assert read == ["Software Engineer"]

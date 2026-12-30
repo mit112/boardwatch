@@ -45,7 +45,7 @@ write: `load_settings` creates no directory, and neither does `load_rules`.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -1541,6 +1541,7 @@ def delivered_unapplied(
     applied_too: bool = False,
     delivered_since: datetime | None = None,
     delivered_before: datetime | None = None,
+    past_limit: Callable[[], Collection[int]] | None = None,
 ) -> list[QueueRow]:
     """Every delivered, unapplied, unskipped lead across ALL runs, one row per canonical job.
 
@@ -1565,8 +1566,41 @@ def delivered_unapplied(
     delivered leads in a window asked for, applied or not. A job counts when it has a delivery in
     the window, and its posting is chosen among those deliveries by the same `_supersedes`.
     `delivered_before` closes the window (strictly before), for the web panel's previous window
-    (T384).
+    (T384). `past_limit` answers for `past_application_limit`, for a caller that asks for two.
     """
+    return _delivered(
+        conn, skipped=skipped, applied_too=applied_too, delivered_since=delivered_since,
+        delivered_before=delivered_before, past_limit=past_limit,
+    )[0]
+
+
+def standing_leads(conn: Connection, *, skipped: set[int]) -> tuple[list[QueueRow], set[int]]:
+    """`delivered_unapplied`, and which postings are lane or requisition copies of another lead.
+
+    The page, the reconcile after every click and the folder sync all ask both, and an employer's
+    application limit has asked for the copies already, so they are worked out once.
+
+    `skipped` may not name a job the requisition read would still count: one that is neither
+    skipped, reported nor moved to manual."""
+    rows, copies = _delivered(conn, skipped=skipped)
+    if copies is None:
+        lane_only = lane_copy_posting_ids(conn)
+        copies = lane_only | requisition_copy_posting_ids(
+            conn, standing=rows, lane_copy=lane_only
+        )
+    return rows, copies
+
+
+def _delivered(
+    conn: Connection,
+    *,
+    skipped: set[int],
+    applied_too: bool = False,
+    delivered_since: datetime | None = None,
+    delivered_before: datetime | None = None,
+    past_limit: Callable[[], Collection[int]] | None = None,
+) -> tuple[list[QueueRow], set[int] | None]:
+    """`delivered_unapplied`, with the copies among the leads where the limits asked for them."""
     applied = set() if applied_too else applied_job_ids(conn)
     settings = load_settings()
     stmt = _delivered_select()
@@ -1703,14 +1737,14 @@ def delivered_unapplied(
     # standing lead: `skipped` is applied after it, and a windowed or applied-too read asks the
     # whole list. A comparison over what one caller kept gave two callers two answers for one lead.
     if applied_too or delivered_since is not None or delivered_before is not None:
-        reached = (
-            _past_application_limit(conn)
-            if any(row.under_a_limit for row in standing)
-            else set()
-        )
+        copies: set[int] | None = None
+        reached: Collection[int] = set()
+        if any(row.under_a_limit for row in standing):
+            reached = past_application_limit(conn) if past_limit is None else past_limit()
     else:
-        reached = limit_standing(conn, settings, standing, now=now).reached
-    return [
+        limits = limit_standing(conn, settings, standing, now=now)
+        reached, copies = limits.reached, limits.copies
+    rows_out = [
         replace(row, application_limit_reached=True)
         # A windowed read can show an older posting of the job, which may state no limit itself.
         if row.job_id in reached and row.under_a_limit
@@ -1718,9 +1752,10 @@ def delivered_unapplied(
         for row in standing
         if row.job_id not in skipped
     ]
+    return rows_out, copies
 
 
-def _past_application_limit(conn: Connection) -> set[int]:
+def past_application_limit(conn: Connection) -> set[int]:
     """The jobs the standing LIST holds as past their employer's limit (T451)."""
     return {
         row.job_id
@@ -2178,8 +2213,16 @@ def applied_rows(conn: Connection) -> list[AppliedRow]:
     return built
 
 
-def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
+def queue_detail(
+    conn: Connection,
+    posting_id: int,
+    *,
+    past_limit: Callable[[], Collection[int]] | None = None,
+) -> QueueDetail | None:
     """One delivered lead in full, or None when `posting_id` has no tailored artifact.
+
+    `past_limit` gives `past_application_limit`'s answer without the read of every standing lead
+    behind it (3.5 s, where the rest of the pane takes 0.2). Asked only for a lead under a limit.
 
     Deliberately NOT filtered by applied/skipped: the queue page offers an undo on both, so the
     detail of a lead that just left the list still has to be readable.
@@ -2308,7 +2351,8 @@ def queue_detail(conn: Connection, posting_id: int) -> QueueDetail | None:
             )),
         ), application_limit_reached=(
             (limit is not None or employer_cap is not None)
-            and int(row.job_id) in _past_application_limit(conn)
+            and int(row.job_id)
+            in (past_application_limit(conn) if past_limit is None else past_limit())
         )),
         jd_body=_jd_body(version, quarantined=quarantined),
         jd_absent_reason=_jd_absent_reason(version, quarantined=quarantined),
@@ -2386,7 +2430,9 @@ __all__ = [
     "ineligible_job_ids",
     "lane_decision",
     "leads_in_view",
+    "past_application_limit",
     "queue_detail",
     "queue_folder_sources",
+    "standing_leads",
     "standing_slate_keys",
 ]

@@ -17236,5 +17236,32 @@ same in every pair, ids included:
 With no writer the slice at 400,000 takes 15.1 s. The figure of 2026-12-28 for the insert, 45 of 119 s, was taken by the sampler
 with 12 workers beside it and holds SQLAlchemy's own time as well.
 
-**Not measured:** the viewer (T576), and the network stages with the sampler. The pace of a host is not a lever here: it is
-the courtesy rule.
+**The viewer (T576, 2026-12-29),** on a clone, seconds. "Cold" is a fresh clone, so nothing of the store is in the system's cache;
+"warm" is the second time. "Rebuilt" is the list after any change of the store. Process CPU where the disk was not quiet.
+
+| Page | Cold, before | Warm, before | Warm, after |
+|---|---:|---:|---:|
+| job list, first after a restart | 18.8 | 8.2 | 6.9 |
+| job list, rebuilt | - | 7.0 to 7.6 | 3.2 to 3.3 |
+| one lead under an application limit | - | 3.5 to 3.8 | 0.2 |
+| any other lead | - | 0.2 | 0.2 |
+| skip or undo, with the folders filed | - | 5.0 | 2.9 |
+| rejected | 6.4 | 3.4 | 2.5 |
+| gaps, 7 days | 8.8 | 9.0 | 3.1 |
+| lead aging | 2.5 | 2.4 | 0.3 |
+| source yield | 2.5 | 2.6 | 0.2 |
+| build costs | 2.7 | 2.5 | 0.5 |
+| company hiring | 12.6 | 0.1 | not changed |
+| judge agreement | 3.9 | 0.4 | not changed |
+| JD changes | 3.0 | 0.3 | not changed |
+| posting lifetime | 2.6 | 0.03 | not changed |
+| applied | 1.4 | 0.3 | not changed |
+| store hygiene | 1.3 | 1.0 | not changed |
+
+The other pages take under 0.4 s cold. Cold, the first list after the change takes 17.8 s: it reads the same 1.4 GB. What is
+left of a rebuild is spread over 14 reads, none above 0.3 s but the comparison for the limits.
+
+**The sampler misleads where a call lets go of the interpreter lock.** It gets its turn exactly there, so `blake2b` on a long
+text showed 0.85 s a build and takes 0.01 by a plain timer. Check a surprising frame with `process_time` before acting on it.
+
+**Not measured:** the network stages with the sampler. The pace of a host is not a lever here: it is the courtesy rule.

@@ -878,6 +878,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-846 | DECISIONS.md | The death probe asks LinkedIn on a background thread while the scan runs, and the sweep still chooses and settles (T572) |
 | D-847 | DECISIONS.md | The last check before a delivery finds first who could hold the lead, and reads the deliveries of those only (T573) |
 | D-848 | DECISIONS.md | A full re-read writes a batch with one statement a table, and SQLite's cache stays as it is (T575) |
+| D-849 | DECISIONS.md | The viewer remembers what it read in an ad's text, never what it read in the store, and `artifacts` gets no index (T576) |
 
 ---
 
@@ -39782,3 +39783,21 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **Measured** with the real pool of 12 workers, 25,000 postings from four places in the corpus: 21.8 to 18.0 s on average, 10% at two places and 25% at the other two, and the same rows with the same ids in all four tables. The ids follow the order of the batch, delivered postings first, also where the inputs were stored before. For a full pass that is about 100 s of ten minutes, computed and not run. The parent uses half the CPU time. With no writer at all one of the slices takes 15.1 s against 15.9, so only the pattern search is left.
 
 **Alternatives.** A cache of 256 MB: 15.1 against 15.3 s, nothing, because the pages are cold and not evicted. `synchronous=NORMAL` with rarer checkpoints: 14.3 s, not worth a weaker commit on the one append-only ledger. `record_evaluation` stays for the judge and the model lane, which write one row at a time.
+
+---
+
+## D-849 — The viewer remembers what it read in an ad's text, never what it read in the store, and `artifacts` gets no index (T576)
+
+**Context.** The first list after a restart was known to take 20 to 32 s, and nothing else about the viewer had been measured. That list is built before anyone asks (T429). What the owner waits for is a click: 5.0 s for the mark, which files the folders again, and 7.0 s for the new list. Both read every standing lead, 10,347 of them, found the copies among them twice, and read the same ads with the same patterns each time.
+
+**Choice.**
+- **A reading of a text is remembered, by a digest of the text.** Two are kept: whether two ads are one job by their text (`lane_twins._COMPARED`), and whether an ad takes a beginner or asks for a year (`api._entry_reader`). The key holds everything else the reading looks at: all of `PostingEvidence`, or the title and the entry tier. The rows come from the store every time, so an ad that changed is another key. No body is kept in memory. D-847 stands: nothing the delivery check reads from the store is kept.
+- **The copies come with the leads.** `standing_leads` returns both. An employer's application limit had asked for the copies already, and the page, the reconcile and the folder sync asked again; the folder sync also read the whole list twice.
+- **The pane takes the limit from the list beside it.** Whether one lead is past its employer's limit depends on every standing lead, 3.5 s for one pane. The kept answer of T429 now holds those jobs too, under the same stamp of the store and the configuration. Within 5 s of a write the list is built for each request (T429); the pane then takes the answer the list was last served from, because the next job opens right after a click, and trusts only a settled one afterwards. So the pane and the list cannot disagree, a limit that ends within the hour shows in both at the next build, and a list that cannot be built is also an error in the pane of such a lead.
+- **Events are filtered in SQL.** `posting_events` has no index by posting. One scan that SQLite filters takes 0.2 s; bringing 1,026,000 rows into Python took 2.3.
+
+**No index on `artifacts` by posting version** (left open by D-847). With it SQLite starts the delivery check's statement at the open postings: 572 ms instead of 6. The page's own join does not use it.
+
+**Left alone.** The first list after a restart: 18.8 s before, 17.8 after, with the pages of the store out of the cache. It reads 1.4 GB in 33 statements, the largest 345 MB, and the page is built in the background. Answering a click before the folders are filed: the same work a moment later, beside the build of the list. Keeping the standing leads between the mark and the list: an answer built within 5 s of a write may not be kept (T429).
+
+**Measured** on clones of one store, the answers byte for byte the same: rows, copies, the folder sync's leads, the 55 jobs past a limit, twelve panes, and the list, rejected and gaps pages.

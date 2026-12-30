@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from io import StringIO
 from pathlib import Path
+from typing import Any
 
 import pytest
 from rich.console import Console
@@ -18,7 +19,14 @@ from sqlalchemy import Connection, Engine, insert, select, update
 from boardwatch.cli.top_cmd import RankedResults, rank_open_postings
 from boardwatch.core.clock import utcnow
 from boardwatch.core.settings import Settings, load_settings
-from boardwatch.delivery.api import ApiContext, detail_payload, queue_payload
+from boardwatch.delivery import api
+from boardwatch.delivery.answers import RESUME_FILENAME
+from boardwatch.delivery.api import (
+    ApiContext,
+    detail_payload,
+    gaps_panel_payload,
+    queue_payload,
+)
 from boardwatch.delivery.queue import standing_queue_rows
 from boardwatch.rank.application_limit import (
     EMPLOYER_GROUPS_FILENAME,
@@ -29,6 +37,7 @@ from boardwatch.rank.application_limit import (
     load_employer_groups,
     read_application_limit,
 )
+from boardwatch.store import delivery_queries
 from boardwatch.store.application_limit_queries import SlateLimits
 from boardwatch.store.db import ensure_schema, get_engine
 from boardwatch.store.delivery_queries import delivered_unapplied, lane_decision, queue_detail
@@ -51,6 +60,7 @@ from boardwatch.store.tables import (
     postings,
 )
 from tests.conftest import write_bundled_role_taxonomy
+from tests.unit.test_gaps_payload import RESUME
 
 NOW = utcnow()
 TWO = "Candidates can apply to a maximum of two positions and will be considered for jobs in the order you apply."
@@ -905,3 +915,64 @@ def test_a_wrong_mapping_reads_as_a_problem_and_holds_nothing(
     with engine.begin() as conn:
         _deliver(conn, "Acme", age=1, body=SILENT)
     assert _held(engine) == set()
+
+
+def test_the_gaps_panel_reads_the_limits_once_for_its_two_windows(
+    engine: Engine, data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T576. Each window has one lead that keeps a place and one past the limit of two."""
+    (data_dir / RESUME_FILENAME).write_text(RESUME, encoding="utf-8")
+    with engine.begin() as conn:
+        for age, delivered in ((1, 1), (90, 1), (2, 40), (100, 40)):
+            posting_id, _ = _deliver(conn, "TikTok", age=age)
+            conn.execute(update(artifacts).where(artifacts.c.uri == f"/out/{posting_id}.typ")
+                         .values(created_at=NOW - timedelta(days=delivered)))
+    ctx = ApiContext(
+        settings=load_settings(), out_root=tmp_path, queue_root=tmp_path, owner_name="Ada",
+        platform="darwin",
+    )
+    reads: list[int] = []
+    windows: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    past, gaps = delivery_queries.past_application_limit, api.gaps_payload
+
+    def counted(conn: Connection) -> set[int]:
+        reads.append(1)
+        return past(conn)
+
+    def recorded(conn: Connection, ctx: ApiContext, **asked: Any) -> dict[str, Any]:
+        payload = gaps(conn, ctx, **asked)
+        windows.append((asked, payload))
+        return payload
+
+    with engine.connect() as conn:
+        with monkeypatch.context() as patched:
+            patched.setattr(delivery_queries, "past_application_limit", counted)
+            patched.setattr(api, "past_application_limit", counted)
+            patched.setattr(api, "gaps_payload", recorded)
+            gaps_panel_payload(conn, ctx, days=30, now=NOW)
+        assert len(reads) == 1
+        assert len(windows) == 2
+        for asked, payload in windows:
+            assert payload["lanes"] == {"apply": 1, "review": 1, "closed": 0}
+            alone = {key: value for key, value in asked.items() if key != "past_limit"}
+            assert payload == gaps(conn, ctx, **alone)
+
+
+def test_the_gaps_panel_asks_for_no_limits_before_a_window_needs_them(
+    engine: Engine, data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no résumé there is nothing to compare, and an unreadable file behind the limits must
+    not take the place of that answer."""
+    with engine.begin() as conn:
+        _deliver(conn, "TikTok", age=1)
+
+    def refused(conn: Connection) -> set[int]:
+        raise AssertionError("the limits were read")
+
+    monkeypatch.setattr(api, "past_application_limit", refused)
+    ctx = ApiContext(
+        settings=load_settings(), out_root=tmp_path, queue_root=tmp_path, owner_name="Ada",
+        platform="darwin",
+    )
+    with engine.connect() as conn:
+        assert gaps_panel_payload(conn, ctx, days=30, now=NOW)["problem"] == "no_resume"
