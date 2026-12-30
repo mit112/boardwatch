@@ -65,6 +65,7 @@ def _asked(
     answer: Callable[[int, str], Liveness] = _unknown,
     *,
     linkedin_can_close: bool = True,
+    last_hosts: tuple[str, ...] = (),
 ) -> list[int]:
     asked: list[int] = []
 
@@ -75,6 +76,7 @@ def _asked(
     sweep_unwatched_deaths(
         engine, prober=prober, listing_prober=None, run_id=insert_run(engine), budget=budget,
         company_budget=0, ttl_hours=20, linkedin_can_close=linkedin_can_close,
+        last_hosts=last_hosts,
     )
     return asked
 
@@ -114,9 +116,10 @@ def test_a_strike_inside_its_ttl_is_not_asked_and_its_place_is_not_lost(
 def test_no_lead_and_no_page_of_another_host_gives_up_its_place(
     engine: Engine, linkedin: int
 ) -> None:
-    """Budget 10: two leads, four pages on another site and four LinkedIn pages no lead holds."""
+    """Budget 10: two leads, four pages on another site and four LinkedIn pages no lead holds. One
+    lead has the oldest strike of all: the order asks it already, and it is asked once."""
     other = _company(engine, slug="other", watched=False)
-    leads = [_job(engine, linkedin, n) for n in range(2)]
+    leads = [_job(engine, linkedin, 0), _job(engine, linkedin, 1, struck_hours_ago=95)]
     for posting_id in leads:
         _deliver_lead(engine, posting_id)
     elsewhere = [
@@ -128,7 +131,7 @@ def test_no_lead_and_no_page_of_another_host_gives_up_its_place(
 
     asked = _asked(engine, 10)
 
-    assert len(asked) == 10
+    assert len(asked) == len(set(asked)) == 10
     assert set(leads) | set(elsewhere) <= set(asked)
     assert set(asked) & set(struck) == set(struck[:2])
     assert set(asked) & set(never) == set(never[:2])
@@ -188,6 +191,34 @@ def test_the_early_choice_asks_no_page_the_sweep_leaves_out(engine: Engine, link
 
     assert sorted(i for i, _ in early) == sorted([*never[:9], *struck[:9]])
     assert sorted(late) == sorted([*never[:10], *struck[:10]])
+
+
+def test_a_host_asked_last_is_last_among_the_second_looks_too(
+    engine: Engine, linkedin: int
+) -> None:
+    """D-718. Else the early choice, whose order ends sooner, takes a page the sweep leaves out."""
+    last = ("uk.linkedin.com",)
+    never = [_job(engine, linkedin, n) for n in range(10)]
+    on_last = [
+        _posting(engine, linkedin, pid=f"uk-{n}", url=_page(200 + n).replace("www", "uk"))
+        for n in range(5)
+    ]
+    with engine.begin() as conn:
+        conn.execute(
+            update(tables.postings)
+            .where(tables.postings.c.id.in_(on_last))
+            .values(death_strikes=1, last_death_probe_at=utcnow() - timedelta(hours=90))
+        )
+    www = _job(engine, linkedin, 300, struck_hours_ago=30)
+
+    early = linkedin_pages(
+        engine, run_id=insert_run(engine), budget=11, ttl_hours=20, last_hosts=last,
+        ads_by_key=False,
+    )
+    late = _asked(engine, 11, last_hosts=last)
+
+    assert sorted(late) == sorted([*never[:6], www, *on_last[:4]])
+    assert {i for i, _ in early} <= set(late)
 
 
 def test_a_strike_of_one_night_closes_on_the_next_behind_a_longer_queue(

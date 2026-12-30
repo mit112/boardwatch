@@ -39824,7 +39824,7 @@ Workday never said that it was refused: the 429s are now counted for each board 
 
 **Choice.** Of the LinkedIn pages in the main order that no lead holds, half go to such jobs with a strike, the least recently asked first. Each takes the place of the unstruck one furthest back, so LinkedIn is asked exactly as many pages as before, and a lead or another site's page never gives up its place. Struck rows the order reached by itself count toward the half. Where fewer struck jobs are due, the first looks keep the places.
 - **When a second look is allowed** does not change: the row must be past `death_probe_ttl_hours` (20 by default), and the answers come from different runs.
-- **Least recently asked, not first struck.** An answer that says nothing keeps the strike and stamps the row, so a row that is refused every night goes to the back and cannot hold a place (T416).
+- **Least recently asked, not first struck.** An answer that says nothing keeps the strike and stamps the row, so a row that is refused every night goes to the back and cannot hold a place (T416). A page on a `death_probe_last_hosts` host goes last here too (D-718).
 - **The early choice of D-846 stays inside the sweep's.** It ends the main order sooner, so its half is the front of the same two queues.
 - **Not without the guest check.** The plain job page answers 200 for a closed job, so a second look there would clear the strike.
 

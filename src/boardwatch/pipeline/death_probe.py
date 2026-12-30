@@ -942,15 +942,17 @@ def _choose(
         guard_share = (
             len(guard_reserved) if guards_known else budget // GUARD_DRAIN_RESERVE_DIVISOR
         )
-        # A page of LinkedIn's that no reserve takes and nobody waits for (T577). A row with an
-        # employer's page recorded is asked there and costs LinkedIn nothing.
-        unheld_linkedin_page = and_(
-            linkedin_job_view,
-            func.coalesce(verified_application_url(), "") == "",
-            ~has_a_standing_lead,
+        # A row asked on LinkedIn itself (T577): one with an employer's page recorded is asked
+        # there. Whether a lead holds it is read below, not in SQL, which binds every lead's id.
+        linkedin_page = and_(
+            linkedin_job_view, func.coalesce(verified_application_url(), "") == ""
         )
         ordered = conn.execute(
-            select(*row_columns, case((unheld_linkedin_page, 1), else_=0).label("unheld_linkedin"))
+            select(
+                *row_columns,
+                postings.c.job_id,
+                case((linkedin_page, 1), else_=0).label("linkedin_page"),
+            )
             .select_from(board)
             .where(
                 and_(
@@ -971,7 +973,8 @@ def _choose(
         # smaller share of the same queue, so its pages stay among the sweep's.
         second_looks: Sequence[Row[Any]] = []
         if linkedin_can_close:
-            unheld = [row for row in ordered if row.unheld_linkedin]
+            leads = on_the_list | set_aside
+            unheld = [row for row in ordered if row.linkedin_page and row.job_id not in leads]
             unstruck = [row.id for row in unheld if not row.death_strikes]
             struck_already = len(unheld) - len(unstruck)
             second_looks = conn.execute(
@@ -980,12 +983,17 @@ def _choose(
                 .where(
                     and_(
                         url_due,
-                        unheld_linkedin_page,
+                        linkedin_page,
+                        ~has_a_standing_lead,
                         postings.c.death_strikes > 0,
                         postings.c.id.notin_([row.id for row in unheld]),
                     )
                 )
-                .order_by(postings.c.last_death_probe_at.asc(), postings.c.id.asc())
+                .order_by(
+                    case((on_last_host, 1), else_=0).asc(),
+                    postings.c.last_death_probe_at.asc(),
+                    postings.c.id.asc(),
+                )
                 .limit(max(0, len(unheld) // LINKEDIN_SECOND_LOOK_DIVISOR - struck_already))
             ).all()
             given_up = set(unstruck[len(unstruck) - len(second_looks) :])
