@@ -266,6 +266,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **A LinkedIn job that looked closed is asked a second time (T577).** Two "gone" answers close a job, but the nightly asked first for jobs it had never asked
+  about, and 2,919 LinkedIn jobs waited with one answer. Half of the LinkedIn pages spent on jobs nobody was given now go to those, oldest first. The number of
+  pages stays the same, and jobs on your list still come first.
 - **The last check before a delivery takes about a tenth of the time (T573).** Before each job is delivered, it is checked once more that no copy of it went
   out in the meantime. For a job from a search site that check read every past delivery four times. It now looks first for jobs that could be a copy and
   reads only those; a job with a requisition number is still compared with every job that was delivered or applied to.
