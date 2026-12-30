@@ -8,6 +8,7 @@ from boardwatch.rank.explain import explain, why_summary
 from boardwatch.rank.heuristic import (
     GENERIC_TITLE_TOKENS,
     ProfileView,
+    hard_filter_verdict,
     location_fit,
     passes_hard_filters,
     recency,
@@ -575,6 +576,37 @@ class TestHardFilterWordBoundaries:
             is False
         )
         assert passes_hard_filters("Field Engineer", ["NY"], "unknown", profile, "soft") is True
+
+    @pytest.mark.parametrize(
+        ("exclusions", "title", "fired"),
+        [
+            # The profile's order decides, not where each stands in the title.
+            (("Manager", "Sales"), "Sales Manager", "Manager"),
+            # One exclusion begins another, and only the longer one ends where a word ends.
+            (("Sale", "Sales Engineer"), "Sales Engineer", "Sales Engineer"),
+            (("Sale", "Engine"), "Sales Engineer", None),
+            # An exclusion is the user's text, never a pattern, and its outer spaces mean nothing.
+            (("Sr.", "C++"), "c++ developer", "C++"),
+            (("(contract)", "a.b"), "Engineer axb", None),
+            (("QA", " intern "), "Software Intern", " intern "),
+            # The level word reads the masked title, the phrase the raw one, in either order.
+            (("Staff", "Technical Staff, R&D"), "Member of Technical Staff, R&D", None),
+            (("Staff", "Member of Technical Staff, R&D"), "Member of Technical Staff, R&D",
+             "Member of Technical Staff, R&D"),
+            (("Member of Technical Staff, R&D", "Staff"), "Member of Technical Staff", None),
+            (("Member of Technical Staff, R&D", "Staff"), "Staff Engineer", "Staff"),
+            (("Member of Technical Staff, R&D",), "Staff Engineer", None),
+            ((), "Staff Engineer", None),
+        ],
+    )
+    def test_a_list_of_exclusions_fires_the_first_that_matches(
+        self, exclusions: tuple[str, ...], title: str, fired: str | None
+    ) -> None:
+        """T574 asks one pattern whether any exclusion fires before it asks which."""
+        veto = hard_filter_verdict(
+            title, [], "unknown", _profile(exclude_titles=exclusions), "soft"
+        )
+        assert (veto.detail if veto else None) == fired
 
     def test_veto_is_monotonically_narrower(self) -> None:
         """The new rule may never veto a title the substring rule let through."""

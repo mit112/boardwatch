@@ -6,7 +6,7 @@ network, so it can be checked the same afternoon instead of on the next nightly.
     python -m tools.replay clone --data-dir D --config-dir C --queue-root Q --root R base change \
         [--overlay change=DIR] [--with-llm]
     python -m tools.replay run R/base -- --project --top 40     # the operator's own run flags
-    python -m tools.replay run R/change --boardwatch WT/.venv/bin/boardwatch -- --project --top 40
+    python -m tools.replay run --boardwatch WT/.venv/bin/boardwatch R/change -- --project --top 40
     python -m tools.replay diff R/base R/change
 
 `clone` refuses while a live process holds the source's `scan.lock`, and discards its arms if the
@@ -617,7 +617,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     r = sub.add_parser("run", help="run one offline replay in an arm")
     r.add_argument("arm", type=Path)
     r.add_argument("--boardwatch", type=Path, default=Path(sys.executable).with_name("boardwatch"),
-                   help="the boardwatch executable (a worktree's venv for a code change)")
+                   help="the boardwatch executable (a worktree's venv for a code change); "
+                        "goes before the arm, because all that follows the arm is for the run")
     r.add_argument("run_args", nargs=argparse.REMAINDER,
                    help="after `--`: the operator's own run flags, e.g. --project --top 40")
     d = sub.add_parser("diff", help="compare two arms that have run")

@@ -5,8 +5,10 @@ import json
 import socket
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,6 +19,7 @@ from boardwatch.core.settings import load_settings
 from boardwatch.pipeline import runner
 from boardwatch.store import tables
 from boardwatch.store.db import get_engine
+from boardwatch.store.ledger_queries import record_disposition
 from boardwatch.store.posting_blobs import insert_posting, posting_body, posting_raw
 from boardwatch.store.queue_state import mark_job_reported, mark_job_skipped
 from tests.pipeline.test_lane_split_before_tailor import _fake_ok, _seed_review_posting
@@ -342,3 +345,181 @@ def test_verified_destination_controls_execution_requisition_conflict(
     else:
         assert {lead.posting_id for lead in summary.tailored if lead.pdf_built} == {pid}
         assert summary.execution_deferred_ids == []
+
+
+# ---------------------------------------------------- a copy delivered while the run works (T573)
+#
+# The barrier reads each lead's rivals by the lead's own keys. These withdraw a lead by what
+# happened to ANOTHER posting, which is the part a set kept over the loop would miss. The first one
+# to do it for a job of a search site, whose copies have a rule of their own.
+
+def _copy_of(
+    engine: Engine, pid: int, *, provider: str, slug: str, places: list[str], title: str, url: str,
+) -> int:
+    """A copy of `pid`, with its text, under another company row. Shown by an earlier run, so it is
+    not on this one's slate."""
+    from boardwatch.core.posting_identity import compute_identities
+    from boardwatch.store.identity_queries import load_identity_inputs, write_identities
+
+    with engine.begin() as conn:
+        text = conn.execute(select(posting_body()).where(tables.postings.c.id == pid)).scalar_one()
+        company = int(conn.execute(insert(tables.companies).values(
+            name="Acme0", provider=provider, slug=slug, source="user", watched=False,
+        )).inserted_primary_key[0])
+        job = int(conn.execute(insert(tables.jobs).values(
+            created_at=utcnow())).inserted_primary_key[0])
+        twin = insert_posting(
+            conn, company_id=company, job_id=job, provider_posting_id=f"copy-{pid}", title=title,
+            normalized_title=title.lower(), url=url, locations_json=places, remote_policy="onsite",
+            first_seen_at=utcnow(), last_seen_at=utcnow(), status="open", consecutive_missing=0,
+            content_hash="copy", body_text=text,
+        )
+        conn.execute(insert(tables.posting_versions).values(
+            posting_id=twin, content_hash="copy", body_text=text, captured_at=utcnow(),
+            capture_reason="new",
+        ))
+        record_disposition(conn, job, disposition="seen", reason="surfaced", now=utcnow(),
+                           expires_at=utcnow() + timedelta(days=1))
+        for raw in load_identity_inputs(conn, [twin], open_only=False):
+            write_identities(conn, raw.posting_id, compute_identities(raw), now=utcnow())
+    return twin
+
+
+def _send(engine: Engine, pid: int) -> None:
+    """Deliver a posting, as a second run or an earlier lead of this one does."""
+    with engine.begin() as conn:
+        version = conn.execute(select(tables.posting_versions.c.id).where(
+            tables.posting_versions.c.posting_id == pid)).scalar_one()
+        conn.execute(insert(tables.artifacts).values(
+            posting_version_id=version, kind="resume_tailored", uri=f"/out/{pid}.tex",
+            meta_json={}, created_at=utcnow(),
+        ))
+
+
+def _lane_lead(data_dir: Path, *, places: list[str], url: str) -> tuple[Engine, int]:
+    """One lead found by a search site, not on an employer's board."""
+    from boardwatch.core.posting_identity import compute_identities
+    from boardwatch.store.identity_queries import load_identity_inputs, write_identities
+
+    pid = _ready(data_dir, 1)[0]
+    engine = get_engine(data_dir)
+    with engine.begin() as conn:
+        conn.execute(update(tables.companies).values(provider="linkedin"))
+        conn.execute(update(tables.postings).values(locations_json=places, url=url))
+        for raw in load_identity_inputs(conn, [pid], open_only=False):
+            write_identities(conn, raw.posting_id, compute_identities(raw), now=utcnow())
+    return engine, pid
+
+
+CHICAGO, NOWHERE = ["Chicago, IL"], list[str]()
+PLAIN, AMAZON = "https://example.test/lead", "https://www.amazon.jobs/en/jobs/100"
+OTHER, OTHER_AMAZON = "https://example.test/copy", "https://www.amazon.jobs/de/jobs/100/a-title"
+
+
+@pytest.mark.parametrize(
+    ("known", "seam"),
+    # The copy is found and sent after the first check, or known before it and sent before the
+    # lead's turn, or while the lead's resume is projected.
+    [(False, "_lead_lanes"), (True, "_lead_lanes"), (True, "project_for_posting")],
+    ids=["new-before-turn", "known-before-turn", "known-in-projection"],
+)
+@pytest.mark.parametrize(
+    ("places", "url", "copy", "sent_before", "withdrawn"),
+    [
+        # The delivered copy shares the lead's company, title and place: another search site's, then
+        # the employer's own board's.
+        (CHICAGO, PLAIN, ("indeed", CHICAGO, "Backend Engineer", OTHER), False, True),
+        (CHICAGO, PLAIN, ("greenhouse", CHICAGO, "Backend Engineer", OTHER), False, True),
+        # Of two copies delivered before, neither holds the other, but the employer's own does.
+        (CHICAGO, PLAIN, ("indeed", CHICAGO, "Backend Engineer", OTHER), True, False),
+        (CHICAGO, PLAIN, ("greenhouse", CHICAGO, "Backend Engineer", OTHER), True, True),
+        # No place on one side: only the company, the title and the text say it is one job.
+        (NOWHERE, PLAIN, ("indeed", CHICAGO, "Backend Engineer", OTHER), False, True),
+        (CHICAGO, PLAIN, ("indeed", NOWHERE, "Backend Engineer", OTHER), False, True),
+        # Nothing is spelled alike but the employer's requisition number.
+        (CHICAGO, AMAZON, ("greenhouse", ["Reno, NV"], "Data Analyst", OTHER_AMAZON), False, True),
+        # The controls: another place, another title, another requisition.
+        (CHICAGO, PLAIN, ("indeed", ["Reno, NV"], "Backend Engineer", OTHER), False, False),
+        (CHICAGO, PLAIN, ("indeed", CHICAGO, "Data Analyst", OTHER), False, False),
+        (CHICAGO, AMAZON, ("greenhouse", ["Reno, NV"], "Data Analyst",
+                           "https://www.amazon.jobs/en/jobs/1001"), False, False),
+    ],
+    ids=["search-site", "own-board", "sent-before-search-site", "sent-before-own-board",
+         "lead-names-no-place", "copy-names-no-place", "requisition", "other-place", "other-title",
+         "other-requisition"],
+)
+def test_a_copy_delivered_after_admission_withdraws_the_lead(
+    isolated: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, places: list[str], url: str,
+    copy: tuple[str, list[str], str, str], sent_before: bool, withdrawn: bool, known: bool,
+    seam: str,
+) -> None:
+    engine, pid = _lane_lead(isolated, places=places, url=url)
+    _projected_env(isolated)
+    if sent_before:
+        _send(engine, pid)
+    provider, copy_places, title, copy_url = copy
+
+    def find_the_copy() -> int:
+        return _copy_of(engine, pid, provider=provider, slug="copy", places=copy_places,
+                        title=title, url=copy_url)
+
+    found = [find_the_copy()] if known else []
+    original: Callable[..., Any] = getattr(runner, seam)
+
+    def then_deliver(*args: Any, **kwargs: Any) -> Any:
+        result = original(*args, **kwargs)
+        _send(engine, *(found or [find_the_copy()]))
+        return result
+
+    monkeypatch.setattr(runner, seam, then_deliver)
+    settings = load_settings(data_dir=isolated)
+    summary = runner.run_pipeline(
+        engine, settings, out_root=tmp_path / "apps", queue_root=tmp_path / "queue",
+        resume_path=settings.config_dir / "resume.yaml", skip_scan=True, project=True,
+    )
+    assert summary.fatal is None, summary.fatal
+    delivered = {lead.posting_id for lead in summary.tailored}
+    assert (delivered, summary.execution_deferred_ids) == (
+        (set(), [pid]) if withdrawn else ({pid}, [])
+    )
+
+
+def test_a_job_on_the_by_hand_list_is_not_withdrawn_for_its_requisition(isolated: Path) -> None:
+    """The owner chose to apply to it, so a delivered copy of its requisition does not take it away."""
+    engine, pid = _lane_lead(isolated, places=CHICAGO, url=AMAZON)
+    _send(engine, _copy_of(engine, pid, provider="greenhouse", slug="copy", places=["Reno, NV"],
+                           title="Data Analyst", url=OTHER_AMAZON))
+    settings = load_settings(data_dir=isolated)
+    lead = SimpleNamespace(posting_id=pid, title="Backend Engineer", company="Acme0")
+    assert runner._execution_inputs(engine, settings, lead) is None
+    change(engine, pid, "manual")
+    assert runner._execution_inputs(engine, settings, lead) is not None
+
+
+@pytest.mark.parametrize(
+    ("url", "relative", "deliveries_read"),
+    [(PLAIN, False, 0), (AMAZON, False, 1), (PLAIN, True, 3)],
+    ids=["nobody-could-hold-it", "names-a-requisition", "shares-a-key"],
+)
+def test_the_barrier_reads_the_deliveries_only_where_one_could_hold_the_lead(
+    isolated: Path, url: str, relative: bool, deliveries_read: int
+) -> None:
+    """What the barrier reads is what it costs, up to three times a lead (T573). For any lead of a
+    search site it used to read every delivery on record four times each time."""
+    engine, pid = _lane_lead(isolated, places=CHICAGO, url=url)
+    if relative:
+        _send(engine, _copy_of(engine, pid, provider="indeed", slug="copy", places=CHICAGO,
+                               title="Backend Engineer", url=OTHER))
+    asked: list[str] = []
+    event.listen(engine, "before_cursor_execute",
+                 lambda conn, cursor, statement, *rest: asked.append(statement))
+    lead = SimpleNamespace(posting_id=pid, title="Backend Engineer", company="Acme0")
+
+    current = runner._execution_inputs(engine, load_settings(data_dir=isolated), lead)
+
+    assert (current is None) is relative
+    history = [statement for statement in asked if "FROM artifacts" in statement]
+    assert len(history) == deliveries_read
+    # A lead's relatives narrow each read; only the requisition has no index to come from.
+    assert all("posting_version_id IN" in statement for statement in history) is (url == PLAIN)
+    assert not any("board_scans" in statement for statement in history)

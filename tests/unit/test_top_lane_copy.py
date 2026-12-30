@@ -29,10 +29,15 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, String, cast, insert, select
+from sqlalchemy import Connection, Engine, String, cast, insert, select
 
 from boardwatch.cli import top_cmd
-from boardwatch.cli.top_cmd import RankedResults, _held_lane_copy_ids, rank_open_postings
+from boardwatch.cli.top_cmd import (
+    RankedResults,
+    _held_lane_copy_ids,
+    is_held_lane_copy,
+    rank_open_postings,
+)
 from boardwatch.core.clock import utcnow
 from boardwatch.core.identity_kinds import IDENTITY_ALGORITHM_VERSION
 from boardwatch.core.settings import Settings
@@ -45,7 +50,7 @@ from boardwatch.store.delivery_queries import (
 from boardwatch.store.ledger_queries import record_disposition
 from boardwatch.store.posting_blobs import insert_posting
 from boardwatch.store.queries import save_profile
-from boardwatch.store.queue_state import mark_job_reported
+from boardwatch.store.queue_state import mark_job_reported, mark_job_skipped, skipped_job_ids
 from boardwatch.store.tables import (
     artifacts,
     companies,
@@ -1029,54 +1034,106 @@ def test_a_board_posting_under_another_name_is_never_dropped(env: Path) -> None:
     assert board in _visible_ids(results)
 
 
-# ------------------------------------------------- one lead asked about alone (T558)
+# ------------------------------------------- one lead asked about alone (T558, T573)
+
+
+def _whole_store(conn: Connection) -> set[int]:
+    """Every lane posting the ranker holds before it cuts the slate."""
+    keys, delivered = delivered_cross_host_keys(conn)
+    return _held_lane_copy_ids(
+        conn,
+        standing_board_keys=standing_board_cross_host_keys(conn, skipped=set(skipped_job_ids(conn))),
+        delivered_keys=keys, delivered_ids=delivered,
+    )
 
 
 def test_one_posting_asked_about_alone_gets_the_answer_it_has_among_all(
     env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A run asks again for each lane lead before it makes the résumé. One copy is held by a shared
-    key and one by its text alone; the delivered originals and the fillers are held by nothing."""
-    first, second = _lane(0, key=None), _lane(1, provider="indeed", key=None)
-    other = "acme|data engineer|austin, tx"
-    engine = _seed(env, [
-        (*first[:5], LONG_JD, None),
-        (*second[:5], LONG_JD, None),
-        _lane(2, provider="linkedin", key=other),
-        _lane(3, provider="dice", key=other),
-        *FILLER,
-    ])
-    ids = {slug: _posting_id(engine, slug) for slug in (
-        "jobapps-acme", "indeed-acme", "linkedin-acme", "dice-acme", "beta", "gamma",
-    )}
+    """The delivery barrier asks about one lead from the lead's own keys, the ranker about all at
+    once. Each group below is one way to be held, or one reason not to be."""
+    rows: list[Row] = []
+    slugs: list[str] = []
+
+    def add(slug: str, provider: str, key: str | None, text: str = LONG_JD) -> str:
+        rows.append((slug, provider, "Backend Engineer", "backend engineer", f"h-{slug}", text, key))
+        slugs.append(slug)
+        return slug
+
+    delivered: list[str] = []
+    held: set[str] = set()
+
+    def group(
+        name: str, provider: str, *, holds: bool, texts: tuple[str, str] = (LONG_JD, LONG_JD)
+    ) -> tuple[str, str]:
+        """A delivered posting and a lane copy of it under one `cross_host` key."""
+        delivered.append(add(f"{name}-sent", provider, f"{name}|key", texts[0]))
+        copy = add(f"{name}-copy", "indeed", f"{name}|key", texts[1])
+        if holds:
+            held.add(copy)
+        return delivered[-1], copy
+
+    group("lane", "linkedin", holds=True)
+    # A second copy under one key: asked about the first, the check must leave this one alone.
+    held.add(add("lane-copy-2", "dice", "lane|key"))
+    group("board", "greenhouse", holds=True)
+    group("other-job", "linkedin", holds=False, texts=(
+        LONG_JD + " Pay: $100,000 - $120,000.", LONG_JD + " Pay: $150,000 - $170,000."))
+    closed, _ = group("closed", "linkedin", holds=False)
+    reported, _ = group("reported", "linkedin", holds=False)
+    applied, _ = group("applied", "linkedin", holds=True)
+    skipped, _ = group("skipped", "greenhouse", holds=True)
+    # An artifact that is not a tailored résumé is no delivery.
+    drafted, _ = group("drafted", "linkedin", holds=False)
+    # Delivered itself: another delivered copy does not hold it, a standing board posting does.
+    delivered.append(group("both", "linkedin", holds=False)[1])
+    delivered.append(group("both-board", "greenhouse", holds=True)[1])
+    delivered.append(group("both-skipped", "greenhouse", holds=False)[1])
+    # No key at all: the company, the title and the text decide, where one side names no place.
+    for name, holds in (("unplaced", True), ("unplaced-text", False), ("placed", False)):
+        delivered.append(add(f"{name}-sent", "linkedin", None))
+        copy = add(f"{name}-copy", "indeed", None, LONG_JD if holds else "Another job. " * 90)
+        if holds:
+            held.add(copy)
+    add("alone", "indeed", "alone|key")
+    add("never-sent-a", "indeed", "never|key")
+    add("never-sent-b", "dice", "never|key")
+
+    engine = _seed(env, rows)
+    ids = {slug: _posting_id(engine, slug) for slug in slugs}
+    for slug in delivered:
+        _artifact_only(engine, ids[slug])
     with engine.begin() as conn:
-        for slug in ("jobapps-acme", "indeed-acme"):
-            conn.execute(companies.update().where(companies.c.slug == slug).values(name="Acme"))
-            conn.execute(
-                postings.update().where(postings.c.id == ids[slug]).values(locations_json=[])
-            )
-    for slug in ("jobapps-acme", "linkedin-acme"):
-        _delivered_by_a_PRIOR_run(engine, ids[slug])
+        job = {slug: int(conn.execute(select(postings.c.job_id).where(
+            postings.c.id == pid)).scalar_one()) for slug, pid in ids.items()}
+        mark_job_reported(conn, job_id=job[reported], at=NOW)
+        mark_job_skipped(conn, job_id=job[skipped], at=NOW)
+        mark_job_skipped(conn, job_id=job["both-skipped-sent"], at=NOW)
+        mark_job_applied(conn, posting_id=ids[applied], source="user")
+        conn.execute(postings.update().where(postings.c.id == ids[closed]).values(status="closed"))
+        conn.execute(artifacts.update().where(artifacts.c.uri == f"/out/{ids[drafted]}.typ")
+                     .values(kind="resume_master"))
+        for name in ("unplaced", "unplaced-text", "placed"):
+            pair = [ids[f"{name}-sent"], ids[f"{name}-copy"]]
+            conn.execute(companies.update().where(companies.c.id.in_(
+                select(postings.c.company_id).where(postings.c.id.in_(pair)))).values(name=name))
+            if name != "placed":
+                conn.execute(postings.update().where(postings.c.id == pair[0])
+                             .values(locations_json=[]))
 
-    compared: list[set[int]] = []
-    real = top_cmd.evidence_for
-    monkeypatch.setattr(
-        top_cmd, "evidence_for",
-        lambda conn, pairs: compared.append(set(pairs)) or real(conn, pairs),
-    )
-
-    def held(only: int | None = None) -> set[int]:
-        with engine.connect() as conn:
-            keys, delivered = delivered_cross_host_keys(conn)
-            return _held_lane_copy_ids(
-                conn,
-                standing_board_keys=standing_board_cross_host_keys(conn, skipped=set()),
-                delivered_keys=keys, delivered_ids=delivered, only=only,
-            )
-
-    copies = {ids["indeed-acme"], ids["dice-acme"]}
-    assert held() == copies
-    for posting_id in ids.values():
-        compared.clear()
-        assert held(posting_id) == copies & {posting_id}
-        assert compared == [copies & {posting_id}]  # and no other copy was compared
+    want = {ids[slug] for slug in held}
+    with engine.connect() as conn:
+        assert _whole_store(conn) == want
+        compared: list[set[int]] = []
+        real = top_cmd.evidence_for
+        monkeypatch.setattr(
+            top_cmd, "evidence_for",
+            lambda conn, pairs: compared.append(set(pairs)) or real(conn, pairs),
+        )
+        alone = set()
+        for pid in ids.values():
+            compared.clear()
+            if is_held_lane_copy(conn, pid):
+                alone.add(pid)
+            assert set().union(*compared) <= {pid}  # and no other copy was compared
+    assert alone == want

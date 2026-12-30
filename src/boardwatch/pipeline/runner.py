@@ -38,7 +38,7 @@ from rich.console import Console
 from sqlalchemy import Connection as SAConnection
 from sqlalchemy import Engine, func, or_, select
 
-from boardwatch.cli.top_cmd import _held_lane_copy_ids
+from boardwatch.cli.top_cmd import is_held_lane_copy
 from boardwatch.core.clock import utcnow
 from boardwatch.core.dedup import Suppression
 from boardwatch.core.identity_kinds import IDENTITY_ALGORITHM_VERSION, SUPPRESSING_KINDS
@@ -223,12 +223,10 @@ from boardwatch.store.coverage_queries import load_board_coverage
 from boardwatch.store.db import ensure_schema, write_connection
 from boardwatch.store.delivery_queries import (
     QueueRow,
-    delivered_cross_host_keys,
     form_question_hits,
     lane_decision,
     requisition_holder_urls,
     revised_since_build_ids,
-    standing_board_cross_host_keys,
 )
 from boardwatch.store.facet_queries import delivered_postings, facet_trials
 from boardwatch.store.identity_queries import load_identities
@@ -2015,14 +2013,8 @@ def _execution_inputs(
                 or row.title != posting.title or row.name != posting.company):
             return None
         job = int(row.job_id)
-        if row.provider not in PROVIDER_NAMES:
-            delivered_keys, delivered_ids = delivered_cross_host_keys(conn)
-            if pid in _held_lane_copy_ids(
-                conn, standing_board_keys=standing_board_cross_host_keys(
-                    conn, skipped=set(skipped_job_ids(conn))),
-                delivered_keys=delivered_keys, delivered_ids=delivered_ids, only=pid,
-            ):
-                return None
+        if row.provider not in PROVIDER_NAMES and is_held_lane_copy(conn, pid):
+            return None
         if (job in owner_holds(conn) or job in skipped_job_ids(conn)
                 or job in reported_job_ids(conn)
                 or job in applied_job_ids(conn)
@@ -2039,15 +2031,17 @@ def _execution_inputs(
         )
         if verdict == "ineligible" or gates.get(pid) == "ineligible":
             return None
-        # Use the routine ranker's authoritative destination semantics on both sides.
-        holders, delivered = requisition_holder_urls(conn)
+        # Use the routine ranker's authoritative destination semantics on both sides. A lead that
+        # names no requisition shares none, so the holders are not read for it (T573).
         key = posting_requisition_key(row.url, row.employer_url, row.verified_url)
-        conflict = key is not None and pid not in delivered and any(
-            other != pid and posting_requisition_key(*urls) == key
-            for other, urls in holders.items()
-        )
-        if conflict and job not in manual_job_ids(conn):
-            return None
+        if key is not None:
+            holders, delivered = requisition_holder_urls(conn)
+            conflict = pid not in delivered and any(
+                other != pid and posting_requisition_key(*urls) == key
+                for other, urls in holders.items()
+            )
+            if conflict and job not in manual_job_ids(conn):
+                return None
         identities = load_identities(conn, [pid]).get(pid, ())
         peers = tuple(
             (i.kind, i.identity_key, tuple(tuple(r) for r in conn.execute(select(

@@ -17,7 +17,7 @@ from typing import cast
 import typer
 from rich.console import Console
 from rich.table import Table
-from sqlalchemy import Connection, Engine, select
+from sqlalchemy import ColumnElement, Connection, Engine, select
 
 from boardwatch.cli._hints import print_next_step
 from boardwatch.cli._profile_row import refuse_unusable_profile_row
@@ -116,10 +116,12 @@ from boardwatch.store.identity_queries import (
     load_identity_inputs,
 )
 from boardwatch.store.lane_twins import (
+    deliveries_of,
     evidence_for,
     is_copy,
     lane_postings,
     open_copies,
+    possible_holders,
     proven_different,
     text_copies,
 )
@@ -2039,6 +2041,7 @@ def _held_lane_copy_ids(
     delivered_keys: dict[str, tuple[int, ...]],
     delivered_ids: frozenset[int],
     only: int | None = None,
+    among: ColumnElement[bool] | None = None,
 ) -> set[int]:
     """The LANE postings `_suppress_lane_copies` drops on its two slate-independent arms.
 
@@ -2055,6 +2058,7 @@ def _held_lane_copy_ids(
     every ranked candidate would read a `cross_host` row for most of the open corpus.
 
     `only` asks about one posting: its twins alone are compared, not every held copy's (T558).
+    `among` then narrows the deliveries read here, as the caller narrowed its seeds.
     """
     keys = sorted(standing_board_keys.keys() | delivered_keys.keys())
     twins: dict[int, tuple[int, ...]] = {}
@@ -2083,7 +2087,7 @@ def _held_lane_copy_ids(
             if holders:
                 twins[posting_id] = holders
     # A copy with no location on either side has no `cross_host` key to be reached through.
-    holding, delivered = delivered_open_posting_ids(conn)
+    holding, delivered = delivered_open_posting_ids(conn, among=among)
     copies = {
         posting_id: holders
         for posting_id, holders in open_copies(conn, lane_postings(conn, holding).values()).items()
@@ -2104,6 +2108,34 @@ def _held_lane_copy_ids(
         for posting_id, holders in copies.items()
         if any(is_copy(evidence[posting_id], evidence[held]) for held in holders)
     }
+
+
+def is_held_lane_copy(conn: Connection, posting_id: int) -> bool:
+    """Whether `_held_lane_copy_ids` holds this one open lane posting, read now (T573).
+
+    The delivery barrier asks it of each lead up to three times. Building the ranker's whole-store
+    seeds each time to look one posting up in them was most of the tailor stage, so whoever COULD
+    hold the lead is found first, from its own keys. Most leads have nobody, and then no delivery
+    is read. Otherwise the same rule is asked with its seeds narrowed to those few. Nothing is kept
+    from one call to the next: the answer has to be the store's at that moment.
+    """
+    holders = possible_holders(conn, posting_id)
+    if not holders:
+        return False
+    among = deliveries_of({posting_id, *holders})
+    delivered_keys, delivered_ids = delivered_cross_host_keys(conn, among=among)
+    return bool(
+        _held_lane_copy_ids(
+            conn,
+            standing_board_keys=standing_board_cross_host_keys(
+                conn, skipped=set(skipped_job_ids(conn)), among=among
+            ),
+            delivered_keys=delivered_keys,
+            delivered_ids=delivered_ids,
+            only=posting_id,
+            among=among,
+        )
+    )
 
 
 def _record_surfaced(

@@ -876,6 +876,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-844 | DECISIONS.md | The waiting jobs nobody can judge are counted, not fetched; jobright's bot check is no answer (T568, T571) |
 | D-845 | DECISIONS.md | A body that opens with an employer's grade description is not the job's ad; no general rule for shared texts (T569, T570) |
 | D-846 | DECISIONS.md | The death probe asks LinkedIn on a background thread while the scan runs, and the sweep still chooses and settles (T572) |
+| D-847 | DECISIONS.md | The last check before a delivery finds first who could hold the lead, and reads the deliveries of those only (T573) |
 
 ---
 
@@ -39749,3 +39750,20 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **Alternatives.** Settling on the background thread: a second writer, which cost a whole board once (D-473). Settling the early choice without choosing again: it would act on rows closed, re-addressed or stamped in between. Asking every host early: the scan is waiting for those hosts. Putting LinkedIn rows that no lead holds last (469 of the 591): the same time saved, but behind 37,000 other due rows they would not be reached again (D-325). Taking the probe's answers in the shortlist check: 2 of its 86 LinkedIn pages had been asked in the same run, about 6 s.
 
 **Expected, not yet seen in a run:** 1,326 to 1,598 s less on each of the last four full runs, computed from their funnels.
+
+## D-847 — The last check before a delivery finds first who could hold the lead, and reads the deliveries of those only (T573)
+
+**Context.** `_execution_inputs` reads a lead's admission facts again before the loop, at the lead's turn and after its résumé is projected. For a lead of a search site it read every delivery on record four times each time, built sets of them and looked up one posting: 135.3 of the tailor stage's 157.3 s in a replay of 103 leads. T558 had narrowed the comparison of the texts and left the sets.
+
+**Choice.**
+- **Who could hold it comes first.** `lane_twins.possible_holders` starts from the lead's own keys: the open postings under its `cross_host` key, by index, and the open postings of search sites with its company and title where one of the two names no place. The second read still walks the names of the 14,000 companies the sites brought, 13 ms, because no column holds a normalised name. Of the replay's 68 delivered leads of search sites 46 have no such posting, and for them no delivery is read. Of the 22 that have one, 7 have one that was ever delivered.
+- **Then the ranker's own rule.** `_held_lane_copy_ids` is asked with its seeds read for those few postings. The rule is written once; only what it reads is narrower.
+- **No requisition, no read.** The holders of a requisition are read for a lead that names one, 46 of the 101 delivered. That read stays one of all holders, because the number stands inside a URL and no index leads to it.
+- **One narrow statement for every holder read.** `_open_deliveries` carries what those rules look at. The page's statement carries more and groups every board scan on record again each time. The ranker, the queue sync and the viewer read the narrow one now.
+- **The key of a URL is remembered, by its text.** Each requisition check read the key of about 7,000 stored jobs, 38 ms of parsing. The key depends on nothing but the text.
+
+**What has to stay true.** The check sees the store at that moment, in one snapshot, and keeps nothing it read from the store for the next lead or the next time. Tests deliver a copy after the first check, before the lead's turn and while its résumé is projected. For each read there is a case that fails when that read is kept over the loop.
+
+**Alternatives.** Keeping the sets over the loop: the check would compare a lead with the store as it was before the loop, which is what it exists to rule out. A second, short version of the rule for one lead: two rules that can drift. Joining on the lead's key inside the delivered statement: SQLite walks `artifacts` first and tests the key last, 60 ms against 7 with the versions named. An index on `artifacts` by posting version: a schema change for about 2 s a night; look again with the viewer, which asks by posting (T576). Finding the requisition number as text in SQL: 31 against 36 ms, and a wrapped URL may hold it encoded.
+
+**Measured** on two clones of the same bytes: 103 leads came to the loop in the same order, the same two were withdrawn there, the same 101 were delivered, and the run reports differ only in the code version; the check 135.3 to 15.3 s, and with T574 the ranking and tailor stages 298.0 to 154.6 s.
