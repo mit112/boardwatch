@@ -159,10 +159,10 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from itertools import chain
+from itertools import chain, zip_longest
 from threading import Event, Thread
 from time import monotonic
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from urllib.parse import quote
 
 import httpx
@@ -684,6 +684,7 @@ class _Choice:
     due: int
     unprobeable: int
     candidates: Sequence[Row[Any]]
+    held: frozenset[int]  # the candidates whose job a standing lead holds
     guarded_ids: list[int]
     guard_rows: int
     guard_rows_unjudgeable: int
@@ -872,6 +873,7 @@ def _choose(
         row_columns = (
             postings.c.id,
             postings.c.url,
+            postings.c.job_id,
             postings.c.death_strikes,
             guard_row.label("guarded"),
             verified_application_url().label("destination"),
@@ -950,7 +952,6 @@ def _choose(
         ordered = conn.execute(
             select(
                 *row_columns,
-                postings.c.job_id,
                 case((linkedin_page, 1), else_=0).label("linkedin_page"),
             )
             .select_from(board)
@@ -972,8 +973,8 @@ def _choose(
         # apart. A choice made early (`guards_known=False`) has a shorter main order, and with it a
         # smaller share of the same queue, so its pages stay among the sweep's.
         second_looks: Sequence[Row[Any]] = []
+        leads = on_the_list | set_aside
         if linkedin_can_close:
-            leads = on_the_list | set_aside
             unheld = [row for row in ordered if row.linkedin_page and row.job_id not in leads]
             unstruck = [row.id for row in unheld if not row.death_strikes]
             struck_already = len(unheld) - len(unstruck)
@@ -1065,6 +1066,7 @@ def _choose(
         due=int(counts.due),
         unprobeable=int(counts.unprobeable),
         candidates=candidates,
+        held=frozenset(int(row.id) for row in candidates if row.job_id in leads),
         guarded_ids=guarded_ids,
         guard_rows=guard_rows,
         guard_rows_unjudgeable=guard_rows_unjudgeable,
@@ -1072,6 +1074,12 @@ def _choose(
         indeed_rows=indeed_rows,
         due_companies=due_companies,
     )
+
+
+class LinkedInPage(NamedTuple):
+    posting_id: int
+    url: str
+    held: bool  # a standing lead holds the job
 
 
 def linkedin_pages(
@@ -1082,10 +1090,14 @@ def linkedin_pages(
     ttl_hours: int,
     last_hosts: Collection[str],
     ads_by_key: bool,
-) -> list[tuple[int, str]]:
-    """The `(posting id, page)` pairs the sweep would ask LinkedIn's guest endpoint about if it ran
-    now, in its order (D-846). `priority_ids` is left out: it moves a few rows at most, and a page
-    missing here is asked by the sweep."""
+) -> list[LinkedInPage]:
+    """The pages the sweep would ask LinkedIn's guest endpoint about if it ran now (D-846).
+
+    Those a lead holds first, in the sweep's order. Then the others, a second look and a first look
+    in turn, each in that order: when the scan ends they are cut off (D-852), and a cut at the end
+    of the sweep's own order would take the second looks alone. `priority_ids` is left out: it moves
+    a few rows at most, and a lead's page missing here is asked by the sweep.
+    """
     chosen = _choose(
         engine,
         run_id=run_id,
@@ -1097,12 +1109,20 @@ def linkedin_pages(
         ads_by_key=ads_by_key,
         guards_known=False,
     )
-    pages = [(int(row.id), asked_url(row.url, row.destination)) for row in chosen.candidates]
-    return [(posting_id, page) for posting_id, page in pages if guest_posting_url(page) is not None]
+    held: list[LinkedInPage] = []
+    second_looks: list[LinkedInPage] = []
+    first_looks: list[LinkedInPage] = []
+    for row in chosen.candidates:
+        page = LinkedInPage(
+            int(row.id), asked_url(row.url, row.destination), int(row.id) in chosen.held
+        )
+        if guest_posting_url(page.url) is not None:
+            (held if page.held else second_looks if row.death_strikes else first_looks).append(page)
+    in_turn = chain.from_iterable(zip_longest(second_looks, first_looks))
+    return [*held, *(page for page in in_turn if page is not None)]
 
 
-# This many refused pages in a row end the head start. Below the three after which the prober stops
-# being patient (`_LINKEDIN_REFUSED_IN_A_ROW`), so the sweep still begins with a patient one.
+# After this many refused pages in a row the head start asks only for the jobs a lead holds (D-852).
 _HEAD_START_REFUSALS = 2
 
 
@@ -1114,13 +1134,16 @@ class LinkedInHeadStart:
     page; one it does not take is dropped. So a run that ends before its sweep leaves no strike and
     no stamp, and its rows are due again.
 
+    When LinkedIn refuses `_HEAD_START_REFUSALS` pages in a row, it goes on with the jobs a lead
+    holds and asks for no other (T579, D-852). A refusal is handed over like an answer.
+
     It begins when the lanes have stopped fetching: LinkedIn's lane needs the host first, and no
     answer is then older than a sighting. The pace is the prober's, on the process's one host clock.
     """
 
     def __init__(
         self,
-        pages: Callable[[], Sequence[tuple[int, str]]],
+        pages: Callable[[], Sequence[LinkedInPage]],
         prober: LivenessProber,
         *,
         console: Console | None = None,
@@ -1132,7 +1155,7 @@ class LinkedInHeadStart:
         self._thread: Thread | None = None
         self._answers: dict[tuple[int, str], tuple[Liveness, float]] = {}
         self.asked = 0
-        #: Why it ended before it was told to; None otherwise.
+        #: Why it did not ask every page it had time for; None otherwise.
         self.error: str | None = None
 
     def start(self, after: Thread) -> None:
@@ -1161,24 +1184,28 @@ class LinkedInHeadStart:
             progress = StageProgress(
                 "LinkedIn pages beside the scan", len(pages), console=self._console
             )
-            refused = 0
-            for posting_id, page in pages:
-                if self._stop.is_set() or refused >= _HEAD_START_REFUSALS:
+            refused = answered = 0
+            for posting_id, page, held in pages:
+                if self._stop.is_set():
                     break
+                if self.error is not None and not held:
+                    continue
                 started = monotonic()
                 answer = self._prober(posting_id, page)
                 self.asked += 1
+                self._answers[(posting_id, page)] = (answer, monotonic() - started)
                 if answer.verdict == "unknown":
-                    refused += 1  # not an answer: the sweep asks this page again
+                    refused += 1
                 else:
                     refused = 0
-                    self._answers[(posting_id, page)] = (answer, monotonic() - started)
+                    answered += 1
+                if refused == _HEAD_START_REFUSALS and self.error is None:
+                    self.error = (
+                        f"no answer to {refused} pages in a row, after {answered} answered; "
+                        "from there only the jobs a lead holds"
+                    )
                 progress.advance(item=str(posting_id))
             progress.finish()
-            if refused >= _HEAD_START_REFUSALS:
-                self.error = (
-                    f"no answer to {refused} pages in a row, after {len(self._answers)} answered"
-                )
         except Exception as exc:  # noqa: BLE001 - without a head start the sweep asks every page
             self.error = f"{type(exc).__name__}: {exc}"
 
@@ -1274,7 +1301,10 @@ def sweep_unwatched_deaths(
     is unchanged: they are still asked when budget is left.
 
     `head_start` (D-846) is ended here. A chosen row whose page it has already answered is settled
-    from that answer; the choice, the strikes and the stamps are the same with it as without.
+    from that answer. With it the sweep itself asks LinkedIn only for jobs a lead holds (T579,
+    D-852): nobody waits for the others, and LinkedIn's queue alone sets how long the sweep takes.
+    One of those that was not reached stays due, unstamped; one that LinkedIn refused is settled as
+    `unknown`, so it cannot be the first page of every night. A lead's refused page is asked again.
     `on_answer` is called with each page's answer as it is settled.
     """
     chosen = _choose(
@@ -1353,9 +1383,21 @@ def sweep_unwatched_deaths(
 
     asked_rows = {int(row.id): row for row in candidates}
     questions = [(int(row.id), asked_url(row.url, row.destination)) for row in candidates]
-    answered = {} if head_start is None else head_start.finish()
+    answered: Mapping[tuple[int, str], tuple[Liveness, float]] = {}
+    left_due: set[tuple[int, str]] = set()
+    if head_start is not None:
+        answered = {
+            question: early for question, early in head_start.finish().items()
+            if early[0].verdict != "unknown" or question[0] not in chosen.held
+        }
+        left_due = {
+            question for question in questions
+            if question not in answered
+            and question[0] not in chosen.held
+            and guest_posting_url(question[1]) is not None
+        }
     ready = [(*question, *answered[question]) for question in questions if question in answered]
-    to_ask = [question for question in questions if question not in answered]
+    to_ask = [q for q in questions if q not in answered and q not in left_due]
     url_progress = StageProgress("death probe URLs", len(to_ask), console=console)
     for posting_id, asked, result, seconds in chain(
         ready, ask_side_by_side(to_ask, prober, workers=workers)
@@ -1482,7 +1524,7 @@ def sweep_unwatched_deaths(
     return DeathProbeReport(
         due=chosen.due + chosen.indeed_due,
         unprobeable=chosen.unprobeable,
-        attempted=len(candidates) + len(indeed_rows),
+        attempted=len(ready) + len(to_ask) + len(indeed_rows),
         budget_refused=chosen.due - len(candidates) + chosen.indeed_due - len(indeed_rows),
         gone=gone,
         unknown=unknown,
@@ -1504,7 +1546,8 @@ def sweep_unwatched_deaths(
         guard_closed=guard_closed,
         cost=_frozen_costs(tallies),
         beside_scan=None if head_start is None else BesideScan(
-            asked=head_start.asked, taken=len(ready), seconds=sum(s for *_, s in ready)
+            asked=head_start.asked, taken=len(ready), seconds=sum(s for *_, s in ready),
+            left_due=len(left_due),
         ),
     )
 
@@ -1603,6 +1646,7 @@ __all__ = [
     "LISTING_ENDPOINTS",
     "LISTING_SIGNALS",
     "LinkedInHeadStart",
+    "LinkedInPage",
     "Listing",
     "ListingProber",
     "URL_PROBE_BLIND_PROVIDERS",

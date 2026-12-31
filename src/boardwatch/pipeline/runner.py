@@ -3165,7 +3165,9 @@ def _run_pipeline_leased(
             if head_start is not None:
                 head_start.finish()  # ended by the sweep already, unless the sweep failed first
                 if head_start.error is not None:
-                    message = f"death probe: LinkedIn's head start ended early ({head_start.error})"
+                    message = (
+                        f"death probe: LinkedIn's head start was cut short ({head_start.error})"
+                    )
                     stage_errors.append(message)
                     summary.errors.append(message)
             # Before the eligibility pass below, which reads the stored text in this same run.

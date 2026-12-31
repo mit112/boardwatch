@@ -15,7 +15,7 @@ than D-285's: `due`/`attempted`/`gone`/`alive` count exactly what they always co
 URL probe asked and heard — and what is new is a REASON `due` can be smaller, published as its
 own set of keys in the same section rather than folded into a neighbour. The reconciliation
 identities a consumer checks still add up from keys it can read: `due = attempted +
-budget_refused`, `companies_due = companies_attempted + companies_refused`, and
+budget_refused + beside_scan.left_due`, `companies_due = companies_attempted + companies_refused`, and
 `closed = closed_by_url + closed_by_listing`.
 """
 
@@ -323,12 +323,14 @@ def test_the_pages_asked_beside_the_scan_reach_the_artifact_and_the_page() -> No
     """D-846. The stage's own time no longer says what LinkedIn cost, so the report has to."""
     cost = (_cost("linkedin_guest", "www.linkedin.com", 20.0, asked=6),)
     without = replace(_sample(), cost=cost)
-    report = replace(without, beside_scan=BesideScan(asked=5, taken=4, seconds=12.5))
+    report = replace(without, beside_scan=BesideScan(asked=5, taken=4, seconds=12.5, left_due=3))
 
     payload = funnel_to_dict(_funnel(report))["death_probe"]
-    assert payload["beside_scan"] == {"asked": 5, "taken": 4, "seconds": 12.5}  # type: ignore[index]
+    assert payload["beside_scan"] == {  # type: ignore[index]
+        "asked": 5, "taken": 4, "seconds": 12.5, "left_due": 3
+    }
     assert (
         "- beside the scan: 5 LinkedIn page(s) asked, 4 settled here "
-        "(12.5 s of `linkedin_guest` this stage did not wait for)"
+        "(12.5 s of `linkedin_guest` this stage did not wait for), 3 for jobs no lead holds left due"
     ) in funnel_to_markdown(_funnel(report))
     assert "beside the scan" not in funnel_to_markdown(_funnel(without))

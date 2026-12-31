@@ -921,11 +921,13 @@ class DeathProbeCost:
 class BesideScan:
     """D-846: LinkedIn pages asked while the scan ran. `taken` of the `asked` were settled by the
     sweep; the rest went unused. `seconds` is what the taken ones cost, which `cost` counts too and
-    the `death_probe` stage did not wait for."""
+    the `death_probe` stage did not wait for. `left_due` pages the sweep chose and did not ask: the
+    scan had ended and no lead holds the job (D-852)."""
 
     asked: int
     taken: int
     seconds: float
+    left_due: int
 
 
 @dataclass(frozen=True)
@@ -949,8 +951,8 @@ class DeathProbeReport:
 
     - `due` is the URL path's denominator — how many rows the TTL admitted this run. Without it
       `attempted` alone cannot distinguish a healthy sweep from a budget of zero.
-    - `budget_refused` is `due - attempted`. A sweep that refuses work must read as refused
-      work, never as a clean corpus.
+    - `budget_refused` is `due - attempted`, less `beside_scan.left_due`. A sweep that refuses
+      work must read as refused work, never as a clean corpus.
     - `unprobeable` is due rows with no URL. This mechanism can never reach them by any future
       refinement, so they are reported rather than filtered away. It has no listing-path
       analogue: there the URL is never asked about, so a NULL url costs nothing.
@@ -1085,6 +1087,7 @@ def death_probe_to_dict(report: DeathProbeReport | None) -> dict[str, object]:
             "asked": report.beside_scan.asked,
             "taken": report.beside_scan.taken,
             "seconds": round(report.beside_scan.seconds, 3),
+            "left_due": report.beside_scan.left_due,
         },
     }
 
@@ -3410,7 +3413,8 @@ def _death_probe_cost_markdown(probe: DeathProbeReport | None) -> list[str]:
     if (early := probe.beside_scan) is not None:
         out.append(
             f"- beside the scan: {early.asked} LinkedIn page(s) asked, {early.taken} settled here "
-            f"({early.seconds:.1f} s of `linkedin_guest` this stage did not wait for)"
+            f"({early.seconds:.1f} s of `linkedin_guest` this stage did not wait for), "
+            f"{early.left_due} for jobs no lead holds left due"
         )
     shown = _costliest(probe.cost)[:10]
     out += [

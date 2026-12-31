@@ -881,6 +881,7 @@ has no row or a row has no entry, and `make check` depends on it (D-109).
 | D-849 | DECISIONS.md | The viewer remembers what it read in an ad's text, never what it read in the store, and `artifacts` gets no index (T576) |
 | D-850 | DECISIONS.md | An ad file whose own header names another short link is not the job's ad; the copy rule gets no check for it (T578) |
 | D-851 | DECISIONS.md | Half of the LinkedIn pages that no lead holds are second looks at a struck job, at the same number of pages (T577) |
+| D-852 | DECISIONS.md | Once the scan has ended or LinkedIn refuses, LinkedIn is asked only for jobs a lead holds (T579) |
 
 ---
 
@@ -39831,3 +39832,18 @@ Workday never said that it was refused: the 429s are now counted for each board 
 **Measured** with both versions on the live store, read-only: 488 LinkedIn pages each; 178 went out, none of them struck; 178 came in, all struck; the leads and all 1,912 pages of other hosts are the same, and the early choice picks the same 488. The three struck jobs that answered on 2026-12-29 were all gone, and D-800 counted 2% of first answers taken back, so about 170 more closes a night are expected. That is an estimate; the ticket closes on the counted number.
 
 **Alternatives.** A reserve for LinkedIn beside the others: more pages on the one host that sets the time. Struck rows first among all: rows never asked would wait behind a queue that gets a few hundred new strikes a night. All of the pages: the same, for as long as the 2,919 last.
+
+## D-852 — Once the scan has ended or LinkedIn refuses, LinkedIn is asked only for jobs a lead holds (T579)
+
+**Context.** D-846 asks LinkedIn's pages beside the scan and leaves the rest to the sweep, which waits for them. On run 3186 that rest cost 1,256 s and on run 3197 2,668 s, because LinkedIn refused this address: two pages in a row without an answer ended the part beside the scan after 44 answers, with 16 minutes of scan left. Of the 493 pages of run 3197 137 were for jobs a lead holds; the other 356 were for jobs nobody was given, and nobody waits for those.
+
+**Choice.** The number of pages chosen, the pace and the two-strike rule do not change. What changes is what is asked when time or LinkedIn runs out.
+- **After the scan** the sweep asks LinkedIn only for jobs a lead holds (on the Apply list or set aside). The others stay due, unstamped, and are the first of the next night. `death_probe.beside_scan.left_due` counts them, and they are not in `budget_refused`.
+- **After two refusals in a row** the part beside the scan goes on with the leads' pages alone, where it used to end. Stopping would leave them to the sweep: on run 3197 about 93 pages at 5.9 s, some 550 s, over the 300 s this is to reach.
+- **The leads' pages come first, then the others in turn, a second look and a first look.** In the sweep's own order the second looks of D-851 are at the end, so a cut would take them alone.
+- **A refusal for a job no lead holds is settled as `unknown`,** as when the sweep had asked: stamped, no strike. Left unstamped, two pages that never answer would be the first of every night and end the pass before it reached another job (D-325). A lead's refused page is asked again by the sweep, as before.
+- **A run without a scan** has no part beside it and asks every page, or these jobs would never be asked.
+
+**Bound.** What the sweep can still wait for is the leads' pages: 137 on run 3197, 176 chosen for the night of 2027-01-01. If LinkedIn refused every one of them the sweep would ask them all once more, at one try each.
+
+**Alternatives.** A time limit on LinkedIn's queue: it cuts leads and others alike. A smaller number of LinkedIn pages: it costs the good nights too, when all 354 fit beside the scan. Settling a lead's refusal without asking again: less waiting, but a quarter of the leads would not be checked on a bad night. A faster pace: a courtesy rule, and LinkedIn is refusing already.

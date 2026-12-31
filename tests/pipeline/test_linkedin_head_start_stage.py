@@ -27,6 +27,7 @@ from boardwatch.store.db import get_engine
 from boardwatch.store.queries import insert_run
 from tests.pipeline.test_death_probe_stage import _ready
 from tests.pipeline.test_lane_stage import StubLane
+from tests.unit.test_death_probe import _deliver_lead
 
 WAIT = 20.0
 CHECK_LEADS = runner_mod.check_leads
@@ -238,12 +239,14 @@ def test_a_run_that_ends_before_its_sweep_leaves_no_strike_no_stamp_and_stops_as
 def test_a_run_settles_the_same_with_a_head_start_as_without(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Four of six pages are answered early. Each page is asked once either way."""
+    """Four of the six leads' pages are answered early. Each page is asked once either way."""
 
     def night(name: str, *, head_start: bool) -> tuple[Any, Any, list[int]]:
         monkeypatch.setenv("BOARDWATCH_CONFIG_DIR", str(tmp_path / name / "cfg"))
         data_dir = tmp_path / name / "data"
         ids = _jobs(data_dir, 6)
+        for posting_id in ids:
+            _deliver_lead(get_engine(data_dir), posting_id)
         with get_engine(data_dir).begin() as conn:
             conn.execute(
                 update(tables.postings).where(tables.postings.c.id.in_(ids[::2]))
@@ -262,7 +265,9 @@ def test_a_run_settles_the_same_with_a_head_start_as_without(
     monkeypatch.setattr(LinkedInHeadStart, "start", lambda self, after: None)
     without_rows, without_pages, none_early = night("without", head_start=False)
 
-    assert early == list(with_rows)[:4], "the sweep must have two left to ask"
+    # A struck lead is on the list, and these others are set aside: that is the order they are asked in.
+    ids = list(with_rows)
+    assert early == [*ids[::2], ids[1]], "the sweep must have two left to ask"
     assert none_early == []
     assert with_pages == without_pages
     assert len({pid for pid, _url in with_pages}) == len(with_pages) == 6
@@ -286,10 +291,11 @@ def test_without_the_linkedin_lane_or_a_budget_there_is_no_head_start(
     assert _beside_scan(tmp_path / "apps") is None
 
 
-def test_a_head_start_that_fails_is_reported_and_the_sweep_asks_the_page(
+def test_a_head_start_that_fails_is_reported_and_the_sweep_asks_the_leads_page(
     env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (job,) = _jobs(env, 1)
+    job, nobodys = _jobs(env, 2)
+    _deliver_lead(get_engine(env), job)
 
     def broken(*_args: object, **_kwargs: object) -> list[tuple[int, str]]:
         raise RuntimeError("no such table")
@@ -299,9 +305,12 @@ def test_a_head_start_that_fails_is_reported_and_the_sweep_asks_the_page(
     summary = _run(env, tmp_path / "apps", monkeypatch, prober, _scan(None))
 
     assert summary.fatal is None, summary.errors
-    assert any("ended early (RuntimeError: no such table)" in e for e in summary.errors)
+    assert any("cut short (RuntimeError: no such table)" in e for e in summary.errors)
     assert [(pid, url) for pid, url, _thread in prober.asked] == [(job, _page(0))]
-    assert _rows(env) == {job: ("open", 1, True)}
+    assert _rows(env)[job] == ("open", 1, True)
+    assert _beside_scan(tmp_path / "apps") == {
+        "asked": 0, "taken": 0, "seconds": 0, "left_due": 1
+    }, f"{nobodys} is due again tomorrow"
 
 
 def test_the_ad_of_a_page_answered_early_is_still_read_against_the_rules(
