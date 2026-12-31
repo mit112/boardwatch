@@ -297,12 +297,15 @@ def test_a_head_start_that_fails_is_reported_and_the_sweep_asks_the_leads_page(
     job, nobodys = _jobs(env, 2)
     _deliver_lead(get_engine(env), job)
 
+    read = Event()
+
     def broken(*_args: object, **_kwargs: object) -> list[tuple[int, str]]:
+        read.set()
         raise RuntimeError("no such table")
 
     monkeypatch.setattr(runner_mod, "linkedin_pages", broken)
     prober = Prober()
-    summary = _run(env, tmp_path / "apps", monkeypatch, prober, _scan(None))
+    summary = _run(env, tmp_path / "apps", monkeypatch, prober, _scan(read))
 
     assert summary.fatal is None, summary.errors
     assert any("cut short (RuntimeError: no such table)" in e for e in summary.errors)
@@ -311,6 +314,39 @@ def test_a_head_start_that_fails_is_reported_and_the_sweep_asks_the_leads_page(
     assert _beside_scan(tmp_path / "apps") == {
         "asked": 0, "taken": 0, "seconds": 0, "left_due": 1
     }, f"{nobodys} is due again tomorrow"
+
+
+def test_when_the_lanes_outlast_the_scan_the_sweep_asks_every_page(
+    env: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else a user who watches few boards would never have these jobs asked about: they are left
+    out of the sweep because they had their turn beside the scan, and here nothing had."""
+    ids = _jobs(env, 3)
+    _deliver_lead(get_engine(env), ids[0])
+    told = Event()  # the scan has ended, and the run has seen the lanes still at work
+
+    class Lane(StubLane):
+        def collect(self, *args: Any) -> Any:
+            assert told.wait(WAIT)
+            return super().collect(*args)
+
+    stop = LinkedInHeadStart.stop
+
+    def noted(self: LinkedInHeadStart) -> None:
+        stop(self)
+        told.set()
+
+    monkeypatch.setattr(LinkedInHeadStart, "stop", noted)
+    prober = Prober()
+    summary = _run(
+        env, tmp_path / "apps", monkeypatch, prober, _scan(None), lane=Lane([])
+    )
+
+    assert summary.fatal is None, summary.errors
+    assert sorted(pid for pid, _url, _thread in prober.asked) == ids
+    assert prober.early() == []
+    assert set(_rows(env).values()) == {("open", 1, True)}
+    assert _beside_scan(tmp_path / "apps") is None
 
 
 def test_the_ad_of_a_page_answered_early_is_still_read_against_the_rules(

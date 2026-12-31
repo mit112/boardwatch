@@ -2858,6 +2858,12 @@ def _run_pipeline_leased(
             continue_scan=continue_scan,
         )
         run_id = scan_summary.run_id
+        if head_start is not None and lane_thread is not None and lane_thread.is_alive():
+            # The lanes outlast the scan, as they do for a user who watches few boards, so there is
+            # no time beside it. The sweep then asks every page, as in a run without a scan: it
+            # leaves out the jobs no lead holds only because they had a turn here (D-852).
+            head_start.stop()
+            head_start = None
     else:
         ensure_schema(engine)
         run_id = insert_run(engine, incremental=fresh_hours is not None, kind="delivery")
@@ -3149,11 +3155,13 @@ def _run_pipeline_leased(
                     f"{guest['no_response']} no response"
                     if guest is not None and guest["attempted"] > 0 else ""
                 )
+                left_due = 0 if probe.beside_scan is None else probe.beside_scan.left_due
                 console.print(
                     f"death probe: {probe.attempted} of {probe.due} due probed, "
                     f"{probe.gone} gone, {probe.unknown} unknown, "
                     f"{probe.closed_by_url} closed "
-                    f"({probe.budget_refused} refused by budget){guest_suffix}"
+                    f"({probe.budget_refused} refused by budget, "
+                    f"{left_due} LinkedIn jobs no lead holds left due){guest_suffix}"
                 )
                 console.print(
                     f"death probe listings: {probe.companies_attempted} of "

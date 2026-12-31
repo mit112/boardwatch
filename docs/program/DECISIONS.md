@@ -39842,7 +39842,7 @@ Workday never said that it was refused: the 429s are now counted for each board 
 - **After two refusals in a row** the part beside the scan goes on with the leads' pages alone, where it used to end. Stopping would leave them to the sweep: on run 3197 about 93 pages at 5.9 s, some 550 s, over the 300 s this is to reach.
 - **The leads' pages come first, then the others in turn, a second look and a first look.** In the sweep's own order the second looks of D-851 are at the end, so a cut would take them alone.
 - **A refusal for a job no lead holds is settled as `unknown`,** as when the sweep had asked: stamped, no strike. Left unstamped, two pages that never answer would be the first of every night and end the pass before it reached another job (D-325). A lead's refused page is asked again by the sweep, as before.
-- **A run without a scan** has no part beside it and asks every page, or these jobs would never be asked.
+- **A run without a scan, or whose lanes outlast it,** has no part beside it and asks every page. A user who watches few boards has such runs only, and these jobs would never be asked (found in review).
 
 **Bound.** What the sweep can still wait for is the leads' pages: 137 on run 3197, 176 chosen for the night of 2027-01-01. If LinkedIn refused every one of them the sweep would ask them all once more, at one try each.
 

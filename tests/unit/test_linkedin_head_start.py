@@ -311,6 +311,7 @@ def test_a_refused_page_nobody_waits_for_is_settled_as_no_answer(
     ("refusals", "asked", "after"),
     [
         ({0, 1, 2, 3, 4, 5}, [0, 1, 2], 0),  # among the leads: it goes on to the last of them
+        ({0, 1}, [0, 1, 2], 0),  # a lead that answers after them does not bring the others back
         ({1, 2}, [0, 1, 2], 1),
         ({2, 3}, [0, 1, 2, 3], 2),  # the second refusal is on a page nobody waits for
         ({4, 5}, [0, 1, 2, 3, 4, 5], 4),

@@ -3413,8 +3413,7 @@ def _death_probe_cost_markdown(probe: DeathProbeReport | None) -> list[str]:
     if (early := probe.beside_scan) is not None:
         out.append(
             f"- beside the scan: {early.asked} LinkedIn page(s) asked, {early.taken} settled here "
-            f"({early.seconds:.1f} s of `linkedin_guest` this stage did not wait for), "
-            f"{early.left_due} for jobs no lead holds left due"
+            f"({early.seconds:.1f} s of `linkedin_guest` this stage did not wait for)"
         )
     shown = _costliest(probe.cost)[:10]
     out += [
@@ -4543,7 +4542,9 @@ def funnel_to_markdown(funnel: RunFunnel) -> str:
             "which is NOT the same as nothing having died"
             if probe is None
             else f"{probe.attempted} of {probe.due} due probed "
-            f"({probe.budget_refused} refused by the budget, {probe.unprobeable} have no URL) "
+            f"({probe.budget_refused} refused by the budget, "
+            f"{0 if probe.beside_scan is None else probe.beside_scan.left_due} LinkedIn jobs no "
+            f"lead holds left due, {probe.unprobeable} have no URL) "
             f"· {probe.gone} answered gone · {probe.unknown} unknown · {probe.alive} alive "
             f"· {probe.closed} closed · {probe.strikes_cleared} strike counters cleared"
         ),

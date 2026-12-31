@@ -331,6 +331,8 @@ def test_the_pages_asked_beside_the_scan_reach_the_artifact_and_the_page() -> No
     }
     assert (
         "- beside the scan: 5 LinkedIn page(s) asked, 4 settled here "
-        "(12.5 s of `linkedin_guest` this stage did not wait for), 3 for jobs no lead holds left due"
+        "(12.5 s of `linkedin_guest` this stage did not wait for)"
     ) in funnel_to_markdown(_funnel(report))
+    # In the line that says how many of the due were asked, so that it adds up.
+    assert "3 LinkedIn jobs no lead holds left due" in funnel_to_markdown(_funnel(report))
     assert "beside the scan" not in funnel_to_markdown(_funnel(without))
