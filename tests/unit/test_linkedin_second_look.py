@@ -198,7 +198,10 @@ def test_the_early_choice_asks_no_page_the_sweep_leaves_out(engine: Engine, link
     )
     late = _asked(engine, 20)
 
-    assert sorted(i for i, _ in early) == sorted([*never[:9], *struck[:9]])
+    # In turn, a second look first: the end of the scan cuts this list, and what is cut must not be
+    # the second looks alone (T579).
+    in_turn = [i for pair in zip(struck[:9], never[:9], strict=True) for i in pair]
+    assert [page.posting_id for page in early] == in_turn
     assert sorted(late) == sorted([*never[:10], *struck[:10]])
 
 
@@ -227,7 +230,7 @@ def test_a_host_asked_last_is_last_among_the_second_looks_too(
     late = _asked(engine, 11, last_hosts=last)
 
     assert sorted(late) == sorted([*never[:6], www, *on_last[:4]])
-    assert {i for i, _ in early} <= set(late)
+    assert {page.posting_id for page in early} <= set(late)
 
 
 def test_a_strike_of_one_night_closes_on_the_next_behind_a_longer_queue(

@@ -266,6 +266,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **A nightly no longer waits for LinkedIn about jobs that are not on your list (T579).** On a night when LinkedIn refused many pages, the step that asks whether
+  jobs are still open took 47 minutes. Once the scan has ended, or LinkedIn has refused two pages in a row, only the jobs of your leads are asked there; the others
+  wait for the next night, and the run report counts them.
 - **A LinkedIn job that looked closed is asked a second time (T577).** Two "gone" answers close a job, but the nightly asked first for jobs it had never asked
   about, and 2,919 LinkedIn jobs waited with one answer. Half of the LinkedIn pages spent on jobs nobody was given now go to those, oldest first. The number of
   pages stays the same, and jobs on your list still come first.
